@@ -145,7 +145,8 @@ One that is `loose` falls and rolls as the box round it.
 Both are heard, by `underfoot` or else as wood. A thing with `form = ball(0.2)` rolls. A door is as wide as its form and hangs by the edge at the low end of it:
 see [`hinges`](../hinges). What is `solid` may be moved, come and go while somebody stands there.
 
-Water answers who is in it. `splashes_heard` tells of each step, stroke, fall and rise, with where on the water and how hard:
+Water answers who is in it, where the land says how high it stands (`wet` in `LandTold`): each step, stroke and fall is heard, and `use effects` shows the
+drops. A game with water of its own gives `WalkWater.came` to `stirs` in `sea` for the rings. One that steps by itself asks `splashes_heard`, which tells of each step, stroke, fall and rise, with where on the water and how hard:
 
 ```
 loop s in splashes_heard(edit wet, a, dt):

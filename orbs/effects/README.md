@@ -30,6 +30,8 @@ system has_magic(edit recipes: Recipes): recipes.texts = [embed "magic.effects"]
 The thing's own size says how wide it is, its `paint` is laid over its colours, and the way it is turned is the way it goes. What has a `form` in the scene is
 what smoke goes round and sparks land on.
 
+What is seen once, where nothing stands, is an event: `send(edit world, PlayEffect{name: "sparks", at: p, size: 0.5})`. A `"splash"` is as hard as its `size`.
+
 Things that are alike share a recipe, so a hundred torches cost what the pieces in the air cost and no more. A scene without
 effects makes nothing on the graphics card.
 
@@ -46,4 +48,5 @@ flying = effects_drawn(edit e, view) # last of what is drawn
 |---|---|
 | what burns | `Effects` `new_effects` `play_effects` `goes_round` |
 | what is in the scene | `effects_in` `EffectAt` |
+| what is seen once | `Burst` `play_bursts` |
 | what is drawn | `lamps_of_effects` `effects_drawn` |
