@@ -36,6 +36,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   moves, each picture is seen for as long as the file says, and *Pictures* and *Plays* in the rings put them out and change what they do. The orb `aseprite`.
 - **Figures in the plane are posed by hand** - *Pose* in the ring round the figure of the 2D template holds time: pull a hand and the arm follows, pull a foot and the knee bends, and
   there is a key in the move, on a line of time. Moves are mixed, so that who runs waves meanwhile. The orb `poser`, for any figure of `cutout`.
+- **Every game keeps a report when it stops by a mistake** - a game made with `engine` writes why, and the way there, beside the player's saved games. The next start says once
+  that it stopped and where the file is. Nothing is sent anywhere, and nothing of the game or what was typed is in it. `orbit way` reads it with file and line.
 - **Bramblewick is heard** - a lake laps, a river runs, the wind goes through each wood, birds sing there by day, each from its own tree, and crickets play on summer evenings, and it rings among the houses. It comes by itself of
   what is drawn. What is mixed or drawn for the ear in the editor is kept with the castle.
 - **Nature as it was recorded** - the orb `wilds` has wind, rain, a brook, a shore, a fire, drips, crickets, birds and thunder (CC0), as beds for the sound places of a scene. A program
