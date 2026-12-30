@@ -293,9 +293,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   field or as the answer of an `edit` function, `maybe function(number) -> number`, and a function in a choice of one's own.
 - **Systems on all cores** - a `system` that changes only its own thing goes on every core by itself, with the same answer as on one. Events of a
   kind are heard together, `all(..)` is gathered once for all that ask for it, new things come a component at a time, and what few things have
-  is passed by. With 100,000 things: a heavy system 46 to 12 ms, 100,000 events 24 to 4, a hundred events that each look round 407 to 5, and
-  100,000 born 126 to 44. `remove_component(edit world, me, poison)` takes a component away, and `now.clock` no longer drifts in a long game.
+  is passed by. With 100,000 things: a heavy system 46 to 12 ms, 100,000 events 24 to 4, and a hundred events that each look round 407 to 5.
+  `remove_component(edit world, me, poison)` takes a component away, and `now.clock` no longer drifts in a long game.
   A turn of a `loop parallel` may walk a stretch of its own, `loop i in turn * k until (turn + 1) * k`.
+- **Things are born three times as fast** - `spawn(edit world, Entity{at: some(p), life: some(5)})` lays each component in its place without wrapping it up first: 100,000 things
+  with nine components in 25 ms in place of 80. A small function with a variable of its own, as every system that moves something is, stands in the loop that calls it, and
+  four numbers are reckoned at a time.
 - **`when life is added`, `when life is removed`** - a system that runs once for each thing that gets a component, or that had one, with what it
   had. Each system is measured under its own name in F12. And the way from the systems to the picture: 10,000 things that move cost 0.7 ms a step in a whole game, before 15.5.
 - **`examples/ten_coins`, Tio mynt** - a small whole game in one file: ten coins, a clock, a round won or lost.
