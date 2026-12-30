@@ -88,6 +88,7 @@ A part is a line with what it is, and a name if it needs one. What it has stands
 |---|---|
 | `bold` | `title` `words` `spelled` |
 | `align` | `panel` `column` `row`: where what is in it stands |
+| `action` | `button` `card` `slot`: it is pressed with what does that action, and shows it |
 | `key` `pad` `hold` | `button` `card` `slot`: the key and the button of a pad that press it, and for how many seconds |
 | `drags` | the same: it can be dragged, and this is what is dragged, as `drags = item.name`. With keys and a pad it is picked up and put down |
 | `drops` | the same, and `panel`: the event of what is dropped there. It has a `dragged: text` that says what it was |
@@ -113,6 +114,17 @@ row belt:
         drops = PutOn{slot: i}
         words:
             says = name
+```
+
+**What one presses** is said by the name of the action, and not by a key: `[jump]` in the text of `words` is the key that jumps, drawn as
+it looks on the keyboard, the mouse or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways,
+`[sideways]` left and right. With fingers there is none. `action = "jump"` on a `button`, `card` or `slot` has it pressed with that key too:
+
+```
+panel how:
+    at = bottom
+    words:
+        says = "[go] walk     [jump] jump     hold [feed] to light a beacon"
 ```
 
 **A template** is a part to use again, in all the files of `ui`. What is said where it is used goes before what the template says:
@@ -267,7 +279,7 @@ makes only the rows that are seen, so ten thousand cost as much as ten. `show_ro
 **Numbers without ends**: `amount("x", at.x, move_x, step: 0.1)` is dragged sideways, or pressed
 and written in; `did.value` either way.
 
-**Maps and the like**: `pointed(image(...), map)` says where it was pressed in `did.place`, and
+**Maps and the like**: `pointed(image(...), map)` says where it was pressed in `did.place` and `did.on` when the press began, with `turns: true` the wheel in `did.value` too, and
 `layers(wide, tall, [...])` puts marks over it with `stands(x, y, part)`.
 
 **A rectangle over the game**: `screen([...], sweeps: true)`, and `swept(ui)` tells from where to

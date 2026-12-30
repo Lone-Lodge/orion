@@ -96,7 +96,7 @@ start_game(Engine{...}, tools: [wolves_tool()])
 
 A game that keeps its things in a way of its own, and changes them by its own hand, says them with `told`. It gets the scene as it is written and
 answers what it is to be, or `none` when nothing is new, and what was done by hand is then one change to undo. `nothing_had()` is a thing to
-begin from, and `in_editor()` and `editor_holds()` tell the game when its own arrows and hints are to rest.
+begin from, and `in_editor()` and `editor_holds()` tell the game when its own arrows and hints are to rest. When the editor has nothing left to undo, `editor_undoes()` tells the game to go back a step of its own.
 
 ## One name, two uses
 

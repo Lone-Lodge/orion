@@ -9,18 +9,23 @@ Space opens the tools in a ring round the hand. A press on a thing opens a ring 
 
 **What happens with a thing is chosen in its own ring**: a gatehouse, a house or a chest opens with a key, freely, or when somebody has been helped, anything gives something, and a tower is a
 place to reach. "Words" writes what one reads there. Beside the thing stands what holds for it, and what cannot be meant, as a key that nobody gives. On foot, E uses what one stands beside.
+A **Person** is put out with a press, and a way that is drawn is the round they go. They can want something, thank for it and say something, in the ring and under "Words".
 It is the orb [`story`](../../orbs/story), and `telling.or` is what the castle adds to it.
 
 F1 opens the engine's editor in it. Every tower, wall, house and piece of land is a thing there (`edited.or` goes both ways), to be moved, sized,
-copied and removed, and the castle's own tools lie in the editor's ring on Space. What is done in either is undone in either. The blocks are not things yet:
+copied and removed, and the castle's own tools lie in the editor's ring on Space. What is done in either is undone in either. The Library has towers, halls, walls
+and houses to drag in. The blocks are not things yet:
 those are pulled by hand.
 
 ```sh
 ../../dist/orbit.exe run bramblewick.or
 ```
 
+What is heard of the land comes by itself (`heard.or`): water laps in a lake and runs in a river, the wind goes through each wood, birds sing there by day, each from its own tree, and crickets play there on summer evenings,
+and it rings among the houses. How it is mixed stands in `sound.scene`. Mixer and Sound places in the editor change it and add to it, and that is kept with the castle.
+
 Pictures without a window: `bramblewick still views` (day, dusk and night), `still rings` (the tools), `still castle`, `still walk`, `still yard` (the way up on foot), `still pulls` (all the handles of a thing),
-`still rules` (a locked gate and its key), `still openings` (windows, doors, lamps, banners and colours) and `still bed` (flowers).
+`still rules` (a locked gate and its key), `still folk` (somebody with an errand), `still openings` (windows, doors, lamps, banners and colours) and `still bed` (flowers).
 `bramblewick count` says how long a pull takes.
 
 The castle is the kit [`castle`](../../kits/castle), the houses are [`town`](../../kits/town), and all that is drawn by

@@ -27,7 +27,7 @@ if library_asks():
 | | |
 |---|---|
 | what there is | `Good` `GoodKind` (`form`, `stuff`) |
-| pictures of it | `library_asks` `show_library` |
+| pictures of it | `library_asks` `show_library`, or `show_goods` for a game that draws its things in a way of its own |
 | the tool | `library_tool` |
 
 `lines` is what the thing has in the scene's file, and `up` how far its middle is from what it stands on.
