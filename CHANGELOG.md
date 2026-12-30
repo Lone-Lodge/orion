@@ -35,6 +35,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - `loop 3:` and `loop 3 times:` are refused with the right words.
 - `lookup(t, key)` gives a `maybe`: `lookup(prices, "tea") or 0`, `if let some(p) = lookup(prices, "tea"):`.
 - `combine(words, {}, (t: table of number, w): ..)` takes the table's type from the function.
+- A type of one's own may be called `Option` or `Result`; `maybe` and `result` go on as before.
 - `max(xs)` and `sort_by(xs, (x): x.age)` are refused with the right word, `max_of` and `sort_by_key`.
 - `edit best = {}` holds what is put in it, as `edit xs = []` does. `get_or`, `map_values` and `loop k, v` on such a table answered with
   the bits of a fraction; so did `map_values` on every table of fractions.
