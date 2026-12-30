@@ -406,13 +406,14 @@ define psr_arm_asks(arm: table, pattern: table) -> table:
     asked = get_map(pattern, "asks")
     set(arm, "guard", if has(arm, "guard") then psr_both(asked, get_map(arm, "guard"), get_int(arm, "line"), get_int(arm, "col")) else asked)
 
-# The places of `(up, some(x), _)` in a `choose`, from past the `(`.
-define psr_places(tokens: [table], position: number) -> table:
+# The places of `(up, some(x), _)` or `[first, ..rest]` in a `choose`, from past what opens them to `close`.
+define psr_places(tokens: [table], position: number, close: text) -> table:
+    edit rest = ""
     edit cursor = position
     edit places: [table] = []
     edit why = ""
     loop:
-        if psr_is_symbol(tokens, cursor, ")"):
+        if psr_is_symbol(tokens, cursor, close):
             cursor += 1
             break
         if psr_peek_kind(tokens, cursor) is "eof" or psr_peek_kind(tokens, cursor) is "newline":
@@ -421,6 +422,17 @@ define psr_places(tokens: [table], position: number) -> table:
             cursor += 1
             continue
         at = cursor
+        if close is "]" and psr_is_symbol(tokens, cursor, ".") and psr_is_symbol(tokens, cursor + 1, "."):
+            # What is left of the list, last in it, and by name when one wants it.
+            is_named = psr_peek_kind(tokens, cursor + 2) is "ident"
+            rest = if is_named then psr_peek_value(tokens, cursor + 2) else "_"
+            cursor += if is_named then 3 else 2
+            if not psr_is_symbol(tokens, cursor, close): why = "`..{if is_named then rest else ""}` is all that is left of the list, so it stands last"
+            if why is "": continue
+            loop:
+                if psr_is_symbol(tokens, cursor, close) or psr_peek_kind(tokens, cursor) is "newline" or psr_peek_kind(tokens, cursor) is "eof": break
+                cursor += 1
+            continue
         edit found = psr_pattern(tokens, cursor)
         edit binds: [text] = []
         cursor = get_int(found, "next")
@@ -438,20 +450,23 @@ define psr_places(tokens: [table], position: number) -> table:
         places = append(places, psr_arm_asks(arm, found))
         if why is not "":
             loop:
-                if psr_is_symbol(tokens, cursor, ")") or psr_peek_kind(tokens, cursor) is "newline" or psr_peek_kind(tokens, cursor) is "eof": break
+                if psr_is_symbol(tokens, cursor, close) or psr_peek_kind(tokens, cursor) is "newline" or psr_peek_kind(tokens, cursor) is "eof": break
                 cursor += 1
-    {"places": places, "why": why, "next": cursor}
+    {"places": places, "rest": rest, "why": why, "next": cursor}
 
 # `body` when every place is as its pattern says, else `otherwise`; without one it is known that they are.
 define psr_in_places(places: [table], names: [text], body: table, otherwise: table) -> table:
+    psr_in_held(places, loop i, name in names: collect {"kind": "Ident", "name": name, "line": if i < length(places) then get_int(places[i], "line") else 0, "col": if i < length(places) then get_int(places[i], "col") else 0}, body, otherwise)
+
+# The same for places that are read as `held` says.
+define psr_in_held(places: [table], held: [table], body: table, otherwise: table) -> table:
     edit node = body
     loop k in 0 until length(places):
         i = length(places) - 1 - k
         arm = places[i]
         if get(arm, "pattern") is "_" and not has(arm, "guard"): continue
-        held = {"kind": "Ident", "name": names[i], "line": get_int(arm, "line"), "col": get_int(arm, "col")}
         edit arms = append([], set(arm, "body", node))
-        edit choice = {"kind": "Match", "scrutinee": held, "line": get_int(arm, "line"), "col": get_int(arm, "col")}
+        edit choice = {"kind": "Match", "scrutinee": held[i], "line": get_int(arm, "line"), "col": get_int(arm, "col")}
         if has(otherwise, "kind"):
             arms = append(arms, {"pattern": "_", "pat_kind": "ident", "bindings": part([""], 0, 0), "body": otherwise})
         else:
@@ -496,35 +511,41 @@ define psr_pattern(tokens: [table], position: number) -> table:
         why = "a number with a fraction cannot be a pattern; compare it under `choose:`"
     if kind is "ident" and (value is "true" or value is "false"):
         return {"kind": "truth", "value": value, "why": "", "next": position + 1}
-    if kind is "symbol" and value is not "(" and why is "":
+    if kind is "symbol" and value is not "(" and value is not "[" and why is "":
         why = "`{value}` cannot start a pattern: an arm is `pattern then value`"
     {"kind": kind, "value": fixed, "why": why, "next": position + 1}
 
 # One pattern of an arm and the names it gives, up to its `|`, `if` or `then`.
 define psr_whole_pattern(tokens: [table], position: number) -> table:
     is_tuple = psr_is_symbol(tokens, position, "(")
+    is_list = psr_is_symbol(tokens, position, "[")
+    edit rest = ""
     edit first_pat = psr_pattern(tokens, position)
     edit names = part([""], 0, 0)
     edit cursor = get_int(first_pat, "next")
     edit why = get(first_pat, "why")
     edit places: [table] = []
-    if is_tuple:
-        found = psr_places(tokens, position + 1)
+    if is_tuple or is_list:
+        found = psr_places(tokens, position + 1, if is_tuple then ")" else "]")
         why = get(found, "why")
         cursor = get_int(found, "next")
         nr = psr_lambda_nr()
+        rest = get(found, "rest")
+        if is_list: names = append(names, "__ls_{nr}")
         loop i, one in get_list(found, "places"):
+            if is_list: break
             word = get(one, "pattern")
             plain = get(one, "pat_kind") is "ident" and length(get_list(one, "bindings")) is 0 and not has(one, "guard") and not psr_may_be_variant(tokens, word)
             names = append(names, if plain then word else "__tp_{nr}_{i}")
             places = append(places, if plain then set(one, "pattern", "_") else one)
+        if is_list: places = get_list(found, "places")
     else if psr_is_symbol(tokens, cursor, "("):
         slots = psr_slots(tokens, cursor + 1, false)
         names = get_text_list(slots, "binds")
         if why is "": why = get(slots, "why")
         first_pat = psr_with_slots(first_pat, slots)
         cursor = get_int(slots, "next")
-    {"first": first_pat, "value": if is_tuple then "tuple" else get(first_pat, "value"), "kind": if is_tuple then "tuple" else get(first_pat, "kind"), "names": names, "places": places, "why": why, "next": cursor, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
+    {"first": first_pat, "value": if is_tuple then "tuple" else get(first_pat, "value"), "kind": if is_tuple then "tuple" else if is_list then "list" else get(first_pat, "kind"), "names": names, "rest": rest, "places": places, "why": why, "next": cursor, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
 
 # The arm of `if let pattern = ..` and `loop let pattern = ..`.
 define psr_let_arm(one: table, body: table) -> table:
@@ -552,6 +573,7 @@ define psr_arm_of(one: table, body: table, guard: table, has_guard: truth) -> ta
         asked = psr_arm_of(inner[0], if has_guard then guard else yes, {}, false)
         other = {"pattern": "_", "pat_kind": "ident", "bindings": part([""], 0, 0), "body": no}
         return psr_arm_of(less, opened, {"kind": "Match", "scrutinee": held, "arms": [asked, other], "line": get_int(one, "line"), "col": get_int(one, "col")}, true)
+    if get(one, "kind") is "list" and get(one, "why") is "": return psr_list_arm(one, body, guard, has_guard)
     edit arm = {"pattern": get(one, "value"), "pat_kind": get(one, "kind"), "bindings": get_text_list(one, "names"), "body": body, "line": get_int(one, "line"), "col": get_int(one, "col")}
     if has_guard:
         arm = set(arm, "guard", guard)
@@ -566,6 +588,46 @@ define psr_arm_of(one: table, body: table, guard: table, has_guard: truth) -> ta
             arm = set(arm, "guard", psr_in_places(places, names, if has_guard then guard else yes, no))
             if has_guard: arm = set(arm, "asks_more", 1)
     arm
+
+# The arm of `[]`, `[a, b]` or `[first, ..rest]`: a name for the whole list, a question about how
+# long it is, and a pattern for each place.
+define psr_list_arm(one: table, body: table, guard: table, has_guard: truth) -> table:
+    line = get_int(one, "line")
+    col = get_int(one, "col")
+    whole = {"kind": "Ident", "name": get_text_list(one, "names")[0], "line": line, "col": col}
+    places = get_list(one, "places")
+    rest = get(one, "rest")
+    size = {"kind": "Int", "value": "{length(places)}"}
+    many = {"kind": "Call", "callee": "length", "args": [whole], "line": line, "col": col}
+    edit held: [table] = []
+    loop i, place in places: held = append(held, {"kind": "Index", "object": whole, "index": {"kind": "Int", "value": "{i}"}, "line": get_int(place, "line"), "col": get_int(place, "col")})
+    edit arms = places
+    if rest is not "" and rest is not "_":
+        held = append(held, {"kind": "Call", "callee": "part", "args": [whole, size, many], "line": line, "col": col})
+        arms = append(arms, {"pattern": rest, "pat_kind": "ident", "bindings": part([""], 0, 0), "body": size, "line": line, "col": col})
+    yes = {"kind": "Int", "value": "1", "truth": 1}
+    no = {"kind": "Int", "value": "0", "truth": 1}
+    fits = {"kind": "Binary", "op": if rest is "" then "==" else ">=", "left": many, "right": size, "line": line, "col": col}
+    asks_more = has_guard or not all(places, (p: table): get(p, "pat_kind") is "ident" and length(get_list(p, "bindings")) is 0 and not has(p, "guard"))
+    asked = if asks_more then {"kind": "If", "cond": fits, "then": psr_in_held(arms, held, if has_guard then guard else yes, no), "else": no, "line": line, "col": col} else fits
+    out = {"pattern": get(whole, "name"), "pat_kind": "ident", "bindings": part([""], 0, 0), "guard": asked, "body": psr_in_held(arms, held, body, {}), "line": line, "col": col}
+    if asks_more then out else set(out, "takes_long", if rest is "" then length(places) else 0 - 1 - length(places))
+
+# `[] then` and `[first, ..rest] then` take every list there is, so the last of them asks nothing.
+define psr_all_lists(arms: [table]) -> [table]:
+    n = length(arms)
+    if n is 0 or not has(arms[n - 1], "takes_long"): return arms
+    edit from = -1
+    loop arm in arms:
+        if has(arm, "takes_long") and get_int(arm, "takes_long") < 0 and (from < 0 or 0 - 1 - get_int(arm, "takes_long") < from): from = 0 - 1 - get_int(arm, "takes_long")
+    if from < 0: return arms
+    loop size in 0 until from:
+        if not any(arms, (arm: table): has(arm, "takes_long") and get_int(arm, "takes_long") is size): return arms
+    edit out = arms
+    edit last: table = {}
+    loop key in ["pattern", "pat_kind", "bindings", "body", "line", "col"]: last = set(last, key, get(arms[n - 1], key))
+    out[n - 1] = last
+    out
 
 # Parse a `choose EXPR:` block - used both as statement and as expression.
 # `position` points at the `choose` keyword. Returns {node, next}.
@@ -622,7 +684,7 @@ define psr_parse_match_node(tokens: [table], position: number) -> table:
             arms_list = append(arms_list, psr_arm_of(one, get_map(body_result, "node"), arm_guard, has_guard))
         match_cursor = get_int(body_result, "next")
         match_cursor = psr_skip_newlines(tokens, match_cursor)
-    {"node": {"kind": "Match", "scrutinee": get_map(scrutinee_result, "node"), "arms": arms_list, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": match_cursor}
+    {"node": {"kind": "Match", "scrutinee": get_map(scrutinee_result, "node"), "arms": psr_all_lists(arms_list), "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": match_cursor}
 
 # `choose:` cond-form arms - `COND: body` (first true wins) + `else: body`.
 # Desugars to a right-nested If chain, so eval/typeck/emit stay untouched.
@@ -2869,7 +2931,7 @@ define psr_cast(value: table, wanted: table, line: number, col: number) -> table
         {"pattern": "ok", "pat_kind": "ident", "bindings": [name], "body": some, "line": line, "col": col},
         {"pattern": "_", "pat_kind": "ident", "bindings": part([""], 0, 0), "body": {"kind": "Ident", "name": "none", "line": line, "col": col}, "line": line, "col": col}
     ]
-    {"kind": "Match", "scrutinee": read, "arms": arms, "line": line, "col": col}
+    {"kind": "Match", "scrutinee": read, "arms": arms, "reads_text": 1, "line": line, "col": col}
 
 # How a line that begins as in another language is written here, or "". The lines under it go with it.
 define psr_foreign_line(tokens: [table], position: number) -> text:
