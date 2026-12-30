@@ -887,11 +887,12 @@ i64 wnd_pump(void) {
     pads_of_xinput();
     pads_tell(front);
     look_with_mouse(front);
-    return still_open;
+    return goes_on();
 }
 
 i64 wnd_close(void) {
     still_open = 0;
+    one_more = 0;
     pads_end();
     if (window) DestroyWindow(window);
     window = NULL;

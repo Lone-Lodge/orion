@@ -1065,6 +1065,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- A large game could not be built for the web on Windows, "The command line is too long": the parts it is linked from are named in a file.
 - **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
   five times slower on a steep road. Stairs drawn by hand, bridges and steep roads are now as quick up as down, at a walk and at a run.
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
@@ -1090,6 +1091,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   what lies around, and believes one drawn pixel less the fewer there are.
 - **An opening one goes out through leaves no dark lines in the sky** - `gather_over` in `render` took what was held beside an edge that had gone on for
   something thin that this picture missed, and kept it for some pictures.
+- **Many joined bodies hold together** - chains, rings and welded pieces at sharp angles could take speed out of nothing and fly off at hundreds
+  of metres a second. `physics` now lets go of what a joint was held with as far as the joint is unsure. Beams sag no more than before, at the same speed.
+- **A save that is hurt costs one save, not the game** - the one before the last is kept beside it, `load_game` opens that when the last cannot be read,
+  and `opened_older` says so. `save_soon` leaves the wait for the disk to another thread: 0 ms in place of 61 on a slow disk.
+- **Sound in places costs a third** - water, wind and birds (`bed` in `ambience`) are made once on another core and played again and again, and the eight
+  strongest are heard at a time. Bramblewick had 31 at once, and they were more work than all else in the picture.
+- **A photo does not end the game** - in a browser that hides what is painted the picture comes out empty, and the game goes on.
+- **A window that is closed gives the program one picture more** - it hears `close` while it still runs, and can save.
 - **Water does not blink when the number of pixels changes** - what mirrors read the light of the picture before, and that was thrown away with the
   other pictures when `render` took more or fewer pixels to keep its pace. It is kept for the one picture that needs it.
 - **Games load fewer orbs** - a function a program has from C is its own name, and no longer brings an orb that has one like it. Every game had
