@@ -34,6 +34,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Values in the editor stand in groups** - Place, Light, Surface and the others fold, names and fields stand in line, a turn is in degrees and a model is chosen by its picture.
   The chain changes all sides of a size together, the bent arrow has a value as it is by itself, and Add lists what the thing does not have yet. `orbs/inspect/values.told` says what each is called.
 - **Cost says whether the game holds 60 and 120** - and what the card does is told in groups with a sum, as Light and Shadows, that open to show each shader.
+- **Quests are tried in every order before anybody plays** - `stuck_quests(book, {"wolf slain": 2})` tells of a quest that can never be begun or done, or can be begun so that it never
+  ends, with the shortest way there: "`wolves` can never be done after: wolf slain, promised". It stands on `check_every_state` in `tester`, which tries every move from every
+  state of any small model, 100,000 states in half a second.
 - **A new game is there at once** - what `orbit new` makes is the template under another name until something is changed in it, so it starts as the program
   that the template was built to before: 0.1 s to its window, before 28 s. Its own code is built meanwhile, and a first change is seen as fast as any. The launcher of an
   installed Orion builds the templates while one looks around.
@@ -1163,6 +1166,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   with fewer than 700,000 triangles (`Render.hides_from`) does not ask what is behind what. The stone of `terrace` is cut in pieces, so what nobody sees is left out:
   the 3D template has 135 drawings a picture where it had 235, and 58,000 triangles that nothing culls where it had 900,000. `only_cut` in `detail` cuts without
   making anything coarser, and `in_pieces` gives up on what hardly gets coarser, as loose stones, which took seconds.
+- **Pixels given up for nothing come back** - a picture that is late with the fewest pixels tries, now and then, whether finer ones cost anything. Before, one made
+  coarse while a land was laid out could stay so.
 - **The grass of `terrace` costs less** - its blades are lit as those of a lawn and not as stone, and none lies there twice. It is most of what stands in the 3D template.
 - **Fuller pieces in `detail`** - no group of pieces ends in a nearly empty one, and the last few become one: a vase far away is 1 piece where it was 11.
 - **A fixed size is not dearer than the automatic one** - `fine: 1` or less asks for light in one pixel of four too; `fine: 2` still asks in all. A model in pieces may be a whole pixel off, before 0.6.
