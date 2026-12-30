@@ -121,6 +121,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Forms by their pictures** - the ring that Space opens shows a ball, a box, a block and a tube as they look, and no longer three alike.
 - **Down on the ground, also on a hill** - what is pulled in the editor follows the slope, and End, or Set down in the ring, puts each of what is chosen on what is under it. Ctrl A
   chooses all, and Ctrl Shift A all that are alike.
+- **A thousand things at once** - moved, copied, grouped or removed together in the editor, the scene is read once and not once for each: a thousand took 11.8 s and take half a second,
+  and a picture while they are all pulled took as long and takes 0.13 s.
+- **Numbers become text 50 times faster** - one with a few decimals is written from its digits, the same as before: 40 ns where it was 2,000. Saved games, scenes and `"{x}"` have it.
 - **Only the picture** - Tab puts all of the editor's tools away and brings them back.
 - **What stands still throws the shadow it had, in all weather** - `render` took every list that was told of the weather for one that moves, and drew the
   shadows of a whole castle anew in each picture. It now asks what the form of a list reads. A lake works out what it mirrors small and
