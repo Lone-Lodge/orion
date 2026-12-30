@@ -1166,7 +1166,9 @@ static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
         info.renderPass = deep_pass[0];
     }
     orion_measure_in("make a look ready", NULL);
+    orion_measure_in(t->name, NULL);
     VkResult said = pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    orion_measure_out();
     orion_measure_out();
     return said;
 }
@@ -1175,7 +1177,9 @@ static VkResult work_made(const thing *t, VkPipeline *made) {
     VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, VK_PIPELINE_CREATE_DISPATCH_BASE_BIT,
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, t->vertex, "main", NULL}, t->layout, VK_NULL_HANDLE, 0};
     orion_measure_in("make a look ready", NULL);
+    orion_measure_in(t->name, NULL);
     VkResult said = pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    orion_measure_out();
     orion_measure_out();
     return said;
 }
@@ -1317,8 +1321,12 @@ static making *pipeline_begin(const thing *t, int bright) {
 
 static VkPipeline pipeline_of(making *it) {
     MAKING_LOCK();
-    if (!it->begun) pipeline_make(it);
-    while (!it->done) MAKING_WAIT();
+    if (!it->done) {
+        orion_measure_in("wait for a look", NULL);
+        if (!it->begun) pipeline_make(it);
+        while (!it->done) MAKING_WAIT();
+        orion_measure_out();
+    }
     MAKING_GIVE();
     must(it->said, "take a shader");
     return it->made;
