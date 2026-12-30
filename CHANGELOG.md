@@ -1326,6 +1326,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Autumn trees and hilltops** - a red tree in the sun is red and no longer burnt out to white, a tree far away stands on its trunk, its leaves there
+  are half as large for one who draws few trees leaf by leaf, and grass along the top of a hill is lit as the grass below it and not black.
 - **The editor goes on where it stopped** - a hand that moved and let go in the same picture, as where a picture takes long, or Escape in the middle of a pull stopped
   the program, and so did the figure's window in a pane with no room for it. `play_test` has one who builds in the 3D template without a thought.
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of

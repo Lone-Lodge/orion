@@ -1034,6 +1034,7 @@ type Clump: leaf: f32, bark: f32, at: Vec3, facing: Vec3, own: f32
 # how large it is. Without its `trunk` it is for blocks so large that no trunk is seen in them.
 public define flecks_of(g: Grown, across: number, trunk: truth = true) -> Mesh:
     example length(flecks_of(grown(bush(), 1), 6).faces) > 20
+    example (flecks_of(grown(birch(), 1), 6) |> (m: Mesh) -> truth: length(m.corners) is length(m.faces) * 3 and m.faces[1].a is 3) is true
     cell = g.high / across
     # What is much wider than it is high has a wide box.
     wide = min(max(to_whole(g.wide * 1.1 / cell), across) * 2 + 2, 96)
@@ -1044,10 +1045,13 @@ public define flecks_of(g: Grown, across: number, trunk: truth = true) -> Mesh:
         gather_in(edit all, edit at, part.leaves, limb, cell, wide, g.high)
         gather_in(edit all, edit at, part.wood[1], limb, cell, wide, g.high)
     edit out = Mesh{corners: [], faces: []}
-    # The trunk is as it is: a fleck of no size is not spread out.
+    # The trunk is as it is: a fleck of no size is not spread out. Corners are drawn in the order they lie, without
+    # the faces, so no two triangles share one.
     if trunk:
-        loop c in g.trunk[1].corners: out.corners = append(out.corners, Corner{..c, on: vec2(-1, 0)})
-        loop f in g.trunk[1].faces: out.faces = append(out.faces, f)
+        loop f in g.trunk[1].faces:
+            first = length(out.corners)
+            loop n in [f.a, f.b, f.c]: out.corners = append(out.corners, Corner{..g.trunk[1].corners[n], on: vec2(-1, 0)})
+            out.faces = append(out.faces, Face{a: first as u32, b: (first + 1) as u32, c: (first + 2) as u32})
     edit l = Luck{at: 7}
     loop c in all:
         much = c.leaf + c.bark
@@ -1122,10 +1126,12 @@ public define summer() -> Season:
 # A colour as the screen has it, as light.
 define as_light(c: Vec3) -> Vec3: vec3(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.2))
 
-# From how far away each cloud of flecks is drawn, in how far the pieces go, and how many metres
-# there are between the flecks.
-farther = [1, 2, 4.5]
-flecks_apart = [0.6, 1.2, 2.4]
+# How many metres there are between the flecks of each cloud, and from how far away it is drawn, in how far the pieces go.
+flecks_apart = [0.4, 0.6, 1.2, 2.4]
+define farther(near: f32) -> list of f32:
+    example farther(110)[1] is 1
+    # The finest is for one who asks for few trees leaf by leaf: a fleck is as large in the picture everywhere.
+    if near < 80 then [1, 1.6, 2.8, 6.2] else [0, 1, 2, 4.5]
 # Farther away than this nobody sees a leaf by itself.
 leaf_by_leaf = 45
 # So many metres away the wind is no longer seen.
@@ -1144,7 +1150,7 @@ define half_of(tints: list of Tinted, i: number) -> f32: if i < length(tints) th
 public type Prepared: grown: Rooted, tints: list of Tinted, near: Detail, corners: list of PackedCorner, far: list of Mesh, blocky: Mesh, wide: f32
 
 public define made_ready(g: Grown) -> Prepared:
-    example length(made_ready(grown(poppy(), 1)).far) is 3
+    example length(made_ready(grown(poppy(), 1)).far) is 4
     whole = with_hinges(g)
     edit falls = 0
     loop i, t in g.tints:
@@ -1248,8 +1254,10 @@ public define standing(edit g: Grove, eye: Vec3, wind: Wind, near: f32 = 110, se
     if any(g.closest_at, (at: Vec3) -> truth: distance(at, eye) < by_leaf): out = append(out, Copies{..detailed(t.near, g.closest), until: by_leaf})
     if g.close.count > 0 and by_leaf < near: out = append(out, Copies{..detailed(t.middle, g.close), from: by_leaf, until: near})
     if g.everywhere.count > 0:
+        starts = farther(near)
         loop i, m in t.far:
-            out = append(out, Copies{..copies(m, g.everywhere, plain), look: some(t.looks.far), more: more, from: near * farther[i], until: if i + 1 < length(farther) then near * farther[i + 1] else 1000000, in_blocks: some(t.blocky)})
+            if starts[i] <= 0: continue
+            out = append(out, Copies{..copies(m, g.everywhere, plain), look: some(t.looks.far), more: more, from: near * starts[i], until: if i + 1 < length(starts) then near * starts[i + 1] else 1000000, in_blocks: some(t.blocky)})
     in_steps(out)
 
 define those_between(places: list of Copy, eye: Vec3, from: f32, until: f32) -> Given:
@@ -1450,6 +1458,18 @@ define styled(c: Vec3, light: f32, ages: f32, blown: Blown) -> Vec3:
     tone = sqrt(clamp(grey * 4, 0.1, 2))
     mix(calm, scale(goal, tone * 0.62), blown.shift * (0.35 + 0.65 * ages) * (if part > 0 then part * (0.4 + 0.6 * part) else sqrt(0 - part)))
 
+# A colour that something can have: nothing gives back more light than falls on it. A tree's own tone and the red of autumn
+# on each other came to twice that, and the sunny side burnt out to white.
+define can_be(c: Vec3) -> Vec3:
+    example can_be(vec3(0.3, 0.2, 0.1)) is vec3(0.3, 0.2, 0.1)
+    example can_be(vec3(2, 0.1, 0.1)).x < 0.6 is true
+    most = max(max(c.x, c.y), c.z)
+    # A deep red or blue gives back less than what is pale.
+    enough = 0.25 + 0.5 * (0.3 * c.x + 0.6 * c.y + 0.1 * c.z) / max(most, 0.001)
+    if most <= enough: return c
+    over = most - enough
+    scale(c, (enough + 0.15 * over / (over + 0.15)) / most)
+
 # What colour a leaf has now. Not all turn at the same time, nor to quite the same.
 define hue_of(on: f32, tints: list of Tinted, blown: Blown) -> Vec3:
     if on > -1.5 and on < 0: return blown.bark
@@ -1597,7 +1617,7 @@ define facing_with(plain: Vec3, right: Vec3, below: Vec3, high_right: f32, high_
 define paint_near(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture, blown: Blown, tints: list of Tinted) -> Vec4:
     bark = s.on.x < 0
     plain_one = s.on.x < -1.5
-    hue = if bark then times(s.paint, hue_of(s.on.x, tints, blown)) else times(s.paint, styled(hue_of(s.on.x, tints, blown), s.turned.w, tints[to_whole(floor(max(s.on.x, 0)))].ages, blown))
+    hue = can_be(if bark then times(s.paint, hue_of(s.on.x, tints, blown)) else times(s.paint, styled(hue_of(s.on.x, tints, blown), s.turned.w, tints[to_whole(floor(max(s.on.x, 0)))].ages, blown)))
     t = tints[to_whole(floor(max(s.on.x, 0)))]
     chance = s.on.x - floor(s.on.x)
     right = vec3(change_across(s.place.x), change_across(s.place.y), change_across(s.place.z))
@@ -1637,7 +1657,7 @@ define furrowed3(c: Vec4) -> Vec3: vec3(c.x, c.y, c.z)
 define paint_far(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture, blown: Blown, tints: list of Tinted) -> Vec4:
     bark = s.on.x < 0
     own_hue = hue_of(s.on.x, tints, blown)
-    colour = scale(times(s.paint, if bark then own_hue else styled(own_hue, s.turned.w, tints[to_whole(floor(max(s.on.x, 0)))].ages, blown)), if bark then 1 - 0.2 * blown.furrows else 0.8)
+    colour = scale(can_be(times(s.paint, if bark then own_hue else styled(own_hue, s.turned.w, tints[to_whole(floor(max(s.on.x, 0)))].ages, blown))), if bark then 1 - 0.2 * blown.furrows else 0.8)
     t = tints[to_whole(floor(max(s.on.x, 0)))]
     k = Skin{colour: snowed(colour, norm(s.facing).y, s.place, blown), facing: norm(s.facing), rough: 0.7, metal: 0, glow: if bark then 0 else t.glow}
     light = lit_leaf(k, s, through_leaf(s, colour, t.ages, air), air, lamps, near_shade, far_shade, lamp_shade, open)
