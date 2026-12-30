@@ -2574,6 +2574,33 @@ long long orion_par_range(void *closure, long long low, long long high) {
     return par_turns(range_turn, &work, high > low ? high - low : 0);
 }
 
+/* How many of a stretch have what a column holds, for the systems of a game: 0 for none, 1 for some and 2 for all.
+ * The stretch reaches past the end where the last is not whole. */
+long long stretch_held(void *turns, void *now, long long from, long long until) {
+    long long *mine = (long long *)turns, *all = (long long *)now;
+    if (!mine || !all || from < 0) return 0;
+    long long end = mine[1] < all[1] ? mine[1] : all[1];
+    if (end > until) end = until;
+    if (from >= end) return 0;
+    if (list_shape(mine) != SHAPE_U32 || list_shape(all) != SHAPE_U32) { /* written out by hand, not packed */
+        long long held = 0;
+        for (long long i = from; i < end; i++) held += orion_list_item(mine, i) == orion_list_item(all, i);
+        return held == 0 ? 0 : held == until - from ? 2 : 1;
+    }
+    const unsigned int *a = (const unsigned int *)(mine + 2) + from, *b = (const unsigned int *)(all + 2) + from;
+    long long n = end - from;
+    if (a[0] == b[0] && end == until && memcmp(a, b, (size_t)n * sizeof *a) == 0) return 2;
+    unsigned int same = 0;
+    for (long long i = 0; i < n; i++) same += a[i] == b[i];
+    return same > 0;
+}
+
+/* The turns one after another, here, as a plain loop. */
+long long orion_par_in_place(void *closure, long long low, long long high) {
+    range_work work = {closure, low};
+    return high > low ? range_turn(&work, 0, high - low) : 0;
+}
+
 /* The same for turns that wait for nobody. Waking the other threads and counting for
  * several takes longer than a short loop does, so a loop that had little to do the
  * last time takes its turns one by one, here. The answer is the same. */
