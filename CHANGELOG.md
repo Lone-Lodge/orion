@@ -1200,6 +1200,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`use character` without `use adventure` builds**: a game with a plain `use physics` made the features beside it forget which `box` they had asked for by name.
 - **Mirrors without steps** - what a pane or a lake mirrors from outside of the picture ends softly and slantwise, and no longer as a stair of blocks. The panes of
   Bramblewick are a little bent, as old glass is.
+- **Play went back to the menu** - a game that was ready within a second and a half, as the 2D template is on a fast computer, opened its first menu again as soon as one had left it.
 - **The 2D template lagged** - its wind was unpacked anew for every picture. The recordings of `wilds` and `orchestra` are now read the first time one asks and
   then kept, with `kept_recording(name, bytes)` in `sound`, and both templates are among the games whose work `speed_test` counts.
 - **No dotted line where a lake meets a cliff** - foam thinner than a pixel is drawn as wide as one and as much fainter.
