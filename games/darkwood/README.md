@@ -43,3 +43,12 @@ what happens is in [`heard.or`](heard.or): the horse and its harness, wolves tha
 **F shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
 
 The world is the kit [`wildwood`](../../kits/wildwood). It takes a strong card.
+
+The iron in `iron.ogg` is recorded, all CC0 and by way of the collection FSD50K, and `tools/calls.py` cuts it:
+
+| | recording | by |
+|---|---|---|
+| `anvil` | freesound.org/s/386105, freesound.org/s/386106, freesound.org/s/386100 | ldezem |
+| `swords` | freesound.org/s/326782, freesound.org/s/326795, freesound.org/s/326800, freesound.org/s/326838, freesound.org/s/326841, freesound.org/s/326848, freesound.org/s/326850, freesound.org/s/326851 | JohnBuhr |
+| `harness` | freesound.org/s/127555 | romulofs |
+| `bell` | freesound.org/s/219047 | JarredGibb |

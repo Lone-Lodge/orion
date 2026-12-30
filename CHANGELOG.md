@@ -20,7 +20,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `hoof_on` in `thuds`; a game with `own_picture` is heard from where its own picture is seen.
 - **Every place in Darkwood has a sound of its own** - firs that sough, open wind, crickets at dusk and a market full of voices go softly over into each other. The horse breathes and its harness creaks,
   wolves howl and owls answer far off, the battle is heard blow by blow and as a roar, and music of its own follows calm, danger, fight and town.
-  `wild_call` (thirteen sounds of animals and trees), `wild_firs` and `wild_crowd` in `wilds`, `fight_heard` and `din_of` in `horde`, and `wide` in `playing`.
+  `wild_call` (thirteen sounds of animals and trees, twelve of them recorded), `wild_firs` and `wild_crowd` in `wilds`, `fight_heard` and `din_of` in `horde`, and `wide` in `playing`.
 - **Water answers who is in it** - each step, stroke, jump and rise throws up drops, is heard and leaves rings, and who swims or wades has a wake behind it.
   `splashes_heard` in `adventure`, `Rings` in `sea`, `splash` in `vfx` and `splash_on` in `thuds`; in Bramblewick one meets it on foot (P). It costs the card nothing where nobody is.
 - **Several movements at once** - `moves = "dance + wave on left arm at 0.5"` lays them on each other, for all of the body or a part of it, each as much as one says, and one goes softly
