@@ -868,6 +868,140 @@ define plan_all given game, parts (live: Bridge<game, parts>, steps: list of Bri
         now.scene_from = "{new.text}{live.others}"
     ok(BridgeWrite{about: about, text: now.source, said: join(paths, "\n")})
 
+# --- Templates made from things ---
+
+# What a thing says of itself: the lines that are only its own, as where it stands, and all the rest.
+type OwnLines: kind: text, name: text, own: text, rest: text
+
+define own_lines(piece: text) -> OwnLines:
+    lines = split(piece, "\n")
+    words = keep(split(replace(lines[0], ":", ""), " "), (word: text) -> truth: word is not "")
+    edit out = OwnLines{kind: words[0], name: words[length(words) - 1], own: "", rest: ""}
+    edit is_own = false
+    loop i, line in lines where i > 0 and trim(line) is not "":
+        if starts_with(line, "    ") and not starts_with(line, "     "): is_own = has(["at", "turned", "tilted"], trim(split(split(line, "=")[0], ":")[0]))
+        if is_own: out.own = "{out.own}{line}\n"
+        else: out.rest = "{out.rest}{line}\n"
+    out
+
+# Makes a template of what a thing is, but for where it stands, and the thing the first that is made from it. What is changed in the template is
+# changed in all that are made from it.
+# no example: writes a file - proven by test_a_thing_becomes_a_template_and_changes_all_of_its_kind
+public define make_template given game, parts (edit live: Bridge<game, parts>, path: text, name: text) -> result text:
+    read_again(edit live)
+    write_plan(edit live, plan_template(live, path, name))
+
+define plan_template given game, parts (live: Bridge<game, parts>, path: text, name: text) -> result BridgeWrite:
+    if not is_a_name(name) or name is "thing": return error("`{name}` cannot be the name of a template")
+    if has(templates_of(live), name): return error("there is a template `{name}` already")
+    piece = own_lines(try piece_of_config(live.source, path))
+    if piece.kind is not "thing": return error("`{path}` is made from the template `{piece.kind}` already")
+    if piece.rest is "": return error("`{path}` says nothing that others could have from it")
+    with_it = with_template(live.source, "template {name}:\n{piece.rest}")
+    ok(BridgeWrite{about: "", text: try instead_of(with_it, path, "{name} {piece.name}:\n{piece.own}"), said: name})
+
+# A template stands before all that is made from it, after what the file uses.
+define with_template(source: text, written: text) -> text:
+    edit uses = ""
+    edit rest = source
+    loop:
+        if not starts_with(rest, "use "): break
+        end = index_of(rest, "\n")
+        if end < 0: break
+        uses = uses + part(rest, 0, end + 1)
+        rest = part(rest, end + 1, length(rest))
+    "{uses}{written}\n{rest}"
+
+# Another piece in the place of a thing, with the same name.
+define instead_of(source: text, path: text, piece: text) -> result text:
+    name = last_of_path(path)
+    # A thing with nothing to say has no colon.
+    written = if contains(piece, "\n    ") then piece else replace(piece, ":\n", "\n")
+    first = split(piece, " ")[0]
+    waits = "{name}_in_its_place"
+    beside = try add_before_in_config(source, path, replace_first(written, "{first} {name}", "{first} {waits}"))
+    alone = try remove_from_config(beside, path)
+    rename_in_config(alone, "{part(path, 0, length(path) - length(name))}{waits}", name)
+
+define replace_first(whole: text, old: text, new: text) -> text: if starts_with(whole, old) then new + part(whole, length(old), length(whole)) else whole
+
+# The template a thing is made from, or "" when it is by itself or not in this file.
+# no example: needs a bridge of a type - proven by test_a_thing_becomes_a_template_and_changes_all_of_its_kind
+public define template_of given game, parts (live: Bridge<game, parts>, path: text) -> text:
+    choose piece_of_config(live.source, path):
+        error(_why) then ""
+        ok(piece) then
+            kind = own_lines(piece).kind
+            if kind is "thing" or kind is "change" then "" else kind
+
+# What a thing says otherwise than its template is said by the template instead, and so by all that are made from it. Where it stands is its own.
+# no example: writes a file - proven by test_a_thing_becomes_a_template_and_changes_all_of_its_kind
+public define give_to_template given game, parts (edit live: Bridge<game, parts>, path: text) -> result text:
+    read_again(edit live)
+    write_plan(edit live, plan_to_template(live, path))
+
+define plan_to_template given game, parts (live: Bridge<game, parts>, path: text) -> result BridgeWrite:
+    piece = own_lines(try piece_of_config(live.source, path))
+    if piece.kind is "thing" or piece.kind is "change": return error("`{path}` is not made from a template")
+    if not has(named_templates(live.source), piece.kind): return error("the template `{piece.kind}` is in another file")
+    said = values_said(piece.rest)
+    if length(said) is 0: return error("`{path}` is as its template says")
+    old = block_at_edge(live.source, "template {piece.kind}")
+    body = part(old, index_of(old, "\n") + 1, length(old))
+    # It is changed as a thing beside the templates, which it may need.
+    edit alone = "{join(lines_of_templates(live.source), "\n")}\nthing the_template:\n{body}"
+    loop v in said: alone = try change_config(alone, "the_template", v.field, v.value)
+    changed = try piece_of_config(alone, "the_template")
+    head = part(old, 0, index_of(old, "\n") + 1)
+    source = replace(live.source, old, "{head}{part(changed, index_of(changed, "\n") + 1, length(changed))}")
+    left = lines_not_said(piece.rest)
+    ok(BridgeWrite{about: "", text: try instead_of(source, path, "{piece.kind} {piece.name}:\n{piece.own}{left}"), said: "{length(said)} for all `{piece.kind}`"})
+
+# The lines from `head`, that stands at the edge, until the next thing there.
+define block_at_edge(source: text, head: text) -> text:
+    from = if starts_with(source, head) then 0 else index_of(source, "\n{head}") + 1
+    edit out = ""
+    loop i, line in split(part(source, from, length(source)), "\n"):
+        if i > 0 and line is not "" and not starts_with(line, " "): break
+        out = "{out}{line}\n"
+    loop:
+        if not ends_with(out, "\n\n"): break
+        out = part(out, 0, length(out) - 1)
+    out
+
+# The values among the lines of a thing, each by its whole name. The things that stand in it are left.
+define values_said(lines: text) -> list of BridgeValue:
+    edit out: list of BridgeValue = []
+    edit above: list of text = []
+    edit in_thing = false
+    loop line in split(lines, "\n") where trim(line) is not "" and not starts_with(trim(line), "#"):
+        deep = max(1, inset_of(line) // 4)
+        if deep is 1: in_thing = begins_thing(line)
+        if in_thing: continue
+        above = part(above, 0, deep - 1)
+        cut = index_of(line, " = ")
+        if cut < 0: above = append(above, replace(trim(line), ":", ""))
+        else: out = append(out, BridgeValue{field: join(append(above, trim(part(line, 0, cut))), "."), value: trim(part(line, cut + 3, length(line)))})
+    out
+
+define lines_not_said(lines: text) -> text:
+    edit out = ""
+    edit in_thing = false
+    loop line in split(lines, "\n") where trim(line) is not "":
+        if inset_of(line) <= 4: in_thing = begins_thing(line)
+        if in_thing: out = "{out}{line}\n"
+    out
+
+# `lamp by_door:` or `change glow:`, and not `reach = 2` or `light:`.
+define begins_thing(line: text) -> truth: not contains(line, " = ") and contains(trim(line), " ") and not starts_with(trim(line), "#")
+
+define inset_of(line: text) -> number:
+    edit n = 0
+    loop:
+        if n >= bytes_count(line) or byte_at(line, n) is not 32: return n
+        n += 1
+    n
+
 define plan_last given game, parts (live: Bridge<game, parts>, path: text) -> result BridgeWrite:
     names = split(path, ".")
     piece = try piece_of_config(live.source, path)
@@ -1446,6 +1580,27 @@ define bridge_test_stand(before: BridgeTestGame, scene: Scene<BridgeTestHas>) ->
     place(edit g.who, edit g.placed, scene)
     fill(edit g.at, g.who, g.placed, (has: BridgeTestHas) -> maybe f32: has.at)
     g
+
+define test_a_thing_becomes_a_template_and_changes_all_of_its_kind():
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    if not live.is_on: return
+    give_text(edit live, "thing hall:\n    at = 1\n    thing lamp:\n        at = 2\n        light = (reach: 6, warm: true)\n        thing hook:\n            at = 3\nthing last:\n    at = 9\n")
+    was = live.scene
+    require is_ok(make_template(edit live, "hall.lamp", "lantern"))
+    # The scene is the same, and more can be made from it.
+    require live.scene is was and template_of(live, "hall.lamp") is "lantern" and template_of(live, "last") is "" and has(templates_of(live), "lantern")
+    require is_ok(add_copy(edit live, "", "lantern other", "5"))
+    require is_ok(change_thing(edit live, "hall.lamp", "light.reach", "8"))
+    require is_ok(give_to_template(edit live, "hall.lamp"))
+    loop path in ["hall.lamp", "other"]:
+        choose thing_called(live.scene, path):
+            ok(it) then require has(values_of(it.has), BridgeValue{field: "light.reach", value: "8"})
+            error(_why) then require false
+    require not contains(part(live.source, index_of(live.source, "thing hall"), length(live.source)), "reach")
+    require not is_ok(give_to_template(edit live, "hall.lamp")) and not is_ok(make_template(edit live, "hall.lamp", "more")) and not is_ok(make_template(edit live, "last", "lantern"))
+    # Each is one step to undo.
+    loop _i in 0 until 4: require is_ok(undo_change(edit live))
+    require live.scene is was
 
 define test_the_templates_of_a_text_are_named():
     require named_templates("template a:\n    x = 1\ntemplate b_2:\nthing template c:\n") is ["a", "b_2"] and named_templates("") is []
