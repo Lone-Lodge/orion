@@ -24,6 +24,7 @@ computer | 1.1 | ok
 | `flicker` | light that goes up and down on something even, as a wall. Under 0.6 of 255 nobody sees it |
 | `trail` | how far the picture is, in the moment all stops, from what it becomes when it has come to rest |
 | `shimmer` | thin things and edges that are never at rest though nothing moves |
+| `blinks` | how many of a million pixels leap from one picture to the next and straight back. The only one that counts lit windows, lamps and edges |
 | `at 45,3 %` | the worst square: so far from the left and from the top |
 | `mean` | the same for all squares. High when the whole picture blinks |
 | `from` | parts are left out one after another until it is less than half. The last one named is where to look |
@@ -37,9 +38,15 @@ A picture of each fault, with the square in red and beside it what it came to, l
 | `all` | prints what is right too |
 | `measure` | prints it all, and does not look for where it comes from |
 | `film` | keeps every picture |
+| `late` | as on a computer whose card cannot keep up: one pixel is drawn for four of the window. Most faults show only there |
+| `still` `walks` `turns` `creeps` | only that. `creeps` is an eye that goes slowly |
+| `blinks` | only counts `blinks` when all stands still and when the eye creeps, in half the time |
 
 A game with several places to look at, or things to move, calls `find_flaws(engine, places, words)` itself, as
 [`examples/showcase`](../../examples/showcase) does.
+
+`bash tools/blinks_test.sh` counts `blinks` in whole games by day, at dusk and at night, and has a limit that never moves.
+A game with a drawing of its own has to draw with `draw_tried`, or `late` and `telephone` change nothing.
 
 ## One part alone
 
