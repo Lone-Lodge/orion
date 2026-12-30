@@ -33,6 +33,7 @@ that plays itself has 1 move. Any value can be a world: a game with bodies in
 | what to hope for | `always` `in_the_end` `some_time` |
 | many worlds by chance | `play_worlds` `misses` `first_miss` `in_words` `most_that_hold` |
 | one world again | `moves_in` `play_way` `replay` `simpler` |
+| every state there is | `check_every_state` `checked_in_words` |
 | all that can be reached | `search_in` `search` `way_to` `dead_ends` |
 | the same moment in many ways | `futures` `best_future` |
 | goals that are guarded | `new_guard` `keep_watch` `news_in_words` |
@@ -66,6 +67,22 @@ the pit one cannot climb out of.
 
 A way that was found is sure, as it can be played again. What was not found may only take a
 longer search. The moments are kept, so many places in a large game take memory.
+
+## Every state there is
+
+```orion
+found = check_every_state(t)
+print_line(checked_in_words(t, found, (move: number) -> text: names[move]))
+# a fork is held by one: yes, in all 12 states
+# somebody eats: no, not after Ann takes, Bo takes
+```
+
+leaves nothing to chance: every move from every state, the nearest first, so a way to a fault is
+the shortest there is, and a `yes` is sure. It is for what is small and must be right: a quest, a
+door with a lock, who may write when. `always` holds in every state, `some_time` in one, and
+`in_the_end` says that there is a way there from wherever one is, so what it finds is where one
+gets stuck. Two states are the same when all in them is, so leave out what only counts. Past
+`most` states (100,000) it stops and says so. `replay` gives the state that a way leads to.
 
 ## Several futures
 
