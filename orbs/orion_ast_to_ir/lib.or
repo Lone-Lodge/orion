@@ -5730,11 +5730,15 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     is_unread = has(node, "unread")
     edit result_type = "i64"
     edit probed = false
+    edit probed_in = scrut_r.function
     loop pai in 0 until n_arms:
         arm_probe = arms[pai]
         if get(arm_probe, "pat_kind") is "ident" and get(arm_probe, "pattern") is "_" and not probed and not is_unread:
-            wc_r = ast_expr_to_ir(scrut_r.function, scrut_r.scope, get(arm_probe, "body"))
-            if wc_r.id >= 0:
+            wc_r = ast_expr_to_ir(probed_in, scrut_r.scope, get(arm_probe, "body"))
+            if is_block_terminated(wc_r.function) is 1:
+                # A way that leaves gives no value, and the next one starts afresh.
+                probed_in = IRFn{..scrut_r.function, instructions: part(wc_r.function.instructions, 0, probe_base)}
+            else if wc_r.id >= 0:
                 result_type = get_value_type(wc_r.function, wc_r.id)
                 probed = true
     if not probed and not is_unread:
@@ -5750,7 +5754,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             first_arm = arms[0]
             first_pat = get(first_arm, "pattern")
             first_pk = get(first_arm, "pat_kind")
-            edit probe_fn = scrut_r.function
+            edit probe_fn = probed_in
             edit probe_scope = scrut_r.scope
             first_binds = if has(first_arm, "bindings") then get_list(first_arm, "bindings") else []
             # Resolve the first arm's enum (if it is a variant pattern) so we
@@ -5793,7 +5797,7 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                     probe_scope = scope_bind(probe_scope, first_binds[bpi], pr_dummy.id)
             if fa_enum is "" and first_pk is "ident" and first_pat is not "_": probe_scope = scope_bind(probe_scope, first_pat, scrut_id)
             fa_r = ast_expr_to_ir(probe_fn, probe_scope, get(first_arm, "body"))
-            if fa_r.id >= 0:
+            if fa_r.id >= 0 and is_block_terminated(fa_r.function) is 0:
                 result_type = get_value_type(fa_r.function, fa_r.id)
     if has(node, "answers"): result_type = get(node, "answers")
     # Drop the probe's leaked instructions: rebuild the fn with its spine sliced
@@ -15997,6 +16001,8 @@ define owner_in(node: table, names: table) -> Placed:
     if kind is "Return" and slot_has("either:any"):
         answer: table = slot_get("either:answer")
         out = set(out, "expr", meant(get_map(out, "expr"), answer))
+    # What leaves the function is nothing that stands here.
+    if kind is "Return": t = untold_type()
     if kind is "Index":
         if slot_has("psr:bare_table") and get(get_map(node, "object"), "kind") is "Ident":
             edit read: table = slot_get("owner:read")

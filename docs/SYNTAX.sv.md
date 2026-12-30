@@ -36,6 +36,7 @@ define greet_all(scores: table of number):
 
 `maybe` och `result` bor i `orbs/core` och finns i varje program utan `use`. De tar aldrig ett
 namn ifrån dig: en egen enum, en egen variant eller en egen funktion vid samma namn vinner alltid.
+`dag = if känd then dag else return error("nej")`: den ena vägen ger ett värde, den andra lämnar funktionen.
 `find(namn) or error("finns inte")` gör en `maybe` till ett `result`. `?` lämnar bara vidare det som funktionen själv kan svara med.
 `find(namn) or "ingen"` ger det som finns i en `maybe` eller en `result`, annars det som står efter `or`. Det räknas ut bara
 när det behövs, och flera i rad frågas i tur och ordning: `mitt(x) or ditt(x) or 0`.

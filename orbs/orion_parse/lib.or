@@ -277,6 +277,16 @@ define psr_ends_arm(tokens: [table], position: number) -> truth:
     word = psr_peek_value(tokens, position)
     psr_peek_kind(tokens, position) is "symbol" and word is not "(" and word is not "[" and word is not "-" or word is "is" or word is "and" or word is "or"
 
+# That one statement, and nothing of what follows.
+define psr_leaving(tokens: [table], position: number) -> table:
+    slot_set("psr:one statement", 1)
+    psr_parse_body_at(tokens, position, psr_peek_col(tokens, position))
+
+# Is it a word that leaves, in place of a value?
+define psr_leaves(tokens: [table], position: number) -> truth:
+    word = psr_peek_value(tokens, position)
+    psr_peek_kind(tokens, position) is "ident" and (word is "return" or word is "break" or word is "continue") and not psr_is_symbol(tokens, position + 1, "(") and not psr_is_symbol(tokens, position + 1, "=")
+
 # A match/cond arm body. Inline `-> expr` stays a single expression. But when
 # a newline follows (the body starts on the next line, indented deeper than the
 # arm), parse it as a block: bind locals, then the last expression is the arm's
@@ -2070,8 +2080,9 @@ define psr_parse_if(tokens: [table], position: number) -> table:
     edit cursor = cursor_after_cond
     if has_then:
         cursor = cursor_after_cond + 1
-    then_result = psr_parse_expr(tokens, cursor)
+    then_result = if psr_leaves(tokens, cursor) then psr_leaving(tokens, cursor) else psr_parse_expr(tokens, cursor)
     cursor = get_int(then_result, "next")
+    leaves_first = get(get_map(then_result, "node"), "kind") is "Block" and has_then and psr_leaves(tokens, cursor_after_cond + 1)
     # Allow newlines between `then EXPR` and `else` so multi-line
     # expression-form if works as a fn body:
     #     if length(pb) > length(sb) then false
@@ -2086,9 +2097,18 @@ define psr_parse_if(tokens: [table], position: number) -> table:
     has_else = peek_is_else and (not peek_is_block_else)
     edit else_node = {"kind": "Int", "value": "0"}
     if has_else:
-        else_result = psr_parse_expr(tokens, peek_cursor + 1)
+        leaves = psr_leaves(tokens, peek_cursor + 1)
+        else_result = if leaves then psr_leaving(tokens, peek_cursor + 1) else psr_parse_expr(tokens, peek_cursor + 1)
         else_node = get_map(else_result, "node")
         cursor = get_int(else_result, "next")
+        # `d = if known then day else return error("..")`: one way gives a value, and the other leaves the function.
+        if leaves or leaves_first:
+            line = psr_peek_line(tokens, position)
+            col = psr_peek_col(tokens, position)
+            none_bound = part([""], 0, 0)
+            first_arm = {"pattern": "_", "pat_kind": "ident", "bindings": none_bound, "guard": get_map(cond_result, "node"), "body": get_map(then_result, "node"), "line": line, "col": col}
+            other_arm = {"pattern": "_", "pat_kind": "ident", "bindings": none_bound, "body": else_node, "line": line, "col": col}
+            return {"node": {"kind": "Match", "scrutinee": {"kind": "Int", "value": "0", "line": line, "col": col}, "arms": [first_arm, other_arm], "line": line, "col": col}, "next": cursor}
     {"node": {"kind": "If", "cond": get_map(cond_result, "node"), "then": get_map(then_result, "node"), "else": else_node, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}, "next": cursor}
 
 # Every function written out has a number of its own: those in the holes of one text all
@@ -3324,6 +3344,16 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         if kind_here is "ident" and value_here is "loop" and psr_peek_kind(tokens, cursor + 1) is "int":
             many = psr_peek_value(tokens, cursor + 1)
             statements = append(statements, {"kind": "ExprStmt", "expr": {"kind": "Error", "why": "{many} turns are written `loop i in 0 until {many}:`, or `loop _ in 0 until {many}:` when nothing asks which", "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}})
+            cursor = psr_skip_with_block(tokens, cursor)
+            continue
+        # `if some(b) = first(xs):` and `[a, b] = split(line, " ")`: what may not fit is asked about.
+        opens = if kind_here is "ident" and value_here is "if" and psr_peek_kind(tokens, cursor + 1) is "ident" and psr_is_symbol(tokens, cursor + 2, "(") then cursor + 2 else if psr_is_symbol(tokens, cursor, "[") then cursor else 0 - 1
+        shuts = if opens < 0 then 0 else psr_match_bracket(tokens, opens)
+        if shuts > opens + 1 and psr_is_symbol(tokens, shuts + 1, "="):
+            edit inside = ""
+            loop i in opens + 1 until shuts: inside = inside + psr_peek_value(tokens, i) + (if psr_is_symbol(tokens, i, ",") then " " else "")
+            why = if value_here is "if" then "to take out what is held, write `if let {psr_peek_value(tokens, cursor + 1)}({inside}) = ..:`" else "a list may hold more or fewer, so ask: `choose xs: [{inside}] then ..`, with `_ then ..` for the rest"
+            statements = append(statements, {"kind": "ExprStmt", "expr": {"kind": "Error", "why": why, "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}})
             cursor = psr_skip_with_block(tokens, cursor)
             continue
         # `loop edit p in players:` would change copies.
