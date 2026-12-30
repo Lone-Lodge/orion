@@ -119,5 +119,32 @@ OR
         says ' %  heavy +cores.or:1$' others.txt
     fi
 fi
+# A program that is looked at while it loads dlls goes on: on Windows whoever asks for the way holds a lock that loading takes too.
+mkdir -p "$work/loads"
+cat > "$work/loads/loads.c" <<'C'
+#if defined(_WIN32)
+#include <windows.h>
+#include <stdint.h>
+int load_and_leave(int ms) {
+    static RUNTIME_FUNCTION none[1];
+    DWORD began = GetTickCount();
+    int n = 0;
+    while (GetTickCount() - began < (DWORD)ms) {
+        HMODULE it = LoadLibraryA("winmm.dll");
+        if (it) FreeLibrary(it);
+        for (int i = 0; i < 200; i++) { RtlAddFunctionTable(none, 1, (DWORD64)(uintptr_t)none); RtlDeleteFunctionTable(none); }
+        n++;
+    }
+    return n > 0;
+}
+#else
+int load_and_leave(int ms) { return ms > 0; }
+#endif
+C
+printf '[package]\nname = "loads"\nmain = "loads.or"\n[native]\nlink = "loads.c"\n' > "$work/loads/Orbit.toml"
+printf 'external define load_and_leave(ms: int) -> int\ndefine main() -> number: 6 + load_and_leave(4000)\n' > "$work/loads/loads.or"
+code=0
+(cd "$work/loads" && timeout 100 ../../../dist/orbit.exe run --record loads.or > ../loads.txt 2>&1) || code=$?
+[ "$code" = 7 ] || { echo "  record: FAIL a program that loads dlls while it is looked at answers $code"; cat "$work/loads.txt"; fail=1; }
 [ "$fail" = 0 ] && echo "  record: ok"
 exit "$fail"
