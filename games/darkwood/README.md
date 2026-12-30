@@ -12,7 +12,7 @@ orbit package darkwood.or windows                # one .exe
 **One rides as one wants**: W A S D and the mouse, Shift gallops, and 1 to 4 go to the wood, the deer, the battle and the town. The horse
 goes round trees by itself. It is evening when one comes down to the town.
 
-**X gets off the horse and on again**: it stands where it was left. 5 is on foot by the battle. On foot one is the warden, with a sword and three spells. How he fights is [`warden.style`](warden.style), read by
+**X gets off the horse and on again**: it stands where it was left. 5 is on foot by the battle. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
 [`swordplay`](../../orbs/swordplay), and what his spells look like is `warden.effects`.
 
 | Key | Pad | |
@@ -20,11 +20,18 @@ goes round trees by itself. It is evening when one comes down to the town.
 | Left button, E | X, Y | strike, strike hard: they follow on each other |
 | Right button | LB | guard; raised just as a blow comes it turns it back, and the next strike is an answer |
 | Space | A | leap aside, or up where nobody is near |
-| Q, R, C | LT, RT, RB | rime slows all before him, thunder leaps from one to the next, tremor throws off their feet all who stand round him |
+| H | down | draw the sword, or put it away in the scabbard; it comes out by itself when somebody is near |
+| Q, held | LT | the ring of spells: rime, ember, thunder, tremor and ward. Time nearly stands, and letting go chooses |
+| R | RT | do the spell that is chosen |
+| V | right | drink out of a flask; there are three, and the saddlebag fills them |
 | Tab | R3 | keep an eye on one |
 | 1 | up | ride |
 
 The warden is a man in black plate with his helm shut. His mantle is strands of [`hair`](../../orbs/hair), and his voice is worked out by [`voice`](../../orbs/voice).
+
+**Whom one meets.** Every foe lifts its arm and flares up a quarter of a second before the blow falls: turn it back then, or go aside. Robbers wait at two
+fires by the path and meet light blows with their own blade, a brute gives way for heavy ones only, and wolves go round one, leap, and run when half of
+them have fallen. In the glade two hosts stand before each other; the battle comes in three waves, the king with the last, and when he falls it is won.
 
 **F shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
 
