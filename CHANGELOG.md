@@ -113,6 +113,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Faster hands in the editor** - Shift and pull chooses all in a frame, digits typed while one pulls say just how far, Esc puts it back, and Ctrl D goes on as far as the last copy was moved.
 - **A template from a thing** - Template in the ring round it, and Change all gives what one of them says to every other of its kind.
 - **A finished game from the editor** - for Windows, the web or Android, from the search or the ring under Space, made beside the game that goes on.
+- **A scene is never half written** - what the editor changes comes in the file all at once, so a program or a computer that stops in the middle leaves the scene as it was before. While the hand pulls it is
+  written twice a second and not in each picture.
 - **Large scenes in the editor** - a thing is pulled among ten thousand without a hitch (one picture took 830 ms and takes 27, and undo 550 and now 27, on the same machine): only what was
   changed is read, compared and stood anew. The open editor lays its tools out ten times a second when nobody touches them, which halves what a picture costs.
 - **Comparing costs less** - two long texts are compared where they lie, `starts_with` and `ends_with` read no more than they have to, and `x is none` asks only which of the two `x` is.
