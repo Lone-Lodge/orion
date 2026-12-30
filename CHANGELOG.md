@@ -42,6 +42,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   finished because the key lies behind its own door.
 - **Text that knows its keys** - `says = "Press [jump] to leap"` in a `ui/*.ui` draws the key that jumps now: a key of the keyboard, a button of the mouse
   or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways, and `action = "jump"` has a button pressed with it.
+- **JSON straight into your own types** - `file_read("save.json") as result Save` reads JSON and says line and column of what is wrong, and `write_json(value)`
+  writes any value: `none` is `null`, the choice `red` is `"red"`, `ball(3)` is `{"ball": 3}`.
+- **Functions put together** - `compose(shout, count)` works for functions of any types: what a handed function takes tells the types. A pair out of a loop is known
+  too, so `sort_by(pairs, ((a, n), (b, m)): n > m)` needs no types. What a case holds may have a name, `box(wide: f32, high: f32)`, and `"12a" as number` stops with its line.
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
   as many words, with small functions laid in where they are called, which Chrome on Windows makes ready up to four times as fast. The same pixels are
   made ready once for all looks that have them, and what `render` needs for light that bounces and for

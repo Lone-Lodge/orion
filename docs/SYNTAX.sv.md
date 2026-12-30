@@ -419,6 +419,9 @@ Orben `mirror` läser en typ åt andra hållet: `fields_of(monster)` ger namn, t
 `change_at(edit game, "monsters[3].hp", "40")` ändrar ett av dem. Kompilatorn skriver vägen in i de typer som någon
 frågar om, och inget för de andra.
 
+`text as result T` läser också JSON: `choose file_read("save.json") as result Save:`, och `write_json(värde)` skriver
+vilket värde som helst så. Ett objekt får säga mer än typen frågar efter, `null` är `none` och `"red"` är valet `red`.
+
 `text as result T` läser både text och det som `pack(värde)` ger. En fil kan ha mallar och saker
 i saker (`template lamp:`, `lamp by_door:`, `change`, `remove`); `scene`-orben ställer dem i en
 `world` och ändrar dem medan spelet går. Formen står i `orbs/config/README.md`.

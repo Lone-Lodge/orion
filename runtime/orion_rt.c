@@ -800,9 +800,9 @@ long long text_is_number(const char *s) {
     return text_number(s, &real, &whole) != 0;
 }
 
-static void not_a_number(const char *s, const char *what) {
+static void not_a_number(const char *s, const char *what, const char *where) {
     trap_enter();
-    STOP_SAY(stdout, "orion: \"%s\" is not %s\n", s, what);
+    STOP_SAY(stdout, "orion: \"%s\" is not %s%s%s\n", s, what, *where ? " at " : "", where);
     orion_trail_note_trap();
     exit(70);
 }
@@ -817,18 +817,21 @@ long long stop_with(const char *why) {
 
 /* to_whole / to_real on a text. The compiler routes the text-typed argument
  * here; numeric arguments never reach these. */
-long long orion_text_to_int(const char *s) {
+long long orion_text_to_int_at(const char *s, const char *where) {
     double real; long long whole;
     int got = text_number(s, &real, &whole);
-    if (!got) not_a_number(s, "a number");
-    if (got == 2) not_a_number(s, "a number that fits");
+    if (!got) not_a_number(s, "a number", where);
+    if (got == 2) not_a_number(s, "a number that fits", where);
     return whole;
 }
-double orion_text_to_f64(const char *s) {
+double orion_text_to_f64_at(const char *s, const char *where) {
     double real; long long whole;
-    if (!text_number(s, &real, &whole)) not_a_number(s, "a number");
+    if (!text_number(s, &real, &whole)) not_a_number(s, "a number", where);
     return real;
 }
+/* What a compiler from before the place was told calls. */
+long long orion_text_to_int(const char *s) { return orion_text_to_int_at(s, ""); }
+double orion_text_to_f64(const char *s) { return orion_text_to_f64_at(s, ""); }
 
 /* Timing primitives - backbone of the async runtime. Windows-only for now;
  * port to POSIX (clock_gettime + nanosleep) is a few extra ifdefs. */
