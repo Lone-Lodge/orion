@@ -122,6 +122,13 @@ public type ShaderInput: name: text, shape: text, kind: text, bytes: number, wri
 # `place` is the file and the line it is written on, or "" where nobody knows. `layout` says what an item is made of, so that two shaders cannot read one list in two ways.
 public type Shader: stage: text, name: text, place: text, entry: number, records: list of text, inputs: list of ShaderInput, layouts: list of text, code: list of text
 
+# Whether an input is one thing that nobody writes in, such as the `Air` of a picture. It then lies where a card keeps what
+# is the same for all it draws, and reads it from there as fast as a number in the shader itself: from a list, NVIDIA's cards
+# fetch every number of it as they fetch an item of any list. There is not room there for what is very large.
+public define is_steady(input: ShaderInput) -> truth:
+    example not is_steady(ShaderInput{name: "a", shape: "list", kind: "real", bytes: 4, writes: false, slot: 0, deep: false})
+    input.shape is "one" and not input.writes and input.bytes <= 16384
+
 public define read_shader(t: text) -> Shader:
     example read_shader("orion shader 1\nstage pixel 0 paint").stage is "pixel"
     lines = split(t, "\n")
@@ -683,7 +690,10 @@ define worth(s: Shader, all: list of ShaderInput, words: list of text, kind: tex
         "select" then "select({a}, {b}, {called_now(t, words[3])})"
         "call" then "o{words[1]}({if metal then (if length(words) > 2 then "in, " else "in") else ""}{named(t, part(words, 2, length(words)))})"
         "count" then count_text(slot_of(all, s.inputs[words[1] as number].name), metal)
-        "item" then item_text(slot_of(all, s.inputs[words[1] as number].name), b, metal)
+        "item" then:
+            input = s.inputs[words[1] as number]
+            slot = slot_of(all, input.name)
+            if not is_steady(input) then item_text(slot, b, metal) else if metal then "in.b{slot}[0]" else "one{slot}()"
         "width" then size_text(slot_of(all, s.inputs[words[1] as number].name), "x", metal)
         "height" then size_text(slot_of(all, s.inputs[words[1] as number].name), "y", metal)
         "colour" then four_text(kind, colour_text(slot_of(all, s.inputs[words[1] as number].name), b, called_now(t, words[3]), metal))
@@ -902,6 +912,16 @@ define turns_input(s: Shader) -> number:
         if found < 0 and input.writes: found = i
     found
 
+# One thing put together from where it lies on a page, see `is_steady`.
+define steady_text(s: Shader, kind: text, slot: number, edit next: number) -> text:
+    if is_record(kind):
+        edit parts: list of text = []
+        loop field in fields_in(s, kind): parts = append(parts, steady_text(s, split(field, ":")[1], slot, edit next))
+        return "{type_word(kind, false)}({join(parts, ", ")})"
+    at = "b{slot}[{next // 4}].{["x", "y", "z", "w"][next % 4]}"
+    next += 1
+    if kind is "unsigned" then at else "bitcast<{type_word(kind, false)}>({at})"
+
 # How many turns lie beside each other before a new row begins: a card takes no more
 # than 65,535 groups of 64 in one direction.
 public define turns_in_a_row() -> number: 65535 * 64
@@ -936,6 +956,10 @@ public define shader_wgsl(s: Shader, all: list of ShaderInput, holes = false) ->
         else if input.shape is "layers":
             layers = true
             out = "{out}@group(0) @binding({slot}) var b{slot}: texture_2d_array<f32>;\n"
+        else if is_steady(input):
+            edit next = 0
+            made = steady_text(s, input.kind, slot, edit next)
+            out = "{out}@group(0) @binding({slot}) var<uniform> b{slot}: array<vec4u, {fours(length(leaves_of(s, input.kind)))}>;\nfn one{slot}() -> {type_word(input.kind, false)} \{ return {made}; \}\n"
         else:
             out = "{out}@group(0) @binding({slot}) var<storage, {if input.writes then "read_write" else "read"}> b{slot}: array<{type_word(input.kind, false)}>;\n"
     if pictures: out = "{out}@group(0) @binding({length(all)}) var smooth_: sampler;\n"
@@ -961,7 +985,7 @@ public define shader_metal(s: Shader, all: list of ShaderInput, holes = false) -
     edit gives = "In in; in.sizes = sizes;"
     loop i, input in s.inputs:
         slot = slot_of(all, input.name)
-        word = if is_deep(s, all, "{i}") then "depth2d<float>" else if input.shape is "picture" then "texture2d<float>" else if input.shape is "layers" then "texture2d_array<float>" else "device {if input.writes then "" else "const "}{type_word(input.kind, true)}*"
+        word = if is_deep(s, all, "{i}") then "depth2d<float>" else if input.shape is "picture" then "texture2d<float>" else if input.shape is "layers" then "texture2d_array<float>" else "{if is_steady(input) then "constant " else if input.writes then "device " else "device const "}{type_word(input.kind, true)}*"
         holds = "{holds} {word} b{slot};"
         params = "{params}, {word} b{slot} [[{if input.shape is "picture" or input.shape is "layers" then "texture" else "buffer"}({slot})]]"
         gives = "{gives} in.b{slot} = b{slot};"
@@ -1039,6 +1063,7 @@ define type_id(edit z: Spirv, s: Shader, kind: text) -> u32:
     if kind is "real4" or kind is "whole4":
         one = type_id(edit z, s, part(kind, 0, length(kind) - 1))
         return remember(edit z, kind, 23, [one, 4])
+    if kind is "unsigned4": return remember(edit z, kind, 23, [type_id(edit z, s, "unsigned"), 4])
     if kind is "real2" or kind is "whole2":
         one = type_id(edit z, s, part(kind, 0, length(kind) - 1))
         return remember(edit z, kind, 23, [one, 2])
@@ -1289,6 +1314,8 @@ define spirv_worth(edit z: Spirv, s: Shader, all: list of ShaderInput, words: li
     if op is "count":
         return length_of(edit z, s, input_slot(s, all, words[1]))
     if op is "item":
+        input = s.inputs[words[1] as number]
+        if is_steady(input): return steady_item(edit z, s, z.known["input {input_slot(s, all, words[1])}"], input.kind)
         at = said_value(edit z, s, words[2])
         spot = item_place(edit z, s, all, words[1], at)
         return value_op(edit z, s, 61, kind, [spot])
@@ -1610,6 +1637,48 @@ define leaf_of(edit z: Spirv, s: Shader, value: u32, way: text, kind: text) -> u
     loop step in split(way, "."): args = append(args, step as u32)
     value_op(edit z, s, 81, kind, args)
 
+# Where one thing lies, and what it is made of: its numbers four by four, as every card takes them there.
+define steady_place(edit z: Spirv, s: Shader, input: ShaderInput) -> u32:
+    many = fours(length(leaves_of(s, input.kind)))
+    four = type_id(edit z, s, "unsigned4")
+    known = has(z.known, "fours {many}")
+    row = remember(edit z, "fours {many}", 28, [four, whole_id(edit z, s, many)])
+    if not known: place_op(edit z, 71, [row, 6, 16])
+    holder = fresh(edit z)
+    global_op(edit z, 30, [holder, row])
+    place_op(edit z, 71, [holder, 2])
+    place_op(edit z, 72, [holder, 0, 35, 0])
+    call_it(edit z, holder, input.name)
+    call_it(edit z, holder, "fours", 0)
+    pointer = fresh(edit z)
+    global_op(edit z, 32, [pointer, 2, holder])
+    id = fresh(edit z)
+    global_op(edit z, 59, [pointer, id, 2])
+    id
+
+define steady_item(edit z: Spirv, s: Shader, from: u32, kind: text) -> u32:
+    leaves = leaves_of(s, kind)
+    edit all: list of u32 = []
+    loop i in 0 until fours(length(leaves)):
+        spot = fresh(edit z)
+        code_op(edit z, 65, [pointer_id(edit z, s, 2, "unsigned4"), spot, from, whole_id(edit z, s, 0), whole_id(edit z, s, i)])
+        all = append(all, value_op(edit z, s, 61, "unsigned4", [spot]))
+    edit numbers: list of u32 = []
+    loop i, leaf in leaves:
+        bits = value_op(edit z, s, 81, "unsigned", [all[i // 4], (i % 4) as u32])
+        numbers = append(numbers, if leaf is "unsigned" then bits else value_op(edit z, s, 124, leaf, [bits]))
+    edit next = 0
+    put_together(edit z, s, kind, numbers, edit next)
+
+# A record made from its numbers in the order they lie.
+define put_together(edit z: Spirv, s: Shader, kind: text, numbers: list of u32, edit next: number) -> u32:
+    if not is_record(kind):
+        next += 1
+        return numbers[next - 1]
+    edit parts: list of u32 = []
+    loop field in fields_in(s, kind): parts = append(parts, put_together(edit z, s, split(field, ":")[1], numbers, edit next))
+    value_op(edit z, s, 80, kind, parts)
+
 # A record made from its numbers, which `leaves` holds by their ways.
 define built(edit z: Spirv, s: Shader, kind: text, way: text, leaves: table of u32) -> u32:
     if not is_record(kind): return leaves[way]
@@ -1634,6 +1703,7 @@ public define shader_spirv(s: Shader, all: list of ShaderInput, holes = false) -
             id = global_place(edit z, s, 0, if is_deep(s, all, "{i}") then "deep" else "sampled")
         else if input.shape is "layers":
             id = global_place(edit z, s, 0, "layered")
+        else if is_steady(input): id = steady_place(edit z, s, input)
         else:
             item = type_id(edit z, s, input.kind)
             # Two lists of the same are one type, and it may say only once how far apart items are.
@@ -1832,6 +1902,15 @@ define test_a_choice_between_two_numbers_is_one_line():
 define test_what_is_known_beforehand_is_not_divided_by_the_page():
     said = said_in_wgsl("function 9 real\nlet 0 real number 1.0\nlet 1 real number 0.0\nlet 2 real fdiv 0 1\nreturn 2\ndone paint")
     require said is "fn o9() -> f32 \{\nlet k2 = f32(1.0);\nreturn (k2 / f32(0.0));\n\} // paint"
+
+define test_one_thing_lies_where_a_card_reads_it_as_its_own_number():
+    code = "function 0 T1 T1\nlet 0 T1 given 0\nlet 1 whole int 0\nlet 2 T0 item 0 1\nlet 3 real field 2 0\nlet 4 real item 1 1\nlet 5 T1 make 3 4 3 4\nreturn 5\ndone paint"
+    s = read_shader("orion shader 1\nstage pixel 0 paint\ntype 0 tall:real turns:whole\ntype 1 x:real y:real z:real w:real\ninput 0 read one air T0 8\ninput 1 read list xs real 4\n{code}")
+    said = shader_wgsl(s, s.inputs)
+    require contains(said, "var<uniform> b0: array<vec4u, 1>;\nfn one0() -> T0 \{ return T0(bitcast<f32>(b0[0].x), bitcast<i32>(b0[0].y)); \}")
+    require contains(said, "var<storage, read> b1: array<f32>;")
+    # What is larger than such a place holds stays a list.
+    require not is_steady(ShaderInput{name: "air", shape: "one", kind: "T0", bytes: 16388, writes: false, slot: 0, deep: false})
 
 define test_what_is_dear_stays_outside_a_loop():
     said = said_in_wgsl("function 9 real real\nvar 5 real\nlet 0 real given 0\nlet 1 real sqrt 0\nloop\nlet 2 real same 5\nlet 3 truth fless 2 1\nif 3\nlet 4 real number 1.0\nlet 6 real fadd 2 4\nset 5 6\nelse\nbreak\nend\nagain\nend\nreturn 5\ndone paint")

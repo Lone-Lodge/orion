@@ -15,7 +15,7 @@ tower = lathe([vec2(2, 0), vec2(1.7, 6), vec2(0, 9)], 24)
 | lines | `tidy_line` `is_ring` |
 | splines | `spline` `straight` `spline_length` `spline_at` `spline_near` `crossings` |
 | outlines, seen from above | `area_above` `is_inside` `fill` |
-| meshes | `new_mesh` `box_mesh` `wedge_mesh` `stone_mesh` `rock_mesh` `flag_mesh` `lathe` `raise` `sweep` `place_mesh` `join_mesh` `mesh_met` `SurfaceHit` |
+| meshes | `new_mesh` `box_mesh` `wedge_mesh` `stone_mesh` `rock_mesh` `worn_rock_mesh` `flag_mesh` `lathe` `raise` `sweep` `place_mesh` `join_mesh` `mesh_met` `SurfaceHit` |
 | turns | `round_at` `part_turn` `facing` |
 | corners on a graphics card | `packed_corners` `packed_corner` `unpacked_corner` `packed_pair` `unpacked_place` `with_bits` `bits_low` |
 
