@@ -33,6 +33,7 @@ system cries(it: Happened, at, edit world): if it.sort is altered and it.what is
 `do = [destroy]` takes away the thing, `spawn("coin")` puts the thing `coin` of the scene where it was, and `note("wolf slain", 1)` is a fact that quests
 and talks go by. What flies looks like the thing that `look` names.
 `move = "strike"` is what one who uses it is seen to do, out of `moves/strike.move`, and with `cast_time = 0.35` it takes hold when the blow is there.
+Who is hit answers with a rule in a state it has: `when = loses("health")` and `do = [move("flinch")]`.
 
 ## Try it without a window
 
@@ -156,7 +157,7 @@ them if it does different things to different ones
 | `needs`, `unless` | the same for the one who has the state or uses the ability |
 | `chance` | from 0 to 1, for each time |
 | `by` | a number of its own that `do` is as strong as |
-| `do` | `alter("health", -5)`, `give("wet")`, `take("fire")`, `shove(6)`, `cast("explosion")`, `tell("boom")` |
+| `do` | `alter("health", -5)`, `give("wet")`, `take("fire")`, `shove(6)`, `cast("explosion")`, `tell("boom")`, `move("flinch")` |
 
 **`ability`** also: `marks`, `cost`, `wait` (seconds between), `reach` (metres), `flies` (metres a second; it is
 there at once if it is not said) and `wide`: what flies hits the first one so near its way.
