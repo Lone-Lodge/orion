@@ -109,14 +109,14 @@ static void orion_fault(int sig, siginfo_t *info, void *context) {
         orion_trail_note_trap();
         _exit(70);
     }
-    if (orion_failing) {
-        /* It may have stopped inside of malloc, and then this would wait for ever. */
-        signal(SIGALRM, SIG_DFL);
-        alarm(3);
-        snprintf(stop_words, sizeof stop_words, "the program reached for memory that is not its own");
-        has_failed();
-        alarm(0);
-    }
+    /* It may have stopped inside of malloc, and then this would wait for ever. */
+    signal(SIGALRM, SIG_DFL);
+    alarm(3);
+    snprintf(stop_words, sizeof stop_words, "the program reached for memory that is not its own");
+    fprintf(stderr, "orion: %s\n", stop_words);
+    way_note(context);
+    has_failed();
+    alarm(0);
     signal(sig, SIG_DFL);
 }
 

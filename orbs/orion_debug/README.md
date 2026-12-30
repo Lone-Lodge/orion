@@ -10,8 +10,10 @@ orion_emit_llvm --debug -> orion_split -> orion_debug -> clang
 |---|---|
 | the types a program tells of | `types_told(program)` |
 | the program, or one part of it, for clang | `with_debug(program, told, folder, for_windows)` |
+| the same of the calls alone, for a program nobody debugs | `with_places(program, folder, for_windows)` |
 
-`orbit debug` uses it. The compiler writes where each line stands, in which block, and what each name is, as lines that
+`orbit debug` uses the first, and every other build `with_places`: when a program stops, `orbit run` says the whole way
+there, and `orbit way` reads it out of what a player sends (`runtime/orion_way.c`). The compiler writes where each line stands, in which block, and what each name is, as lines that
 clang skips (`lib.or` shows them). Here they become DWARF for lldb and gdb, and on Windows a `.pdb` for Visual Studio, VS Code and
 WinDbg.
 

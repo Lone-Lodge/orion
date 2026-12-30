@@ -966,10 +966,16 @@ __attribute__((weak)) long long orion_file_write(const char *path, const char *c
 }
 
 /* Where every stop goes by: `orbit debug` and F5 in an editor break here. */
+#ifndef __wasm__
+static void way_note(void *context);
+#endif
 __attribute__((noinline)) long long orion_trail_note_trap(void) {
     trap_enter();
     fflush(stdout);
     fflush(stderr);
+#ifndef __wasm__
+    way_note(NULL);
+#endif
     has_failed();
     return 0;
 }
@@ -988,6 +994,8 @@ __attribute__((noinline)) long long orion_trail_note_trap(void) {
 #endif
 /* For who has to know that the program stops where no exit() is: shipped.c. */
 void (*orion_stopping)(void) = NULL;
+static int self_exe(char *path, size_t room);
+#include "orion_way.c"
 #include "orion_stack.c"
 #endif
 
@@ -1309,6 +1317,7 @@ static LONG WINAPI orion_crash_filter(EXCEPTION_POINTERS *info) {
         }
     }
     snprintf(stop_words, sizeof stop_words, "%s at %s", orion_exc_name(info->ExceptionRecord->ExceptionCode), sym);
+    way_note(info->ContextRecord);
     has_failed();
     if (orion_stopping) orion_stopping();
     return EXCEPTION_CONTINUE_SEARCH; /* still crash, still WER */

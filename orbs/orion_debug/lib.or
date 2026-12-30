@@ -163,8 +163,7 @@ public define types_told(program: text) -> table of text:
 # `program`, or one part of it, with its notes as debuggers read them. `folder` is where the compiler ran.
 public define with_debug(program: text, told: table of text, folder: text, for_windows: truth) -> text:
     lines = split(program, "\n")
-    edit m = Made{types: {}, files: {}, lines: {}, ends: {}, out: [], count: 0, folder: folder, unit: 0, wide: if contains(program, "wasm32") then 32 else 64, windows: for_windows}
-    m.unit = begun(edit m)
+    edit m = nothing_yet(folder, for_windows, if contains(program, "wasm32") then 32 else 64)
     nothing = put(edit m, "!\{\}")
     shape_list = put(edit m, "!\{null\}")
     shape = put(edit m, "!DISubroutineType(types: !{shape_list})")
@@ -219,13 +218,85 @@ public define with_debug(program: text, told: table of text, folder: text, for_w
             stands = put(edit m, "!DILocation(line: {line_of}, scope: !{room})")
             out = append(out, "    call void @llvm.dbg.declare(metadata ptr {bits[0]}, metadata !{it}, metadata !DIExpression()), !dbg !{stands}")
     if length(m.files) is 0: return program
-    main_file = m.files[map_keys(m.files)[0]]
-    m.out[m.unit - 1] = "!{m.unit} = distinct !DICompileUnit(language: DW_LANG_C_plus_plus_14, file: !{main_file}, producer: \"orion\", isOptimized: false, runtimeVersion: 0, emissionKind: FullDebug)"
-    kind = put(edit m, if for_windows then "!\{i32 2, !\"CodeView\", i32 1\}" else "!\{i32 7, !\"Dwarf Version\", i32 4\}")
-    version = put(edit m, "!\{i32 2, !\"Debug Info Version\", i32 3\}")
     out = append(out, "declare void @llvm.dbg.declare(metadata, metadata, metadata)")
-    out = append(out, "!llvm.dbg.cu = !\{!{m.unit}\}\n!llvm.module.flags = !\{!{kind}, !{version}\}")
-    join(out + m.out, "\n") + "\n"
+    join(out + rest_of(edit m, "FullDebug"), "\n") + "\n"
+
+# What stands after the program: how it is said, and then all that was numbered.
+define rest_of(edit m: Made, how_much: text) -> list of text:
+    main_file = m.files[map_keys(m.files)[0]]
+    m.out[m.unit - 1] = "!{m.unit} = distinct !DICompileUnit(language: DW_LANG_C_plus_plus_14, file: !{main_file}, producer: \"orion\", isOptimized: {how_much is not "FullDebug"}, runtimeVersion: 0, emissionKind: {how_much})"
+    kind = put(edit m, if m.windows then "!\{i32 2, !\"CodeView\", i32 1\}" else "!\{i32 7, !\"Dwarf Version\", i32 4\}")
+    version = put(edit m, "!\{i32 2, !\"Debug Info Version\", i32 3\}")
+    ["!llvm.dbg.cu = !\{!{m.unit}\}\n!llvm.module.flags = !\{!{kind}, !{version}\}"] + m.out
+
+define nothing_yet(folder: text, for_windows: truth, wide: number) -> Made:
+    edit m = Made{types: {}, files: {}, lines: {}, ends: {}, out: [], count: 0, folder: folder, unit: 0, wide: wide, windows: for_windows}
+    m.unit = begun(edit m)
+    m
+
+# The same for a program that nobody debugs, of the calls alone (`--places`): enough for a stop to say the whole way there.
+# Nothing in it is slower, but that a call which is the last thing a function does is a call too, or the
+# way would lack the one it was made from.
+public define with_places(program: text, folder: text, for_windows: truth) -> text:
+    lines = split(program, "\n")
+    edit m = nothing_yet(folder, for_windows, 64)
+    shape_list = put(edit m, "!\{null\}")
+    shape = put(edit m, "!DISubroutineType(types: !{shape_list})")
+    edit out: list of text = []
+    edit here = 0
+    edit nowhere = 0
+    edit self = ""
+    edit on = ""
+    edit head = 0
+    edit path = ""
+    loop i, line in lines:
+        if line is "":
+            out = append(out, line)
+            continue
+        first = byte_at(line, 0)
+        if first is 'd' and i + 2 < length(lines) and starts_with(line, "define ") and starts_with(lines[i + 2], "    ;fn "):
+            bits = split(after(lines[i + 2], 8), "|")
+            whose, at, _col = place_of(bits[0])
+            path = whose
+            here = 0
+            head = at
+            if is_written(edit m, path, at):
+                file = file_number(edit m, path)
+                here = put(edit m, "distinct !DISubprogram(name: {quoted(bits[1])}, scope: !{file}, file: !{file}, line: {at}, type: !{shape}, scopeLine: {at}, spFlags: DISPFlagDefinition, unit: !{m.unit})")
+                nowhere = put(edit m, "!DILocation(line: 0, scope: !{here})")
+                name = part(line, index_of(line, "@"), length(line))
+                self = part(name, 0, index_of(name, "("))
+                out = append(out, "{part(line, 0, length(line) - 2)} !dbg !{here} \{")
+            else: out = append(out, line)
+        else if first is not ' ':
+            if first is '}': here = 0
+            out = append(out, line)
+        else if starts_with(line, "    ;"):
+            if starts_with(line, "    ;on "): on = after(line, 8)
+        else if here is 0 or not contains(line, " call "): out = append(out, line)
+        else:
+            # Reading what is called by its address is a call too, and has no place.
+            through = not contains(line, " @")
+            # The runtime's own need not say where they were called, but for those that may stop the program.
+            own = (contains(line, " @orion_") and not contains(line, "@\".at.") and not contains(line, "_at(")) or contains(line, " @llvm.")
+            if on is "" or (not through and own):
+                out = append(out, if own then line else "{line}, !dbg !{nowhere}")
+                continue
+            cut = index_of(on, ":")
+            line_of = to_whole(part(on, 0, cut) as number) + head
+            # What the compiler made of a function from elsewhere has lines of another file.
+            if not is_written(edit m, path, line_of):
+                on = ""
+                out = append(out, "{line}, !dbg !{nowhere}")
+                continue
+            stands = put(edit m, "!DILocation(line: {line_of}, column: {to_whole(part(on, cut + 1, length(on)) as number) + 1}, scope: !{here})")
+            # It is called in one of two ways, and both stand there.
+            if not through: on = ""
+            # One that calls itself last becomes a loop.
+            called = if contains(line, "{self}(") or contains(line, "{self}.in") then line else replace(line, " = call ", " = notail call ")
+            out = append(out, "{called}, !dbg !{stands}")
+    if length(m.files) is 0: return program
+    join(out + rest_of(edit m, "LineTablesOnly"), "\n") + "\n"
 
 # A block in a function. The outermost is the function itself.
 define room_number(edit m: Made, edit rooms: table of number, room: text, outer: text, here: number, file: number, line: number) -> number:
