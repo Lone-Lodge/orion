@@ -17,7 +17,9 @@
 #           over its hold, or -1
 #   first, next: the values given back after instruction i, as a chain of ids. One that is
 #           made 2 may be there too, at a label where it is over
-public type CountPlan: made: list of number, given: list of truth, plain: list of truth, fresh: list of number, moved: list of truth, taken: list of number, first: list of number, next: list of number
+#   lent:   `p.xs = append(p.xs, v)`: 2 more than the shape of the list for the `field_move`, 1 for the
+#           rest of it that has less to do when the list stays in its field meanwhile, else 0
+public type CountPlan: made: list of number, given: list of truth, plain: list of truth, fresh: list of number, moved: list of truth, taken: list of number, first: list of number, next: list of number, lent: list of number
 
 # What the whole program says: `answers` and `params` are plain or not, by the
 # function's place and by `base` of its place plus the argument's. `steady`: no
@@ -441,6 +443,37 @@ define stays_in(insts: list of Inst, back: list of number, i: number, last: numb
         k += 1
     k > end
 
+# `p.xs = append(p.xs, v)`: a list that has room, and that only `p` has, is written in where it lies.
+define lent_lists(insts: list of Inst, moved: list of truth) -> list of number:
+    edit lent = loop _inst in insts: collect 0
+    loop i, inst in insts where inst.op is "field_move" and i + 1 < length(insts) and insts[i + 1].op is "own_held" and moved[i + 1]:
+        push = push_after(insts, i)
+        if push >= 0:
+            lent[i] = pushed_shape(insts, insts[push]) + 2
+            loop at in [i + 1, push + 4, push + 5]: lent[at] = 1
+    lent
+
+# Where the list that is taken out at `from` gets its item, if it goes straight back after that, or -1.
+define push_after(insts: list of Inst, from: number) -> number:
+    edit name = -1
+    loop i in from + 2 until min(length(insts) - 5, from + far_enough()):
+        inst = insts[i]
+        if inst.op is "store" and inst.lhs is from + 1 and name < 0: name = inst.value
+        else if (inst.op is "list_push_mut" or inst.op is "item_push_mut") and insts[inst.value].op is "load" and insts[inst.value].value is name:
+            again = insts[i + 1]
+            record = insts[i + 2]
+            back = insts[i + 5]
+            is_back = back.op is "field_back" and back.value is i + 2 and back.lhs is i + 4 and back.rhs is insts[from].lhs
+            is_same = record.op is "load" and insts[insts[from].value].op is "load" and record.value is insts[insts[from].value].value
+            if is_back and is_same and again.op is "store" and again.value is name and again.lhs is i and insts[i + 4].op is "var_lend" and insts[i + 4].value is name: return i
+            return -1
+        else if inst.op is "label" or inst.op is "br" or inst.op is "br_if" or inst.op is "return" or inst.op is "field_move" or inst.op is "field_back" or (inst.op is "store" or inst.op is "var_lend") and (inst.value is name or inst.value is insts[insts[from].value].value): return -1
+    -1
+
+# The shape that a list has which takes this item as it is, or -1 for one of words.
+define pushed_shape(insts: list of Inst, push: Inst) -> number:
+    if push.op is "item_push_mut" then shape_number(part(push.type_text, 5, length(push.type_text))) else scalar_shape(insts[push.lhs].type_text)
+
 public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPlan:
     ops = count_ops()
     insts = f.instructions
@@ -593,4 +626,4 @@ public define count_values(f: IRFn, place: number, facts: CountFacts) -> CountPl
         if made[i] is 1 and moved[i + 1] and insts[i + 1].op is "store" and root[insts[i + 1].lhs] is i and not given[i] and fresh[i] is 0 and first[i] < 0:
             made[i] = 0
             moved[i + 1] = false
-    CountPlan{made: made, given: given, plain: plain, fresh: fresh, moved: moved, taken: taken, first: first, next: next}
+    CountPlan{made: made, given: given, plain: plain, fresh: fresh, moved: moved, taken: taken, first: first, next: next, lent: lent_lists(insts, moved)}

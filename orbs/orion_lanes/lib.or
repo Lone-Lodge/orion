@@ -621,6 +621,9 @@ define question(whole: list of Inst, insts: list of Inst, lanes: Lanes, ids: lis
 define fast_copy(insts: list of Inst, lanes: Lanes, ids: list of number, at: number, asked_at: number, reads: table of number) -> list of Inst:
     # The same lines as before the loop, only to know where each went.
     same = all_before(insts, lanes, ids, asked_at, reads).same
+    choose as_a_row(insts, lanes, reads):
+        some(row) then return row_copy(insts, lanes, row, ids, at, same, reads)
+        none then _ = 0
     labels = labels_inside(insts, lanes)
     edit small: table of truth = {}
     loop i in lanes.head to lanes.last:
@@ -651,6 +654,103 @@ define fast_copy(insts: list of Inst, lanes: Lanes, ids: list of number, at: num
         out = append(out, Inst{..moved, op: op, name: name, value: if has(small, "{i}") then 0 else moved.value, rhs: if asks_place then shape_known() else moved.rhs})
         mine = append(mine, if writes then mine[inst.value] else at + length(out) - 1)
     out
+
+# --- Records as one row of numbers ---
+
+# `at[i] = add(at[i], scale(speed[i], dt))` does the same with x, y and z, and they lie in a row. So it is
+# one loop over three times as many numbers, and nothing has to be sorted into four x, four y and four z first.
+# `value` is what the first number of a record gets, `list` whose it is, and `real` what was in a variable when it was read.
+type Row: wide: number, list: number, value: number, real: table of number
+
+define as_a_row(insts: list of Inst, lanes: Lanes, reads: table of number) -> maybe Row:
+    counter = insts[lanes.index].value
+    if counter >= lanes.head: return none
+    edit held: table of number = {}
+    edit real: table of number = {}
+    edit wide = 0
+    edit put = -1
+    loop i in lanes.head + 4 to lanes.last:
+        inst = insts[i]
+        if inst.op is "store":
+            if not is_put_back(insts, lanes, inst): held["{inst.value}"] = get_or(real, "{inst.lhs}", inst.lhs)
+        else if inst.op is "load":
+            if has(held, "{inst.value}"): real["{i}"] = held["{inst.value}"]
+            else if not is_same_variable(insts, lanes, inst.value): return none
+        else if inst.op is "item_at" or inst.op is "item_set":
+            if put >= 0 or inst.lhs is not lanes.index or not is_same(insts, lanes, inst.value): return none
+            leaves = shape_leaves(list_held(insts, inst))
+            if length(leaves) < 2 or (wide > 0 and length(leaves) is not wide): return none
+            loop leaf in leaves: if leaf is not "f32": return none
+            wide = length(leaves)
+            if inst.op is "item_set": put = i
+        else if inst.op is "iadd":
+            if inst.lhs is not lanes.index or insts[inst.rhs].op is not "iconst" or insts[inst.rhs].value is not 1: return none
+        else if inst.op is "item_load":
+            if put >= 0: return none
+        else if not has(["label", "br", "alloca", "iconst", "fconst", "sitofp", "round32", "widen64", "fadd", "fsub", "fmul", "fdiv", "fmath1", "fmath2", "field_load"], inst.op): return none
+    if put < 0: return none
+    edit first = ""
+    loop k, value in insts[put].args:
+        edit known: table of text = {}
+        said = said_of(insts, lanes, real, value, k * 4, reads, edit known)
+        if k is 0: first = said
+        # Too long to be held against each other.
+        if said is not first or bytes_count(said) > 2000: return none
+    some(Row{wide: wide, list: insts[put].value, value: insts[put].args[0], real: real})
+
+# What value `id` is made of, as text, with `*` for a number that lies `place` bytes into its record.
+define said_of(insts: list of Inst, lanes: Lanes, real: table of number, id: number, place: number, reads: table of number, edit known: table of text) -> text:
+    at = get_or(real, "{id}", id)
+    if at < lanes.head: return "#{at}"
+    if has(known, "{at}"): return known["{at}"]
+    inst = insts[at]
+    edit said = ""
+    if inst.op is "item_load":
+        said = "[{said_of(insts, lanes, real, insts[inst.value].value, place, reads, edit known)} {if inst.rhs is place then "*" else "{inst.rhs}"}]"
+    else:
+        kinds = get_or(reads, inst.op, 15)
+        edit parts = [inst.op, inst.name]
+        loop k, one in [inst.value, inst.lhs, inst.rhs]:
+            is_made = (kinds // (if k is 0 then 1 else k * 2)) % 2 is 1
+            parts = append(parts, if is_made then said_of(insts, lanes, real, one, place, reads, edit known) else "{one}")
+        said = "({join(parts, " ")})"
+    if bytes_count(said) > 2000: said = "{part(said, 0, 2000)}.."
+    known["{at}"] = said
+    said
+
+define row_copy(insts: list of Inst, lanes: Lanes, row: Row, ids: list of number, at: number, same: table of number, reads: table of number) -> list of Inst:
+    name = insts[lanes.head].name
+    home = moved_id(insts[lanes.index].value, ids)
+    edit out = [ir_label("{name}.lanes"), ir_load(home, "i64"), ir_iconst(row.wide), ir_imul(at + 1, at + 2), ir_store(home, at + 3), ir_iconst(if lanes.up_to then 1 else 0), ir_iadd(moved_id(lanes.limit, ids), at + 5), ir_imul(at + 6, at + 2), ir_br("{name}.row"),
+        ir_label("{name}.row"), ir_load(home, "i64"), Inst{..ir_iadd(at + 10, at + 7), op: "icmp_lt"}, ir_br_if(at + 11, "{name}.row.turn", "{name}.row.end"),
+        ir_label("{name}.row.turn")]
+    edit made: table of number = {}
+    value = row_value(insts, lanes, row, row.value, ids, at, same, reads, edit made, edit out)
+    next = at + length(out)
+    out = out + [Inst{op: "list_put", type_text: "i64", value: found_at(row.list, ids, same), lhs: at + 10, rhs: value, name: sure_mark(), args: []},
+        ir_iconst(1), ir_iadd(at + 10, next + 1), ir_store(home, next + 2), ir_br("{name}.row"),
+        # The number is what it would have been after the loop as it is written.
+        ir_label("{name}.row.end"), Inst{..ir_iadd(at + 1, at + 6), op: "icmp_lt"}, Inst{op: "select", type_text: "i64", value: next + 6, lhs: at + 6, rhs: at + 1, name: "", args: []}, ir_store(home, next + 7), ir_br(split_bytes(insts[lanes.head + 3].name, 124)[1])]
+    out
+
+# What the number in turn gets, reckoned as the first of a record.
+define row_value(insts: list of Inst, lanes: Lanes, row: Row, id: number, ids: list of number, at: number, same: table of number, reads: table of number, edit made: table of number, edit out: list of Inst) -> number:
+    now = get_or(row.real, "{id}", id)
+    if now < lanes.head or has(same, "{now}"): return found_at(now, ids, same)
+    if has(made, "{now}"): return made["{now}"]
+    inst = insts[now]
+    edit line = inst
+    if inst.op is "item_load":
+        line = Inst{op: "list_at", type_text: "f32", value: found_at(insts[inst.value].value, ids, same), lhs: at + 10, rhs: 0, name: sure_mark(), args: []}
+    else:
+        kinds = get_or(reads, inst.op, 15)
+        if kinds % 2 is 1: line.value = row_value(insts, lanes, row, inst.value, ids, at, same, reads, edit made, edit out)
+        if kinds // 2 % 2 is 1: line.lhs = row_value(insts, lanes, row, inst.lhs, ids, at, same, reads, edit made, edit out)
+        if kinds // 4 % 2 is 1: line.rhs = row_value(insts, lanes, row, inst.rhs, ids, at, same, reads, edit made, edit out)
+        if inst.op is "field_load" and scalar_shape(inst.type_text) >= 0: line.name = lane_mark()
+    out = append(out, line)
+    made["{now}"] = at + length(out) - 1
+    at + length(out) - 1
 
 # The sums on the way to a place in a list, which are known to be small.
 define sums_to(insts: list of Inst, lanes: Lanes, id: number, so_far: table of truth) -> table of truth:
