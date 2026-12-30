@@ -4526,6 +4526,9 @@ PAGE(int, host_jpg, (const char *bytes, int n, unsigned *to, int width, int heig
 long long save_put(const char *name, const char *bytes) {
     return host_save_put(name, (int)strlen(name), bytes, (int)orion_tlen_c(bytes));
 }
+/* A page only hands it to the browser, which writes it on its own time. */
+long long save_put_late(const char *name, const char *bytes) { return save_put(name, bytes); }
+const char *save_get_old(const char *name) { (void)name; return orion_text_empty(); }
 long long save_has(const char *name) { return host_save_size(name, (int)strlen(name)) >= 0; }
 /* The page holds what it was asked the size of until it is fetched. */
 static const char *save_fetch(int size) {
@@ -4561,11 +4564,21 @@ void *jpg_by_browser(const char *bytes, long long width, long long height) {
 #include <direct.h>
 #define save_mkdir(path) _mkdir(path)
 #define save_sync(file) _commit(_fileno(file))
-#define save_replace(from, to) MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)
+/* What was there is kept beside it, as `old`: a disk or a cloud can hurt a file that was written whole. */
+static int save_replace(const char *fresh, const char *path, const char *old) {
+    if (ReplaceFileA(path, fresh, old, REPLACEFILE_WRITE_THROUGH | REPLACEFILE_IGNORE_MERGE_ERRORS, NULL, NULL)) return 1;
+    return MoveFileExA(fresh, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+}
 #else
 #define save_mkdir(path) mkdir(path, 0755)
 #define save_sync(file) fsync(fileno(file))
-#define save_replace(from, to) (rename(from, to) == 0)
+/* What was there is kept beside it, as `old`: a disk or a cloud can hurt a file that was written whole.
+ * There is never a moment without one of them. */
+static int save_replace(const char *fresh, const char *path, const char *old) {
+    remove(old);
+    if (link(path, old) != 0) { /* the first there is, or a disk that knows no links */ }
+    return rename(fresh, path) == 0;
+}
 #endif
 #define SAVE_PATH 4096
 
@@ -4592,40 +4605,131 @@ static int save_path(char *out, const char *name, const char *end) {
     int n = snprintf(out, SAVE_PATH, "%s/%s%s", root, name, end);
     return n > 0 && n < SAVE_PATH;
 }
-long long save_put(const char *name, const char *bytes) {
-    char path[SAVE_PATH], fresh[SAVE_PATH];
-    if (orion_fx_replaying()) return 1;
-    if (!save_path(path, name, ".save") || !save_path(fresh, name, ".new")) return 0;
+static int save_write(const char *name, const char *bytes, size_t size) {
+    char path[SAVE_PATH], fresh[SAVE_PATH], old[SAVE_PATH];
+    if (!save_path(path, name, ".save") || !save_path(fresh, name, ".new") || !save_path(old, name, ".old")) return 0;
     for (char *p = path + 1; *p; p++)
         if (*p == '/' || *p == '\\') { char was = *p; *p = 0; (void)save_mkdir(path); *p = was; }
     FILE *file = fopen(fresh, "wb");
     if (!file) return 0;
-    size_t size = (size_t)orion_tlen_c(bytes);
     int whole = fwrite(bytes, 1, size, file) == size && fflush(file) == 0 && save_sync(file) == 0;
     whole = fclose(file) == 0 && whole;
-    if (whole && save_replace(fresh, path)) return 1;
+    if (whole && save_replace(fresh, path, old)) return 1;
     remove(fresh);
     return 0;
 }
-long long save_has(const char *name) {
+
+/* Saves on their way to the disk while the game goes on: a slow disk takes many pictures to say that it has them.
+ * They are written one at a time in the order they came, and one that waits is taken over by the next under its name.
+ * Whoever asks for anything else of the saves waits until all are there, and so does the end of the program. */
+typedef struct save_late { struct save_late *next; char *bytes; size_t size; char name[]; } save_late;
+static save_late *late_first;
+static int late_busy, late_threads, late_failed;
+static thread_lock late_lock = THREAD_LOCK_NEW;
+static thread_signal late_asked = THREAD_SIGNAL_NEW, late_done = THREAD_SIGNAL_NEW;
+static void late_main(void) {
+    lock_take(&late_lock);
+    for (;;) {
+        while (!late_first) signal_wait(&late_asked, &late_lock);
+        save_late *one = late_first;
+        late_first = one->next;
+        late_busy = 1;
+        lock_give(&late_lock);
+        int is_kept = save_write(one->name, one->bytes, one->size);
+        free(one->bytes);
+        free(one);
+        lock_take(&late_lock);
+        late_failed = !is_kept;
+        late_busy = 0;
+        if (!late_first) signal_send(&late_done);
+    }
+}
+#if defined(_WIN32)
+static DWORD WINAPI late_entry(LPVOID none) { (void)none; late_main(); return 0; }
+#else
+static void *late_entry(void *none) { late_main(); return none; }
+#endif
+static void save_settle(void) {
+    if (!late_threads) return;
+    lock_take(&late_lock);
+    while (late_first || late_busy) signal_wait(&late_done, &late_lock);
+    lock_give(&late_lock);
+}
+long long save_put(const char *name, const char *bytes) {
+    if (orion_fx_replaying()) return 1;
+    save_settle();
+    return save_write(name, bytes, (size_t)orion_tlen_c(bytes));
+}
+/* 0 when the one before it did not come to the disk; this one is tried all the same. */
+long long save_put_late(const char *name, const char *bytes) {
+    if (orion_fx_replaying()) return 1;
+    size_t size = (size_t)orion_tlen_c(bytes), n = strlen(name) + 1;
+    char *copy = (char *)malloc(size + 1);
+    save_late *one = copy ? (save_late *)malloc(sizeof *one + n) : NULL;
+    if (!late_threads && one && thread_start(late_entry)) {
+        late_threads = 1;
+        atexit(save_settle);
+    }
+    if (!one || !late_threads) {
+        free(copy);
+        free(one);
+        return save_put(name, bytes);
+    }
+    memcpy(copy, bytes, size);
+    memcpy(one->name, name, n);
+    one->next = NULL;
+    one->bytes = copy;
+    one->size = size;
+    lock_take(&late_lock);
+    int was_kept = !late_failed;
+    late_failed = 0;
+    save_late **at = &late_first;
+    while (*at && strcmp((*at)->name, name)) at = &(*at)->next;
+    if (*at) {
+        free((*at)->bytes);
+        (*at)->bytes = copy;
+        (*at)->size = size;
+        free(one);
+    } else *at = one;
+    signal_send(&late_asked);
+    lock_give(&late_lock);
+    return was_kept;
+}
+static int save_is_there(const char *name, const char *end) {
     char path[SAVE_PATH];
-    FILE *file = !orion_fx_replaying() && save_path(path, name, ".save") ? fopen(path, "rb") : NULL;
+    FILE *file = save_path(path, name, end) ? fopen(path, "rb") : NULL;
     if (file) fclose(file);
-    return orion_fx_i64("sh", file != NULL);
+    return file != NULL;
+}
+long long save_has(const char *name) {
+    if (!orion_fx_replaying()) save_settle();
+    return orion_fx_i64("sh", !orion_fx_replaying() && (save_is_there(name, ".save") || save_is_there(name, ".old")));
 }
 static const char *save_get_live(const char *name) {
     char path[SAVE_PATH];
+    save_settle();
     return save_path(path, name, ".save") ? orion_file_read_live(path) : orion_text_empty();
 }
 const char *save_get(const char *name) { return orion_fx_text("sg", save_get_live, name); }
+/* The one before the last, for when that is hurt. */
+static const char *save_get_old_live(const char *name) {
+    char path[SAVE_PATH];
+    save_settle();
+    return save_path(path, name, ".old") ? orion_file_read_live(path) : orion_text_empty();
+}
+const char *save_get_old(const char *name) { return orion_fx_text("so", save_get_old_live, name); }
 static const char *save_names_live(const char *game) {
     char path[SAVE_PATH];
+    save_settle();
     return save_path(path, game, "") ? orion_dir_list(path) : orion_text_empty();
 }
 const char *save_names(const char *game) { return orion_fx_text("sn", save_names_live, game); }
 long long save_drop(const char *name) {
     char path[SAVE_PATH];
-    if (!orion_fx_replaying() && save_path(path, name, ".save")) remove(path);
+    if (orion_fx_replaying()) return 0;
+    save_settle();
+    if (save_path(path, name, ".save")) remove(path);
+    if (save_path(path, name, ".old")) remove(path);
     return 0;
 }
 const char *save_folder(void) {
