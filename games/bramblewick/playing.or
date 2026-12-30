@@ -3,8 +3,9 @@
 use adventure (Adventure, GroundNear, Soles, Stepped, ThingsNear, add_body, begin_again, crowd_seen, figures_seen, go_by, ground_under, new_adventure, things_under, steps_heard, water_at, who_goes)
 use math
 use motion (Figure, figure, new_crowd, person, walk)
-use rules (Line)
-use physics (Body, Space, box, fixed, new_space, piece, ray, standing)
+use rules (Built, Form, Line, Part, Shown, build, fit)
+use castle (DoorLeaf, castle_doors, castle_rooms, castle_kit, castle_solid, draw_castle, leaf_open)
+use physics (Body, Piece, Space, box, fixed, new_space, piece, ray, standing)
 use render (Copies, Copy, Eye)
 use steer (Action, Steer, action)
 use terrain (Nature, Terrain, draw_land, ground_at, high_at, new_terrain, usual_nature, with_lines)
@@ -18,7 +19,10 @@ use world
 
 # Who goes about in the castle. `was` is how it was a step ago, `made` which building the walls are, `walls` who they are in the world, and
 # `shows` whether one sees what the guards see. `steps` are its last ones, `stepped` how many there have been in all, and `soles` how its feet were.
-public type Walk: now: Adventure, was: Adventure, near: maybe GroundNear, trunks: maybe ThingsNear, made: number, walls: maybe Id, folk: list of Goer, guards: Guards, shows: truth, steps: list of Stepped = [], stepped: number = 0, soles: Soles = Soles{}, iced: number = 0
+public type Walk: now: Adventure, was: Adventure, near: maybe GroundNear, trunks: maybe ThingsNear, made: number, walls: maybe Id, folk: list of Goer, guards: Guards, shows: truth, steps: list of Stepped = [], stepped: number = 0, soles: Soles = Soles{}, iced: number = 0, doors: list of WalkDoor = [], doors_made: number = -1, rooms: list of Part = []
+
+# A door while somebody goes about: how far it stands open, 0 to 1, and its body in the way while it is shut.
+public type WalkDoor: leaf: DoorLeaf, open: f32, opens: truth, id: maybe Id
 
 # What the weather has made of the land: how much ice there is and how many leaves lie, and the snow at each place where there is a `ground`.
 public type Outside: ice: f32 = 0, litter: f32 = 0, ground: maybe Land = none
@@ -93,9 +97,67 @@ public define with_walls(edit w: Walk, bodies: Column<Body>, space: Space, made:
     a.space = space
     w.near = none
     w.walls = none
+    w.doors_made = -1
+    loop d in w.doors:
+        choose d.id:
+            some(id) then _ = remove(edit a.who, id)
+            none then _ = 0
+    w.doors = []
     if length(bodies.items) > 0: w.walls = some(add_body(edit a, fixed(bodies.items[0].shape, vec3(0, 0, 0))))
     w.now = a
     w.made = made
+
+# The doors of what is built, for who goes there. They were as they are now if it is another building.
+# no example: changes what it is given - proven by test_a_door_opens_for_who_comes
+public define with_doors(edit w: Walk, built: list of Built):
+    w.rooms = castle_rooms(built)
+    w.doors = loop l in castle_doors(built): collect WalkDoor{leaf: l, open: 0, opens: false, id: none}
+    w.doors_made = w.made
+
+# A door opens for who comes near and shuts behind them.
+define doors_go(edit w: Walk, edit a: Adventure, dt: f32):
+    at = walker_at(w)
+    loop i in 0 until length(w.doors):
+        edit d = w.doors[i]
+        off = sub(at, d.leaf.middle)
+        far = magnitude(vec3(off.x, 0, off.z))
+        near = abs(off.y) < 2 and far < (if d.opens then d.leaf.wide + 1.6 else 1.9)
+        if near is not d.opens:
+            d.opens = near
+            if near: said_by_foot(edit w, Stepped{at: d.leaf.middle, hard: 0.4, on: "door"})
+        was = d.open
+        d.open = clamp(d.open + (if near then dt else 0 - dt) / 0.8, 0, 1)
+        if was > 0 and d.open <= 0: said_by_foot(edit w, Stepped{at: d.leaf.middle, hard: 0.8, on: "door"})
+        shut = d.open <= 0 and not near
+        if shut and d.id is none:
+            d.id = some(add_body(edit a, Body{..fixed(box(vec3(d.leaf.wide, d.leaf.high, 0.14)), add(d.leaf.middle, vec3(0, d.leaf.high / 2, 0))), turned: d.leaf.turned}))
+        if not shut:
+            choose d.id:
+                some(id) then _ = remove(edit a.who, id)
+                none then _ = 0
+            d.id = none
+        w.doors[i] = d
+
+# Whether a place is on top of a floor.
+define is_on(floor: Part, at: Vec3) -> truth:
+    off = turn(quat_back(floor.turned), sub(at, floor.at))
+    abs(off.y - floor.size.y / 2) < 0.25 and abs(off.x) < floor.size.x / 2 and abs(off.z) < floor.size.z / 2
+
+define said_by_foot(edit w: Walk, s: Stepped):
+    w.steps = append(part(w.steps, max(0, length(w.steps) - 7), length(w.steps)), s)
+    w.stepped += 1
+
+# The rooms with their doors as they stand now, by what they wear.
+public define rooms_seen(w: Walk) -> table of list of Shown:
+    # no example: wants a door - proven by test_a_door_opens_for_who_comes
+    edit out: table of list of Shown = {}
+    if length(w.rooms) > 0: out[w.rooms[0].wears] = loop q in w.rooms: collect Shown{at: q.at, turned: q.turned, size: q.size, paint: q.paint}
+    loop d in w.doors where length(d.leaf.parts) > 0:
+        wears = d.leaf.parts[0].wears
+        if not has(out, wears): out[wears] = []
+        # Slowly at first and slowly at last.
+        out[wears] = out[wears] + leaf_open(d.leaf, d.open * d.open * (3 - 2 * d.open))
+    out
 
 folk_paints = [vec3(0.55, 0.36, 0.3), vec3(0.32, 0.42, 0.5), vec3(0.45, 0.48, 0.32), vec3(0.6, 0.5, 0.34)]
 
@@ -267,6 +329,7 @@ public define walk_on_step(edit w: Walk, hands: Steer, land: Terrain, dt: f32, o
     w.near = ground_under(edit a, w.near, (p: Vec3) -> f32: firm_at(land, out.ice, p))
     w.trunks = things_under(edit a, w.trunks, (p: Vec3) -> list of Body: trunks_near(land, tree_kinds(), p, 10))
     water_at(edit a, wet_at(land, out.ice, walker_at(w)))
+    doors_go(edit w, edit a, dt)
     guards_go(edit w, edit a, land, dt)
     folk_go(edit w, edit a, dt)
     go_by(edit a, hands, dt, (p: Vec3) -> f32: firm_at(land, out.ice, p))
@@ -275,12 +338,10 @@ public define walk_on_step(edit w: Walk, hands: Steer, land: Terrain, dt: f32, o
     came = steps_heard(edit soles, a, dt)
     w.soles = soles
     loop s in came:
-        on = underfoot(land, out, s.at)
+        on = if any(w.rooms, (q: Part): q.kind is "room floor" and is_on(q, s.at)) then "wood" else underfoot(land, out, s.at)
         # A bush that one goes through is heard as well.
         all = if on is not "water" and is_in_leaves(land, tree_kinds(), s.at) then [on, "leaves"] else [on]
-        loop what in all:
-            w.steps = append(part(w.steps, max(0, length(w.steps) - 7), length(w.steps)), Stepped{..s, on: what})
-            w.stepped += 1
+        loop what in all: said_by_foot(edit w, Stepped{..s, on: what})
 
 public define walker_at(w: Walk) -> Vec3:
     # no example: needs a land - proven by test_one_walks_into_a_wall_and_not_through_it
@@ -355,6 +416,37 @@ define test_one_walks_into_a_wall_and_not_through_it():
     with_walls(edit w, new_column(), new_space(vec3(0, -10, 0)), 2)
     loop _i in 0 until 400: walk_on_step(edit w, ahead, land, 1 / 60)
     require walker_at(w).z > 8
+
+define test_a_door_opens_for_who_comes():
+    land = new_terrain(3)
+    flat = (_p: Vec3) -> f32: high_at(land, vec3(0, 0, 0)) + 0.4
+    built = build([fit(draw_castle(1, "hall", [vec3(-8, 0, 9), vec3(8, 0, 9)]), "door", vec3(0.5, flat(vec3(0, 0, 0)) + 1, 13), 1, flat)], flat, castle_kit)
+    doors = castle_doors(built)
+    require length(doors) is 1
+    in_door = doors[0].middle
+    edit space = new_space(vec3(0, -10, 0))
+    edit who = new_world()
+    edit bodies: Column<Body> = new_column()
+    edit pieces: list of Piece = [piece(box(vec3(60, 1, 60)), vec3(0, in_door.y - 0.52, 0), quat_none())]
+    loop p in built[0].all.parts where p.kind is not "door leaf" and p.form is Form.block:
+        choose castle_solid("hall", p):
+            some(q) then pieces = append(pieces, piece(box(q.size), q.at, q.turned))
+            none then _ = 0
+    all = standing(edit space, pieces)
+    one = create(edit who)
+    put(edit bodies, who, one, fixed(all, vec3(0, 0, 0)))
+    outwards = turn(doors[0].turned, vec3(0, 0, 1))
+    edit w = walk_from(add(in_door, scale(outwards, 4)), scale(outwards, -1), land, bodies, space, 1)
+    still = Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}
+    ahead = Steer{..still, go: vec2(0, 1)}
+    with_doors(edit w, built)
+    loop _i in 0 until 30: walk_on_step(edit w, still, land, 1 / 60)
+    require w.doors[0].open is 0 and w.doors[0].id is not none
+    loop _i in 0 until 270: walk_on_step(edit w, ahead, land, 1 / 60)
+    inside = dot(sub(walker_at(w), in_door), outwards)
+    require inside < -0.8 and abs(walker_at(w).y - in_door.y) < 0.4 and any(w.steps, (s: Stepped): s.on is "wood")
+    loop _i in 0 until 200: walk_on_step(edit w, ahead, land, 1 / 60)
+    require w.doors[0].open is 0 and length(keys(rooms_seen(w))) is 1
 
 define test_ice_that_holds_is_walked_on():
     # A lake in a high land, with nothing round it.
