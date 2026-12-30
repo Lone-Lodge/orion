@@ -26,6 +26,14 @@ define loading_screen() -> LoadingScreen:
 
 `draw` gets how far it has come as `share`, from 0 to 1, and `open`, which goes from 0 to 1 as the game comes into sight.
 
+## The menu first
+
+With `first = "menu"` under `screen` in `game.config` a game on `engine` shows the mark for a moment and then its name and menu, while
+the world is made ready behind them. Who chooses to play before that sees this screen, for what is left and no longer. Without it the
+game itself comes first. The menu moves also while `fresh`, `prepare` and the first picture work: each time the program hands
+something to the card (`breathe` in [`gpu`](../gpu/README.md)), a picture is shown if it is time for one. A long stretch that only counts holds it up, and belongs
+in [`soon`](../soon/README.md) or gets a `breathe()` of its own. In a browser where a program cannot wait (Safari before 27) the menu comes when the world is made. A program that `orbit run` has started goes straight into the game, and a page shows the menu also with the editor in it.
+
 ## What it waits for
 
 What [`pending`](../pending/README.md) is told of: shaders, what `soon` makes on another core, files of `stream` and `assets`, land of
@@ -38,8 +46,8 @@ far away in a large world comes as one walks there, as always.
 
 - **Another place in the same game**: call `load_again()` when it goes there. The screen comes back only if there is something to
   wait for. The menu's "Begin again", "New" and "Open" do it by themselves.
-- **In a window** the screen is there before the game is made. While `prepare` works it stands still, so what is heavy is
-  better made with [`soon`](../soon/README.md).
+- **In a window** the screen is there before the game is made, and moves on each time something is handed to the card. What only
+  counts for long is better made with [`soon`](../soon/README.md).
 - **In a page** the same mark is there while the program is fetched, drawn by the page itself: `orionLoading` in
   `runtime/orion_screen.js`. This goes for every program with a window, also without `engine`. A page of your own has the colours in
   `--orion-ground`, `--orion-ink` and `--orion-accent`, and `data-loading="none"` on the canvas is without it.

@@ -27,6 +27,11 @@ build() {
     rm -rf "${work:?}/$1"
     mkdir -p "$work/$1"
     cp -R "$(ls -d "tests/speed/$1" "examples/$1" "games/$1" 2>/dev/null | head -1)"/. "$work/$1"
+    # The game is what is counted, and not the menu that comes before it.
+    if [ -f "$work/$1/game.config" ]; then
+        grep -v '^ *first = "menu"' "$work/$1/game.config" > "$work/$1/plain" || true
+        mv "$work/$1/plain" "$work/$1/game.config"
+    fi
     (cd "$work/$1" && "$ROOT/dist/orbit.exe" web "$1.or" --quick --live) > "$work/$1.log" 2>&1 || { echo "  FAIL $1 does not build"; cat "$work/$1.log"; return 1; }
 }
 check() { build "$1" && node tools/speed.js "$work" "$1"; }

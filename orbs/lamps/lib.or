@@ -1,7 +1,7 @@
 # lamps - hundreds of lamps on the graphics card, where each place asks only those that reach it.
 #
 #   Lamp  Beam  spot  shining_panel
-#   on the card: lay_lamps  divided  lamp_records  shape_of_beam  same_squares
+#   on the card: lay_lamps  divided  lamp_records  shape_of_beam  same_squares  lie_anywhere
 #   for shaders: Near  lamps_at  lamp_number  near_lamp  aimed_at  closest_on
 #   for shadows: lamp_worth  most_worth  face_ahead  seen_by_lamp  deep_on_a_face  on_a_face  OnFace
 #
@@ -34,9 +34,10 @@ public define shining_panel(l: Lamp, ahead: Vec3, across: f32, high: f32) -> Bea
 #
 # All of it is one list of `Lamp`, since a page lets a shader read few lists. First three that
 # say where three squares of cells lie on the land round the eye, each four times as wide as the
-# one before. Then three for each lamp: the lamp, what its shadow is like, and what its shape
-# is. Then plain numbers,
-# seven to a `Lamp`: where the list of each cell begins and how long it is, and all those lists.
+# one before. When all that is lit fits in one square of the smallest cells, that one lies there wherever the eye
+# is, and the others are nowhere: then what lies outside it is known at once to have no lamp. Then three for each lamp:
+# the lamp, what its shadow is like, and what its shape is. Then where the list of each cell begins and how long
+# it is, three cells to a `Lamp` so that a place reads one of them, and last those lists, seven numbers to a `Lamp`.
 
 squares = 3
 # Cells along a side of a square, and how many metres the smallest are.
@@ -64,6 +65,26 @@ public define same_squares(one_eye: Vec3, other: Vec3, cell: f32 = cell_metres) 
 
 define count(n: number) -> list of number: loop i in 0 until n: collect i
 
+define least_corner(balls: list of Lamp) -> Vec2:
+    if length(balls) is 0: return vec2(0, 0)
+    vec2(least(balls, (l: Lamp) -> f32: l.at.x - l.reach), least(balls, (l: Lamp) -> f32: l.at.z - l.reach))
+
+define least(balls: list of Lamp, side: (Lamp) -> f32) -> f32:
+    edit out = side(balls[0])
+    loop l in balls: out = min(out, side(l))
+    out
+
+# Whether all that is reached fits in one square of the smallest cells.
+define lies_in_one(balls: list of Lamp, cell: f32) -> truth:
+    if length(balls) is 0: return true
+    corner = least_corner(balls)
+    all(balls, (l: Lamp) -> truth: l.at.x + l.reach - corner.x < cells_across * cell and l.at.z + l.reach - corner.y < cells_across * cell)
+
+# Whether `lay_lamps` lays them the same wherever the eye is.
+public define lie_anywhere(lamps: list of Lamp) -> truth:
+    example lie_anywhere([Lamp{at: vec3(0, 2, 0), reach: 5, colour: vec3(1, 1, 1)}]) is true
+    lies_in_one(loop l in lamps: collect Lamp{..l, reach: l.reach + slack}, cell_metres)
+
 # The whole list for the card, without shadows. Only `lamp_records` of it change when a lamp gets
 # another colour or shadow.
 public define lay_lamps(lamps: list of Lamp, eye: Vec3) -> list of Lamp:
@@ -83,13 +104,16 @@ public define divided(balls: list of Lamp, records: list of Lamp, eye: Vec3, cel
     require length(records) is length(balls) * 3
     base = lamp_records(length(balls))
     cells = cells_across * cells_across
+    alone = lies_in_one(balls, cell)
+    used = if alone then 1 else squares
+    corners = loop square in 0 until used: collect if alone then least_corner(balls) else corner_of(square, eye, cell)
     # Which lamp reaches which cell, in the order of the lamps.
     edit cell_of: list of number = []
     edit lamp_of: list of number = []
-    edit many = loop _i in 0 until cells * squares: collect 0
-    loop square in 0 until squares:
+    edit many = loop _i in 0 until cells * used: collect 0
+    loop square in 0 until used:
         wide = cell_wide(square, cell)
-        corner = corner_of(square, eye, cell)
+        corner = corners[square]
         loop i, l in balls:
             r = l.reach
             x = l.at.x - corner.x
@@ -106,21 +130,23 @@ public define divided(balls: list of Lamp, records: list of Lamp, eye: Vec3, cel
                         many[where] = many[where] + 1
     edit values: list of f32 = []
     edit next: list of number = []
-    edit from = cells * squares * 2
-    loop n in many:
+    head = (cells * used + 2) // 3 * 7
+    edit from = head
+    loop i, n in many:
         values = append(values, from as f32)
         values = append(values, n as f32)
+        if i % 3 is 2: values = append(values, 0 as f32)
         next = append(next, from)
         from += n
     edit listed: list of f32 = loop _i in 0 until length(cell_of): collect 0 as f32
     loop i, where in cell_of:
-        listed[next[where] - cells * squares * 2] = lamp_records(lamp_of[i]) as f32
+        listed[next[where] - head] = lamp_records(lamp_of[i]) as f32
         next[where] = next[where] + 1
+    loop _i in length(values) until head: values = append(values, 0 as f32)
     values = values + listed
     loop _i in 0 until 6: values = append(values, 0 as f32)
     heads = loop square in 0 until squares:
-        corner = corner_of(square, eye, cell)
-        collect Lamp{at: vec3(corner.x, corner.y, cell_wide(square, cell)), reach: square * cells * 2, colour: vec3(base, 0, 0)}
+        collect if square < used then Lamp{at: vec3(corners[square].x, corners[square].y, cell_wide(square, cell)), reach: square * cells, colour: vec3(base, 0, 0)} else Lamp{at: vec3(0, 0, 0), reach: 0, colour: vec3(base, 0, 0)}
     packed = loop i in 0 until length(values) // 7:
         k = i * 7
         collect Lamp{at: vec3(values[k], values[k + 1], values[k + 2]), reach: values[k + 3], colour: vec3(values[k + 4], values[k + 5], values[k + 6])}
@@ -155,8 +181,12 @@ public define lamps_at(place: Vec3, lamps: list of Lamp, first: number = 0) -> N
         z = floor((place.z - h.at.y) / h.at.z)
         if x >= 0 and z >= 0 and x < cells_across and z < cells_across:
             base = first + to_whole(h.colour.x)
-            at = to_whole(h.reach + (z * cells_across + x) * 2)
-            return Near{count: to_whole(value_at(lamps, base, at + 1)), from: to_whole(value_at(lamps, base, at)), base: base}
+            at = to_whole(h.reach + z * cells_across + x)
+            three = lamps[base + at // 3]
+            k = at % 3
+            from = if k is 0 then three.at.x else if k is 1 then three.at.z else three.colour.x
+            many = if k is 0 then three.at.y else if k is 1 then three.reach else three.colour.y
+            return Near{count: to_whole(many), from: to_whole(from), base: base}
     Near{count: 0, from: 0, base: 0}
 
 define value_at(lamps: list of Lamp, base: number, n: number) -> f32:
@@ -293,6 +323,24 @@ define test_every_lamp_that_reaches_a_place_is_found_there():
         listed += near.count
     # And not all of them: a place asks a few.
     require listed < 400 * 12
+
+# Lit windows of a castle far from the eye: every place asks few, and what lies outside asks nothing but where they are.
+define test_lamps_that_lie_together_are_asked_the_same_from_anywhere():
+    lamps = loop i in 0 until 40: collect Lamp{at: vec3(300 + i * 37 % 61, 9, i * 53 % 83 - 40), reach: 7, colour: vec3(1, 0.7, 0.4)}
+    laid = lay_lamps(lamps, vec3(0, 5, 0))
+    require laid is lay_lamps(lamps, vec3(-900, 5, 70)) and lie_anywhere(lamps) and not lie_anywhere(many_lamps(300))
+    edit listed = 0
+    loop i in 0 until 400:
+        place = vec3(290 + i * 17 % 83, 9, i * 29 % 101 - 50)
+        near = lamps_at(place, laid)
+        edit found: list of number = []
+        loop k in 0 until near.count: found = append(found, (lamp_number(near, k, laid) - squares) // 3)
+        loop n, l in lamps:
+            if distance(l.at, place) < l.reach: require has(found, n)
+        listed += near.count
+    # Cells of 16 metres, as it was so far from the eye, gave sixteen a place.
+    require listed < 400 * 3
+    require lamps_at(vec3(0, 0, 0), laid).count is 0
 
 define test_a_lamp_that_moves_a_little_is_still_found():
     l = Lamp{at: vec3(3.9, 1, 0.1), reach: 4, colour: vec3(1, 1, 1)}

@@ -14,6 +14,7 @@ screen:
     meter = true                   # shows how fast it goes
     display = 2                    # which screen, 1 for the one with the taskbar
     in_step = false                # V-sync off
+    first = "menu"                 # the name and the menu at once, and the world is made ready behind them
     bright = 1.1                   # and contrast: 1 is as the game was made
     most = 60                      # pictures a second at most; left out, as many as the screen shows
 picture:
@@ -28,6 +29,7 @@ sound:
     groups = {"music": 0.5, "steps": 0.9}
     headphones = false             # hears above and behind: for headphones, not for loudspeakers
     mono = false                   # both ears get all there is
+    reads = false                  # a voice reads the menus
     away = false                   # quiet while another window is used
 steering:
     keys = {"jump": ["space", "south"], "ahead": ["w", "up"]}
