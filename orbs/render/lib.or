@@ -6763,15 +6763,16 @@ define lamp_close_to(all: list of Lamp, n: number, was: Vec3) -> number:
 
 # Lamps that are carried about are drawn whole each time, or their six faces would not fit, and so only a few of them
 # in one picture: at most `most`, those first whose shadows are the farthest behind in what matters most to the eye.
-define to_follow(slots: list of Slot, all: list of Lamp, eye: Vec3, ahead: Vec3, waits: f32, most: number) -> list of number:
-    most_worth((loop s in slots: collect if s.lamp < 0 or s.age < waits then 0 else far_behind(s, all[s.lamp], eye) * (0.001 + lamp_worth(all[s.lamp], eye, ahead))), most)
+# `slack` is how many metres a flame may sway without its shadows being drawn anew.
+define to_follow(slots: list of Slot, all: list of Lamp, eye: Vec3, ahead: Vec3, waits: f32, most: number, slack: f32 = 0.008) -> list of number:
+    most_worth((loop s in slots: collect if s.lamp < 0 or s.age < waits then 0 else far_behind(s, all[s.lamp], eye, slack) * (0.001 + lamp_worth(all[s.lamp], eye, ahead))), most)
 
 # How far a lamp has gone since its shadows were drawn, or 0 when they are as good as right. A flame that flickers
 # reaches a little farther or shorter all the time, and one that sways far off moves its shadows by less than one sees.
-define far_behind(s: Slot, l: Lamp, eye: Vec3) -> f32:
+define far_behind(s: Slot, l: Lamp, eye: Vec3, slack: f32) -> f32:
     away = distance(l.at, s.at)
     other = abs(l.reach - s.reach) > s.reach * 0.1
-    if away <= max(0.008, distance(l.at, eye) * 0.002) and not other then 0 else if other then away + 0.1 else away
+    if away <= max(slack, distance(l.at, eye) * 0.002) and not other then 0 else if other then away + 0.1 else away
 
 define test_lamps_that_are_carried_take_turns():
     # Ten that walk, some far from the eye: one of them in each picture, and nobody is left behind for long.
@@ -6795,15 +6796,29 @@ define test_lamps_that_are_carried_take_turns():
 # Which faces of which slot are drawn now.
 type Facing: slot: number, faces: list of number
 
+# While the sun is up it drowns all but the glow close to a fire. Then what has its roots where they were stands still for the lamps
+# though the wind bends it, a flame may sway without its shadows being drawn anew, and one lamp has its turn in each picture.
+define is_by_day(l: Daylight) -> truth: max(l.sunlight.x, max(l.sunlight.y, l.sunlight.z)) > 1.6
+
+define test_the_sun_outshines_fires_until_it_sets():
+    require is_by_day(day(12)) and is_by_day(day(17)) and not is_by_day(day(18.5)) and not is_by_day(day(23))
+    fire = Lamp{at: vec3(0, 1, 0), reach: 8, colour: vec3(6, 3, 1)}
+    slot = Slot{..no_slot(), lamp: 0, at: fire.at, reach: 8, drawn: true, age: 1}
+    sways = [Lamp{..fire, at: vec3(0.1, 1.1, 0)}]
+    require to_follow([slot], sways, vec3(0, 2, 5), vec3(0, 0, -1), 0, 1) is [0]
+    require to_follow([slot], sways, vec3(0, 2, 5), vec3(0, 0, -1), 0, 1, 0.3) is []
+
 # First what is missing or has changed, the best lamps first. Then what moves, a little in each
 # picture: every other time by the lamp that lights the most.
 define draw_lamp_shades(edit r: Render, v: View, air: Air, all: list of Copies):
-    still = loop i, c in all: collect if c.shade and stands_still(r, i) then c else nothing_of(c)
-    moving = loop i, c in all: collect if c.shade and not stands_still(r, i) then c else nothing_of(c)
+    by_day = is_by_day(v.light)
+    stays = loop i in 0 until length(all): collect if by_day then is_rooted(r, i) else stands_still(r, i)
+    still = loop i, c in all: collect if c.shade and stays[i] then c else nothing_of(c)
+    moving = loop i, c in all: collect if c.shade and not stays[i] then c else nothing_of(c)
     moves = any(moving, (c: Copies) -> truth: c.items.count > 0)
     edit standing = 0
     loop i, k in r.lit_by.kept:
-        if still[i].items.count > 0: standing = wrapped(standing * 31 + k.stamp) % 1000000007
+        if still[i].items.count > 0: standing = wrapped(standing * 31 + (if by_day then k.rooted else k.stamp)) % 1000000007
     # A still is right at once, whatever was drawn before it.
     if standing is not r.lit_by.standing or v.step is 0:
         r.lit_by.slots = loop s in r.lit_by.slots: collect if s.lamp >= 0 then Slot{..s, left: all_faces} else s
@@ -6812,9 +6827,10 @@ define draw_lamp_shades(edit r: Render, v: View, air: Air, all: list of Copies):
     edit near_by = 1
     loop q in r.lit_by.slots:
         if q.lamp >= 0: near_by = max(near_by, length(keep(moving, (c: Copies) -> truth: c.items.count > 0 and c.from < 30 and (c.within.w <= 0 or distance(q.at, vec3(c.within.x, c.within.y, c.within.z)) < q.reach + c.within.w))))
-    turns = clamp(lamp_draws // (6 * near_by), 1, 4)
+    turns = if by_day then 1 else clamp(lamp_draws // (6 * near_by), 1, 4)
+    slack = if by_day then 0.3 else 0.008
     few = faces_now(r, v) is 1 or turns is 1
-    follow = if v.step is 0 then to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, 0, 1000) else to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, 0, if few then 1 else max(turns // 2, 1))
+    follow = if v.step is 0 then to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, 0, 1000) else to_follow(r.lit_by.slots, r.lit_by.all, v.eye.from, air.ahead, 0, if few then 1 else max(turns // 2, 1), slack)
     loop k in follow:
         s = r.lit_by.slots[k]
         l = r.lit_by.all[s.lamp]
@@ -6842,7 +6858,7 @@ define draw_lamp_shades(edit r: Render, v: View, air: Air, all: list of Copies):
         worths = append(worths, if (now | s.busy | s.due) is 0 or s.lamp < 0 or has(follow, k) then 0 else (0.001 + lamp_worth(r.lit_by.all[s.lamp], v.eye.from, air.ahead)) * old)
     # A computer has time for four, also when it is late: they are small pictures of few things. With one of them in a picture
     # the shadows in a street came up to eight pictures after those who threw them.
-    loop k in most_worth(worths, if r.dense then 1 else max(turns - length(follow), 1)):
+    loop k in most_worth(worths, if by_day then 1 - length(follow) else if r.dense then 1 else max(turns - length(follow), 1)):
         s = r.lit_by.slots[k]
         # Where much moves a telephone takes a few of them at a time.
         due = if s.due is 0 then busy[k] | s.busy else s.due

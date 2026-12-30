@@ -1178,6 +1178,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **A battle by day costs the card less** - while the sun is up what has roots stands still for the shadows of fires, though the wind bends it, and one fire has its turn in each picture:
+  a fifth as many triangles. What `flesh` draws and a horse's harness are no longer drawn into the blocks light bounces between, trees have a fourth form far off, and
+  `without_small` in `detail` leaves out what is less than a pixel of a town.
+- **`orbit run --record` says which shader took the time** - each `make a look ready` has the shader's name in it, and `wait for a look` is when the program stood still for one.
 - **A large game begins sooner after it is built** - the first version that `orbit run` shows takes the parts that are built already as fast as can be, and builds in a hurry only the rest.
   Figures of `extras` are read seven times faster: their pictures are no longer copied for each row.
 - **120 pictures a second where the screen shows them** - `render` gives up pixels, down to two thirds each way, for as many pictures as the screen shows, `aims` (120) at most.
