@@ -31,7 +31,7 @@ case "$(uname -s)" in
 esac
 
 # What changed, and with it which of the slow gates have something to say about it.
-touched="" slices="wasm_conformance screen_test" slow="$GATES"
+touched="" slices="wasm_conformance screen_test orb_test" slow="$GATES"
 if [ "${1:-}" = --touched ]; then
     touched="$ROOT/dist/.gates/touched.txt"
     bash tools/touched.sh ${2:-} > "$touched" || exit 1
@@ -93,6 +93,8 @@ $name"*) return 0 ;; esac; done
         esac
         slow="$slow $gate"
     done
+    # The tests of a few orbs are one gate. Those of all of them take a quarter of an hour, and are cut.
+    [ -z "${ONLY// /}" ] || slices="${slices/ orb_test/}"
     [ -z "${REACHED// /}" ] || { slow="$slow reached"; slices="$slices reached"; }
     echo "  changed: $(echo $files | wc -w) files, orbs: ${ONLY:-none}${compiler:+ and the compiler}; reached: $(echo $REACHED | wc -w)"
 fi
@@ -137,6 +139,7 @@ wanted() {
 weight() {
     case "$1" in
         reached:*) echo $((10 + $(echo $REACHED | wc -w) / 3)) ;;
+        orb_test:*) echo 330 ;;
         example_check|orb_test) [ -n "$touched" ] && echo 110 || echo 250 ;;
         wasm_conformance:*) [ -n "$touched" ] && echo 100 || echo 250 ;; value_check) echo 180 ;;
         speed_test) [ "$(uname -s)" = Linux ] && echo 120 || echo 230 ;; test) echo 100 ;; fuzz_test) echo 40 ;;
@@ -197,7 +200,7 @@ fail=0
 rest=""
 for gate in $picked; do
     case "$gate" in
-        test|wasm_conformance*|reached*|orb_test|screen_test*|value_check|count_test|example_check|speed_test|play_test|fuzz_test) run_gate "$gate" || fail=1 ;;
+        test|wasm_conformance*|reached*|orb_test*|screen_test*|value_check|count_test|example_check|speed_test|play_test|fuzz_test) run_gate "$gate" || fail=1 ;;
         *) rest="$rest $gate" ;;
     esac
 done
