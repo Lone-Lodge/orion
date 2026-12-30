@@ -18,6 +18,7 @@ use material
 use math
 use render
 use shape
+use tracks
 
 # --- What was measured ---
 
@@ -181,17 +182,30 @@ define moved(place: Vec3, up: f32, b: Blown) -> Vec3:
     shake = sin(b.time * 2.3 + place.x * 2.1 + place.z * 1.7) + 0.5 * sin(b.time * 5.1 + place.x * 7 + place.y * 5)
     add(scale(b.way, much * (0.5 + 0.5 * shake)), vec3(0, much * 0.3 * shake, 0))
 
-public define stand_plant(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, blown: Blown) -> Surface:
+# Those who go through it now push it aside, and where somebody has gone it lies down for a while.
+public define stand_plant(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, blown: Blown, nudges: list of Nudge, lies: list of TrackCell, trodden: TracksNow) -> Surface:
     at = items[to_whole(parts[item].item)].at
     s = stand_cut(corner, item, corners, faces, items, parts, air)
     if air.mist < 0: return s
-    put_at(s, add(s.place, moved(s.place, s.place.y - at.y, blown)), air)
+    up = s.place.y - at.y
+    edit place = add(s.place, moved(s.place, up, blown))
+    if distance(at, air.eye) < lies_down_until:
+        pressed = trodden_grass(vec3(s.place.x, 0, s.place.z), lies, trodden)
+        soft_part = clamp(up * 3, 0, 1) * min(up, 0.7)
+        place = add(place, vec3(pressed.x * soft_part, 0 - pressed.y * soft_part * 0.8, pressed.z * soft_part))
+        if nudges[0].wide > 0: place = add(place, nudged(place, at, nudges))
+    put_at(s, place, air)
 
-public define stand_tree(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, blown: Blown) -> Surface:
+lies_down_until = 30
+
+public define stand_tree(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, parts: list of Cutout, air: Air, blown: Blown, nudges: list of Nudge) -> Surface:
     at = items[to_whole(parts[item].item)].at
     s = stand_cut(corner, item, corners, faces, items, parts, air)
     if air.mist < 0 or s.on.y < 2: return s
-    put_at(s, add(s.place, scale(moved(s.place, s.place.y - at.y, blown), 0.6)), air)
+    edit place = add(s.place, scale(moved(s.place, s.place.y - at.y, blown), 0.6))
+    # Twigs give way, the more the farther out they are.
+    if nudges[0].wide > 0 and distance(at, air.eye) < lies_down_until: place = add(place, scale(nudged(place, vec3(at.x, place.y - 1, at.z), nudges), soft(0.15, 1, distance(vec3(place.x, 0, place.z), vec3(at.x, 0, at.z)))))
+    put_at(s, place, air)
 
 define put_at(s: Surface, place: Vec3, air: Air) -> Surface:
     at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
@@ -248,7 +262,7 @@ define paint_wood(s: Surface, air: Air, tints: Layers, bumps: Layers, lamps: lis
         if moss > 0:
             m = spread_at(tints, 27, near, right, under)
             deep = 0.35 + 3.2 * m.y
-            colour = mix(colour, scale(vec3(m.x * 0.33, m.y * 0.46, m.z * 0.36), min(deep, 1.6)), moss * 0.85)
+            colour = mix(colour, scale(vec3(m.x * 0.22, m.y * 0.29, m.z * 0.2), min(deep, 1.6)), moss * 0.85)
             lump = spread_at(bumps, 27, near, right, under)
             facing = norm(add(facing, scale(vec3(lump.x * 2 - 1, 0, 1 - lump.y * 2), moss * 1.5)))
             rough = rough + (0.95 - rough) * moss
@@ -287,9 +301,10 @@ type Square: across: number, down: number, grows: list of list of Copy
 # How they are drawn: as they are seen, as they throw shadows and as they have moved.
 # `trees` and `plants` in squares round the eye, and `shown` what the card has of them, sorted anew
 # when the eye has gone some way from `eye`.
-public type Oldwood: materials: Materials, trees: list of Kind, plants: list of Kind, tree_squares: list of Square, plant_squares: list of Square, shown: list of Copies, held: list of Given, eye: Vec3, wood: Wood, tree_looks: Look, plant_looks: Look, way: Vec3, few: truth
+public type Oldwood: materials: Materials, trees: list of Kind, plants: list of Kind, things: list of Kind, tree_squares: list of Square, plant_squares: list of Square, shown: list of Copies, held: list of Given, eye: Vec3, wood: Wood, tree_looks: Look, plant_looks: Look, way: Vec3, few: truth, still: table of Given
 
 tree_kinds = ["fir_a", "fir_b", "fir_c", "pine_a", "young_a", "young_c"]
+thing_kinds = ["log_a", "log_b", "stump_a", "stump_b", "roots_a", "rock_a", "rock_b", "rock_c", "rock_d", "rock_e"]
 plant_kinds = ["thicket", "flowers", "ferns", "moss", "sticks", "seedlings", "bushes", "red flowers"]
 
 # What grows in place of each where there are `few` kinds. Each kind costs the card the same work however little
@@ -335,13 +350,19 @@ define kind_of(name: text, m: Mesh, far: f32) -> Kind:
     d = crown_in_pieces(m)
     Kind{name: name, near: fine_model(d), far: fine_model(for_afar(d, far * 0.0012)), extra: []}
 
+# What is all of stone or bark is made coarser by itself as it is farther off.
+define solid_kind(name: text, m: Mesh) -> Kind:
+    d = fine_model(in_pieces(m))
+    Kind{name: name, near: d, far: d, extra: []}
+
 # What takes long to make of the forest: its photos unpacked, and each of its trees and plants. It may be made on another core, with `soon`.
-public type Timber: photos: list of Source, wood: Wood, trees: list of Kind, plants: list of Kind
+public type Timber: photos: list of Source, wood: Wood, trees: list of Kind, plants: list of Kind, things: list of Kind
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define timber() -> Timber:
     wood = wood_in(embed "wood.bin")
-    Timber{photos: photos_in(embed "sheets.bin"), wood: wood, trees: loop name in tree_kinds: collect kind_of(name, shape_of(wood, name), trees_near), plants: loop i in 0 until length(plant_kinds): collect kind_of(plant_kinds[i], plants_of(wood, i), plants_near)}
+    Timber{photos: photos_in(embed "sheets.bin"), wood: wood, trees: loop name in tree_kinds: collect kind_of(name, shape_of(wood, name), trees_near), plants: loop i in 0 until length(plant_kinds): collect kind_of(plant_kinds[i], plants_of(wood, i), plants_near),
+        things: loop name in thing_kinds: collect solid_kind(name, shape_of(wood, name))}
 
 # The forest, with nothing painted yet: `load_more` paints a part at a time until it says no, so that a
 # page can go on meanwhile. `side` is how many pixels wide its pictures are, 256 for a phone, and
@@ -352,9 +373,9 @@ public define oldwood(side: number = 512, way: Vec3 = Vec3{x: 0.8, y: 0, z: 0.4}
 # The same of what was made before.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define oldwood_of(made: Timber, side: number = 512, way: Vec3 = Vec3{x: 0.8, y: 0, z: 0.4}, few = false) -> Oldwood:
-    Oldwood{materials: new_materials(side, made.photos), trees: made.trees, plants: made.plants, tree_squares: [], plant_squares: [], shown: [], held: [], eye: vec3(0, 0, 0), wood: made.wood, way: way,
-        tree_looks: own_form(shader_of(stand_tree), shader_of(paint_wood), moves: ["blown"]),
-        plant_looks: own_form(shader_of(stand_plant), shader_of(paint_wood), moves: ["blown"]), few: few}
+    Oldwood{materials: new_materials(side, made.photos), trees: made.trees, plants: made.plants, things: made.things, tree_squares: [], plant_squares: [], shown: [], held: [], eye: vec3(0, 0, 0), wood: made.wood, way: way,
+        tree_looks: own_form(shader_of(stand_tree), shader_of(paint_wood), moves: ["blown", "nudges"]),
+        plant_looks: own_form(shader_of(stand_plant), shader_of(paint_wood), moves: ["blown", "nudges", "trodden"]), few: few, still: untrodden()}
 
 # Two files for each picture: its colours, and how it leans with how rough it is.
 define photos_in(b: text) -> list of Source:
@@ -419,14 +440,14 @@ define plants_on(across: number, down: number, high: function(f32, f32) -> f32, 
         x = (i + luck(k, 11)) * plant_step
         z = (j + luck(k, 12)) * plant_step
         gap = open(x, z)
-        if gap >= 1 or luck(k, 16) < (gap - 0.6) * 2.5: continue
+        if gap >= 1 or luck(k, 16) < (gap - 0.75) * 3.2: continue
         edit kind = plant_at(x, z, k)
         # Only what is low grows where it is open, as beside a path.
-        if gap > 0.6 and (kind < 3 or kind is 5): kind = if luck(k, 17) < 0.6 then 3 else 4
+        if gap > 0.78 and (kind < 3 or kind is 5): kind = if luck(k, 17) < 0.6 then 3 else 4
         size = (0.7 + 0.45 * luck(k, 15)) * (1 - 0.4 * soft(0.6, 1, gap))
         put_in(edit s, kind, on_slope(a_copy(vec3(x, high(x, z), z), k, size, if kind is 5 then young_paint else plant_paint, 0.02), high))
         # Higher bushes and young firs in groups between the stems.
-        if gap < 0.3 and luck(k, 51) < 0.6 and noise(vec3(x * 0.16, 31, z * 0.16)) > 0.5:
+        if gap < 0.55 and luck(k, 51) < 0.6 and noise(vec3(x * 0.16, 31, z * 0.16)) > 0.44:
             tall = if luck(k, 53) < 0.55 then 6 else 5
             p = vec3(x + either(k, 55) * 0.5, 0, z + either(k, 56) * 0.5)
             put_in(edit s, tall, on_slope(a_copy(vec3(p.x, high(p.x, p.z), p.z), k + 9000, 0.8 + 0.9 * luck(k, 54), if tall is 5 then young_paint else plant_paint, 0.02), high))
@@ -435,7 +456,7 @@ define plants_on(across: number, down: number, high: function(f32, f32) -> f32, 
 define plant_at(x: f32, z: f32, k: number) -> number:
     if noise(vec3(x * 0.35, 7, z * 0.35)) > 0.55: return if noise(vec3(x * 0.6, 17, z * 0.6)) * 0.7 + luck(k, 13) * 0.3 > 0.6 then 1 else 0
     other = noise(vec3(x * 0.6, 17, z * 0.6)) * 0.7 + luck(k, 13) * 0.3
-    if other > 0.56 then 2 else if other > 0.44 then 3 else if other > 0.3 then 4 else if luck(k, 14) < 0.4 then 5 else 3
+    if other > 0.5 then 2 else if other > 0.41 then 3 else if other > 0.3 then 4 else if luck(k, 14) < 0.4 then 5 else 3
 
 # The squares within `far` of the eye: those there were, and new ones where it has come nearer.
 define squares_round(old: list of Square, eye: Vec3, far: f32, wide: f32, make: function(number, number) -> Square) -> list of Square:
@@ -477,10 +498,10 @@ public define stems_round(w: Oldwood, p: Vec3, far: f32) -> list of Vec3:
     out
 
 # What stands around the eye, for `draw_scene`. `high(x, z)` is how high the ground is, and `open(x, z)` how
-# open the forest is there: 0 is dense, from 0.5 there are no trees, from 0.6 the plants get low and few,
-# and from 1 nothing grows. Both have to answer the same each time; `grow_anew` when they no longer do.
+# open the forest is there: 0 is dense, from 0.5 there are no trees, from 0.75 the plants get low and few,
+# and from 1 nothing grows. `trodden` is what `tracks_given` in `tracks` says, for plants that give way. Both have to answer the same each time; `grow_anew` when they no longer do.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define wood_round(edit w: Oldwood, eye: Vec3, time: f32, high: function(f32, f32) -> f32, open: function(f32, f32) -> f32) -> list of Copies:
+public define wood_round(edit w: Oldwood, eye: Vec3, time: f32, high: function(f32, f32) -> f32, open: function(f32, f32) -> f32, trodden: maybe table of Given = none) -> list of Copies:
     if length(w.shown) is 0 or distance(eye, w.eye) > sorts_after:
         w.tree_squares = squares_round(w.tree_squares, eye, trees_far, tree_step * trees_in, (i: number, j: number) -> Square: trees_on(i, j, high, open))
         w.plant_squares = squares_round(w.plant_squares, eye, plants_far, plant_step * plants_in, (i: number, j: number) -> Square: plants_on(i, j, high, open))
@@ -490,13 +511,17 @@ public define wood_round(edit w: Oldwood, eye: Vec3, time: f32, high: function(f
         show_kinds(edit w, w.trees, w.tree_squares, eye, trees_near, w.tree_looks, few_trees)
         show_kinds(edit w, w.plants, w.plant_squares, eye, if w.few then 0 - sorts_after else plants_near, w.plant_looks, few_plants)
         w.eye = eye
-    in_wind(w, w.shown, time)
+    in_wind(w, w.shown, time, trodden)
 
-define in_wind(w: Oldwood, all: list of Copies, time: f32) -> list of Copies:
+define in_wind(w: Oldwood, all: list of Copies, time: f32, trodden: maybe table of Given) -> list of Copies:
     blown = one(Blown{way: w.way, time: time})
     loop c in all:
         edit more = c.more
         more["blown"] = blown
+        choose trodden:
+            some(told) then:
+                loop name in ["lies", "trodden", "nudges"]: more[name] = told[name]
+            none then _ = 0
         collect Copies{..c, more: more}
 
 define show_kinds(edit w: Oldwood, kinds: list of Kind, squares: list of Square, eye: Vec3, near: f32, looks: Look, instead: list of number):
@@ -518,10 +543,10 @@ define show_kinds(edit w: Oldwood, kinds: list of Kind, squares: list of Square,
 define show(edit w: Oldwood, m: Model, these: list of Copy, looks: Look):
     items = keep_data(these)
     w.held = append(w.held, items)
-    w.shown = append(w.shown, in_wood(w, Model{..m, reach: m.reach * 1.15}, items, looks))
+    w.shown = append(w.shown, in_wood(w, Model{..m, reach: m.reach * 1.15}, items, looks, w.still))
 
-define in_wood(w: Oldwood, m: Model, items: Given, looks: Look) -> Copies:
-    leafy(Copies{..copies(m, items, matte), look: some(looks), more: {"tints": w.materials.tints, "bumps": w.materials.bumps}})
+define in_wood(w: Oldwood, m: Model, items: Given, looks: Look, trodden: table of Given) -> Copies:
+    leafy(Copies{..copies(m, items, matte), look: some(looks), more: {"tints": w.materials.tints, "bumps": w.materials.bumps, "lies": trodden["lies"], "trodden": trodden["trodden"], "nudges": trodden["nudges"]}})
 
 # When the ground is another, or the forest more open.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -542,19 +567,28 @@ public define stand(edit w: Oldwood, name: text, x: f32, z: f32, size: f32, high
     w.shown = []
 
 # A thing that lies on the ground, `up` metres over it: `log_a`, `log_b`, `stump_a`, `stump_b`, `roots_a` and `rock_a` to
-# `rock_e`. `turn` is in radians.
-public type Lying: name: text, x: f32, z: f32, turn: f32, size: f32, up: f32
+# `rock_e`. `turn` is in radians. It leans as the ground does, or with its far end `tips` radians up.
+public type Lying: name: text, x: f32, z: f32, turn: f32, size: f32, up: f32, tips: maybe f32 = none
 
-# All that lies at a place, as one. It takes a while: make it once.
+# All that lies at a place, for `draw_scene`, one list for each kind of thing. Make it once.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define lying(w: Oldwood, things: list of Lying, high: function(f32, f32) -> f32) -> Copies:
-    edit all = new_mesh()
-    loop s in things: lay(edit all, shape_of(w.wood, s.name), vec3(s.x, high(s.x, s.z) + s.up, s.z), quat_about(vec3(0, 1, 0), s.turn), s.size)
-    c = in_wood(w, fine_model(in_pieces(all)), keep_data([copy(vec3(0, 0, 0), even, even)]), w.tree_looks)
+public define lying(w: Oldwood, things: list of Lying, high: function(f32, f32) -> f32) -> list of Copies:
     # Kept, since what is lent is gone after one picture, and this is drawn in all of them.
-    edit more = c.more
-    more["blown"] = keep_data([Blown{way: w.way, time: 0}])
-    Copies{..c, more: more}
+    still = keep_data([Blown{way: w.way, time: 0}])
+    loop kind in w.things where any(things, (t: Lying) -> truth: t.name is kind.name):
+        places = loop i, t in things where t.name is kind.name: collect laid(t, i, high)
+        c = in_wood(w, kind.near, keep_data(places), w.tree_looks, w.still)
+        edit more = c.more
+        more["blown"] = still
+        collect Copies{..c, more: more}
+
+define laid(t: Lying, i: number, high: function(f32, f32) -> f32) -> Copy:
+    round = quat_about(vec3(0, 1, 0), t.turn)
+    tone = 0.15 + 0.55 * luck(i, 31)
+    c = Copy{at: vec3(t.x, high(t.x, t.z) + t.up, t.z), turned: round, size: vec3(t.size, t.size, t.size), paint: vec3(tone, tone, tone)}
+    choose t.tips:
+        some(much) then Copy{..c, turned: quat_times(round, quat_about(vec3(0, 0, 1), much))}
+        none then on_slope(c, high)
 
 # The ground with needles, leaves and moss on it: `c` is a model from `cut_model` of `patchwork`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
