@@ -32,7 +32,7 @@ With `first = "menu"` under `screen` in `game.config` a game on `engine` shows t
 the world is made ready behind them. Who chooses to play before that sees this screen, for what is left and no longer. Without it the
 game itself comes first. The menu moves also while `fresh`, `prepare` and the first picture work: each time the program hands
 something to the card (`breathe` in [`gpu`](../gpu/README.md)), a picture is shown if it is time for one. A long stretch that only counts holds it up, and belongs
-in [`soon`](../soon/README.md) or gets a `breathe()` of its own. In a browser where a program cannot wait (Safari before 27) the menu comes when the world is made. A program that is being worked on goes straight into the game.
+in [`soon`](../soon/README.md) or gets a `breathe()` of its own. In a browser where a program cannot wait (Safari before 27) the menu comes when the world is made. A program that `orbit run` has started goes straight into the game, and a page shows the menu also with the editor in it.
 
 ## What it waits for
 
