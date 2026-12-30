@@ -268,6 +268,7 @@ define colour_there(sheet: Image, on: Vec2) -> u32:
     edit r = 0
     edit g = 0
     edit b = 0
+    edit glow = 0
     edit n = 0
     loop j in -4 to 4:
         loop i in -4 to 4:
@@ -275,7 +276,9 @@ define colour_there(sheet: Image, on: Vec2) -> u32:
             r += c & 255
             g += c >> 8 & 255
             b += c >> 16 & 255
+            glow += c >> 24
             n += 1
+    if kind is 3: return r // n | g // n << 8 | b // n << 16 | glow // n << 24
     if kind is 1 then r // n | r // n << 8 | r // n << 16 else r // n | g // n << 8 | b // n << 16
 
 define half_of(m: Image) -> Image:
@@ -512,7 +515,8 @@ define stand_far_extra(corner: number, item: number, corners: list of PackedCorn
         z = add4(scale4(z, 1 - share), scale4(row_at(moves, two + 2, next, part), share))
     s = laid_out(made, weld, who[me].feet, how, x, y, z, dye_at(who, me, to_whole(weld.dye & 7)), air)
     plain = seen_as_light(vec3((weld.plain & 255) / 255, (weld.plain >> 8 & 255) / 255, (weld.plain >> 16 & 255) / 255))
-    Surface{..s, paint: times(s.paint, scale(plain, 1 / evenly))}
+    if made.on.x < 2: Surface{..s, paint: times(s.paint, scale(plain, 1 / evenly))}
+    else: Surface{..s, paint: plain, turned: Quat{..s.turned, w: (weld.plain >> 24) / 255}}
 
 # How light the pictures are where they are neither light nor dark.
 evenly = 0.62
@@ -536,7 +540,8 @@ define laid_out(made: Corner, weld: ExtraWeld, feet: Vec4, how: Vec4, x: Vec4, y
 
 define round_up(v: Vec3, s: f32, c: f32) -> Vec3: vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s)
 
-# What of the picture is there, and in which colour: to the right of 1 hair, with holes, and of 2 as it is.
+# What of the picture is there, and in which colour: to the right of 1 hair, with holes, and of 2 and 3 as it is. To the right
+# of 3 it can also glow and gleam, see `gleams`.
 define laid_on(s: Surface, sheet: Picture) -> Vec4:
     kind = floor(s.on.x)
     laid = colour_at(sheet, s.on.x - kind, s.on.y)
@@ -549,6 +554,13 @@ define laid_on(s: Surface, sheet: Picture) -> Vec4:
         vec4(c.x, c.y, c.z, laid.z)
     else: vec4(seen.x, seen.y, seen.z, 1)
 
+# How strongly what is painted to the right of 3 glows, as much as the picture is filled there, and how much it gleams as
+# metal, as much as the picture of the facings is.
+define gleams(s: Surface, sheet: Picture, facing_sheet: Picture) -> Vec2:
+    kind = floor(s.on.x)
+    if kind > 2.5: vec2(colour_at(sheet, s.on.x - kind, s.on.y).w, colour_at(facing_sheet, s.on.x - kind, s.on.y).w)
+    else: vec2(0, 0)
+
 define leaning(s: Surface, facing_sheet: Picture) -> Vec3:
     f = colour_at(facing_sheet, s.on.x - floor(s.on.x), s.on.y)
     right = norm(vec3(s.turned.x, s.turned.y, s.turned.z))
@@ -557,24 +569,27 @@ define leaning(s: Surface, facing_sheet: Picture) -> Vec3:
 
 define paint_extra(s: Surface, air: Air, sheet: Picture, facing_sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
     c = laid_on(s, sheet)
-    light = clothed(s, vec3(c.x, c.y, c.z), leaning(s, facing_sheet), air, lamps, near_shade, far_shade, lamp_shade, open)
+    light = clothed(s, vec3(c.x, c.y, c.z), leaning(s, facing_sheet), gleams(s, sheet, facing_sheet), air, lamps, near_shade, far_shade, lamp_shade, open)
     vec4(light.x, light.y, light.z, if c.w < 0.45 then 0 else 1)
 
 define paint_whole_extra(s: Surface, air: Air, sheet: Picture, facing_sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
     c = laid_on(s, sheet)
-    clothed(s, vec3(c.x, c.y, c.z), leaning(s, facing_sheet), air, lamps, near_shade, far_shade, lamp_shade, open)
+    clothed(s, vec3(c.x, c.y, c.z), leaning(s, facing_sheet), gleams(s, sheet, facing_sheet), air, lamps, near_shade, far_shade, lamp_shade, open)
 
 define paint_far_extra(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
-    clothed(s, s.paint, norm(s.facing), air, lamps, near_shade, far_shade, lamp_shade, open)
+    clothed(s, s.paint, norm(s.facing), vec2(s.turned.w, 0), air, lamps, near_shade, far_shade, lamp_shade, open)
+
+# How many times as strong as its colour what glows is.
+glows = 5.0
 
 # Cloth is seen from behind too, where it is darker: the inside of a sleeve. Along an edge the corners may lean
 # a little away though it is the outside that is seen, and what is seen always leans towards the eye.
-define clothed(s: Surface, colour: Vec3, facing: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+define clothed(s: Surface, colour: Vec3, facing: Vec3, gleam: Vec2, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
     to_eye = norm(sub(air.eye, s.place))
     behind = dot(norm(s.facing), to_eye) < -0.3
     way = if behind then scale(facing, -1) else facing
     leans = dot(way, to_eye)
-    k = Skin{colour: scale(colour, if behind then 0.5 else 1), facing: if leans < 0 then norm(sub(way, scale(to_eye, leans))) else way, rough: 0.82, metal: 0, glow: 0}
+    k = Skin{colour: scale(colour, if behind then 0.5 else 1), facing: if leans < 0 then norm(sub(way, scale(to_eye, leans))) else way, rough: 0.82 - 0.5 * gleam.y, metal: gleam.y, glow: gleam.x * glows}
     finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
 
 define deep_extra(s: Surface, told: MotionTold, sheet: Picture) -> Vec4:

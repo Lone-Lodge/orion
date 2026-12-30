@@ -39,6 +39,8 @@ draw_scene(edit r, view, houses + crowd(men, [one], eye.from))
   dyed in, and which way it faces **in the directions of the model**, not of the surface.
 - Where a corner lies to the right on them says how it is dyed: 0 to 1 in the garment's colour, 1 to 2 in that of the hair,
   where blue says how much is there, and 2 to 3 not at all: eyes.
+- Above 3 it is painted as it is, for armour and beasts: the colours' alpha says how much it glows, and the alpha of the picture of
+  which way it faces says how much it is metal and how it gleams. [`tools/wilds`](../../tools/wilds) makes such ones.
 - `tools/villagers` makes such a model from the beginning.
 
 ## How long it takes
