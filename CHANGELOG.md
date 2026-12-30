@@ -22,6 +22,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   tuple may be the type of what a lambda takes, `(xs: [number]): length(xs)`.
 - `iter` has `pairs(t)`, a table as a list to sort or count, `zip(a, b)` and `group_by(xs, key)`. What `map_values(t)` holds is known to
   a function handed on with it, `each(map_values(shop.items), (i): i.price)`.
+- `(x): print_line("{x}")` may be handed to `f: function(number)`, which wants no answer; it was refused. `length`, `print_line`, `to_text` and
+  their like are handed on as any function, `each(words, length)`.
 - What is wrong with the question of an `if` is told once, and what stands under it is still its block.
 - `(w: W): w.n` handed to what wants a text stopped the program when it ran; now the compiler refuses it. A loop's name that is called
   no longer brings an orb with a function of that name.

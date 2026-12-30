@@ -8524,7 +8524,12 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` has an empty body (add a body, or check for a keyword used as a variable name)")
     # Without a `->` the ways out may end in different types.
     given = answer_as_declared(ast_value_to_ir(fn_value, scope, if get_or(ret_type_node, "name", "") is "__nothing" then marked(body, "unsaid") else body), name, ret_type, body)
-    body_result = if ends_going_round(body) then after_no_end(given) else given
+    edit body_result = if ends_going_round(body) then after_no_end(given) else given
+    # `say = (x: text): print_line(x)`: nobody asks for an answer, and it has none.
+    if has(ret_type_node, "unsaid") and not has(ret_type_node, "asked") and is_block_terminated(body_result.function) is 0 and get_value_type(body_result.function, body_result.id) is "void":
+        nothing = ir_fn_push(body_result.function, ir_iconst(0))
+        body_result.function = nothing.function
+        body_result.id = nothing.id
     # Return-type guard: the tail expression's storage shape (i64 vs pointer)
     # must match the declared return type. Catches `define f() -> number: "hello"`
     # (returns text) instead of silently returning garbage. Only compares the
@@ -8543,7 +8548,8 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
         # a legal id, a legal position and a legal health, so the mistake is
         # never found where it was made.
         if (not ret_undeclared) and (rt_body is "void" or rt_body is "__nothing"):
-            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` is declared to return `{friendly_type(ret_type)}` but its body gives no value")
+            why = if contains(name, "lambda_") then "this function gives no value, and one is wanted of it here" else "function `{friendly_fn_name(name)}` is declared to return `{friendly_type(ret_type)}` but its body gives no value"
+            compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - {why}")
         if has(ret_type_node, "unsaid") and is_ptr_ir_type(rt_body):
             compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - this function answers a `{friendly_type(rt_body)}` and does not say so; write it, `(...) -> {friendly_type(rt_body)}: ...`")
         if (not ret_undeclared) and signatures_differ(ret_type, rt_body):
@@ -9082,6 +9088,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
             slot_set("edits:handed", 1)
             slot_set(otir_k1("edits:handed", get(node, "name")), 1)
             out = set(node, "name", edits_value_name(get(node, "name")))
+        else if is_word_as_value(get(node, "name")) and slot_has("subst:owner") and slot_get("subst:owner") is not "" and not slot_has(otir_k2("bound", slot_get("subst:owner"), get(node, "name"))):
+            out = word_as_value(node)
     if kind is "Lambda" and edits_walked(names) and has(node, "edited"):
         return edits_lambda(node, exprs[0])
     if kind is "Lambda" and edits_walked(names):
@@ -9174,6 +9182,20 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         out = set(out, "scrutinee", subst_expr(get(node, "scrutinee"), names, exprs))
         out = set(out, "arms", subst_arms(get_list(node, "arms"), names, exprs))
     out
+
+# `each(words, length)` is `each(words, (it): length(it))` for a word the language has by itself.
+define is_word_as_value(name: text) -> truth:
+    (name is "print_line" or name is "print" or name is "length" or name is "to_text" or name is "to_whole" or name is "to_real" or name is "bytes_of" or name is "text_of" or name is "map_keys" or name is "map_values") and get_or(declared_as("tdfn", name), "kind", "") is not "Fn"
+
+define word_as_value(node: table) -> table:
+    name = get(node, "name")
+    line = dfv_line(node)
+    col = dfv_col(node)
+    slot_set("psr:lambdas", slot_get_number("psr:lambdas") + 1)
+    it = {"kind": "Ident", "name": "it", "line": line, "col": col}
+    given = if name is "print_line" or name is "print" then {"kind": "Call", "callee": "to_text", "args": [it], "line": line, "col": col} else it
+    body = {"kind": "Call", "callee": name, "args": [given], "line": line, "col": col}
+    {"kind": "Lambda", "nr": slot_get_number("psr:lambdas"), "params": ["it"], "param_types": [{"kind": "Named", "name": "int"}], "ret": {"kind": "Named", "name": ""}, "body": body, "line": line, "col": col}
 
 # An IfBlock's else is either a Block or a chained IfBlock (else-if ladder).
 define subst_else(node: table, names: [text], exprs: [table]) -> table:
@@ -10196,7 +10218,7 @@ define num_lambda_ret(lam: table) -> table:
         return if is_unsaid_answer(get_map(lam, "ret")) then {"kind": "Named", "name": "int", "unsaid": 1} else {"kind": "Named", "name": "int"}
     if nlam_is_text(get_map(lam, "body"), lam):
         return {"kind": "Named", "name": "text"}
-    {"kind": "Named", "name": "int", "unsaid": 1}
+    if has(lam, "asked") then {"kind": "Named", "name": "int", "unsaid": 1, "asked": 1} else {"kind": "Named", "name": "int", "unsaid": 1}
 
 define nlam_is_text(node: table, lam: table) -> truth:
     loop one in num_answers(node):
@@ -15303,6 +15325,7 @@ define owner_param_at(callee: text, name: text) -> number:
 define said_lambda(node: table, want: table) -> table:
     if get(want, "kind") is not "FnType" or not has(want, "params"): return node
     if get(node, "kind") is "NamedArg": return set(node, "value", said_lambda(get_map(node, "value"), want))
+    if get(node, "kind") is "Lambda" and get_or(get_map(want, "ret"), "name", "") is "__nothing": return said_lambda(for_nothing(node), set(want, "ret", untold_type()))
     if not is_unsaid_lambda(node): return with_answer(node, want)
     given = get_list(want, "params")
     edit types = get_list(node, "param_types")
@@ -15312,10 +15335,19 @@ define said_lambda(node: table, want: table) -> table:
     # Its body is read before anybody knows which places of `(x, 2.5)` hold fractions.
     if get(get_map(want, "ret"), "kind") is "TupleType" and get_or(get_map(node, "ret"), "name", "") is "" then set(made, "ret", unsettled(get_map(want, "ret"))) else with_answer(made, want)
 
+# Handed to `f: function(number)`, a lambda answers nothing, whatever its last line is: `(x): print_line("{x}")`.
+define for_nothing(node: table) -> table:
+    if has(node, "for_nothing") or not has(node, "ret") or not is_unsaid_answer(get_map(node, "ret")): return node
+    body = get_map(node, "body")
+    stmts = if get(body, "kind") is "Block" then get_list(body, "stmts") else [{"kind": "ExprStmt", "expr": body, "meant": 1}]
+    whole = {"kind": "Block", "stmts": append(stmts, {"kind": "ExprStmt", "expr": {"kind": "Int", "value": "0"}})}
+    set(set(node, "body", whole), "for_nothing", 1)
+
 # `f: () -> text = (): 3`: what it is to answer is said, so an answer of another kind is refused.
 define with_answer(node: table, want: table) -> table:
     ret = get_map(want, "ret")
-    if not has(node, "ret") or not is_unsaid_answer(get_map(node, "ret")) or not is_concrete(ret): return node
+    if not has(node, "ret") or not is_unsaid_answer(get_map(node, "ret")): return node
+    if not is_concrete(ret): return if has(node, "for_nothing") then node else set(node, "asked", 1)
     set(node, "ret", unsettled(ret))
 
 define is_unsaid_answer(t: table) -> truth: get(t, "kind") is "Named" and get_or(t, "name", "") is ""
