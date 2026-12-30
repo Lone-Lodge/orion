@@ -15,7 +15,9 @@ async function inPage(folder, viewport, tests) {
     give.end(readFileSync(file));
   });
   await new Promise((done) => { server.listen(0, done); });
-  const browser = await chromium.launch({ channel: 'chromium', args: ['--no-sandbox', '--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE'] });
+  // Without a window most Chromiums do not give back what the card painted. With IN_WINDOW there is one, and OpenGL lays it there.
+  const how = process.env.IN_WINDOW ? ['--use-gl=angle', '--use-angle=gl', '--ignore-gpu-blocklist'] : ['--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE'];
+  const browser = await chromium.launch({ channel: 'chromium', headless: !process.env.IN_WINDOW, args: ['--no-sandbox', '--enable-unsafe-webgpu', ...how] });
   try {
     const page = await browser.newPage({ viewport });
     page.on('pageerror', (e) => says('nothing goes wrong', false, e.message));
