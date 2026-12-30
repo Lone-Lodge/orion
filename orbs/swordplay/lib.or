@@ -1,0 +1,324 @@
+# swordplay - fighting with a blade in the hand: blows that follow on each other, a guard, a parry in time, a leap aside and spells.
+#
+#   Style  read_style  Stroke  stroke_named
+#   Swordsman  swordsman  fences  Wish  FenceNews
+#   meets  Met  bites  is_free_to_go  move_shown  MoveShown  goes_now  rested  is_safe
+#
+#   style = read_style(embed "warden.style")                              what one can do is a text
+#   edit me = swordsman(style)
+#   loop n in fences(edit me, style, Wish{asks: ["light"]}, 1 / 60): ...  `lands` is when the blade is where it hits
+#   choose meets(edit me, style, 12, from, ahead): ...                    somebody strikes at one: hurt, guarded, parried or missed
+#
+# It knows of no model, no picture and no foe: it says what happens and when, and the game does it. See README.md.
+
+use config
+use math
+use scene
+
+public type StrokeSort: fighter, blow, spell, leap, reel
+
+# All that a thing in a style can say. What belongs to which kind is in the README.
+public type StyleEntry: sort: StrokeSort, move: maybe text, from: maybe f32, lands: maybe f32, opens: maybe f32, ends: maybe f32, pace: maybe f32, asked: maybe text, then: maybe table of text, harm: maybe f32, weight: maybe f32, reach: maybe f32, wide: maybe f32, goes: maybe f32, throws: maybe truth, breath: maybe f32, power: maybe f32, waits: maybe f32, safe: maybe Vec2, life: maybe f32, breath_back: maybe f32, power_back: maybe f32, parries: maybe f32, guard: maybe text, guard_from: maybe f32
+
+# One thing to do, in seconds from where it begins: when it `lands`, from when something else may follow (`opens`), and when it is over.
+#   move, from   the movement of the model, and how far into it one begins; `pace` is how fast it is played
+#   asked        the action that begins it out of nothing, and `then` what follows when an action is asked for in the middle of it
+#   harm, weight, reach, wide, throws    what it does to who is hit: `wide` is the angle it sweeps, in radians
+#   goes         how many metres one is taken along
+#   safe         from when until when nothing hits one
+public type Stroke: name: text, sort: StrokeSort, move: text, from: f32, pace: f32, lands: f32, opens: f32, ends: f32, asked: text, then: table of text, harm: f32, weight: f32, reach: f32, wide: f32, goes: f32, throws: truth, breath: f32, power: f32, waits: f32, safe: Vec2
+
+# How somebody fights. `parries` is how many seconds after the guard went up a blow is turned back on who gave it.
+public type Style: strokes: list of Stroke, life: f32, breath: f32, power: f32, breath_back: f32, power_back: f32, parries: f32, guard: text, guard_from: f32
+
+no_stroke = -1
+
+# The words of a style are templates like any other.
+words_file = "template fighter:\n    sort = fighter\ntemplate blow:\n    sort = blow\ntemplate spell:\n    sort = spell\ntemplate leap:\n    sort = leap\ntemplate reel:\n    sort = reel\n"
+
+# The style in a text. What is wrong is told with its place.
+public define read_style(source: text) -> result Style:
+    example is_ok(read_style("fighter me:\n    life = 100"))
+    mark = text_of([1])
+    whole = if starts_with(source, mark) then source else "{mark}style\n{source}\n"
+    choose "{whole}{mark}the words of a style\n{words_file}" as result Scene<StyleEntry>:
+        ok(scene) then style_of(scene)
+        error(why) then error(why)
+
+define style_of(scene: Scene<StyleEntry>) -> result Style:
+    edit s = Style{strokes: [], life: 100, breath: 100, power: 100, breath_back: 25, power_back: 6, parries: 0.2, guard: "", guard_from: 0}
+    loop t in scene.things:
+        h = t.has
+        if h.sort is StrokeSort.fighter:
+            s = Style{
+                ..s, life: h.life or 100, breath: h.breath or 100, power: h.power or 100, breath_back: h.breath_back or 25, power_back: h.power_back or 6,
+                parries: h.parries or 0.2, guard: h.guard or "", guard_from: h.guard_from or 0}
+            continue
+        ends = h.ends or 1
+        s.strokes = append(s.strokes, Stroke{
+            name: t.path, sort: h.sort, move: h.move or t.path, from: h.from or 0, pace: h.pace or 1, lands: h.lands or -1, opens: h.opens or ends, ends: ends, asked: h.asked or "",
+            then: h.then or no_words(), harm: h.harm or 0, weight: h.weight or 0, reach: h.reach or 0, wide: h.wide or 0, goes: h.goes or 0, throws: h.throws or false,
+            breath: h.breath or 0, power: h.power or 0, waits: h.waits or 0, safe: h.safe or vec2(0, 0)})
+    loop k in s.strokes:
+        loop asked in keys(k.then): if place_of(s, get_or(k.then, asked, "")) < 0: return error("`{k.name}` goes over to `{get_or(k.then, asked, "")}`, and there is no such stroke")
+        if k.lands > k.ends or k.opens > k.ends: return error("`{k.name}` is over before it lands or opens")
+    ok(s)
+
+define no_words() -> table of text: {}
+
+define place_of(s: Style, name: text) -> number:
+    loop i, k in s.strokes: if k.name is name: return i
+    no_stroke
+
+# The stroke that is called so.
+public define stroke_named(s: Style, name: text) -> maybe Stroke:
+    example is_some(stroke_named(Style{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}, "cut")) is false
+    i = place_of(s, name)
+    if i < 0 then none else some(s.strokes[i])
+
+# --- One who fights ---
+
+# Who fights, as it is now. It is only data, so it can be kept and sent.
+#   stroke   which one it does, -1 for none, and `since` how many seconds into it it is
+#   guards   for how long the guard has been up, below 0 when it is down
+#   stops    the blade is stuck in something for so many seconds more, and time stands nearly still for it
+#   waits    how long it is until each stroke can be done again
+#   heard    what was asked for while something else was done, and `heard_for` how long ago
+public type Swordsman: life: f32, breath: f32, power: f32, stroke: number, since: f32, landed: truth, guards: f32, stops: f32, waits: list of f32, heard: text, heard_for: f32, way: Vec3, tired: f32
+
+# What is wanted now: the actions that were pressed since the step before, whether the guard is held up, and which way one wants to go or look.
+public type Wish: asks: list of text = [], guards: truth = false, way: Vec3 = Vec3{x: 0, y: 0, z: 0}
+
+# What happened: `begins` with a stroke, and `lands` when it is where it hits. `lacks` is what there was not enough of: breath, power or time.
+public type FenceNews: begins(text), lands(text), lacks(text)
+
+# So long is remembered what was asked for too early.
+hears_for = 0.38
+
+public define swordsman(s: Style) -> Swordsman:
+    example swordsman(Style{strokes: [], life: 80, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}).life is 80
+    Swordsman{life: s.life, breath: s.breath, power: s.power, stroke: no_stroke, since: 0, landed: false, guards: -1, stops: 0, waits: loop _k in s.strokes: collect 0.0, heard: "", heard_for: 9, way: vec3(0, 0, 0), tired: 0}
+
+# A step on, `dt` seconds.
+# no example: changes what it is given - proven by test_blows_follow_on_each_other
+public define fences(edit m: Swordsman, s: Style, wish: Wish, dt: f32) -> list of FenceNews:
+    edit news: list of FenceNews = []
+    if length(m.waits) is not length(s.strokes): m.waits = loop _k in s.strokes: collect 0.0
+    loop i, w in m.waits: if w > 0: m.waits[i] = max(w - dt, 0)
+    m.heard_for += dt
+    m.tired = max(m.tired - dt, 0)
+    m.power = min(m.power + s.power_back * dt, s.power)
+    # Nobody gets their breath back in the middle of a blow, and only slowly behind a guard.
+    if m.stroke is no_stroke and m.tired <= 0: m.breath = min(m.breath + s.breath_back * dt * (if m.guards >= 0 then 0.35 else 1), s.breath)
+    loop a in wish.asks:
+        m.heard = a
+        m.heard_for = 0
+    if m.life <= 0: return news
+    if m.stops > 0:
+        m.stops -= dt
+        m.since += dt * 0.06
+        return news
+    if m.stroke >= 0:
+        k = s.strokes[m.stroke]
+        m.since += dt
+        if not m.landed and k.lands >= 0 and m.since >= k.lands:
+            m.landed = true
+            news = append(news, lands(k.name))
+        if m.since >= k.ends: m.stroke = no_stroke
+    # What was asked for a little too early is done as soon as it can be.
+    if m.heard is not "" and m.heard_for < hears_for:
+        next = next_after(m, s)
+        if next >= 0:
+            k = s.strokes[next]
+            lacking = if m.waits[next] > 0 then "time" else if k.power > m.power then "power" else if m.breath < min(k.breath, 4) then "breath" else ""
+            m.heard = ""
+            if lacking is not "": news = append(news, lacks(lacking))
+            else:
+                begins_with(edit m, s, next, wish.way)
+                news = append(news, begins(k.name))
+    m.guards = if wish.guards and m.stroke is no_stroke then max(m.guards, 0) + dt else -1
+    news
+
+define begins_with(edit m: Swordsman, s: Style, i: number, way: Vec3):
+    k = s.strokes[i]
+    m.stroke = i
+    m.since = 0
+    m.landed = false
+    m.guards = -1
+    m.way = way
+    m.breath = max(m.breath - k.breath, 0)
+    m.power -= k.power
+    if k.breath > 0: m.tired = 0.7
+    m.waits[i] = k.waits
+
+# Which stroke the action that was heard begins now, or -1 while it has to wait.
+define next_after(m: Swordsman, s: Style) -> number:
+    if m.stroke >= 0:
+        k = s.strokes[m.stroke]
+        follows = get_or(k.then, m.heard, "")
+        next = if follows is not "" then place_of(s, follows) else begun_by(s, m.heard)
+        if next < 0: return no_stroke
+        # Who leaps aside does it out of all but a blow that is about to land, or a reel.
+        leaps = s.strokes[next].sort is StrokeSort.leap and k.sort is not StrokeSort.reel and k.sort is not StrokeSort.leap and (m.landed or m.since < k.lands * 0.55)
+        return if m.since >= k.opens or leaps then next else no_stroke
+    begun_by(s, m.heard)
+
+define begun_by(s: Style, asked: text) -> number:
+    loop i, k in s.strokes: if k.asked is asked: return i
+    no_stroke
+
+# --- What meets one ---
+
+# What came of a blow at somebody. `hurt` says how much it took, and `fell` that it was the last.
+public type Met: missed, parried, guarded, hurt(f32), fell
+
+# Somebody strikes at one from the way `from`, a direction out from who is struck, who looks along `ahead`. `stagger` is the reel it is thrown into.
+# no example: changes what it is given - proven by test_a_parry_wants_its_moment
+public define meets(edit m: Swordsman, s: Style, harm: f32, from: Vec3, ahead: Vec3, stagger: text = "") -> Met:
+    if m.life <= 0 or is_safe(m, s): return missed
+    # A guard covers what is before one, and a little more.
+    if m.guards >= 0 and dot(norm(vec3(from.x, 0, from.z)), norm(vec3(ahead.x, 0, ahead.z))) > -0.1:
+        if m.guards <= s.parries:
+            m.breath = min(m.breath + 12, s.breath)
+            return parried
+        cost = harm * 1.6
+        if m.breath >= cost:
+            m.breath -= cost
+            m.tired = 0.5
+            return guarded
+        # Beaten through.
+        m.breath = 0
+    m.life = max(m.life - harm, 0)
+    if m.life <= 0:
+        m.stroke = no_stroke
+        m.guards = -1
+        return fell
+    i = place_of(s, stagger)
+    # A blow that is on its way is not stopped by a scratch.
+    firm = m.stroke >= 0 and s.strokes[m.stroke].weight >= 0.7 and s.strokes[m.stroke].name is not stagger
+    if i >= 0 and not firm: begins_with(edit m, s, i, from)
+    hurt(harm)
+
+# Whether nothing can hit it just now.
+public define is_safe(m: Swordsman, s: Style) -> truth:
+    example is_safe(swordsman(Style{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}), Style{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}) is false
+    if m.stroke < 0: return false
+    k = s.strokes[m.stroke]
+    k.safe.y > 0 and m.since >= k.safe.x and m.since <= k.safe.y
+
+# The blade has gone into something, and stops there for a moment: the heavier the blow, the longer.
+# no example: changes what it is given - proven by test_a_blade_that_bites_stops
+public define bites(edit m: Swordsman, weight: f32): m.stops = max(m.stops, 0.03 + 0.07 * weight)
+
+# Whole again, as when one begins anew.
+# no example: changes what it is given - proven by test_who_has_fallen_does_nothing_more
+public define rested(edit m: Swordsman, s: Style): m = swordsman(s)
+
+# --- What is seen ---
+
+# Whether the legs are free to go where they are asked: not in the middle of a stroke.
+public define is_free_to_go(m: Swordsman) -> truth:
+    example is_free_to_go(swordsman(Style{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}))
+    m.stroke < 0 and m.life > 0
+
+# Which movement is seen and how many seconds into it, or "" where it only stands or goes.
+public type MoveShown: move: text, seconds: f32
+
+public define move_shown(m: Swordsman, s: Style) -> MoveShown:
+    example move_shown(swordsman(Style{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}), Style{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}).move is ""
+    if m.stroke >= 0:
+        k = s.strokes[m.stroke]
+        return MoveShown{move: k.move, seconds: k.from + m.since * k.pace}
+    if m.guards >= 0 and s.guard is not "": return MoveShown{move: s.guard, seconds: min(m.guards, s.guard_from)}
+    MoveShown{move: "", seconds: 0}
+
+# How fast the stroke takes one along now, metres a second: softly up and down again, and all of it before the blow has landed.
+public define goes_now(m: Swordsman, s: Style) -> f32:
+    example goes_now(swordsman(Style{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}), Style{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}) is 0
+    if m.stroke < 0 or m.stops > 0: return 0
+    k = s.strokes[m.stroke]
+    long = if k.lands > 0 then k.lands * 1.15 else k.opens
+    if long <= 0 or m.since >= long: return 0
+    k.goes / long * (1 - cos(m.since / long * 6.2831853))
+
+# --- Tests ---
+
+tried = "fighter me:\n    parries = 0.2\nblow one:\n    asked = \"light\"\n    lands = 0.2\n    opens = 0.3\n    ends = 0.8\n    then = \{\"light\": \"two\"\}\n    breath = 10\n    goes = 1\n    harm = 5\nblow two:\n    lands = 0.2\n    ends = 0.6\n    weight = 1\nleap roll:\n    asked = \"aside\"\n    ends = 0.7\n    safe = (0.05, 0.4)\nspell storm:\n    asked = \"storm\"\n    power = 60\n    waits = 5\n    lands = 0.1\n    ends = 0.3\nreel hit:\n    ends = 0.4\n"
+
+define tried_style() -> Style:
+    choose read_style(tried):
+        ok(s) then s
+        error(why) then:
+            require why is ""
+            Style{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}
+
+define goes_for(edit m: Swordsman, s: Style, wish: Wish, seconds: f32) -> list of FenceNews:
+    edit all: list of FenceNews = []
+    loop i in 0 until to_whole(seconds * 60 + 0.5): all = all + fences(edit m, s, if i is 0 then wish else Wish{..wish, asks: []}, 1 / 60)
+    all
+
+define test_blows_follow_on_each_other():
+    s = tried_style()
+    edit m = swordsman(s)
+    require goes_for(edit m, s, Wish{asks: ["light"]}, 0.25) is [begins("one"), lands("one")]
+    # Asked for before the first one opens: it comes as soon as it does.
+    require goes_for(edit m, s, Wish{asks: ["light"]}, 0.3) is [begins("two"), lands("two")]
+    require goes_for(edit m, s, Wish{}, 0.6) is [] and is_free_to_go(m)
+
+define test_a_stroke_takes_one_as_far_as_it_says():
+    s = tried_style()
+    edit m = swordsman(s)
+    _ = fences(edit m, s, Wish{asks: ["light"]}, 1 / 60)
+    edit gone: f32 = 0
+    loop _i in 0 until 60:
+        gone += goes_now(m, s) / 60
+        _ = fences(edit m, s, Wish{}, 1 / 60)
+    require abs(gone - 1) < 0.03
+
+define test_a_parry_wants_its_moment():
+    s = tried_style()
+    ahead = vec3(0, 0, 1)
+    edit m = swordsman(s)
+    _ = goes_for(edit m, s, Wish{guards: true}, 0.1)
+    require meets(edit m, s, 10, ahead, ahead) is parried
+    _ = goes_for(edit m, s, Wish{guards: true}, 0.4)
+    require meets(edit m, s, 10, ahead, ahead) is guarded and m.life is 100
+    require meets(edit m, s, 10, vec3(0, 0, -1), ahead, "hit") is hurt(10) and m.life is 90 and not is_free_to_go(m)
+
+define test_who_leaps_aside_is_missed():
+    s = tried_style()
+    edit m = swordsman(s)
+    _ = goes_for(edit m, s, Wish{asks: ["aside"]}, 0.2)
+    require meets(edit m, s, 10, vec3(0, 0, 1), vec3(0, 0, 1)) is missed
+    _ = goes_for(edit m, s, Wish{}, 0.3)
+    require meets(edit m, s, 10, vec3(0, 0, 1), vec3(0, 0, 1)) is hurt(10)
+
+define test_a_spell_wants_power_and_time():
+    s = tried_style()
+    edit m = swordsman(s)
+    require goes_for(edit m, s, Wish{asks: ["storm"]}, 1) is [begins("storm"), lands("storm")]
+    require goes_for(edit m, s, Wish{asks: ["storm"]}, 1) is [lacks("time")]
+    _ = goes_for(edit m, s, Wish{}, 3.2)
+    require goes_for(edit m, s, Wish{asks: ["storm"]}, 0.1) is [begins("storm")]
+
+define test_a_blade_that_bites_stops():
+    s = tried_style()
+    edit m = swordsman(s)
+    _ = goes_for(edit m, s, Wish{asks: ["light"]}, 0.25)
+    was = m.since
+    bites(edit m, 1)
+    _ = goes_for(edit m, s, Wish{}, 0.09)
+    require m.since - was < 0.02
+    _ = goes_for(edit m, s, Wish{}, 0.1)
+    require m.since - was > 0.05
+
+define test_who_has_fallen_does_nothing_more():
+    s = tried_style()
+    edit m = swordsman(s)
+    require meets(edit m, s, 200, vec3(0, 0, 1), vec3(0, 0, 1)) is fell
+    require goes_for(edit m, s, Wish{asks: ["light"]}, 0.5) is []
+    rested(edit m, s)
+    require m.life is 100
+
+define test_a_stroke_that_leads_nowhere_is_told():
+    require err_msg(read_style("blow one:\n    ends = 1\n    then = \{\"light\": \"two\"\}")) is "`one` goes over to `two`, and there is no such stroke"

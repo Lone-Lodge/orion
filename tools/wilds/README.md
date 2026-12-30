@@ -6,6 +6,7 @@ numpy, scipy, numba, trimesh and scikit-image, and Blender's `bpy` for the figur
 ```sh
 python animals.py deer ../../kits/wildlife               # or wolf: bones, muscles and hide, about 35 seconds
 python figures.py UAL1.glb UAL2.glb ../../kits/horde king  # or knight, rotling: about a minute each
+python figures.py UAL1.glb UAL2.glb ../../games/darkwood warden
 ```
 
 - `UAL1.glb` and `UAL2.glb` are Quaternius' Universal Animation Library 1 and 2, standard (CC0): the skeleton and the movements.

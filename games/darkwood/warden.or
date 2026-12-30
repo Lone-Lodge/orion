@@ -1,0 +1,698 @@
+# The warden: whoever plays, on foot. It goes, stands and jumps as `adventure` has it, fights as `warden.style` says, and is drawn out of
+# `warden.glb` with a cloak that hangs in the wind.
+#
+#   warden_there  warden_stands  warden_goes  warden_drawn  Warden  WardenAsks  WardenSound  warden_sounds
+
+use adventure
+use camera (Behind, quake)
+use engine (eye_between)
+use extras
+use glb
+use hero
+use horde
+use math
+use mimic (people_ahead)
+use motion (Build, Figure, Pose, leg_length)
+use option (unwrap_or)
+use physics (Body)
+use puppet
+use render (Copies, Eye, View)
+use sound (Sound, band_pass, louder, low_pass, noise, shaped, swell, tone_by, within)
+use soon (Later, there, unmade)
+use steer (Steer)
+use swordplay
+use thuds (hit_on, step_on)
+use trail
+use vfx
+use wildwood
+
+external define stop_with(why: text) -> int
+
+# --- Made once ---
+
+type Told: folk: Folk, glb: Glb, rig: Rig, style: Style, grip: Vec3, cloak: list of number, above: list of truth, hand: number, blade: number
+
+# What hangs in the wind: seven places in each of three strands, now and a step before.
+type Hangs: now: list of Vec3, was: list of Vec3, fresh: truth
+
+public type WardenSound: sound: Sound, at: Vec3, loud: f32
+
+# Whoever plays now.
+#   ground, near, soles   what `adventure` keeps of what is firm round it
+#   left      time that no step was taken for yet
+#   shows     which movement is seen and since when it goes over from `from`
+#   foe       the one it looks at, or -1, and `keeps` whether it was told to
+#   answers   for how long yet a quick blow is the one after a parry
+#   lies      how long it has lain, `hurt` how long since it was hurt
+public type Warden: told: Told, me: Swordsman, a: Adventure, before: Adventure, ground: maybe GroundNear, near: maybe ThingsNear, soles: Soles, left: f32, move: text, from: Stance, over: f32, over_in: f32, last: Stance, facing: Vec3, foe: number, keeps: truth, answers: f32, lies: f32, hurt: f32, felled: number, turn: number, trails: Trails, hangs: Hangs, bolts: list of WardenBolt, sounds: list of WardenSound, hilt: Vec3, point: Vec3, palm: Vec3, clock: f32, goes_far: f32, asked: list of text, looked: Vec2, eye: Eye, stood: truth
+
+type WardenBolt: from: Vec3, to: Vec3, left: f32, n: number
+
+# What is asked of it since the picture before.
+public type WardenAsks: go: Vec2, look: Vec2, fast: truth, guards: truth, asks: list of text
+
+define told_of(coarse: truth) -> Told:
+    g = model_in(embed "warden.glb")
+    folk = folk_of(g, [Outfit{wears: [Garment{part: "body", dye: 2, over: 0}]}], [], coarse)
+    # What is wrong in a file stops the program and says so.
+    rigs = choose rig_of(g):
+        ok(r) then [r]
+        error(why) then:
+            none_there: list of Rig = []
+            _ = stop_with(why)
+            none_there
+    styles = choose read_style(embed "warden.style"):
+        ok(s) then [s]
+        error(why) then:
+            no_styles: list of Style = []
+            _ = stop_with(why)
+            no_styles
+    rest = at_rest(g)
+    hold = held_at(g, rest, "grip_r").d
+    waist = node_called(g, "waist")
+    edit above: list of truth = []
+    loop i, n in g.nodes: above = append(above, i is waist or (n.under >= 0 and n.under < i and above[max(n.under, 0)]))
+    Told{
+        folk: folk, glb: g, rig: rigs[0], style: styles[0], grip: vec3(hold.x, hold.y - 0.028, hold.z), above: above, hand: node_called(g, "hand_l"), blade: node_called(g, "hand_r"),
+        cloak: loop n in 0 until 18: collect node_called(g, "cloak_{["a", "b", "c"][n // 6]}{n % 6}")}
+
+define node_called(g: Glb, name: text) -> number:
+    loop i, n in g.nodes: if n.name is name: return i
+    -1
+
+# Ask once a picture until it is there: all of it is made on other cores.
+define told_now(coarse: truth) -> maybe Told:
+    edit coming: Later<Told> = slot_get("warden:coming", unmade())
+    moves = people_ahead()
+    it = there(edit coming, told_of, coarse)
+    slot_set("warden:coming", coming)
+    if moves then it else none
+
+# The warden on its feet at a place, when it has been made.
+public define warden_there(at: Vec3, looks: Vec3, coarse: truth) -> maybe Warden:
+    choose told_now(coarse):
+        none then none
+        some(t) then:
+            edit a = Adventure{..new_adventure([], at, actions: [], looks: looks, build: build_of(t.rig, 1.84)), how: Behind{side: 0.5, over: 0.02, fov: 0.95, follows: 0}}
+            a.camera.far = 3.0
+            a.camera.tilt = eye_tilt
+            still = stance(t.glb, "stand", 0)
+            none_hang: list of Vec3 = []
+            some(Warden{
+                told: t, me: swordsman(t.style), a: a, before: a, ground: none, near: none, soles: Soles{}, left: 0, move: "", from: still, over: 1, over_in: 0.1, last: still, facing: looks,
+                foe: -1, keeps: false, answers: 0, lies: 0, hurt: 99, felled: 0, turn: 0, trails: new_trails(), hangs: Hangs{now: none_hang, was: none_hang, fresh: true}, bolts: [], sounds: [],
+                hilt: at, point: at, palm: at, clock: 0, goes_far: 1, asked: [], looked: vec2(0, 0), eye: a.eye, stood: true})
+
+# How far down one looks from behind it, to begin with.
+eye_tilt = 0.1
+
+# At another place, whole again.
+public define warden_stands(edit w: Warden, at: Vec3, looks: Vec3):
+    begin_again(edit w.a, at, looks: looks)
+    w.a.begins = at
+    w.a.camera.tilt = eye_tilt
+    w.before = w.a
+    rested(edit w.me, w.told.style)
+    w.facing = looks
+    w.hangs.fresh = true
+    w.lies = 0
+    w.foe = -1
+
+public define warden_sounds(edit w: Warden) -> list of WardenSound:
+    out = w.sounds
+    w.sounds = []
+    out
+
+# --- A picture on ---
+
+define flat(v: Vec3) -> Vec3: vec3(v.x, 0, v.z)
+
+define stands_at(w: Warden) -> Vec3: w.a.crowd.figures.items[w.a.id.slot].at
+
+tick = 0.016666667
+# As many of those that frost has are seen to smoke with it.
+most_frost = 12
+
+# All that happens in `dt` seconds, to it and to the world round it.
+public define warden_goes(edit w: Warden, edit wood: Wildwood, asks: WardenAsks, dt: f32):
+    w.clock += dt
+    w.left = min(w.left + dt, 0.07)
+    w.asked = w.asked + asks.asks
+    w.looked = vec2(w.looked.x + asks.look.x, w.looked.y + asks.look.y)
+    w.ground = ground_under(edit w.a, w.ground, wood_ground)
+    # A battle and a wood go on round it: what is firm is asked for anew when it has gone a little.
+    near = w.near
+    here = stands_at(w)
+    edit firm: list of Body = []
+    if needs_things(near, here): firm = wildwood_firm(wood, here)
+    w.near = things_under(edit w.a, near, (_p: Vec3) -> list of Body: firm, goes: 4)
+    loop _i in 0 until 4:
+        if w.left >= tick * 0.99:
+            w.left = max(w.left - tick, 0)
+            w.before = w.a
+            step_of(edit w, edit wood, asks)
+            # Not through people and animals, and no quicker out of them than one steps aside.
+            by = wildwood_room(wood, stands_at(w))
+            much = magnitude(by)
+            if much > 0.001: w.a.crowd.figures.items[w.a.id.slot].at = add(stands_at(w), scale(by, min(1, 3 * tick / much)))
+    # Between the step before and this one, as the one who is seen.
+    w.eye = eye_between(w.before.eye, w.a.eye, clamp(w.left / tick, 0, 1))
+    if w.me.life > 0 or w.lies < 0.2: guest_at(edit wood.fight, stands_at(w), stands: w.me.life > 0)
+    else: guest_at(edit wood.fight, stands_at(w), stands: false)
+    wildwood_walks(edit wood, WoodWalker{at: stands_at(w), eye: w.eye}, dt)
+    loop blow in wood.fight.struck: is_struck_at(edit w, edit wood, blow)
+    loop i, at in frozen_now(wood.fight): if i < most_frost: keep_up(edit wood.fx, "rime_holds", at, 1)
+
+define needs_things(near: maybe ThingsNear, here: Vec3) -> truth:
+    choose near:
+        some(n) then distance(flat(n.at), flat(here)) >= 4
+        none then true
+
+define stroke_now(w: Warden) -> maybe Stroke: if w.me.stroke < 0 then none else some(w.told.style.strokes[w.me.stroke])
+
+define step_of(edit w: Warden, edit wood: Wildwood, asks: WardenAsks):
+    w.hurt += tick
+    w.answers = max(w.answers - tick, 0)
+    here = stands_at(w)
+    sight = sub(w.a.eye.at, w.a.eye.from)
+    level = norm(flat(sight))
+    right = vec3(0 - level.z, 0, level.x)
+    wants = add(scale(level, asks.go.y), scale(right, asks.go.x))
+    much = min(magnitude(wants), 1)
+    if w.me.life <= 0:
+        w.lies += tick
+        go_by(edit w.a, Steer{go: vec2(0, 0), look: w.looked, fast: false, down: []}, tick, wood_ground)
+        w.looked = vec2(0, 0)
+        w.asked = []
+        # It rises where it fell, with those who stood over it thrown back.
+        if w.lies > 4.5:
+            rested(edit w.me, w.told.style)
+            w.lies = 0
+            w.hurt = 0
+            shakes(edit w, edit wood, 6, 0)
+        return
+    # Life comes back when nobody has hurt it for a while.
+    if w.hurt > 6: w.me.life = min(w.me.life + 5 * tick, w.told.style.life)
+    if has(w.asked, "keep"): keeps_foe(edit w, wood, here, level)
+    choose_foe(edit w, wood, here, if much > 0.3 then norm(wants) else level)
+    fights = w.foe >= 0
+    # Whoever has nobody near leaps up instead of aside.
+    edit jumps = false
+    edit wish: list of text = []
+    loop name in w.asked:
+        if name is "aside" and not fights and is_free_to_go(w.me): jumps = true
+        else if name is not "keep": wish = append(wish, if name is "light" and w.answers > 0 then "answer" else name)
+    w.asked = []
+    if has(wish, "answer"): turns_back(edit w)
+    loop n in fences(edit w.me, w.told.style, Wish{asks: wish, guards: asks.guards, way: wants}, tick):
+        choose n:
+            begins(name) then stroke_begins(edit w, wood, name, wants, much)
+            lands(name) then stroke_lands(edit w, edit wood, name)
+            lacks(_what) then _ = 0
+    free = is_free_to_go(w.me)
+    # In a stroke the feet do what that says.
+    way = if free then scale(wants, if w.me.guards >= 0 then 0.8 else 1) else vec3(0, 0, 0)
+    to_foe = if fights and w.foe < length(wood.fight.all) then norm(flat(sub(fighter_at(wood, w.foe), here))) else w.facing
+    face = if w.me.guards >= 0 and fights then to_foe else vec3(0, 0, 0)
+    w.a.told = some(hero.Hands{way: way, face: face, aim: vec3(0, 0, 0), run: asks.fast and w.me.guards < 0, jump: jumps, grab: false, throws: false, crouch: false, peek: false})
+    go_by(edit w.a, Steer{go: vec2(0, 0), look: w.looked, fast: false, down: []}, tick, wood_ground)
+    w.looked = vec2(0, 0)
+    slot = w.a.id.slot
+    if not free:
+        # A blow at somebody who moves turns after them until it is about to land.
+        choose stroke_now(w):
+            some(k) then if fights and k.sort is not StrokeSort.leap and k.sort is not StrokeSort.reel and w.me.since < k.lands: w.facing = eased_way(w.facing, to_foe, 10 * tick)
+            none then _ = 0
+        goes = goes_now(w.me, w.told.style) * w.goes_far * tick
+        edit f = w.a.crowd.figures.items[slot]
+        f.at = add(f.at, scale(w.facing, goes))
+        f.ahead = w.facing
+        f.look = w.facing
+        f.speed = scale(f.speed, 0.8)
+        w.a.crowd.figures.items[slot] = f
+    else: w.facing = w.a.crowd.figures.items[slot].ahead
+    loop s in steps_heard(edit w.soles, w.a, tick):
+        w.turn += 1
+        w.sounds = append(w.sounds, WardenSound{sound: step_on("grass", w.turn, s.hard), at: s.at, loud: 0.35})
+
+define eased_way(from: Vec3, to: Vec3, most: f32) -> Vec3:
+    off = atan2(to.x, to.z) - atan2(from.x, from.z)
+    nearest = off - floor(off / 6.2831853 + 0.5) * 6.2831853
+    a = atan2(from.x, from.z) + clamp(nearest, 0 - most, most)
+    vec3(sin(a), 0, cos(a))
+
+# A parry gives one the quick answer: it begins at once, out of whatever was done.
+define turns_back(edit w: Warden):
+    loop i, k in w.told.style.strokes:
+        if k.name is "answer":
+            w.me.stroke = i
+            w.me.since = 0
+            w.me.landed = false
+            w.me.guards = -1
+    w.answers = 0
+    w.goes_far = 1
+    w.sounds = append(w.sounds, WardenSound{sound: whoosh(w.turn, 1), at: stands_at(w), loud: 0.7})
+
+# --- Whom it looks at ---
+
+sees_foes = 8.5
+
+define keeps_foe(edit w: Warden, wood: Wildwood, here: Vec3, level: Vec3):
+    if w.keeps:
+        w.keeps = false
+        return
+    choose best_foe(wood, here, level, 16):
+        some(f) then:
+            w.foe = f.who
+            w.keeps = true
+        none then _ = 0
+
+define choose_foe(edit w: Warden, wood: Wildwood, here: Vec3, way: Vec3):
+    if w.keeps:
+        if any(foes_near(wood.fight, here, way, 18), (f: Foe) -> truth: f.who is w.foe): return
+        w.keeps = false
+    # In the middle of a blow it does not go over to somebody else.
+    if not is_free_to_go(w.me) and w.foe >= 0 and w.me.since > 0.05 and not w.me.landed: return
+    w.foe = choose best_foe(wood, here, way, sees_foes):
+        some(f) then f.who
+        none then -1
+
+define best_foe(wood: Wildwood, here: Vec3, way: Vec3, far: f32) -> maybe Foe:
+    edit out: maybe Foe = none
+    edit best: f32 = 1000
+    loop f in foes_near(wood.fight, here, way, far):
+        to = flat(sub(f.at, here))
+        away = magnitude(to)
+        # Who stands the way one goes counts as nearer.
+        cost = away * (1.55 - dot(norm(to), way) * 0.85)
+        if cost < best:
+            best = cost
+            out = some(f)
+    out
+
+define fighter_at(wood: Wildwood, who: number) -> Vec3: wood.fight.all[who].look.at
+
+# --- What a stroke does ---
+
+define stroke_begins(edit w: Warden, wood: Wildwood, name: text, wants: Vec3, much: f32):
+    here = stands_at(w)
+    choose stroke_named(w.told.style, name):
+        none then _ = 0
+        some(k) then:
+            w.goes_far = 1
+            w.turn += 1
+            if k.sort is StrokeSort.leap:
+                if much > 0.2: w.facing = norm(wants)
+                w.sounds = append(w.sounds, WardenSound{sound: hit_on("cloth", w.turn, 0.8), at: here, loud: 0.5})
+                return
+            if w.foe >= 0:
+                to = flat(sub(fighter_at(wood, w.foe), here))
+                far = magnitude(to)
+                if far > 0.1 and far < k.reach + 4:
+                    # It turns to them half way at once, and goes as far as it takes to reach: not through them, and not past.
+                    w.facing = eased_way(w.facing, norm(to), 1.9)
+                    if k.goes > 0: w.goes_far = clamp((far - 1.35) / k.goes, 0, 2)
+            else if much > 0.2: w.facing = norm(wants)
+            if k.sort is StrokeSort.blow: w.sounds = append(w.sounds, WardenSound{sound: whoosh(w.turn, k.weight), at: here, loud: 0.45 + 0.35 * k.weight})
+            else: w.sounds = append(w.sounds, WardenSound{sound: gathering(w.turn), at: here, loud: 0.5})
+
+define stroke_lands(edit w: Warden, edit wood: Wildwood, name: text):
+    here = stands_at(w)
+    choose stroke_named(w.told.style, name):
+        none then _ = 0
+        some(k) then:
+            choose name:
+                "rime" then breathes(edit w, edit wood, k)
+                "thunder" then thunders(edit w, edit wood, k)
+                "tremor" then shakes(edit w, edit wood, k.reach, k.harm)
+                _ then:
+                    met = foes_near(wood.fight, here, w.facing, k.reach, k.wide)
+                    hit = cuts(edit wood.fight, met, here, k.harm, 2.2 + 4.5 * k.weight, k.throws)
+                    loop i, f in hit:
+                        # Up where the blade goes through, on the side of it that one sees.
+                        at = add(mix(here, f.at, 0.8), vec3(0, 1.15, 0))
+                        across = vec3(w.facing.z, 0, 0 - w.facing.x)
+                        set_off(edit wood.fx, if f.frozen then "rime_breaks" else "bark_splits", if f.frozen then f.at else at, 1, add(scale(across, if name is "cut_b" then 2.5 else -2.5), scale(w.facing, 1.5)))
+                        w.turn += 1
+                        if i < 3: w.sounds = append(w.sounds, WardenSound{sound: if f.frozen then hit_on("glass", w.turn, 1.6) else blend_of(hit_on("wood", w.turn, 1 + k.weight), hit_on("flesh", w.turn, 1 + k.weight)), at: f.at, loud: 0.9})
+                        if f.falls: w.felled += 1
+                    if length(hit) > 0:
+                        bites(edit w.me, k.weight)
+                        quake(edit w.a.camera, 0.08 + 0.2 * k.weight)
+
+define blend_of(a: Sound, b: Sound) -> Sound: sound.blend([a, louder(b, 0.7)])
+
+define breathes(edit w: Warden, edit wood: Wildwood, k: Stroke):
+    here = stands_at(w)
+    met = foes_near(wood.fight, here, w.facing, k.reach, k.wide)
+    chills(edit wood.fight, met, 5)
+    loop n in 0 until 5:
+        a = (n - 2) * 0.24
+        way = vec3(w.facing.x * cos(a) + w.facing.z * sin(a), 0.02, w.facing.z * cos(a) - w.facing.x * sin(a))
+        set_off(edit wood.fx, "rime_breath", add(w.palm, scale(way, 0.3)), 1, scale(way, 12))
+    quake(edit w.a.camera, 0.12)
+    w.sounds = append(w.sounds, WardenSound{sound: frost_heard(w.turn), at: here, loud: 0.8})
+
+define thunders(edit w: Warden, edit wood: Wildwood, k: Stroke):
+    here = stands_at(w)
+    edit from = add(w.palm, vec3(0, 0.1, 0))
+    edit left = foes_near(wood.fight, here, w.facing, k.reach, k.wide)
+    if w.foe >= 0:
+        its = keep(foes_near(wood.fight, here, w.facing, k.reach), (f: Foe) -> truth: f.who is w.foe)
+        if length(its) > 0: left = its
+    edit struck: list of number = []
+    loop n in 0 until 5:
+        choose nearest_of(left, from, struck):
+            none then break
+            some(f) then:
+                struck = append(struck, f.who)
+                at = add(f.at, vec3(0, 1.1, 0))
+                w.bolts = append(w.bolts, WardenBolt{from: from, to: at, left: 0.2 + 0.03 * n, n: w.turn * 7 + n})
+                set_off(edit wood.fx, "thunder_strikes", f.at, 1)
+                loop out in cuts(edit wood.fight, [f], from, k.harm * (1 - 0.15 * n), 5, true): if out.falls: w.felled += 1
+                from = at
+                left = foes_near(wood.fight, f.at, w.facing, 5.5)
+    # With nobody there it goes into the ground far off.
+    if length(struck) is 0:
+        there = add(here, scale(w.facing, 11))
+        at = vec3(there.x, wood_ground(there), there.z)
+        w.bolts = append(w.bolts, WardenBolt{from: from, to: at, left: 0.2, n: w.turn * 7})
+        set_off(edit wood.fx, "thunder_strikes", at, 1)
+    quake(edit w.a.camera, 0.45)
+    w.sounds = append(w.sounds, WardenSound{sound: thunder_heard(w.turn), at: here, loud: 1})
+
+define nearest_of(them: list of Foe, from: Vec3, but: list of number) -> maybe Foe:
+    edit out: maybe Foe = none
+    edit best: f32 = 1000
+    loop f in them:
+        far = distance(f.at, from)
+        if far < best and not has(but, f.who):
+            best = far
+            out = some(f)
+    out
+
+define shakes(edit w: Warden, edit wood: Wildwood, reach: f32, harm: f32):
+    here = stands_at(w)
+    met = foes_near(wood.fight, here, w.facing, reach)
+    loop f in cuts(edit wood.fight, met, here, harm, 9, true): if f.falls: w.felled += 1
+    set_off(edit wood.fx, "ground_breaks", add(here, scale(w.facing, 0.6)), 1)
+    quake(edit w.a.camera, 0.8)
+    w.sounds = append(w.sounds, WardenSound{sound: tremor_heard(w.turn), at: here, loud: 1})
+
+# Somebody's claw has come as far as it goes.
+define is_struck_at(edit w: Warden, edit wood: Wildwood, blow: GuestStruck):
+    here = stands_at(w)
+    back = norm(flat(sub(blow.from, here)))
+    between = add(here, add(scale(back, 0.55), vec3(0, 1.25, 0)))
+    w.turn += 1
+    met = meets(edit w.me, w.told.style, blow.harm, back, w.facing, if blow.harm > 30 then "thrown" else "hit")
+    choose met:
+        missed then _ = 0
+        parried then:
+            # Who is turned back stands open, and there is time for one quick blow.
+            w.answers = 0.9
+            it = keep(foes_near(wood.fight, here, w.facing, 5), (f: Foe) -> truth: f.who is blow.who)
+            _ = cuts(edit wood.fight, it, here, 0, 3.5)
+            w.foe = blow.who
+            set_off(edit wood.fx, "turned_aside", between, 1, scale(back, 2))
+            quake(edit w.a.camera, 0.25)
+            w.sounds = append(w.sounds, WardenSound{sound: hit_on("metal", w.turn, 2), at: between, loud: 1})
+        guarded then:
+            set_off(edit wood.fx, "turned_aside", between, 0.6, scale(back, 1), much: 0.4)
+            quake(edit w.a.camera, 0.12)
+            w.sounds = append(w.sounds, WardenSound{sound: hit_on("metal", w.turn, 0.9), at: between, loud: 0.7})
+        hurt(_much) then:
+            w.hurt = 0
+            quake(edit w.a.camera, 0.3)
+            w.sounds = append(w.sounds, WardenSound{sound: hit_on("flesh", w.turn, 1.6), at: here, loud: 0.9})
+        fell then:
+            w.lies = 0
+            w.sounds = append(w.sounds, WardenSound{sound: hit_on("flesh", w.turn, 2), at: here, loud: 1})
+
+# --- What is heard ---
+
+# A blade through the air: the heavier, the lower and the longer.
+define whoosh(n: number, weight: f32) -> Sound:
+    long = 0.10 + 0.12 * weight
+    band_pass(shaped(noise(n + 1), swell(long, long * 1.1)), 1500 - 900 * weight + (n * 37 % 200), 0.5)
+
+define gathering(n: number) -> Sound: sound.blend([louder(band_pass(shaped(noise(n + 5), swell(0.3, 0.15)), 2600, 0.7), 0.5), louder(shaped(tone_by(within(swell(0.4, 0.1), 180, 520)), swell(0.3, 0.12)), 0.25)])
+
+define frost_heard(n: number) -> Sound: sound.blend([band_pass(shaped(noise(n + 11), swell(0.05, 0.9)), 3800, 0.4), louder(low_pass(shaped(noise(n + 12), swell(0.02, 0.5)), 500), 0.8), louder(hit_on("glass", n, 0.4), 0.4)])
+
+define thunder_heard(n: number) -> Sound: sound.blend([shaped(noise(n + 21), swell(0.002, 0.09)), louder(low_pass(shaped(noise(n + 22), swell(0.01, 1.6)), 160), 2.6), louder(band_pass(shaped(noise(n + 23), swell(0.01, 0.35)), 900, 0.5), 0.8)])
+
+define tremor_heard(n: number) -> Sound: sound.blend([louder(low_pass(shaped(noise(n + 31), swell(0.01, 0.9)), 120), 3), hit_on("stone", n, 2), hit_on("earth", n, 2)])
+
+# --- To draw it ---
+
+define turned_way(ahead: Vec3) -> Quat: quat_about(vec3(0, 1, 0), atan2(ahead.x, ahead.z))
+
+# Which movement it is in now, and how far into it.
+define shown_now(w: Warden, fast: f32) -> MoveShown:
+    if w.me.life <= 0:
+        # It falls, lies, and gets up again.
+        return if w.lies > 3.0 then MoveShown{move: "rise", seconds: w.lies - 3.0} else MoveShown{move: "die", seconds: w.lies}
+    seen = move_shown(w.me, w.told.style)
+    if seen.move is "" and w.foe >= 0 and fast < 0.25 and not needs_its_hands(w.a): return MoveShown{move: "stand", seconds: w.clock}
+    seen
+
+# The figure as `adventure` holds it, in the model's own directions, and where it stands.
+type HeldHere: stance: Stance, at: Vec3
+
+define goes_as(w: Warden, part: f32) -> maybe HeldHere:
+    choose walker_seen(w.before, w.a, part):
+        none then none
+        some(s) then:
+            some(held_so(w, s.pose, s.build, stands_at(w)))
+
+# A pose out in the world, in the directions of the model.
+define held_so(w: Warden, pose: Pose, b: Build, here: Vec3) -> HeldHere:
+    back = quat_back(turned_way(w.facing))
+    local = pose_put(pose_put(pose, scale(here, -1), quat_none()), vec3(0, 0, 0), back)
+    one = puppet(w.told.rig, b, local)
+    edit held = one.stance
+    # A blade is carried with its point down and out, not straight ahead.
+    n = w.told.blade
+    held.places[n].turned = quat_times(held.places[n].turned, quat_times(quat_about(vec3(1, 0, 0), 0.75), quat_about(vec3(0, 1, 0), -0.35)))
+    HeldHere{stance: held, at: add(here, turn(turned_way(w.facing), one.at))}
+
+# How it is seen in this picture. `v` is the eye. Effects that follow it are told to `fx`.
+public define warden_drawn(edit w: Warden, edit fx: Vfx, v: View) -> list of Copies:
+    part = clamp(w.left / tick, 0, 1)
+    f = w.a.crowd.figures.items[w.a.id.slot]
+    fast = magnitude(flat(f.speed))
+    before = w.before.crowd.figures.items[w.a.id.slot].at
+    here = if distance(before, f.at) > 1 then f.at else mix(before, f.at, part)
+    shown = shown_now(w, fast)
+    walks = goes_as(w, part)
+    edit at = here
+    edit held = choose walks:
+        some(h) then h.stance
+        none then w.last
+    if shown.move is "":
+        choose walks:
+            some(h) then at = h.at
+            none then _ = 0
+    else:
+        one = stance(w.told.glb, shown.move, shown.seconds, once: shown.move is not "stand")
+        # With the guard up the legs go on walking.
+        if shown.move is "guard" and fast > 0.3:
+            loop i, up in w.told.above: if up: held.places[i] = one.places[i]
+        else: held = one
+    if shown.move is not w.move:
+        w.from = w.last
+        w.over = 0
+        # Into a blow quickly, and out of it softly.
+        w.over_in = if shown.move is "" or shown.move is "stand" then 0.24 else if shown.move is "hit" or shown.move is "guard" then 0.06 else 0.09
+        w.move = shown.move
+    if w.me.stroke >= 0 and w.me.since < tick * 1.5 and w.over >= 1:
+        # The same movement again: it begins from where the last one was.
+        w.from = w.last
+        w.over = 0
+        w.over_in = 0.09
+    if w.over < 1:
+        w.over = min(w.over + v.step / w.over_in, 1)
+        held = mix_stance(w.from, held, w.over * w.over * (3 - 2 * w.over))
+    drawn_held(edit w, edit fx, held, at, v)
+
+define drawn_held(edit w: Warden, edit fx: Vfx, stands: Stance, at: Vec3, v: View) -> list of Copies:
+    edit held = stands
+    size = leg_length(w.a.crowd.figures.items[w.a.id.slot].build) / w.told.rig.rig_high
+    w.last = held
+    way = atan2(w.facing.x, w.facing.z)
+    world = mat_place(at, turned_way(w.facing), vec3(size, size, size))
+    hangs(edit w, edit held, world, v.step)
+    grips = grips_in(w.told.glb, held)
+    blade = mat_times(world, grips[w.told.blade])
+    w.hilt = mat_point(blade, add(w.told.grip, vec3(0, 0, 0.22)))
+    w.point = mat_point(blade, add(w.told.grip, vec3(0, 0, 1.10)))
+    w.palm = mat_point(world, axis_at(held_at(w.told.glb, held, "grip_l")))
+    glows(edit w, edit fx, v)
+    look = Extra{..extra(at, 0, 0, way), size: size, dye_2: dye_of(vec3(0.075, 0.135, 0.165))}
+    held_one(w.told.folk, look, grips, v.eye.from) + leave(edit w.trails, v)
+
+# The same one in the saddle, or on the way up or down, held as `pose` says. `ahead` is the way the horse goes.
+public define warden_rides(edit w: Warden, edit fx: Vfx, pose: Pose, ahead: Vec3, v: View) -> list of Copies:
+    w.facing = norm(flat(ahead))
+    w.move = ""
+    w.over = 1
+    h = held_so(w, pose, w.a.crowd.figures.items[w.a.id.slot].build, vec3(pose.at.x, pose.at.y, pose.at.z))
+    drawn_held(edit w, edit fx, h.stance, h.at, v)
+
+# How it stands now, for who is to get on a horse.
+public define warden_stance(w: Warden) -> maybe Pose:
+    choose walker_seen(w.before, w.a, 1):
+        some(s) then some(s.pose)
+        none then none
+
+public define warden_at(w: Warden) -> Vec3: stands_at(w)
+public define warden_build(w: Warden) -> Build: w.a.crowd.figures.items[w.a.id.slot].build
+
+define axis_at(m: Mat4) -> Vec3: vec3(m.d.x, m.d.y, m.d.z)
+
+# The blade leaves a band behind it where it cuts, and spells their light.
+define glows(edit w: Warden, edit fx: Vfx, v: View):
+    choose stroke_now(w):
+        some(k) then:
+            if k.sort is StrokeSort.blow and w.me.since > k.lands * 0.45 and w.me.since < k.lands + 0.14:
+                swing(edit w.trails, "blade", mix(w.hilt, w.point, 0.72), w.point, Trail{..light_trail(scale(vec3(0.10, 0.13, 0.17), 0.6 + 0.8 * k.weight), 0.07 + 0.05 * k.weight), torn: 0.5})
+                swing(edit w.trails, "air", w.hilt, w.point, Trail{..air_trail(0.02 + 0.03 * k.weight, 0.09), paint: vec3(0.01, 0.012, 0.014)})
+            if k.sort is StrokeSort.spell and w.me.since < k.lands + 0.08: keep_up(edit fx, "hand_glows", if k.name is "tremor" then w.point else w.palm, 1)
+        none then _ = 0
+    # Lightning is drawn anew in each picture while it is there.
+    edit left: list of WardenBolt = []
+    loop b in w.bolts:
+        lights_way(edit w, b)
+        if b.left > v.step: left = append(left, WardenBolt{..b, left: b.left - v.step})
+    w.bolts = left
+
+define jag(n: number, k: number) -> f32:
+    h = wrapped((n * 73856093 + k * 83492791 + 7) * 6364136223846793005 + 1442695040888963407)
+    ((h ^ (h >> 29)) >> 31 & 65535) / 65536 - 0.5
+
+# Told once, all of its bends at the same time: the band stays where it went, and fades.
+define lights_way(edit w: Warden, b: WardenBolt):
+    name = "bolt {b.n}"
+    if has(w.trails.open, name): return
+    long = distance(b.from, b.to)
+    many = clamp(to_whole(long / 0.55), 4, 26)
+    look = Trail{..light_trail(vec3(9, 12, 22), 0.22), wide: 0.05, grows: 0, torn: 0, sways: 0}
+    loop i in 0 to many:
+        t = i / many
+        bend = long * 0.09 * (4 * t * (1 - t) + 0.15)
+        p = add(mix(b.from, b.to, t), vec3(jag(b.n, i * 3) * bend * 2, jag(b.n, i * 3 + 1) * bend * 2, jag(b.n, i * 3 + 2) * bend * 2))
+        follow(edit w.trails, name, p, look)
+
+# --- The cloak ---
+
+strand = 7
+strand_long = 0.237
+
+# Eighteen bones in three strands: each strand is seven places that fall, are blown, and are held together and off the body. Then the bones are
+# turned to lie along them.
+define hangs(edit w: Warden, edit held: Stance, world: Mat4, dt: f32):
+    g = w.told.glb
+    grips = grips_of(g, held)
+    rest = grips_of(g, at_rest(g))
+    edit now = w.hangs.now
+    edit was = w.hangs.was
+    chest = node_called(g, "chest")
+    up = mat_times(world, grips[chest])
+    hips = mat_point(world, axis_at(grips[node_called(g, "hips")]))
+    back = norm(mat_direction(up, vec3(0, 0, -1)))
+    size = magnitude(mat_direction(world, vec3(1, 0, 0)))
+    step = clamp(dt, 0.004, 0.034)
+    fresh = w.hangs.fresh or length(now) is not strand * 3 or (length(now) > 0 and distance(now[0], mat_point(world, axis_at(grips[w.told.cloak[0]]))) > 1.5)
+    if fresh:
+        now = []
+        loop s in 0 until 3:
+            top = mat_point(world, axis_at(grips[w.told.cloak[s * 6]]))
+            loop i in 0 until strand: now = append(now, add(top, add(vec3(0, -0.235 * size * i, 0), scale(back, 0.03 * i))))
+        was = now
+    ground = wood_ground(hips)
+    loop s in 0 until 3:
+        now[s * strand] = mat_point(world, axis_at(grips[w.told.cloak[s * 6]]))
+        loop i in 1 until strand:
+            n = s * strand + i
+            p = now[n]
+            # It goes on as it went, a little less, and falls, and the wind takes it more the farther down.
+            gust = 0.6 + 0.4 * sin(w.clock * 1.7 + s * 0.6) + 0.3 * sin(w.clock * 4.3 + s + i * 0.7)
+            pull = vec3(1.6 * gust * i / 6, -9.81, 0.9 * gust * i / 6)
+            now[n] = add(add(p, scale(sub(p, was[n]), 1 - 6 * step)), scale(pull, step * step))
+            was[n] = p
+        was[s * strand] = now[s * strand]
+    loop _round in 0 until 5:
+        loop s in 0 until 3:
+            loop i in 1 until strand:
+                n = s * strand + i
+                edit p = now[n]
+                over = now[n - 1]
+                off = sub(p, over)
+                p = add(over, scale(off, strand_long * size / max(magnitude(off), 0.001)))
+                # Heavy wool: however fast one turns it swings out, and never over the shoulders.
+                p.y = min(p.y, over.y - strand_long * size * 0.45)
+                # The strands stay as far apart as the cloth is wide.
+                loop o in [s - 1, s + 1]:
+                    if o >= 0 and o < 3:
+                        side = sub(p, now[o * strand + i])
+                        wide = (0.15 + 0.027 * i) * size
+                        far = max(magnitude(side), 0.001)
+                        if far > wide: p = sub(p, scale(side, (far - wide) / far * 0.4))
+                        else if far < wide * 0.8: p = add(p, scale(side, (wide * 0.8 - far) / far * 0.3))
+                # Behind the back, off the legs and over the ground.
+                body_back = dot(sub(p, hips), back)
+                least = 0.16 + 0.012 * i
+                level = sub(p, hips)
+                near_body = level.x * level.x + level.z * level.z < 0.36
+                if near_body and body_back < least: p = add(p, scale(back, (least - body_back) * 0.6))
+                p.y = max(p.y, ground + 0.05)
+                now[n] = p
+    w.hangs = Hangs{now: now, was: was, fresh: false}
+    # Each bone is turned from how it was made to lie along its piece of the strand.
+    unturn = quat_back(turned_way(w.facing))
+    chest_turned = turned_in(g, held, chest)
+    loop s in 0 until 3:
+        edit above = chest_turned
+        loop i in 0 until 6:
+            node = w.told.cloak[s * 6 + i]
+            made = if i < 5 then sub(axis_at(rest[w.told.cloak[s * 6 + i + 1]]), axis_at(rest[node])) else sub(axis_at(rest[node]), axis_at(rest[w.told.cloak[s * 6 + i - 1]]))
+            lies_so = turn(unturn, sub(now[s * strand + i + 1], now[s * strand + i]))
+            # The whole of the cloak follows the back round, and then each piece of it falls as it does.
+            whole = from_to(turn(chest_turned, made), lies_so)
+            turned = quat_norm(quat_times(whole, chest_turned))
+            held.places[node].turned = quat_times(quat_back(above), turned)
+            above = turned
+
+define from_to(a: Vec3, b: Vec3) -> Quat:
+    x = norm(a)
+    y = norm(b)
+    c = cross(x, y)
+    quat_norm(Quat{x: c.x, y: c.y, z: c.z, w: max(1 + dot(x, y), 0.0001)})
+
+define turned_in(g: Glb, s: Stance, node: number) -> Quat:
+    edit out = s.places[node].turned
+    edit up = g.nodes[node].under
+    loop while up >= 0:
+        out = quat_times(s.places[up].turned, out)
+        up = g.nodes[up].under
+    out
+
+# Where every node is in the model.
+define grips_of(g: Glb, s: Stance) -> list of Mat4:
+    edit out: list of Mat4 = []
+    loop i, n in g.nodes:
+        own = mat_place(s.places[i].at, s.places[i].turned, s.places[i].size)
+        out = append(out, if n.under < 0 then own else mat_times(out[n.under], own))
+    out
+
+# How it goes for it, for what is on the screen.
+public type WardenTold: life: f32, breath: f32, power: f32, rime: f32, thunder: f32, tremor: f32, felled: number, down: truth, fights: truth
+
+public define warden_told(w: Warden) -> WardenTold:
+    s = w.told.style
+    waits = (name: text) -> f32:
+        edit out: f32 = 0
+        loop i, k in s.strokes: if k.name is name and i < length(w.me.waits) and k.waits > 0: out = max(w.me.waits[i] / k.waits, if k.power > w.me.power then 1 else 0)
+        1 - out
+    WardenTold{life: w.me.life / s.life, breath: w.me.breath / s.breath, power: w.me.power / s.power, rime: waits("rime"), thunder: waits("thunder"), tremor: waits("tremor"), felled: w.felled, down: w.me.life <= 0, fights: w.foe >= 0}
