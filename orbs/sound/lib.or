@@ -983,6 +983,10 @@ define heard_of(v: Voice, l: Levels) -> list of truth:
         m = v.makings[s]
         if l.moves[s] and (out[s] or remembers(m.does)):
             out[s] = true
+            if m.does is is_take and length(v.takes[m.one].packed) is 0:
+                # An even speed is one number, and `one` is no step but a recording.
+                if l.moves[m.two]: out[m.two] = true
+                continue
             if m.one < s and m.one >= 0: out[m.one] = true
             if m.two < s and m.two >= 0: out[m.two] = true
             if m.three < s: out[m.three] = true
@@ -1072,7 +1076,11 @@ define make_block(edit v: Voice, edit work: list of list of f32):
                     v.flows[which] = no_flow()
                     flow_on(edit out, work[m.two], edit v.kept, s, m, v.takes[m.one], edit flow)
                     v.flows[which] = flow
-                else: take_on(edit out, work[m.two], edit v.kept, s, m, v.takes[m.one])
+                else if levels.moves[m.two]: take_on(edit out, work[m.two], edit v.kept, s, m, v.takes[m.one])
+                else if not taken_evenly(edit out, levels.at[m.two], edit v.kept, s, m, v.takes[m.one]):
+                    edit even = no_sound()
+                    all_are(edit even, levels.at[m.two])
+                    take_on(edit out, even, edit v.kept, s, m, v.takes[m.one])
             is_count then count_on(edit out, work[m.one], edit v.kept, s)
             is_pitch then note_on(edit out, work[m.two], edit v.kept, s, m, v.scores[m.one])
             is_pluck then note_on(edit out, work[m.two], edit v.kept, s, m, v.scores[m.one])
@@ -1597,13 +1605,14 @@ define string_on(edit out: list of f32, given: list of f32, pitches: list of f32
 
 # How far into a recording a step is, is kept in three numbers: a song has more samples
 # than an `f32` can count.
-define take_on(edit out: list of f32, speed: list of f32, edit kept: list of f32, s: number, m: Making, take: Recording):
+# Most of the time all of the block lies well inside of it, for one ear and at an even speed, and then nothing has to be
+# asked of each sample. Says whether it did.
+define taken_evenly(edit out: list of f32, speed: f32, edit kept: list of f32, s: number, m: Making, take: Recording) -> truth:
     count = length(take.left)
     edit whole = to_whole(kept[s * 4]) * 65536 + to_whole(kept[s * 4 + 1])
     edit past: f32 = kept[s * 4 + 2]
-    # Most of the time all of the block lies well inside of it, for one ear and at an even speed, and then nothing has to be asked of each sample.
-    pace = clamp(speed[0], 0, 1000) * m.by_y
-    if (length(take.right) is 0 or m.by_z is not both_ears) and whole > 0 and pace <= 4 and whole + pace * block_length + 4 < count and all_even(speed):
+    pace = clamp(speed, 0, 1000) * m.by_y
+    if (length(take.right) is 0 or m.by_z is not both_ears) and whole > 0 and pace <= 4 and whole + pace * block_length + 4 < count:
         left = if m.by_z is right_ear and length(take.right) > 0 then take.right else take.left
         # The line through the four around it is the same until the next of them is reached, and then only one of them is new.
         edit p0: f32 = left[whole - 1]
@@ -1632,7 +1641,14 @@ define take_on(edit out: list of f32, speed: list of f32, edit kept: list of f32
         kept[s * 4] = whole // 65536
         kept[s * 4 + 1] = whole % 65536
         kept[s * 4 + 2] = past
-        return
+        return true
+    false
+
+define take_on(edit out: list of f32, speed: list of f32, edit kept: list of f32, s: number, m: Making, take: Recording):
+    if all_even(speed) and taken_evenly(edit out, speed[0], edit kept, s, m, take): return
+    count = length(take.left)
+    edit whole = to_whole(kept[s * 4]) * 65536 + to_whole(kept[s * 4 + 1])
+    edit past: f32 = kept[s * 4 + 2]
     loop i in 0 until block_length:
         # A soft line through the four samples around the place.
         p0 = take_at(take, whole - 1, m)
@@ -2106,11 +2122,7 @@ public define heard(edit s: Speakers, frames: number) -> list of f32:
             s.voices[i] = nobody
             if much is 0 and is_silent(v): not_heard(edit v)
             else if is_mixed and v.group > 0 and has_bus(mixing, v.group):
-                edit bus = mixing.buses[v.group]
-                mixing.buses[v.group] = no_bus
-                bus.pushed = much
-                hear_voice(edit v, edit work, edit made, edit other, edit bus.lefts, edit bus.rights, edit bus.sent, edit nears, s.ear_at, s.ear_speed, s.ear_side, s.ear_up, s.ways, much, group.clear * s.groups[0].clear, is_rung(mixing, v.group), is_thrown)
-                mixing.buses[v.group] = bus
+                into_bus(edit mixing.buses, v.group, much, s, edit v, edit work, edit made, edit other, edit nears, group.clear * s.groups[0].clear, is_rung(mixing, v.group), is_thrown)
             else: hear_voice(edit v, edit work, edit made, edit other, edit lefts, edit rights, edit sent, edit nears, s.ear_at, s.ear_speed, s.ear_side, s.ear_up, s.ways, much, group.clear * s.groups[0].clear, true, is_thrown)
             if v.begun and v.heard_last > group.heard: s.groups[v.group] = Group{..group, heard: v.heard_last}
             if (v.ending >= 0 and v.clock >= v.ending) or v.hushed <= 0: over = true
@@ -2124,6 +2136,15 @@ public define heard(edit s: Speakers, frames: number) -> list of f32:
         held_back(edit s, lefts, rights, edit out, block * block_length * 2)
     s.mixing = mixing
     out
+
+# A voice of a group that has a strip of its own. A function for itself, so that nobody holds the bus when it is mixed:
+# all that rings in it was copied for every block.
+define into_bus(edit buses: list of Bus, group: number, much: f32, s: Speakers, edit v: Voice, edit work: list of list of f32, edit made: list of f32, edit other: list of f32, edit nears: list of f32, clear: f32, is_rung: truth, is_thrown: truth):
+    edit bus = buses[group]
+    buses[group] = no_bus
+    bus.pushed = much
+    hear_voice(edit v, edit work, edit made, edit other, edit bus.lefts, edit bus.rights, edit bus.sent, edit nears, s.ear_at, s.ear_speed, s.ear_side, s.ear_up, s.ways, much, clear, is_rung, is_thrown)
+    buses[group] = bus
 
 # How loud a voice can be where one listens: `peak` is the loudest it has been lately at one metre. One that is new, or has a dial
 # that may turn it up, can be anything.
@@ -2323,8 +2344,8 @@ define hear_voice(edit v: Voice, edit work: list of list of f32, edit made: list
         v.ear_right = right
         v.hushed = hushed
         # It is forgotten in some ten seconds, so that a bird with rests is not taken for a silent one.
-        v.peak = max(about_as_loud(given), v.peak * 0.9997)
-        v.heard_last = about_as_loud(made) * loud
+        v.peak = max(strong_at_a_look(given), v.peak * 0.9997)
+        v.heard_last = strong_at_a_look(made) * loud
         if v.round_left + v.round_right + round_loud > 0.00001: round_the_corner(edit v, given, edit made, edit lefts, edit rights, edit sent, round_goal_left, round_goal_right, is_rung)
 
 # --- In headphones: above, behind and below ---
@@ -2506,6 +2527,12 @@ define ramped(edit out: list of f32, one: list of f32, from: f32, step: f32):
 define about_as_loud(one: list of f32) -> f32:
     edit most: f32 = 0
     loop i in 0 until block_length by 4: most = max(most, one[i] * one[i])
+    sqrt(most)
+
+# From ten places in it, for each of the voices. Thirteen apart, which few tones go in step with.
+define strong_at_a_look(one: list of f32) -> f32:
+    edit most: f32 = 0
+    loop i in 0 until block_length by 13: most = max(most, one[i] * one[i])
     sqrt(most)
 
 define loudest_in(one: list of f32) -> f32:
