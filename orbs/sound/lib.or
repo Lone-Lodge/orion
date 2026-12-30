@@ -1389,6 +1389,35 @@ define take_on(edit out: list of f32, speed: list of f32, edit kept: list of f32
     count = length(take.left)
     edit whole = to_whole(kept[s * 4]) * 65536 + to_whole(kept[s * 4 + 1])
     edit past: f32 = kept[s * 4 + 2]
+    # Most of the time all of the block lies well inside of it, for both ears and at an even speed, and then nothing has to be asked of each sample.
+    pace = clamp(speed[0], 0, 1000) * m.by_y
+    if length(take.right) is 0 and whole > 0 and whole + pace * block_length + 4 < count and all_even(speed):
+        left = take.left
+        edit i = 0
+        loop:
+            if i >= block_length: break
+            require whole > 0 and whole + 2 < length(left)
+            # The line through the four around it is the same until the next of them is reached.
+            p0: f32 = left[whole - 1]
+            p1: f32 = left[whole]
+            p2: f32 = left[whole + 1]
+            p3: f32 = left[whole + 2]
+            one = (p2 - p0) * 0.0000152587890625
+            two = (2 * p0 - 5 * p1 + 4 * p2 - p3) * 0.0000152587890625
+            three = (3 * (p1 - p2) + p3 - p0) * 0.0000152587890625
+            at_it = p1 * 0.000030517578125
+            loop:
+                out[i] = at_it + past * (one + past * (two + past * three))
+                past += pace
+                i += 1
+                if past >= 1 or i >= block_length: break
+            steps = whole_in_reason(past)
+            past -= steps
+            whole += steps
+        kept[s * 4] = whole // 65536
+        kept[s * 4 + 1] = whole % 65536
+        kept[s * 4 + 2] = past
+        return
     loop i in 0 until block_length:
         # A soft line through the four samples around the place.
         p0 = take_at(take, whole - 1, m)
@@ -1404,6 +1433,12 @@ define take_on(edit out: list of f32, speed: list of f32, edit kept: list of f32
     kept[s * 4] = whole // 65536
     kept[s * 4 + 1] = whole % 65536
     kept[s * 4 + 2] = past
+
+define all_even(xs: list of f32) -> truth:
+    first = xs[0]
+    edit off = 0 as f32
+    loop x in xs: off = max(off, abs(x - first))
+    off is 0
 
 define take_at(take: Recording, at: number, m: Making) -> f32:
     count = length(take.left)
@@ -1823,6 +1858,7 @@ public define heard(edit s: Speakers, frames: number) -> list of f32:
     edit mixing = s.mixing
     s.mixing = nothing_mixed()
     is_mixed = is_used(mixing)
+    is_thrown = all_loud > 0 and length(s.around.echo_line) > 0
     loop block in 0 until blocks:
         all_are(edit sent, 0)
         all_are(edit nears, 0)
@@ -1844,15 +1880,15 @@ public define heard(edit s: Speakers, frames: number) -> list of f32:
                 edit bus = mixing.buses[v.group]
                 mixing.buses[v.group] = no_bus
                 bus.pushed = much
-                hear_voice(edit v, edit work, edit made, edit other, edit bus.lefts, edit bus.rights, edit bus.sent, edit nears, s.ear_at, s.ear_speed, s.ear_side, s.ear_up, s.ways, much, group.clear * s.groups[0].clear)
+                hear_voice(edit v, edit work, edit made, edit other, edit bus.lefts, edit bus.rights, edit bus.sent, edit nears, s.ear_at, s.ear_speed, s.ear_side, s.ear_up, s.ways, much, group.clear * s.groups[0].clear, is_rung(mixing, v.group), is_thrown)
                 mixing.buses[v.group] = bus
-            else: hear_voice(edit v, edit work, edit made, edit other, edit lefts, edit rights, edit sent, edit nears, s.ear_at, s.ear_speed, s.ear_side, s.ear_up, s.ways, much, group.clear * s.groups[0].clear)
+            else: hear_voice(edit v, edit work, edit made, edit other, edit lefts, edit rights, edit sent, edit nears, s.ear_at, s.ear_speed, s.ear_side, s.ear_up, s.ways, much, group.clear * s.groups[0].clear, true, is_thrown)
             if v.begun and v.heard_last > group.heard: s.groups[v.group] = Group{..group, heard: v.heard_last}
             if (v.ending >= 0 and v.clock >= v.ending) or v.hushed <= 0: over = true
             s.voices[i] = v
         if over: s.voices = keep(s.voices, (v: Voice) -> truth: not ((v.ending >= 0 and v.clock >= v.ending) or v.hushed <= 0))
         if is_mixed: groups_mixed(edit mixing, edit lefts, edit rights, edit sent)
-        if all_loud > 0 and length(s.around.echo_line) > 0: thrown_back(edit s.around, nears, edit lefts, edit rights, s.ear_side)
+        if is_thrown: thrown_back(edit s.around, nears, edit lefts, edit rights, s.ear_side)
         if all_loud > 0 and (s.room_wet > 0 or s.zoned.much > 0): roomed(edit s, sent, edit lefts, edit rights)
         if is_mixed: all_mixed(edit mixing, edit lefts, edit rights, s.groups[0].now * all_loud)
         if s.is_mono: same_for_both(edit lefts, edit rights)
@@ -1941,7 +1977,7 @@ define not_heard(edit v: Voice):
 
 # One block of one voice, into both ears and out in the room: straight, as much as the walls
 # let through, and the way round them.
-define hear_voice(edit v: Voice, edit work: list of list of f32, edit made: list of f32, edit aside: list of f32, edit lefts: list of f32, edit rights: list of f32, edit sent: list of f32, edit nears: list of f32, ear: Vec3, ear_speed: Vec3, ear_side: Vec3, ear_up: Vec3, ways: list of f32, group_loud: f32, group_clear: f32):
+define hear_voice(edit v: Voice, edit work: list of list of f32, edit made: list of f32, edit aside: list of f32, edit lefts: list of f32, edit rights: list of f32, edit sent: list of f32, edit nears: list of f32, ear: Vec3, ear_speed: Vec3, ear_side: Vec3, ear_up: Vec3, ways: list of f32, group_loud: f32, group_clear: f32, is_rung: truth, is_thrown: truth):
     is_wide = length(v.over) > 0
     if is_wide:
         # It goes along with who hears it, and that is no movement.
@@ -1959,7 +1995,8 @@ define hear_voice(edit v: Voice, edit work: list of list of f32, edit made: list
             at_its_pace(edit v, edit work, edit own, pace)
             work[v.left_from] = own
         else: make_block(edit v, edit work)
-        if is_wild(work[v.left_from]) or (v.right_from is not v.left_from and is_wild(work[v.right_from])):
+        # A recording by itself is no louder than it is, and only what goes round in a sound can grow.
+        if length(v.makings) > 2 and (is_wild(work[v.left_from]) or v.right_from is not v.left_from and is_wild(work[v.right_from])):
             log_warn("a sound grew without end, and is let go")
             v.hushed = 0
             return
@@ -2006,7 +2043,7 @@ define hear_voice(edit v: Voice, edit work: list of list of f32, edit made: list
         if v.left_from is v.right_from:
             ramped(edit lefts, made, v.ear_left, left_step)
             ramped(edit rights, made, v.ear_right, right_step)
-            added(edit sent, made, fill)
+            if is_rung: added(edit sent, made, fill)
         else:
             v.dulled_left = if clear is 1 then copied(edit aside, work[v.left_from]) else dulled_on(edit aside, work[v.left_from], v.dulled_left, clear)
             if is_wide:
@@ -2019,17 +2056,18 @@ define hear_voice(edit v: Voice, edit work: list of list of f32, edit made: list
             else:
                 ramped(edit lefts, aside, v.ear_left, left_step)
                 ramped(edit rights, made, v.ear_right, right_step)
-            added(edit sent, aside, fill * 0.5)
-            added(edit sent, made, fill * 0.5)
+            if is_rung:
+                added(edit sent, aside, fill * 0.5)
+                added(edit sent, made, fill * 0.5)
         if head_loud + v.head.much > 0:
             if v.left_from is not v.right_from: middled(edit made, aside)
             hear_round_head(edit v.head, made, edit lefts, edit rights, ways, around_head(sub(v.at, ear), ear_side, ear_up), min(far, 1), head_loud)
-        if v.placed: added(edit nears, made, thrown)
+        if v.placed and is_thrown: added(edit nears, made, thrown)
         v.ear_left = left
         v.ear_right = right
         v.hushed = hushed
-        v.heard_last = loudest_in(made) * loud
-        if v.round_left + v.round_right + round_loud > 0.00001: round_the_corner(edit v, given, edit made, edit lefts, edit rights, edit sent, round_goal_left, round_goal_right)
+        v.heard_last = about_as_loud(made) * loud
+        if v.round_left + v.round_right + round_loud > 0.00001: round_the_corner(edit v, given, edit made, edit lefts, edit rights, edit sent, round_goal_left, round_goal_right, is_rung)
 
 # --- In headphones: above, behind and below ---
 
@@ -2177,7 +2215,7 @@ define middled(edit out: list of f32, other: list of f32):
     loop i in 0 until block_length: out[i] = (out[i] + other[i]) * 0.5
 
 # What finds its way round a wall is heard from where the way bends.
-define round_the_corner(edit v: Voice, given: list of f32, edit made: list of f32, edit lefts: list of f32, edit rights: list of f32, edit sent: list of f32, left: f32, right: f32):
+define round_the_corner(edit v: Voice, given: list of f32, edit made: list of f32, edit lefts: list of f32, edit rights: list of f32, edit sent: list of f32, left: f32, right: f32, is_rung: truth):
     # An eighth of the way there in each block, or a new way would click.
     left_step = (left - v.round_left) / 1024
     right_step = (right - v.round_right) / 1024
@@ -2185,7 +2223,7 @@ define round_the_corner(edit v: Voice, given: list of f32, edit made: list of f3
     ramped(edit lefts, made, v.round_left, left_step)
     ramped(edit rights, made, v.round_right, right_step)
     # In here it rings as if it came from the door.
-    added(edit sent, made, (v.round_left + v.round_right) * 0.5 * sqrt(max(v.way.far, 1)))
+    if is_rung: added(edit sent, made, (v.round_left + v.round_right) * 0.5 * sqrt(max(v.way.far, 1)))
     v.round_left += left_step * 128
     v.round_right += right_step * 128
     v.heard_last = max(v.heard_last, loudest_in(made) * max(left, right))
@@ -2205,6 +2243,12 @@ define copied(edit out: list of f32, given: list of f32) -> f32:
 # Added as loud as `from`, and `step` louder for each sample.
 define ramped(edit out: list of f32, one: list of f32, from: f32, step: f32):
     loop i in 0 until block_length: out[i] = out[i] + one[i] * (from + step * i)
+
+# The same from each fourth sample, for how strong a voice or a group is just now.
+define about_as_loud(one: list of f32) -> f32:
+    edit most: f32 = 0
+    loop i in 0 until block_length by 4: most = max(most, one[i] * one[i])
+    sqrt(most)
 
 define loudest_in(one: list of f32) -> f32:
     edit most: f32 = 0
@@ -2482,6 +2526,9 @@ define strip_loud(x: Mixing, group: number) -> f32: if group is 0 then x.now[0].
 # Has it to be kept apart from the others, or is it enough to turn it up and down?
 define has_bus(x: Mixing, group: number) -> truth: x.watched or x.plans[group].uses is not uses_nothing
 
+# Whether any of a group goes to the room.
+define is_rung(x: Mixing, group: number) -> truth: x.now[group].room > 0
+
 # The groups that go through something, and out among the others.
 define groups_mixed(edit x: Mixing, edit lefts: list of f32, edit rights: list of f32, edit sent: list of f32):
     loop i in 1 until length(x.plans):
@@ -2491,7 +2538,7 @@ define groups_mixed(edit x: Mixing, edit lefts: list of f32, edit rights: list o
         gone_through(edit bus, x.plans[i].uses, x.now[i], bus.pushed)
         added(edit lefts, bus.lefts, 1)
         added(edit rights, bus.rights, 1)
-        added(edit sent, bus.sent, x.now[i].room * x.now[0].room)
+        if is_rung(x, i): added(edit sent, bus.sent, x.now[i].room * x.now[0].room)
         all_are(edit bus.lefts, 0)
         all_are(edit bus.rights, 0)
         all_are(edit bus.sent, 0)
@@ -2518,7 +2565,7 @@ tail_long = 72000
 
 # A block of a group through its strip.
 define gone_through(edit bus: Bus, uses: Uses, set: Set, pushed: f32):
-    comes = max(loudest_in(bus.lefts), loudest_in(bus.rights))
+    comes = max(about_as_loud(bus.lefts), about_as_loud(bus.rights))
     bus.quiet = if comes > 0.00001 then 0 else bus.quiet + 1
     # What nobody hears any more, neither itself nor what it left ringing, costs nothing.
     if bus.quiet > 100 and bus.quiet * 0.0026666667 > (if uses.echo then set.echo_seconds * 9 else 0) + (if uses.reverb then set.reverb_seconds * 1.2 else 0):
@@ -2529,11 +2576,11 @@ define gone_through(edit bus: Bus, uses: Uses, set: Set, pushed: f32):
     if uses.high:
         passed_on(edit bus.lefts, edit bus.kept, 0, set.high_pass, false)
         passed_on(edit bus.rights, edit bus.kept, 2, set.high_pass, false)
-        passed_on(edit bus.sent, edit bus.kept, 4, set.high_pass, false)
+        if set.room > 0: passed_on(edit bus.sent, edit bus.kept, 4, set.high_pass, false)
     if uses.low:
         passed_on(edit bus.lefts, edit bus.kept, 6, set.low_pass, true)
         passed_on(edit bus.rights, edit bus.kept, 8, set.low_pass, true)
-        passed_on(edit bus.sent, edit bus.kept, 10, set.low_pass, true)
+        if set.room > 0: passed_on(edit bus.sent, edit bus.kept, 10, set.low_pass, true)
     if uses.compress: evened(edit bus, set.compress, pushed)
     if uses.echo:
         if length(bus.line_left) is 0:
@@ -2547,8 +2594,8 @@ define gone_through(edit bus: Bus, uses: Uses, set: Set, pushed: f32):
         added(edit middle, bus.lefts, 0.5)
         added(edit middle, bus.rights, 0.5)
         rung(edit bus.hall, middle, edit bus.lefts, edit bus.rights, set.reverb_seconds, set.reverb, 0.6)
-    bus.level_left = max(loudest_in(bus.lefts), bus.level_left * 0.99)
-    bus.level_right = max(loudest_in(bus.rights), bus.level_right * 0.99)
+    bus.level_left = max(about_as_loud(bus.lefts), bus.level_left * 0.99)
+    bus.level_right = max(about_as_loud(bus.rights), bus.level_right * 0.99)
 
 # The filter of `filtered`, for one that is moved only between blocks.
 define passed_on(edit one: list of f32, edit kept: list of f32, k: number, pitch: f32, is_low: truth):
@@ -2637,6 +2684,25 @@ public type Mix: group: text, loud: f32, clear: f32
 # called as the zone when that is "".
 public type Zone: name: text, at: Vec3, size: Vec3, turned: Quat, soft: f32, bed: list of Sound, loud: f32, room: maybe Rings, mix: list of Mix, group: text
 
+# So many beds are heard at a time, the strongest: in more than that nobody hears which is which.
+most_beds = 8
+
+# How strong a bed has to be to be one of them. One that is heard already stays until it is a good deal fainter.
+define least_heard(s: Speakers, zones: list of Zone) -> f32:
+    all: list of f32 = loop z in zones where length(z.bed) > 0: collect z.loud / max(distance(nearest_in(z, s.ear), s.ear), 1)
+    if length(all) <= most_beds: return 0
+    sort_by(all, (a: f32, b: f32) -> truth: a > b)[most_beds]
+
+# Asked of each bed in every picture, so of what was recorded only some of it is looked at: there are hundreds of thousands in one.
+define is_same_sound(a: Sound, b: Sound) -> truth:
+    if length(a.takes) is not length(b.takes) or a.makings is not b.makings or a.dials is not b.dials or a.scores is not b.scores: return false
+    loop i, one in a.takes:
+        other = b.takes[i]
+        if one.rate is not other.rate or length(one.left) is not length(other.left) or length(one.right) is not length(other.right) or one.packed is not other.packed: return false
+        by = length(one.left) // 64 + 1
+        loop k in 0 until length(one.left) by by: if one.left[k] is not other.left[k]: return false
+    true
+
 type Bed: name: text, id: number, sound: Sound, group: text
 # What the zones have come to where the ear is: `much` of that room.
 type Zoned: much: f32, seconds: f32, wet: f32, dull: f32
@@ -2672,6 +2738,7 @@ define zone_in_reason(z: Zone) -> Zone:
 # as one comes near and leaves, and each is told apart by its `name`. What `hear_walls` or
 # `set_room` says holds where no zone has a room.
 public define hear_zones(edit s: Speakers, zones: list of Zone):
+    least = least_heard(s, zones)
     loop i in 0 until length(s.groups): s.groups[i] = Group{..s.groups[i], here_loud: 1, here_clear: 1}
     edit room = Zoned{much: 0, seconds: s.room_seconds, wet: s.room_wet, dull: s.room_dull}
     edit beds: list of Bed = []
@@ -2693,12 +2760,12 @@ public define hear_zones(edit s: Speakers, zones: list of Zone):
             loop b in s.beds:
                 if b.name is z.name and b.group is named:
                     id = b.id
-                    if b.sound is not z.bed[0]: swap_sound(edit s, id, z.bed[0], 0.3)
+                    if not is_same_sound(b.sound, z.bed[0]): swap_sound(edit s, id, z.bed[0], 0.3)
             faint = z.loud / max(distance(nearest_in(z, s.ear), s.ear), 1)
             if id > 0 and find_voice(s, id) < 0: id = 0
             # It has to come a good deal nearer than it left, or it would begin again and again.
-            if id is 0 and faint > 0.004: id = play_over(edit s, z.bed[0], z.at, z.size, z.turned, z.loud, named)
-            if id > 0 and faint > 0.002:
+            if id is 0 and faint > max(0.004, least): id = play_over(edit s, z.bed[0], z.at, z.size, z.turned, z.loud, named)
+            if id > 0 and faint > max(0.002, least / 1.5):
                 beds = append(beds, Bed{name: z.name, id: id, sound: z.bed[0], group: named})
                 # It is as large, as loud and where it is now, also when somebody pulls it.
                 i = find_voice(s, id)
