@@ -21,11 +21,16 @@ UP = [-1 if u is None else INDEX[u] for _, u, _ in BONES]
 # A cloak hangs in three rows of bones that no movement knows of: the game lets them swing. Each is said as its place from the one above.
 CLOAK = [(f"cloak_{r}{i}", "chest" if i == 0 else f"cloak_{r}{i - 1}", (x * (1 if i == 0 else .18), .115 if i == 0 else -.235, -.165 if i == 0 else -.028)) for r, x in (("a", -.15), ("b", 0), ("c", .15)) for i in range(6)]
 
+# The sword is its own bone, so that it can be in the hand or at the hip: `sheath` is the mouth of what it goes down in, hung by the left hip as
+# knights had it, and `sheath_end` the way it goes. It is made pointing out from the body, so that it grows together with neither cloak nor leg. What begins with `hang_` swings from the belt. The game holds them all.
+GEAR = [("sword", "hand_r", (0, 0, 0)), ("sheath", "hips", (.212, .030, .075)), ("sheath_end", "sheath", (.600, -.800, 0)),
+        ("hang_purse", "hips", (-.150, .010, -.085)), ("hang_knife", "hips", (-.178, .020, .045)), ("hang_vials", "hips", (-.088, .012, .126)), ("hang_charms", "hips", (.070, .010, .130))]
 
-def with_cloak():
-    """From now on every figure has the bones of a cloak."""
+
+def with_gear():
+    """From now on every figure has the bones of a cloak, a sword that can be put away, and what swings from a belt."""
     if "cloak_a0" in INDEX: return
-    BONES.extend((n, u, at) for n, u, at in CLOAK)
+    BONES.extend((n, u, at) for n, u, at in CLOAK + GEAR)
     NAMES[:] = [b[0] for b in BONES]; INDEX.update({n: i for i, n in enumerate(NAMES)})
     UP[:] = [-1 if u is None else INDEX[u] for _, u, _ in BONES]
 
@@ -230,7 +235,7 @@ def height(f, P, N, near):
     m = (k == "steel") | (k == "gilt"); h[m] = .0011 * rough(P[m], 30, 2) - .0016 * step(.72, .8, noise(P[m] * 90))
     m = k == "dusk"; h[m] = .0005 * rough(P[m], 26, 2)
     m = k == "mail"; h[m] = .0022 * np.abs(np.sin(P[m, 1] * 420) * np.sin((P[m, 0] + P[m, 2]) * 420))
-    m = (k == "cloth") | (k == "hide"); h[m] = .003 * rough(P[m], 22, 3) + .0008 * noise(P[m] * 260)
+    m = (k == "cloth") | (k == "hide") | (k == "pitch"); h[m] = .003 * rough(P[m], 22, 3) + .0008 * noise(P[m] * 260)
     if f.moss > -1:
         mo = np.where(k == "bark", moss_at(P, N, f.moss), 0); h = h + mo * (.006 + .005 * noise(P * 130))
     return h
@@ -269,13 +274,14 @@ def looks(f, P, N, near, open_):
     if m.any():
         # Steel that was blued in the fire, worn bright where it is touched.
         worn = step(.60, .95, big[m] * .5 + small[m] * .55) * .6
-        c[m] = mix(np.array([.150, .152, .160]), np.array([.34, .34, .35]), worn) * (.88 + .24 * small[m, None]); shine[m] = .86 - .12 * worn
-    m = k == "fur"; c[m] = mix(np.array([.035, .028, .024]), np.array([.20, .165, .13]), np.clip(noise(P[m] * [150, 34, 150]) * .9 + .25 * big[m] - .15, 0, 1))
+        c[m] = mix(np.array([.070, .072, .080]), np.array([.25, .25, .265]), worn) * (.88 + .24 * small[m, None]); shine[m] = .86 - .12 * worn
+    m = k == "fur"; c[m] = mix(np.array([.018, .018, .020]), np.array([.075, .074, .078]), np.clip(noise(P[m] * [150, 34, 150]) * .9 + .25 * big[m] - .15, 0, 1))
     m = k == "rune"; c[m] = np.array([.30, .72, 1.]); glow[m] = .85
     m = k == "gilt"; c[m] = np.array([.72, .50, .20]) * (.7 + .5 * small[m, None]); shine[m] = .95
     m = k == "mail"; c[m] = np.array([.26, .26, .27]) * (.45 + .8 * np.abs(np.sin(P[m, 1] * 420) * np.sin((P[m, 0] + P[m, 2]) * 420)))[:, None]; shine[m] = .7
     m = k == "cloth"; c[m] = np.array([.62, .62, .62]) * (.72 + .5 * big[m, None]) * (.85 + .3 * small[m, None])
     m = k == "hide"; c[m] = np.array([.17, .10, .06]) * (.6 + .8 * big[m, None]); shine[m] = .22
+    m = k == "pitch"; c[m] = np.array([.062, .043, .034]) * (.6 + .8 * big[m, None]); shine[m] = .26
     m = k == "dark"; c[m] = .012
     # Dirt gathers where little light gets in, and near the ground.
     dirt = np.clip((1 - open_) * .7 + .55 * step(.35, 0, P[:, 1]) * big, 0, 1) * (glow < .3)
@@ -475,8 +481,8 @@ def knight(library):
 
 
 def warden(library):
-    """Whoever plays: blued plate over a long coat, a mantle of fur, a cloak, a long sword and a hand that is marked for magic."""
-    f = Figure(library, {}, 7)
+    """Whoever plays: a broad man in black plate with his helm shut, a long coat, a mantle of fur, a cloak, a long sword and a hand that is marked for magic."""
+    f = Figure(library, {"arm": 1.22, "shoulder": 1.10}, 7)
     f.moss, f.heart, f.heart_size = -2, np.zeros(3), 0
     h, w, b, c, n, e = (f.at(k) for k in ("hips", "waist", "belly", "chest", "neck", "head"))
     ahead = (0, 0, 1)
@@ -501,30 +507,51 @@ def warden(library):
         f.add("rune", .001, [("chest", m + [-np.cos(a) * l, -np.sin(a) * l, 0], .0022, .003), ("chest", m, .0042, .004), ("chest", m + [np.cos(a) * l, np.sin(a) * l, 0], .0022, .003)], ahead)
     # Belts: one round the waist and one that hangs, with a purse, a vial and a dagger.
     ring(w + [0, -.015, .003], .158, .120, "waist", .016, "hide")
-    f.add("hide", .003, [("hips", h + [.165 * np.sin(a), .035 - .045 * np.sin(a), .003 + .130 * np.cos(a)], .011, .011) for a in np.linspace(0, 6.283, 13)])
+    f.add("hide", .003, [("hips", h + [.172 * np.sin(a), .040 - .055 * np.sin(a), .003 + .134 * np.cos(a)], .017, .008) for a in np.linspace(0, 6.283, 13)])
     f.add("gilt", .003, [("waist", w + [-.024, -.015, .126], .020, .012), ("waist", w + [.024, -.015, .126], .020, .012)], ahead)
-    f.add("hide", .006, [("hips", h + [.150, .0, .075], .036, .030), ("hips", h + [.158, -.06, .078], .042, .034)])
-    f.add("hide", .004, [("hips", h + [-.155, .03, .07], .015, .015), ("hips", h + [-.165, -.09, .085], .014, .014)]); f.add("gilt", .003, [("hips", h + [-.150, .085, .064], .010, .010), ("hips", h + [-.154, .045, .069], .014, .014)])
-    # A strap over the breast that holds the sheath on the back.
-    f.add("hide", .003, [("chest", c + [.135, .125, .06], .017, .008), ("chest", c + [.06, .06, .160], .018, .008), ("belly", c + [-.06, -.05, .152], .018, .008), ("waist", w + [-.14, .03, .06], .017, .008)], (.2, .3, 1))
+    # A purse with a flap and a knot behind, a dagger with two round plates at the right side, three vials before, and what the dead have left:
+    # teeth and a ring.
+    q = f.at("hang_purse")
+    f.add("hide", .003, [("hips", q + [0, .012, 0], .012, .006), ("hang_purse", q + [-.004, -.026, 0], .012, .006)], (-1, 0, -.3))
+    f.add("hide", .005, [("hang_purse", q + [-.008, -.036, 0], .028, .018), ("hang_purse", q + [-.014, -.078, 0], .042, .028), ("hang_purse", q + [-.012, -.112, 0], .036, .024)], (-1, 0, -.3))
+    f.add("hide", .001, [("hang_purse", q + [-.028, -.036, 0], .031, .006), ("hang_purse", q + [-.041, -.070, -.002], .032, .005), ("hang_purse", q + [-.043, -.088, -.004], .014, .004)], (-1, 0, -.3))
+    f.add("gilt", .001, [("hang_purse", q + [-.047, -.082, -.005], .006, .004), ("hang_purse", q + [-.047, -.090, -.005], .006, .004)], (-1, 0, -.3))
+    q = f.at("hang_knife")
+    f.add("hide", .002, [("hips", q + [0, .006, 0], .010, .006), ("hang_knife", q + [-.012, -.030, 0], .010, .007)], (1, 0, 0))
+    f.add("hide", .002, [("hang_knife", q + [-.020, -.024, .004], .017, .010), ("hang_knife", q + [-.026, -.140, -.030], .014, .009), ("hang_knife", q + [-.030, -.255, -.058], .006, .005)], (1, 0, 0))
+    f.add("dusk", .001, [("hang_knife", q + [-.029, -.225, -.051], .010, .008), ("hang_knife", q + [-.031, -.272, -.062], .005, .005)], (1, 0, 0))
+    for y, wide in ((-.012, .021), (.092, .023)): f.add("dusk", .001, [("hang_knife", q + [-.020, y, .006 + y * .22], wide, wide), ("hang_knife", q + [-.020, y + .007, .008 + y * .22], wide, wide)])
+    f.add("hide", .001, [("hang_knife", q + [-.020, 0, .006], .0095, .0095), ("hang_knife", q + [-.020, .088, .025], .0095, .0095)])
+    q = f.at("hang_vials")
+    f.add("hide", .002, [("hips", q + [0, .008, 0], .038, .005), ("hang_vials", q + [0, -.030, .006], .040, .006), ("hang_vials", q + [0, -.056, .008], .040, .006)], (0, 0, 1))
+    for x in (-.026, 0, .026):
+        f.add("dusk", .001, [("hang_vials", q + [x, -.024, .018], .006, .006), ("hang_vials", q + [x, -.033, .019], .006, .006)])
+        f.add("rune" if x == 0 else "gilt", .001, [("hang_vials", q + [x, -.039, .019], .009, .009), ("hang_vials", q + [x, -.080, .021], .0095, .0095)])
+        f.add("hide", .001, [("hang_vials", q + [x - .013, -.054, .017], .004, .003), ("hang_vials", q + [x, -.055, .031], .004, .003), ("hang_vials", q + [x + .013, -.054, .017], .004, .003)])
+    q = f.at("hang_charms")
+    f.add("hide", .001, [("hips", q + [0, .008, 0], .005, .004), ("hang_charms", q + [0, -.045, .006], .004, .004)])
+    f.add("gilt", .001, [("hang_charms", q + [.013 * np.sin(a), -.058 + .013 * np.cos(a), .008], .0032, .0032) for a in np.linspace(0, 6.283, 9)])
+    for x, long in ((-.012, .050), (0, .064), (.012, .046)): f.add("bone", .001, [("hang_charms", q + [x * .6, -.070, .008], .0050, .0050), ("hang_charms", q + [x, -.070 - long * .6, .012], .0046, .0046), ("hang_charms", q + [x * 1.3, -.070 - long, .006], .002, .002)])
     # What a mantle of fur grows on, higher on the left. The hairs themselves grow in the game (`visage.or`).
     for i, a in enumerate(np.linspace(-2.75, 2.75, 21)):
         top = n + [.085 * np.sin(a), .035, -.012 - .078 * np.cos(a)]
         low = n + [.200 * np.sin(a), -.070 + .035 * np.sin(a), -.015 - .160 * np.cos(a)]
         mid = (top + low) / 2 + [.02 * np.sin(a), .040, -.02 * np.cos(a)]
         f.add("fur", .012, [("neck", top, .020, .020), ("chest", mid, .032, .028), ("chest", low, .020, .016)])
-    # A hood that lies on the back of the neck, and a scarf.
+    helm(f, e)
+    # Mail that hangs from the helm to the shoulders, a hood that lies on the back of the neck, and a scarf.
+    f.add("mail", .012, [("head", e + [0, -.005, .004], .080, .092), ("neck", n + [0, .055, 0], .086, .092), ("neck", n + [0, .01, -.004], .105, .102)], ahead)
     f.add("cloth", .015, [("neck", n + [-.09, .045, .03], .026, .026), ("neck", n + [-.075, .05, -.06], .034, .034), ("neck", n + [0, .045, -.105], .046, .042), ("neck", n + [.075, .05, -.06], .034, .034), ("neck", n + [.09, .045, .03], .026, .026)])
     ring(n + [0, .055, .010], .078, .084, "neck", .020, "cloth", .012)
     a, fo, hn, g, k = (f.at(x) for x in ("arm_l", "fore_l", "hand_l", "grip_l", "curl_l"))
     f.both("mail", .02, [("chest", c + [.10, .13, -.01], .066, .066), ("shoulder_l", a + [-.02, 0, 0], .070, .066), ("arm_l", f.between("arm_l", "fore_l", .5), .054, .054), ("fore_l", fo, .046, .046), ("fore_l", f.between("fore_l", "hand_l", .5), .042, .042), ("hand_l", hn, .032, .032)])
-    # Four broad plates on the left shoulder and three small ones on the right.
-    for side, many, big in ((1, 4, 1.18), (-1, 3, .92)):
+    # Four broad plates on each shoulder, the left ones larger.
+    for side, many, big in ((1, 4, 1.36), (-1, 4, 1.22)):
         s = "l" if side > 0 else "r"; p = f.at(f"arm_{s}")
         for i in range(many):
             bone = f"shoulder_{s}" if i == 0 else f"arm_{s}"; x = side * (-.045 + .040 * i)
             f.add("dusk", .003, [(bone, p + [x, (.045 - .012 * i) * big, -.080 * big], .032, .010), (bone, p + [x + side * .014, (.098 - .017 * i) * big, 0], .038, .012), (bone, p + [x, (.045 - .012 * i) * big, .085 * big], .032, .010)], (side * .3, 1, 0))
-        q = p + [side * (.02 if many > 3 else 0), .098 * big, 0]
+        q = p + [side * .02, .098 * big, 0]
         f.add("gilt", .002, [(f"arm_{s}", q + [side * .055, -.055, z * .078 * big] if abs(z) > .5 else q + [side * .072, -.026, z * .078 * big], .0045, .0045) for z in (-1, -.4, .4, 1)])
     # The left one has a rim that stands up, to turn a blade from the neck.
     p = f.at("arm_l")
@@ -550,18 +577,36 @@ def warden(library):
     for t_ in (.30, .66): f.both("hide", .002, [("shin_l", f.between("shin_l", "foot_l", t_ - .012) + [0, 0, -.006], .066, .069), ("shin_l", f.between("shin_l", "foot_l", t_ + .012) + [0, 0, -.006], .066, .069)] if t_ < .5 else [("shin_l", f.between("shin_l", "foot_l", t_ - .012), .056, .058), ("shin_l", f.between("shin_l", "foot_l", t_ + .012), .055, .057)])
     f.both("dusk", .008, [("foot_l", np.array([ft[0], .055, ft[2] - .045]), .041, .044), ("foot_l", np.array([ft[0], .055, ft[2] + .04]), .047, .047), ("toes_l", np.array([to[0], .035, to[2]]), .049, .034), ("toes_l", np.array([to[0], .025, to[2] + .10]), .016, .020)], (0, 1, .1))
     # The sword: long, with a groove that is written in, and a guard that bends toward the point.
-    r = f.at("grip_r") + [0, -.028, 0]
-    f.add("hide", .002, [("hand_r", r + [0, 0, -.15], .0125, .0125), ("hand_r", r + [0, 0, -.03], .0145, .0145), ("hand_r", r + [0, 0, .07], .0135, .0135)])
-    f.add("gilt", .003, [("hand_r", r + [0, 0, -.190], .010, .010), ("hand_r", r + [0, 0, -.172], .022, .022), ("hand_r", r + [0, 0, -.152], .012, .012)])
-    f.add("gilt", .003, [("hand_r", r + [-.135, 0, .125], .007, .007), ("hand_r", r + [-.07, 0, .088], .011, .010), ("hand_r", r + [0, 0, .080], .015, .014), ("hand_r", r + [.07, 0, .088], .011, .010), ("hand_r", r + [.135, 0, .125], .007, .007)])
-    f.add("blade", .001, [("hand_r", r + [0, 0, .08], .030, .0068), ("hand_r", r + [0, 0, .55], .026, .0062), ("hand_r", r + [0, 0, .98], .019, .0052), ("hand_r", r + [0, 0, 1.10], .003, .003)], (0, 1, 0))
+    # It is made lying free under the hand, so that nothing of it grows together with the fingers: the game puts it in them.
+    r = f.at("grip_r") + [0, -.5, 0]
+    f.rest[INDEX["sword"]] = r
+    f.add("hide", .002, [("sword", r + [0, 0, -.15], .0125, .0125), ("sword", r + [0, 0, -.03], .0145, .0145), ("sword", r + [0, 0, .07], .0135, .0135)])
+    f.add("gilt", .003, [("sword", r + [0, 0, -.190], .010, .010), ("sword", r + [0, 0, -.172], .022, .022), ("sword", r + [0, 0, -.152], .012, .012)])
+    f.add("gilt", .003, [("sword", r + [-.135, 0, .125], .007, .007), ("sword", r + [-.07, 0, .088], .011, .010), ("sword", r + [0, 0, .080], .015, .014), ("sword", r + [.07, 0, .088], .011, .010), ("sword", r + [.135, 0, .125], .007, .007)])
+    f.add("blade", .001, [("sword", r + [0, 0, .08], .030, .0068), ("sword", r + [0, 0, .55], .026, .0062), ("sword", r + [0, 0, .98], .019, .0052), ("sword", r + [0, 0, 1.10], .003, .003)], (0, 1, 0))
     for y in (1, -1):
         for i in range(7):
             z = .15 + .072 * i
-            f.add("rune", .0004, [("hand_r", r + [-.006 * (1 if i % 2 else -1), y * .0066, z], .0022, .0022), ("hand_r", r + [.006 * (1 if i % 2 else -1), y * .0066, z + .026], .0022, .0022), ("hand_r", r + [-.004, y * .0064, z + .044], .0018, .0018)], (0, 1, 0))
-    # The sheath, across the back.
-    f.add("hide", .003, [("chest", c + [.17, .165, -.150], .030, .013), ("chest", c + [0, -.05, -.165], .029, .012), ("belly", c + [-.19, -.32, -.175], .024, .011), ("belly", c + [-.30, -.50, -.175], .012, .009)], (0, 0, 1))
-    f.add("gilt", .002, [("chest", c + [.18, .177, -.150], .034, .017), ("chest", c + [.155, .148, -.151], .033, .016)], (0, 0, 1))
+            f.add("rune", .0004, [("sword", r + [-.006 * (1 if i % 2 else -1), y * .0066, z], .0022, .0022), ("sword", r + [.006 * (1 if i % 2 else -1), y * .0066, z + .026], .0022, .0022), ("sword", r + [-.004, y * .0064, z + .044], .0018, .0018)], (0, 1, 0))
+    # What it goes down in when it is put away: by the left hip, with the hilt before it and the point low behind. Bound with leather, shod with metal.
+    top, down = f.at("sheath"), f.at("sheath_end") - f.at("sheath"); down = down / np.linalg.norm(down)
+    flat = np.array([1., 0, 0]) - down * down[0]; across = np.cross(flat, down)
+    on = lambda t, x=0, y=0: ("sheath", top + down * t + across * x + flat * y)
+    f.add("hide", .003, [(*on(.004), .040, .0155), (*on(.35), .036, .0145), (*on(.75), .031, .013), (*on(1.03), .018, .010)], flat)
+    f.add("dusk", .001, [(*on(-.004), .043, .018), (*on(.075), .041, .0172)], flat); f.add("gilt", .001, [(*on(.080), .043, .0182), (*on(.092), .043, .0182)], flat)
+    f.add("dusk", .001, [(*on(.88), .030, .0145), (*on(1.03), .021, .012), (*on(1.055), .006, .006)], flat); f.add("gilt", .001, [(*on(.870), .032, .0155), (*on(.880), .032, .0155)], flat)
+    for t in (.20, .23, .26, .29, .56, .59, .62): f.add("hide", .001, [(*on(t), .0400 - .010 * t, .0185), (*on(t + .012), .0400 - .010 * t, .0185)], flat)
+    f.add("rune", .0005, [(*on(.045, -.018, -.0175), .0022, .002), (*on(.030, 0, -.0185), .003, .002), (*on(.045, .018, -.0175), .0022, .002)], flat)
+    # It hangs in two short straps from the low side of the sword belt: one before, at the mouth, and one behind and further down.
+    f.add("hide", .002, [("hips", h + [.150, -.004, .092], .013, .006), ("sheath", top + down * .045 + flat * -.018, .013, .006), ("sheath", top + down * .075 + across * -.030, .012, .006)])
+    f.add("hide", .002, [("hips", h + [.172, -.012, -.070], .013, .006), ("sheath", top + down * .20 + [-.012, .012, -.030], .013, .006), ("sheath", top + down * .25 + flat * .004, .013, .020)])
+    f.add("gilt", .001, [("hips", h + [.158, .004, .098], .012, .008), ("hips", h + [.166, -.014, .090], .012, .008)])
+    # Spurs with a wheel, over the heel: a knight has them for the horse.
+    for side in (1, -1):
+        s_ = "l" if side > 0 else "r"; k = f.at(f"foot_{s_}"); heel = np.array([k[0], .085, k[2] - .060])
+        f.add("gilt", .001, [(f"foot_{s_}", heel + [.050 * np.sin(a), -.006 + .010 * np.cos(a), .050 - .064 * np.cos(a)], .0065, .004) for a in np.linspace(-1.7, 1.7, 9)])
+        f.add("gilt", .001, [(f"foot_{s_}", heel + [0, .004, -.012], .005, .005), (f"foot_{s_}", heel + [0, .010, -.052], .004, .004)])
+        for a in (0, 1.047, 2.094): f.add("gilt", .0005, [(f"foot_{s_}", heel + [0, .011 + .017 * np.cos(a), -.056 + .017 * np.sin(a)], .0024, .0024), (f"foot_{s_}", heel + [0, .011, -.056], .0042, .003), (f"foot_{s_}", heel + [0, .011 - .017 * np.cos(a), -.056 - .017 * np.sin(a)], .0024, .0024)], (1, 0, 0))
     # The cloak: nine strips that overlap, each between the rows of bones it hangs in.
     rows = [[f.at(f"cloak_{x}{i}") for i in range(6)] for x in "abc"]
     for j in range(9):
@@ -574,7 +619,44 @@ def warden(library):
         places[0] = (places[0][0], places[0][1], .034, .012)
         end = places[-1]; places.append((end[0], end[1] + [0, -.13 - .04 * f.r.random(), -.012], .070, .0062))
         f.add("cloth", .010, places, ((u - 1) * .25, 0, -1))
+    broader(f)
     return f
+
+
+def helm(f, e):
+    """A shut helm: a skull drawn back to a point, a brow over a slit, a snout like a ploughshare with holes to breathe by, a comb and two vanes swept back."""
+    up = (0, 1, .15); on = lambda x, y, out=0: e + [x, y, .010 + np.sqrt(max(1 - (x / .108) ** 2, .02)) * .121 + out]
+    f.add("dusk", .010, [("head", e + [0, -.020, .012], .078, .094), ("head", e + [0, .055, .012], .096, .118), ("head", e + [0, .125, .006], .101, .122), ("head", e + [0, .190, -.008], .086, .106), ("head", e + [0, .238, -.028], .050, .064), ("head", e + [0, .262, -.048], .010, .016)], (0, 0, 1))
+    # The snout: a keel, and a cheek on each side that goes down to a point under the chin.
+    f.add("dusk", .012, [("head", on(0, .082, .004), .012, .012), ("head", on(0, .035, .024), .014, .020), ("head", on(0, -.020, .022), .013, .020), ("head", on(0, -.070, -.012), .007, .012)], (0, 0, 1))
+    f.both("dusk", .012, [("head", on(.040, .070, -.002), .036, .012), ("head", on(.038, .015, .000), .036, .014), ("head", on(.026, -.045, -.010), .022, .012)], (.45, 0, 1))
+    f.both("dusk", .003, [("head", on(x, .078 - x * .10, .006), .0045, .006) for x in (.004, .035, .065, .092)], up)
+    # The brow stands out over the slit, and the slit is black.
+    f.both("dusk", .004, [("head", on(x, .124 + .10 * x, .010 - .05 * x), .012, .009) for x in (0, .035, .070, .098)], (0, .5, 1))
+    f.both("dark", .0005, [("head", on(x, .098 + .02 * x, .0055), .0115, .005) for x in (.008, .035, .062, .086)], (0, 0, 1))
+    for x, y in ((.026, .046), (.040, .040), (.054, .034), (.030, .022), (.044, .016), (.030, -.002)): f.both("dark", .0004, [("head", on(x, y, .008), .0036, .005), ("head", on(x, y - .010, .0075), .0036, .005)], (.45, 0, 1))
+    f.both("gilt", .0015, [("head", on(x, .137 + .10 * x, .008 - .05 * x), .0028, .0028) for x in (0, .035, .070, .098)])
+    # What one knows him by from afar: a comb from the brow over the crown and down behind, and a collar of steel that flares at the neck.
+    f.add("dusk", .006, [("head", e + [0, .160, .114], .006, .014), ("head", e + [0, .226, .060], .007, .026), ("head", e + [0, .262, -.010], .007, .034), ("head", e + [0, .262, -.070], .006, .026)], (0, .9, .4))
+    f.add("dusk", .006, [("head", e + [0, .262, -.062], .006, .026), ("head", e + [0, .210, -.096], .007, .026), ("head", e + [0, .130, -.112], .007, .018), ("head", e + [0, .060, -.100], .005, .008)], (0, .4, -1))
+    f.both("gilt", .002, [("head", e + [.098, .105, .030], .010, .010), ("head", e + [.108, .105, .030], .007, .007)])
+    f.add("dusk", .008, [("head", e + [.104 * np.sin(a), -.022 + .012 * np.cos(a), -.020 - .118 * np.cos(a)], .020, .007) for a in np.linspace(-1.75, 1.75, 11)], (0, 1, -.6))
+
+
+def broader(f):
+    """A man's weight on the bones: arms, breast and legs grow out from the line of their bones, and all that lies on them goes along."""
+    much = {"arm": 1.17, "fore": 1.13, "chest": 1.07, "belly": 1.04, "thigh": 1.07, "shin": 1.06}
+    for i, (kind, seam, places, out) in enumerate(f.parts):
+        new = []
+        for b, p, w, t in places:
+            limb = b.split("_")[0]; k = much.get(limb, 1)
+            if k > 1 and not (kind == "cloth" and limb == "thigh"):
+                o = f.at(b); q = p.copy()
+                if limb in ("arm", "fore"): q[1:] = o[1:] + (p[1:] - o[1:]) * k
+                else: q[[0, 2]] = o[[0, 2]] + (p[[0, 2]] - o[[0, 2]]) * k
+                p, w, t = q, w * k, t * k
+            new.append((b, p, w, t))
+        f.parts[i] = ("pitch" if kind == "hide" else kind, seam, new, out)
 
 
 # name: (how, how many triangles, how wide its picture is, how fine the net is, movements, what is bent all the time)
@@ -789,7 +871,7 @@ def make(name, libraries, folder):
     global RATE
     how, many, wide, size, does, bent = MADE[name]
     RATE = OFTEN.get(name, 15)
-    if name == "warden": with_cloak()
+    if name == "warden": with_gear()
     f = how(libraries[0]); f.parts = [(("steel" if k == "blade" else k), *rest) for k, *rest in f.parts]; f.lay()
     v, t = net(f, size); print(name, len(f.parts), "parts,", len(t), "faces", round(time.time() - began))
     v, uv, t = unfolded(v, t, many); print("unfolded", len(v), len(t), round(time.time() - began))
