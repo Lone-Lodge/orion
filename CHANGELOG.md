@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Trees of what one can learn** - the orb `talents`: experience, levels and points out of a `.talents` file, drawn as a tree, and what each talent does with the numbers
+  of the game. In Darkwood one has a bag (I), what the warden has learnt (K) and a journal (J), and a first quest: Runa by the stairs in the town has lost her son.
 - **What one walks on remembers it** - the orb `tracks`: grass lies down where somebody goes and rises again, snow and sand keep the print of each foot
   until snow falls or a wave takes it, bushes and flowers give way and swing back, and trees are firm. It costs the card nothing before anybody has trodden.
   `scenery`, `turf`, `flora`, `woodland` and `adventure` know it, and in Bramblewick one leaves tracks on foot (P).
@@ -13,15 +15,20 @@ versions follow [Semantic Versioning](https://semver.org/).
   it hurts when the blow lands. People with `character` do what `moves` and `PlayMove` say, over how they walk.
   `move("flinch")` in a rule has the one who is hit do something too.
 - **Darkwood** - `games/darkwood` is a world to try the engine on, with as much in the picture as the large games of today: an old wood, deer and wolves, a battle of
-  325 figures and a town in two levels at dusk. One rides there as one wants, or sees it as a film of 80 seconds that is the same every time, so that versions can be measured against each other.
+  325 figures and a town in two levels with its fair in low winter sun: a stage, stalls full of goods, shingle roofs with snow and icicles. One rides there as one wants, or sees it as a film of 80 seconds that is the same every time, so that versions can be measured against each other.
   The kits `wildwood`, `horde` and `wildlife` make it, on `oldwood`, `vale`, `fair`, `villagers`, `stallion` and `saddled`. `own_picture` in a game without a `main` draws a world
   of its own in place of the scene.
 - **People who do things with each other** - the orb `company`: they haggle over a table and hand over the fish and the coin, have it weighed, talk in rings of up to five, sit
   and drink together, and listen and clap to who plays. Who does what in which order is lines of text (`market.company`), and what each trade does by the hour is another
   (`town.trades`): a seller calls somebody over, and at night they go home and in by the door. They turn their heads to whom they talk with, their hands reach
   what they take (`Heed` in `extras`), they look at and greet who comes by, stop at a drawn sword, and seek a roof when it rains. In the towns of `fair` and in Darkwood.
+- **What one walks straight through is told** - a thing with `form` or `model` larger than half a metre that says nothing of `solid` is named once in the console, in a game with `walks = true`.
+  `solid = false` says that it is meant.
 - **Darkwood is heard** - wind and birds in the wood, the fountain and the fires in the town, and steps and hooves after what is trodden on: stone, earth, leaves or grass.
   `hoof_on` in `thuds`; a game with `own_picture` is heard from where its own picture is seen.
+- **Every place in Darkwood has a sound of its own** - firs that sough, open wind, crickets at dusk and a market full of voices go softly over into each other. The horse breathes and its harness creaks,
+  wolves howl and owls answer far off, the battle is heard blow by blow and as a roar, and music of its own follows calm, danger, fight and town.
+  `wild_call` (thirteen sounds of animals and trees), `wild_firs` and `wild_crowd` in `wilds`, `fight_heard` and `din_of` in `horde`, and `wide` in `playing`.
 - **Water answers who is in it** - each step, stroke, jump and rise throws up drops, is heard and leaves rings, and who swims or wades has a wake behind it.
   `splashes_heard` in `adventure`, `Rings` in `sea`, `splash` in `vfx` and `splash_on` in `thuds`; in Bramblewick one meets it on foot (P). It costs the card nothing where nobody is.
 - **Several movements at once** - `moves = "dance + wave on left arm at 0.5"` lays them on each other, for all of the body or a part of it, each as much as one says, and one goes softly
@@ -1188,6 +1195,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **`orbit run --record` says which shader took the time** - each `make a look ready` has the shader's name in it, and `wait for a look` is when the program stood still for one.
 - **A large game begins sooner after it is built** - the first version that `orbit run` shows takes the parts that are built already as fast as can be, and builds in a hurry only the rest.
   Figures of `extras` are read seven times faster: their pictures are no longer copied for each row.
+- **No Menu button over a game** - nothing of the engine lies over a game in play. Escape opens the menu, or Start on a pad. Whoever plays with
+  fingers still has a small button.
 - **120 pictures a second where the screen shows them** - `render` gives up pixels, down to two thirds each way, for as many pictures as the screen shows, `aims` (120) at most.
   It was content with 60. Where nobody knows the screen's rate, as on Linux and in a page, all is as before. `window_screen_turns()` says it.
 - **A nearly empty scene costs the card less** - light that bounces is laid out a fourth as often once it has gone round and nothing changes, and a scene
@@ -1345,8 +1354,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A value given by name is told by its own name** - `words("x", tone: [accent])` was read as the parameter that stands where `tone` was written, in a program where some name is
+  both a choice and a function.
+- **The button in the corner is gone while a page has the whole screen**, and a sign over a thing hangs right in a game with a picture of its own.
 - **A wood no longer has all its shadows drawn anew while one moves** - a list that `stays` is rooted whatever bends it, as wind and where one treads.
   In Darkwood the sun's shadows were drawn in all four rings in every picture on horseback.
+- **A new key goes at once, everywhere** - an action that a game has in two modes, as to mount and to get off, changed in one of them only, so the menu showed the old key and
+  two actions had the same. Now it changes in all of them, and the settings menu says who got the old key, which key does two things, and why nothing was changed.
 - **The editor goes on where it stopped** - a hand that moved and let go in the same picture, as where a picture takes long, or Escape in the middle of a pull stopped
   the program, and so did the figure's window in a pane with no room for it. `play_test` has one who builds in the 3D template without a thought.
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of

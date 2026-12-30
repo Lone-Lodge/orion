@@ -85,7 +85,7 @@ title fallen:
 - **New things** are made from a thing in the scene with `hidden = true`: `spawn(edit world, Entity{look: some("spark"), at: some(at)})`
   has all that the spark has in the scene, and what is said here instead of it. `lasts` is how many seconds it is there.
 - **What is drawn that no scene has** is a system too: `-> list of Copies`, or `-> list of Sprite` in the plane, gives things to draw,
-  `-> list of Lamp` lamps, and `-> list of Playing` what is heard all the while.
+  `-> list of Lamp` lamps, and `-> list of Playing` what is heard all the while: `wide: vec3(40, 6, 40)` has it come from all of a place that large and not from one spot in it.
 - **What is heard once** is an event, `PlaySound{sound: chime(), at: some(at), group: "steps"}`. How a group is mixed is said in the scene, and
   `sounds.mood = "combat"` brings a mood: [`mixer`](../orbs/mixer/README.md).
 - A place with a sound of its own, as a cave or a brook, is `sound_zone = (size: (8, 3, 8), bed: "drips", room: 2.4)` on a thing: [`ambience`](../orbs/ambience/README.md).
@@ -180,7 +180,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `mouse = locked` | the mouse turns the view; without it, it is `free` to point with |
 | `modes = [...]` | what one does for a while, each with actions and a mouse of its own |
 | `kept_as = "Coins"` | the game is kept by that name when one leaves it, and goes on the next time |
-| `menu_words = swedish()` `menu_look = night()` | the words and the look of the menu |
+| `menu_words = swedish()` `menu_look = night()` | the words and the look of the menu. Escape opens it, Start on a pad, and for whoever plays with fingers a small button |
 | `steps_a_second = 60` | how often the systems run |
 | `materials()` | what the things of the scene can be made of |
 | `before_start()` | done once, before there is a window. It takes the place of a kit's own: with `use town` say `build_with(..)` in it too |
@@ -212,6 +212,7 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | [`character`](../orbs/character) | `character = 1.75`: somebody on two legs who goes where the thing goes, whoever moves it, on feet that do not slide; `ragdoll = 8` lets the body fall when the thing is destroyed |
 | [`path`](../orbs/path) | `walk_speed`, and `GoTo` finds the way round what is `solid` |
 | [`inventory`](../orbs/inventory) | `carries`, `pickup` and `holds_goods`: bags, what lies about and chests, by the `.goods` |
+| [`talents`](../orbs/talents) | trees of what one can learn by the `.talents`, with experience, levels and points |
 | [`quest`](../orbs/quest) | quests by the `.quests`, that follow the facts of the game |
 | [`dialogue`](../orbs/dialogue) | `talks`: somebody to talk with, by the `.talks` |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
@@ -252,7 +253,7 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 |---|---|
 | `game.or` | a line of `use` for each part of the game; called what the game is called |
 | `coins.or` `heroes.or` ... | the parts, each with its components, events and systems |
-| `beasts.rules` `beasts.minds` | health, states and abilities, and what figures want, with `use mind`; `.goods`, `.quests` and `.talks` in the same way. All files of a sort are read together, and again when they are saved while the game runs |
+| `beasts.rules` `beasts.minds` | health, states and abilities, and what figures want, with `use mind`; `.goods`, `.quests`, `.talents` and `.talks` in the same way. All files of a sort are read together, and again when they are saved while the game runs |
 | `scenes/` | places, as `.scene` |
 | `ui/` | what is on the screen, as `.ui`. `ui/coins.ui` goes with `coins.or`: without `use coins` neither is there |
 | `models/` | `model = "lantern"` in a scene looks like `models/lantern.glb`. A `.gltf` or an `.obj` that is put there is made into one, and with Blender on the computer a `.blend`, `.fbx`, `.stl` or `.ply` |
