@@ -11,6 +11,7 @@ static CAMetalLayer *layer;
 static int width, height, still_open;
 static double scale = 1;
 static const char *says = "";
+#define HAS_DEEDS
 #include "screen_events.h"
 #include "pads.h"
 
@@ -378,6 +379,16 @@ i64 wnd_pump(void) {
         pads_send();
     }
     return goes_on();
+}
+
+i64 wnd_is_maximised(void) { return window && window.isZoomed; }
+
+i64 wnd_does(i64 what) {
+    if (!window) return 0;
+    if (what == DOES_MINIMISE) [window miniaturize:nil];
+    if (what == DOES_MAXIMISE) [window zoom:nil];
+    if (what == DOES_CLOSE) [ears windowShouldClose:window];
+    return 0;
 }
 
 i64 wnd_close(void) {
