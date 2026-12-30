@@ -220,6 +220,19 @@ static int fclose(FILE *f) {
 }
 /* A page's files have no folders to stand in. */
 long long mkdir_all(const char *path) { (void)path; return 1; }
+long long fs_remove_tree(const char *path) { (void)path; return -1; }
+long long remove_file(const char *path) {
+    for (Stored **at = &stored; *at; at = &(*at)->next) {
+        Stored *file = *at;
+        if (strcmp(file->name, path) != 0) continue;
+        *at = file->next;
+        free(file->name);
+        free(file->bytes);
+        free(file);
+        return 0;
+    }
+    return -1;
+}
 static int fseek(FILE *f, long at, int from) {
     size_t len = f->file->len, to = (size_t)at + (from == SEEK_END ? len : 0);
     f->at = to > len ? len : to;

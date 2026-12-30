@@ -22,6 +22,7 @@ choose how_shared(sharing):
 | | |
 |---|---|
 | a picture | `share_picture` |
+| any other file | `share_file` |
 | a clip | `begin_clip` `share_clip` |
 | how it went | `how_shared` `shared_place` |
 

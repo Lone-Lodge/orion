@@ -1247,10 +1247,14 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         ty = llvm_type_of(inst.type_text)
         slot_name = "%v{my_id}.slot"
         l1 = "    {slot_name} = getelementptr i64, ptr {value_ref(inst.value)}, i64 {inst.lhs}"
+        # No write in a list changes a record: such a loop reads it once.
+        apart = if inst.name is lane_mark() then ", !alias.scope !1000000002" else ""
         if ty is "double":
             fl_bits = "%v{my_id}.b"
-            l2d = "    {fl_bits} = load i64, ptr {slot_name}"
-            l3d = "    {value_ref(my_id)} = bitcast i64 {fl_bits} to double"
+            l2d = "    {fl_bits} = load i64, ptr {slot_name}{apart}"
+            # In a loop that runs several at a time a number of 32 bits says so, or all it meets is widened.
+            l3d = if is_small_field(inst) then "    %v{my_id}.d = bitcast i64 {fl_bits} to double\n    %v{my_id}.s = fptrunc double %v{my_id}.d to float\n    {value_ref(my_id)} = fpext float %v{my_id}.s to double"
+                else "    {value_ref(my_id)} = bitcast i64 {fl_bits} to double"
             result = "{l1}\n{l2d}\n{l3d}"
         if ty is "ptr":
             int_name = "%v{my_id}.i"
@@ -1258,7 +1262,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             l3 = "    {value_ref(my_id)} = inttoptr i64 {int_name} to ptr"
             result = "{l1}\n{l2}\n{l3}"
         if ty is "i64":
-            l2 = "    {value_ref(my_id)} = load i64, ptr {slot_name}"
+            l2 = "    {value_ref(my_id)} = load i64, ptr {slot_name}{apart}"
             result = "{l1}\n{l2}"
 
     if op is "alloca":
@@ -1274,19 +1278,23 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         if not plan.plain[inst.value]:
             in_word = is_unsure(fn_value.instructions[inst.value].type_text)
             held = if in_word then "    %v{my_id}.w = load i64, ptr {value_ref(inst.value)}.k\n    store i64 0, ptr {value_ref(inst.value)}.k\n" else emit_word("%v{my_id}.w", my_id, "ptr")
-            result = "{result}\n    store ptr null, ptr {value_ref(inst.value)}\n{held}    call void @orion_lend(i64 %v{my_id}.w)"
+            result = "{result}\n    store ptr null, ptr {value_ref(inst.value)}\n{held}    call void @orion_lend{if in_word then "" else "_known"}(i64 %v{my_id}.w)"
 
     if op is "own_given" or op is "own_held" or op is "own_item" or op is "field_move" or op is "field_back":
         # C takes and answers with words.
-        word = emit_word("%v{my_id}.w", inst.value, llvm_type_of(ssa_value_type(inst.value, fn_value, module)))
+        own_type = llvm_type_of(ssa_value_type(inst.value, fn_value, module))
+        word = emit_word("%v{my_id}.w", inst.value, own_type)
         edit call = "@orion_{op}(i64 %v{my_id}.w)"
+        if op is "own_held" and own_type is "ptr":
+            call = "@orion_own_held_known(i64 %v{my_id}.w)"
         if op is "own_held" and not plan.moved[my_id]:
             call = "@orion_own_other(i64 %v{my_id}.w)"
         if op is "field_move":
             call = "@orion_field_move(i64 %v{my_id}.w, i64 {inst.lhs})"
         if op is "field_back":
             # What holds nothing is only written, or a number could be taken for a value.
-            does = if plan.plain[inst.lhs] then "put" else "back"
+            in_address = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module)) is "ptr"
+            does = if plan.plain[inst.lhs] then "put" else if in_address then "back_known" else "back"
             call = "@orion_field_{does}(i64 %v{my_id}.w, i64 {inst.rhs}, i64 %v{my_id}.n, i64 {inst.name})"
         edit given = ""
         if op is "field_back":
@@ -1432,7 +1440,10 @@ define emit_sure(inst: Inst, my_id: number, fn_value: IRFn, module: IRModule, be
         else if inst.op is "list_at" then where + emit_narrow_load(id, at, held)
         else if size is 8 then "{where}    store {llvm_type_of(held)} {value_ref(inst.rhs)}, ptr {at}, align 8\n"
         else where + emit_narrow_store("{id}.w", at, held, value_ref(inst.rhs))
-    before + part(lines, 0, length(lines) - 1)
+    edit out = lines
+    if inst.op is "item_put" or inst.op is "list_put":
+        loop size_of in [1, 2, 4, 8]: out = replace(out, ", align {size_of}\n", ", align {size_of}, !noalias !1000000002\n")
+    before + part(out, 0, length(out) - 1)
 
 # How the running program reads, writes and grows lists whose items are less than
 # a word, or records.
@@ -1445,6 +1456,8 @@ define emit_shaped_lists(used: list of text) -> text:
     text = "{text}define internal void @orion_item_inside(ptr %list, i64 %idx, ptr %where) alwaysinline \{\n  %n_at = getelementptr i64, ptr %list, i64 1\n  %n = load i64, ptr %n_at\n  %out = icmp uge i64 %idx, %n\n  br i1 %out, label %fail, label %ok\nfail:\n  call void @orion_no_item_at(i64 %idx, i64 %n, ptr %where)\n  unreachable\nok:\n  ret void\n\}\n"
     # Are items %from until %end (to %end if %reach is 2) there, and of this shape?
     # %reach 0 asks for the shape alone.
+    # Numbered high, as orion_debug numbers its own from 0.
+    text = "{text}!1000000000 = distinct !\{!1000000000, !\"orion\"\}\n!1000000001 = distinct !\{!1000000001, !1000000000, !\"records\"\}\n!1000000002 = !\{!1000000001\}\n"
     text = "{text}define internal ptr @orion_lanes_item(ptr %list, i64 %idx) alwaysinline \{\nentry:\n  %none = icmp eq ptr %list, null\n  br i1 %none, label %no, label %look\nlook:\n  %room = load i64, ptr %list\n  %words = icmp sge i64 %room, 0\n  %n_at = getelementptr i64, ptr %list, i64 1\n  %n = load i64, ptr %n_at\n  %in = icmp ult i64 %idx, %n\n  %ok = and i1 %words, %in\n  br i1 %ok, label %there, label %no\nthere:\n  %k = add i64 %idx, 2\n  %at = getelementptr i64, ptr %list, i64 %k\n  %item = load ptr, ptr %at\n  ret ptr %item\nno:\n  ret ptr null\n\}\n"
     text = "{text}define internal i64 @orion_lanes_ok(ptr %list, i64 %end, i64 %from, i64 %shape, i64 %reach) alwaysinline \{\nentry:\n  %none = icmp eq ptr %list, null\n  br i1 %none, label %no, label %look\nlook:\n  %room = load i64, ptr %list\n  %words = icmp sge i64 %room, 0\n  %free = icmp eq i64 %shape, 9\n  %want8 = icmp eq i64 %shape, 8\n  %want = or i1 %want8, %free\n  %same = call i1 @orion_has_shape(ptr %list, i64 %shape)\n  %fits = select i1 %want, i1 %words, i1 %same\n  br i1 %fits, label %holds, label %no\nholds:\n  %bare = icmp eq i64 %room, 0\n  %back = select i1 %bare, i64 0, i64 -3\n  %h_at = getelementptr i8, ptr %list, i64 %back\n  %h = load i8, ptr %h_at\n  %none_held = icmp eq i8 %h, 0\n  %asked = xor i1 %free, true\n  %clean = or i1 %none_held, %asked\n  br i1 %clean, label %long, label %no\nlong:\n  %n_at = getelementptr i64, ptr %list, i64 1\n  %n = load i64, ptr %n_at\n  %open = icmp sle i64 %end, %n\n  %closed = icmp slt i64 %end, %n\n  %with = icmp eq i64 %reach, 2\n  %there = select i1 %with, i1 %closed, i1 %open\n  %up = icmp sge i64 %from, 0\n  %in = and i1 %there, %up\n  %any = icmp eq i64 %reach, 0\n  %ok = or i1 %in, %any\n  %word = zext i1 %ok to i64\n  ret i64 %word\nno:\n  ret i64 0\n\}\n"
     # Where a record lies, to be read or written.
@@ -1727,7 +1740,8 @@ define debugged_as(name: text) -> text:
     if slot_has("drv:deep") or name is "main" or starts_text(name, "prog__") or not contains(name, "__") then " noinline optnone" else ""
 
 # "`hurt` at place" was noted for whoever calls itself too deep.
-define friendly_said(name: text) -> text: split_bytes(slot_get("fn:said:{name}"), 96)[1]
+# The `main` that a program without one is given has no place.
+define friendly_said(name: text) -> text: if slot_has("fn:said:{name}") then split_bytes(slot_get("fn:said:{name}"), 96)[1] else name
 
 # `declared=pack|2|1`, as orion_ast_to_ir noted it.
 define told_of_variable(inst: Inst, id: number, is_small: truth) -> text:
@@ -1863,7 +1877,7 @@ define those_in_32_bits(insts: list of Inst, reads: table of number) -> list of 
         alone = op is "phi" and (i is 0 or insts[i - 1].op is not "phi") and (i + 1 >= length(insts) or insts[i + 1].op is not "phi")
         maybe_name = op is "alloca" and real
         any = any or maybe_name or (alone and real)
-        fits = append(fits, maybe_name or op is "round32" or (alone and real) or (op is "load" and real) or ((op is "item_load" or op is "call_part" or op is "param") and inst.type_text is "f32") or (op is "fconst" and is_in_32_bits(inst.name)))
+        fits = append(fits, maybe_name or op is "round32" or (alone and real) or (op is "load" and real) or ((op is "item_load" or op is "call_part" or op is "param") and inst.type_text is "f32") or is_small_field(inst) or (op is "fconst" and is_in_32_bits(inst.name)))
     if not any: return fits
     loop inst in insts:
         # Whoever else is given a name's place itself wants what always was there.
@@ -1887,6 +1901,8 @@ define those_in_32_bits(insts: list of Inst, reads: table of number) -> list of 
                 found = true
         if not found: break
     fits
+
+define is_small_field(inst: Inst) -> truth: inst.op is "field_load" and inst.type_text is "f32" and inst.name is lane_mark()
 
 define spoil_name(edit fits: list of truth, insts: list of Inst, at: number):
     if at >= 0 and at < length(fits) and insts[at].op is "alloca": fits[at] = false
@@ -1971,8 +1987,10 @@ define emit_runtime() -> text:
     text = "{text}declare void @orion_keep_known(ptr, i64)\n"
     text = "{text}declare void @orion_keep_field_known(ptr, i64, i64)\n"
     text = "{text}declare void @orion_lend(i64)\n"
+    text = "{text}declare void @orion_lend_known(i64)\n"
     text = "{text}declare i64 @orion_own_given(i64)\n"
     text = "{text}declare i64 @orion_own_held(i64)\n"
+    text = "{text}declare i64 @orion_own_held_known(i64)\n"
     text = "{text}declare i64 @orion_own_item(i64)\n"
     text = "{text}declare i64 @orion_item_take(ptr, i64, i64)\n"
     text = "{text}declare i64 @orion_table_take(ptr, ptr)\n"
@@ -1981,6 +1999,7 @@ define emit_runtime() -> text:
     text = "{text}declare i64 @orion_lanes_own(ptr, i64)\n"
     text = "{text}declare i64 @orion_field_move(i64, i64)\n"
     text = "{text}declare i64 @orion_field_back(i64, i64, i64, i64)\n"
+    text = "{text}declare i64 @orion_field_back_known(i64, i64, i64, i64)\n"
     text = "{text}declare i64 @orion_field_put(i64, i64, i64, i64)\n"
     text = "{text}declare void @orion_keep(ptr, i64)\n"
     text = "{text}declare void @orion_keep_items(ptr, ptr)\n"

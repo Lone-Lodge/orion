@@ -13,8 +13,8 @@ use orion_pack
 define most_put_in() -> number: 1500
 define most_in_all() -> number: 30000
 
-# What a function that is put elsewhere may hold: nothing that has to be done once
-# for each call, like a variable of its own.
+# What a function that is put elsewhere may hold, beside variables of numbers (`is_own_number`): nothing that has to be
+# done once for each call.
 define inline_ops() -> table of truth:
     edit ops: table of truth = {}
     loop op in ["param", "iconst", "fconst", "const_str", "iadd", "isub", "imul", "idiv", "imod", "iand", "ior", "inot", "bit_and", "bit_or", "bit_xor", "shl", "shr", "fadd", "fsub", "fmul", "fdiv", "frem", "fcmp", "icmp_eq", "icmp_ne", "icmp_lt", "icmp_le", "icmp_gt", "icmp_ge", "sitofp", "fptosi", "round32", "widen64", "select", "fmath1", "fmath2", "label", "br", "br_if", "phi", "list_at", "list_len", "field_load", "struct_cons", "int_to_ptr", "real_of_bits", "bits_of_real", "call", "return"]:
@@ -139,7 +139,7 @@ define inline_into(edit functions: list of IRFn, edit state: list of number, at:
             inline_into(edit functions, edit state, places[inst.name], places, ops, reads)
             found = found or state[places[inst.name]] >= 3
     if found:
-        functions[at] = with_calls(f, functions, state, places, reads)
+        functions[at] = with_calls(f, functions, state, places, reads, false)
     state[at] = if not can_move(functions[at], ops) then 2 else if takes_or_gives(f) then 3 else if is_little(functions[at]) then 4 else 2
 
 # `abs`, `min`, `clamp`: a few steps over numbers alone. LLVM puts it in place too, but
@@ -187,8 +187,12 @@ define can_move(f: IRFn, ops: table of truth) -> truth:
     n = length(f.instructions)
     if n is 0 or n > most_put_in():
         return false
+    # A jump back is a loop, which stays where it is.
+    edit met: table of truth = {}
     loop i, inst in f.instructions:
-        if not has(ops, inst.op):
+        if inst.op is "label": met[inst.name] = true
+        if inst.op is "br" and has(met, inst.name): return false
+        if not has(ops, inst.op) and not is_own_number(f.instructions, inst):
             return false
         # One way out, at the end, with an answer.
         if inst.op is "return" and (i < n - 1 or inst.value < 0):
@@ -197,6 +201,12 @@ define can_move(f: IRFn, ops: table of truth) -> truth:
             return false
     last = f.instructions[n - 1]
     last.op is "return" and register_of(f.instructions[last.value].type_text) is register_of(f.return_type)
+
+# A variable of numbers alone, which is given a value each time before it is read, so one is enough however often it is
+# called: `edit at` in a function that moves something.
+define is_own_number(insts: list of Inst, inst: Inst) -> truth:
+    if inst.op is "alloca": return scalar_shape(inst.type_text) >= 0 or shape_size(inst.type_text) > 0
+    (inst.op is "load" or inst.op is "store") and insts[inst.value].op is "alloca"
 
 # What a value of the type travels in.
 define register_of(type_text: text) -> text:
@@ -213,24 +223,29 @@ define fits(f: IRFn, call: Inst, insts: list of Inst) -> truth:
                 return false
     count <= length(call.args) and register_of(call.type_text) is register_of(f.return_type)
 
-define with_calls(f: IRFn, functions: list of IRFn, state: list of number, places: table of number, reads: table of number) -> IRFn:
+define with_calls(f: IRFn, functions: list of IRFn, state: list of number, places: table of number, reads: table of number, in_loop: truth) -> IRFn:
     insts = f.instructions
     edit out: list of Inst = []
     edit ids: list of number = loop i in 0 until length(insts): collect i
     # The block being written, and where the ones that have grown end.
     edit block = "entry"
     edit ends: table of text = {}
-    edit count = 0
+    # Its blocks may have been numbered once, when it was done for itself.
+    edit count = if in_loop then 1000000 else 0
     inside = in_loops(insts)
     loop at, inst in insts:
         its = if inst.op is "call" and has(places, inst.name) then places[inst.name] else 0 - 1
-        if its >= 0 and (state[its] is 3 or (state[its] is 4 and inside[at])) and length(out) < most_in_all() and fits(functions[its], inst, insts):
+        if its >= 0 and (state[its] is 3 or (state[its] is 4 and (in_loop or inside[at]))) and length(out) < most_in_all() and fits(functions[its], inst, insts):
             count += 1
-            body = functions[its].instructions
+            # What is put in a loop calls its own small functions there too.
+            body = if in_loop or inside[at] then with_calls(functions[its], functions, state, places, reads, true).instructions else functions[its].instructions
             edit mine: list of number = loop i in 0 until length(body): collect i
             edit args: list of number = []
             loop arg in inst.args:
                 args = append(args, ids[arg])
+                # Numbers are not lent to what now stands here: they are read, and the variable can be taken apart.
+                lent = out[ids[arg]]
+                if lent.op is "var_lend" and shape_size(lent.type_text) > 0: out[ids[arg]] = ir_load(lent.value, lent.type_text)
             edit now = block
             loop k, one in body:
                 if one.op is "param":

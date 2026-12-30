@@ -33,6 +33,9 @@ define main() -> number:
     a + pick([3, 1, 2], 4)
 OR
 "$ORBIT" run small.or > small.txt 2>&1
+# An orb has no `main`, and the one it is given to be built has no place to tell.
+echo 'define worth(n: number) -> number: n + length(arguments)' > alone.or
+"$ORBIT" build alone.or > alone.txt 2>&1 || fail "a file without main does not build" alone.txt
 grep -q "  in   " said.txt || { echo "  SKIP the way to a stop: no llvm-symbolizer and no addr2line"; exit 0; }
 grep -q "from main .*small.or:5$" small.txt || fail "what is worked out beforehand has no way" small.txt
 for row in "in   inner .*prog.or:3$" "from middle .*prog.or:7$" "from far .*prog.or:9$" "from main .*prog.or:12$"; do

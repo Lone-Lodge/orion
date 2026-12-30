@@ -107,3 +107,4 @@ where two of them do not agree.
 - A `number` that is never given a fraction in the program is a whole number, and the
   file cannot give it one either. Write `f32` for what may have one.
 - `config_from` reads the files a file uses as well. A text on its own cannot `use`.
+- `texts_as_one({"a.rules": .., "b.rules": ..})` makes one text of several, where all may hold things, and what is wrong is told with the file it is in.
