@@ -30,7 +30,7 @@ use terrain
 public type VistaSpot: high: f32, later: f32, lean_x: f32, lean_z: f32, water: f32, paint: u32, wooded: u32
 
 # A square of ground. `spots` are only there until they are on the card.
-public type Field: high: list of f32, water: list of f32, low: f32, top: f32, wet: truth, rim: f32, spots: list of VistaSpot
+public type Field: high: list of f32, water: list of f32, low: f32, top: f32, wet: truth, shore: truth, rim: f32, spots: list of VistaSpot
 
 # What grows in a square, and where that is in the stocks: herbs and trees as they are close
 # by in `near`, which trees farther away are not in, and tufts and far trees in `far`.
@@ -57,7 +57,7 @@ public type Style: ground: text, water: text, leaves: text, trees: list of Mesh,
 
 type Looks: near: maybe Look, ground: Look, water: Look, mirrors: list of Look, far: Look, tree: Look, grove: Look, shift: Work, glide: Work
 
-public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, ground_sent: Sent<Field>, woods_sent: Sent<Wood>, herbs_sent: Sent<Wood>, spots: Given, net: Model, coarse_net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, gliding: Gliding, sea: Sea, turn: number, left: number, bare: f32, veil: Veil
+public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, ground_sent: Sent<Field>, woods_sent: Sent<Wood>, herbs_sent: Sent<Wood>, spots: Given, net: Model, coarse_net: Model, shore_net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, gliding: Gliding, sea: Sea, turn: number, left: number, bare: f32, veil: Veil
 
 # Squares of ground that somebody has changed, on their way from how they were to how they are: they glide there instead of
 # taking a step each time new ones are made. What is made waits in `held` until all that was changed is there, so that no
@@ -121,7 +121,7 @@ public define new_vista(far: f32 = 12000, room: number = 700, fine: f32 = 2, gro
         ground: new_roam(finest, sizes, far, room, fine), woods: new_roam(wood_wide, 1, wood_far, 260), herbs: new_roam(herb_wide, 1, herb_far, 60),
         ground_begun: nothing_begun(), woods_begun: nothing_begun(), herbs_begun: nothing_begun(),
         ground_sent: nothing_sent(), woods_sent: nothing_sent(), herbs_sent: nothing_sent(),
-        spots: keep_room(spots, room * corner_count), net: net_model(net_faces()), coarse_net: net_model(coarse_faces()), growth: growth,
+        spots: keep_room(spots, room * corner_count), net: net_model(net_faces()), coarse_net: net_model(coarse_faces()), shore_net: net_model(shore_faces()), growth: growth,
         groves: Groves{far: groves, squares: new_roam(grove_wide, 1, max(groves, 1), room_for(groves), 0.5), begun: nothing_begun(), sent: nothing_sent(), kinds: mixed(own.groves, 72), all: new_stock(if groves > 0 then 1024 else 32)}, tufts: grass(growth.tufts.given),
         looks: Looks{
             near: if style is none then none else some(own_form(shader_of(stand_far), own.leaves)),
@@ -303,6 +303,22 @@ define coarse_faces() -> list of Face:
             faces = append(faces, Face{a: a + 2, b: a + 2 * across, c: a + 2 * across + 2})
     faces
 
+# Twice as close as `net_faces`, for the water where waves come in to a shore near the eye. Its corners are counted from `shore_first`.
+define shore_faces() -> list of Face:
+    edit faces: list of Face = []
+    loop k in 0 until shore_cells:
+        loop i in 0 until shore_cells:
+            a = shore_first + k * (shore_cells + 1) + i
+            below = a + shore_cells + 1
+            faces = append(faces, Face{a: a, b: below, c: a + 1})
+            faces = append(faces, Face{a: a + 1, b: below, c: below + 1})
+    faces
+
+shore_cells = 64
+shore_first = 4096
+# How near a square is to have it.
+shore_near = 45
+
 # Which corner of the ground number `n` of the hem hangs under.
 define hem_corner(n: number) -> number:
     side = n // across
@@ -434,6 +450,7 @@ define field_of(rows: list of Rows, last: truth) -> Field:
     edit low = high[0]
     edit top = low
     edit wet = false
+    edit shore = false
     edit rim: f32 = no_water
     edit water: list of f32 = []
     edit spots: list of VistaSpot = []
@@ -442,12 +459,13 @@ define field_of(rows: list of Rows, last: truth) -> Field:
         loop m, h in r.strip.heights:
             surface = if r.strip.wet then r.strip.water[m] else no_water
             water = append(water, surface)
+            if abs(surface - h) < 2.4: shore = true
             low = min(low, h)
             top = max(top, max(h, surface))
             rim = max(rim, surface)
             up = r.strip.facings[m]
             spots = append(spots, VistaSpot{high: h, later: if last then h else coarser_high(high, length(spots)), lean_x: up.x, lean_z: up.z, water: surface, paint: r.paints[m] | road_code(r.strip.paved[m]) << 24, wooded: r.wooded[m]})
-    Field{high: high, water: water, low: low, top: top, wet: wet, rim: rim, spots: spots}
+    Field{high: high, water: water, low: low, top: top, wet: wet, shore: shore, rim: rim, spots: spots}
 
 # `trees` are there for every other place.
 define under_trees(paint: Vec3, trees: list of Vec4, i: number, k: number) -> Vec3:
@@ -944,8 +962,16 @@ public define waters(v: Vista) -> list of Copies:
     sea = SeaNow{..v.sea.now, dive: level - v.eye.y}
     # The same water seen from under it: only the sea has waves that count there.
     around = SeaNow{..sea, level: level, count: if abs(level - v.sea.now.level) < 1 then sea.count else 0 as i32, across: 0}
-    here = [steadied(Copies{..copies(v.net, data(loop s in items: collect s.it), earth), balls: loop s in items: collect s.ball, look: some(v.looks.water), mirrors: v.looks.mirrors, in_blocks: some(v.coarse_net), more: {"spots": v.spots, "seat": one(seat_of(v)), "swells": data(v.sea.swells), "sea": one(sea)}, shade: false, until: wood_far})]
+    given = {"spots": v.spots, "seat": one(seat_of(v)), "swells": data(v.sea.swells), "sea": one(sea)}
+    drawn = (net: Model, some_of: list of ShownSquare) -> Copies: steadied(Copies{..copies(net, data(loop s in some_of: collect s.it), earth), balls: loop s in some_of: collect s.ball, look: some(v.looks.water), mirrors: v.looks.mirrors, in_blocks: some(v.coarse_net), more: given, shade: false, until: wood_far})
+    # Where waves come in close by the net is closer.
+    close = keep(items, (s: ShownSquare) -> truth: is_shore_near(v, s))
+    rest = keep(items, (s: ShownSquare) -> truth: not is_shore_near(v, s))
+    here = (if length(rest) > 0 then [drawn(v.net, rest)] else []) + (if length(close) > 0 then [drawn(v.shore_net, close)] else [])
     here + veiled_by(v.veil, {"swells": data(v.sea.swells), "spots": one(ShoreSpot{deep: 0, out: 4000, in_x: 0, in_z: 0}), "sea": one(around)}, sea.dive)
+
+define is_shore_near(v: Vista, s: ShownSquare) -> truth:
+    s.it.turned.w is 1 and v.ground.things[to_whole(s.it.turned.x)].shore and distance(vec3(s.ball.x, 0, s.ball.z), vec3(v.eye.x, 0, v.eye.z)) < shore_near
 
 # The same copies, seen as far away as the ground is and behind the right hills. `render`
 # itself draws nothing beyond 900 metres. Give a `far_look` if they are not to be painted as
@@ -1218,13 +1244,39 @@ define wave_there(x: f32, z: f32, step: f32, deep: f32, level: f32, seat: VistaS
     r = rolled_over(x + seat.off.x, z + seat.off.z, fine, sea, swells, ShoreSpot{deep: if abs(level - sea.level) < 1 then deep else min(deep, 2) * 0.3, out: 4000, in_x: 0, in_z: 0})
     vec3(r.x, r.high, r.z)
 
+# The water and the ground between corners, on the triangle that is there, as `high_between` has it. Colours are left out.
+define water_spot(spots: list of VistaSpot, first: number, x: f32, z: f32) -> VistaSpot:
+    i = clamp(to_whole(floor(x)), 0, cells - 1)
+    k = clamp(to_whole(floor(z)), 0, cells - 1)
+    u = x - i
+    w = z - k
+    a = first + k * across + i
+    upper = u + w < 1
+    p = spots[if upper then a else a + across + 1]
+    q = spots[a + 1]
+    r = spots[a + across]
+    q_part = if upper then u else 1 - w
+    r_part = if upper then w else 1 - u
+    p_part = 1 - q_part - r_part
+    VistaSpot{..p, high: p.high * p_part + q.high * q_part + r.high * r_part, later: p.later * p_part + q.later * q_part + r.later * r_part,
+        lean_x: p.lean_x * p_part + q.lean_x * q_part + r.lean_x * r_part, lean_z: p.lean_z * p_part + q.lean_z * q_part + r.lean_z * r_part,
+        water: p.water * p_part + q.water * q_part + r.water * r_part}
+
 define stand_water(corner: number, item: number, faces: list of Face, items: list of Copy, spots: list of VistaSpot, seat: VistaSeat, swells: list of Swell, sea: SeaNow, air: Air) -> Surface:
     it = items[item]
     given_corner = corner_in(faces[corner // 3], corner % 3)
-    n = if given_corner >= corner_count then hem_corner(given_corner - corner_count) else given_corner
     step = it.turned.w
-    s = spots[to_whole(it.turned.x) * corner_count + n]
-    place = vec3(it.turned.y + (n % across) * step, s.water, it.turned.z + (n // across) * step)
+    first = to_whole(it.turned.x) * corner_count
+    close = given_corner >= shore_first
+    n = if close then 0 else if given_corner >= corner_count then hem_corner(given_corner - corner_count) else given_corner
+    m = if close then given_corner - shore_first else 0
+    # On the rim every other corner lies where the one before it does, or there would be holes to a square with fewer.
+    on_rim = m // (shore_cells + 1) % shore_cells is 0
+    on_side = m % (shore_cells + 1) % shore_cells is 0
+    i = if on_rim then m % (shore_cells + 1) // 2 * 2 else m % (shore_cells + 1)
+    k = if on_side then m // (shore_cells + 1) // 2 * 2 else m // (shore_cells + 1)
+    s = if close then water_spot(spots, first, i * 0.5, k * 0.5) else spots[first + n]
+    place = vec3(it.turned.y + (if close then i * 0.5 else (n % across) as f32) * step, s.water, it.turned.z + (if close then k * 0.5 else (n // across) as f32) * step)
     high = s.high + (s.later - s.high) * coarser_part(place.x, place.z, step, seat)
     moved = wave_there(place.x, place.z, step, s.water - high, s.water, seat, swells, sea)
     beach = beach_wash(place.x + seat.off.x, place.z + seat.off.z, s.water - high, steep_of(vec3(s.lean_x, 0, s.lean_z)), s.water, distance(place, seat.eye), sea, air)
@@ -1292,6 +1344,7 @@ define near_water(s: Surface, away: f32, falls: f32, air: Air, near_shade: Pictu
     facing = norm(vec3(slope.x * -0.1 - s.paint.x * leans, 1, slope.z * -0.1 - s.paint.z * leans))
     sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
     edit white: f32 = 0
+    edit froth: f32 = 0.5
     # Foam: the edge itself, and what the waves leave.
     # The edge is as wide as some pixels are, or it would come and go, and as much fainter where the bottom falls fast.
     pixel = away * 0.0016
@@ -1311,6 +1364,8 @@ define near_water(s: Surface, away: f32, falls: f32, air: Air, near_shade: Pictu
         # What is smaller than a pixel would glimmer: from far away foam is an even white.
         web = if away < 80 then threads(s.own.x * 1.5, s.own.z * 1.5, t * 0.6) else 0.72
         small = if away < 30 then noise(vec3(s.own.x * 9, t, s.own.z * 9)) else 0.5
+        # Thick foam is not even: there are bubbles and hollows in it.
+        froth = small * 0.6 + web * 0.4 + (0.55 - small * 0.6 - web * 0.4) * softly(14, 50, away)
         white = foam_seen(much, web + (0.72 - web) * softly(18, 80, away), small + (0.5 - small) * softly(8, 30, away)) * softly(0, 0.012 + pixel, deep)
     if from_below_it:
         # One sees more of how it leans from under it.
@@ -1328,7 +1383,7 @@ define near_water(s: Surface, away: f32, falls: f32, air: Air, near_shade: Pictu
     leant = norm(vec3(back.x, abs(back.y), back.z))
     seen = with_sky(from_mirrors(p, leant, air, mirrors), leant, air, blocks)
     glitter = scale(air.sunlight, 9 * sun * pow(max(dot(back, air.sun), 0), 420))
-    mix(add(mix(body, seen, mirror), glitter), add(scale(light, 0.85), scale(air.sunlight, 0.3 * sun * max(air.sun.y, 0))), white * 0.92)
+    mix(add(mix(body, seen, mirror), glitter), scale(add(scale(light, 0.85), scale(air.sunlight, 0.3 * sun * max(dot(facing, air.sun), 0))), 0.62 + 0.6 * froth), white * 0.92)
 
 # How the small waves of a lake lean, `t` seconds in their own time.
 define lake_slope(s: Surface, away: f32, t: f32) -> Vec3:
