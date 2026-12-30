@@ -536,7 +536,8 @@ define plan_put_back given game, parts (live: Bridge<game, parts>, c: SceneChang
     edit source = live.source
     if c.field is not "":
         thing = try thing_called(live.agreed, c.path)
-        source = try change_leaf(source, c.path, values_of(thing.has), BridgeValue{field: c.field, value: c.before})
+        now = try thing_called(live.scene, c.path)
+        source = try change_leaf(source, c.path, values_of(thing.has), BridgeValue{field: c.field, value: c.before}, values_of(now.has))
     else if c.before is "":
         source = try remove_from_config(source, c.path)
     else: loop thing in live.agreed.things where is_within(thing.path, c.path): source = try add_to_config(source, path_above(thing.path), lines_of_thing(thing))
@@ -564,10 +565,21 @@ define lines_of_thing given parts (thing: Thing<parts>) -> text:
     if lines is "" then "thing {names[length(names) - 1]}\n" else "thing {names[length(names) - 1]}:\n{lines}"
 
 # One value in the text, and where it is said there without names, as in `light = (6, true)`, the whole of it.
-define change_leaf(source: text, path: text, whole: list of BridgeValue, v: BridgeValue) -> result text:
-    choose change_config(source, path, v.field, v.value):
+define change_leaf(source: text, path: text, whole: list of BridgeValue, v: BridgeValue, there: list of BridgeValue = []) -> result text:
+    field = field_as_said(source, path, whole + there, v.field)
+    choose change_config(source, path, field, v.value):
         ok(changed) then ok(changed)
-        error(_why) then change_config(source, path, first_name(v.field), said_value(whole, first_name(v.field)))
+        error(_why) then change_config(source, path, first_name(field), said_value(whole, field_in(whole, first_name(field))))
+
+# What a game has of its own is said in a scene as `own.spins` or as `spins`, and it is changed where it is said: with both there one of them is
+# never read. Where it is not said it is as asked.
+define field_as_said(source: text, path: text, leaves: list of BridgeValue, field: text) -> text:
+    is_own = starts_with(field, "own.")
+    plain = if is_own then part(field, 4, length(field)) else field
+    name = first_name(plain)
+    # The engine may have one of the same name, and then that is what is meant without `own`.
+    if has_field(leaves, name) or not is_own and not has_field(leaves, "own.{name}"): return field
+    if is_said_in_config(source, path, name) then plain else if is_said_in_config(source, path, "own.{name}") then "own.{plain}" else field
 
 define changes_asked given game, parts (edit live: Bridge<game, parts>, word: text, rest: text) -> result text:
     if word is "before":
@@ -696,11 +708,12 @@ define put_values(source: text, path: text, before: list of BridgeValue, after: 
     edit said = ""
     loop other in differences(before, after):
         edit new = other
-        choose change_config(text, path, other.field, other.value):
+        choose change_config(text, path, field_as_said(text, path, after, other.field), other.value):
             ok(changed) then text = changed
             error(_why) then
                 # Said without names, as in `light = (6, true)`: then it is written whole.
-                new = BridgeValue{field: first_name(other.field), value: in_one_line(after, first_name(other.field))}
+                top = first_name(field_as_said(text, path, after, other.field))
+                new = BridgeValue{field: top, value: in_one_line(after, field_in(after, top))}
                 text = try change_config(text, path, new.field, new.value)
         line = "{new.field} = {new.value}\n"
         if not contains(said, line): said = said + line
@@ -723,7 +736,7 @@ public define change_values given game, parts (edit live: Bridge<game, parts>, p
 public define with_values given parts (has: parts, values: list of BridgeValue) -> result parts:
     leaves = values_of(has)
     edit lines = ""
-    loop leaf in laid_on(leaves, loop v in values: collect BridgeValue{..v, field: field_in(leaves, v.field)}): lines = "{lines}{leaf.field} = {leaf.value}\n"
+    loop leaf in laid_on(leaves, values): lines = "{lines}{leaf.field} = {leaf.value}\n"
     lines as result parts
 
 # The components of a game's own lie in the field `own` of a thing, and are written without that word in a scene.
@@ -734,7 +747,8 @@ define field_in(leaves: list of BridgeValue, field: text) -> text:
 
 define laid_on(leaves: list of BridgeValue, values: list of BridgeValue) -> list of BridgeValue:
     edit out = leaves
-    loop v in values:
+    loop asked in values:
+        v = BridgeValue{..asked, field: field_in(leaves, asked.field)}
         edit at = length(out)
         loop i, leaf in out where leaf.field is v.field: at = i
         out = keep(out, (leaf: BridgeValue) -> truth: leaf.field is not v.field and not starts_with(leaf.field, v.field + "."))
@@ -1086,7 +1100,7 @@ define many_set given parts (edit m: BridgeMany, scene: Scene<parts>, path: text
         if v.value is "" or contains(v.field, " ") or has(m.set, key): return false
     loop v in values: m.set["{path} {first_name(v.field)}"] = true
     n = m.nth[edge_name(path)]
-    if is_one:
+    if is_one and not contains(m.pieces[n], "own") and not starts_with(values[0].field, "own."):
         choose change_config(m.pieces[n], path, values[0].field, values[0].value):
             ok(new) then:
                 m.pieces[n] = new
@@ -1411,13 +1425,23 @@ define has_field(leaves: list of BridgeValue, name: text) -> truth:
         if leaf.field is name or starts_with(leaf.field, name + "."): return true
     false
 
+# The outermost of what `field` is in that `leaves` do not have, as `own.posture` for `own.posture.touches`, or "" when they have it all.
+# A component that is new is one change: with one of its parts taken away it is nothing the scene can read.
+define outermost_new(leaves: list of BridgeValue, field: text) -> text:
+    names = split(field, ".")
+    edit here = ""
+    loop name in names:
+        here = if here is "" then name else "{here}.{name}"
+        if not has_field(leaves, here): return here
+    ""
+
 # What to write so that what was `before` says `after`.
 define differences(before: list of BridgeValue, after: list of BridgeValue) -> list of BridgeValue:
     edit out: list of BridgeValue = []
     edit whole: list of text = []
     loop leaf in after:
-        top = first_name(leaf.field)
-        if not has_field(before, top):
+        top = outermost_new(before, leaf.field)
+        if top is not "":
             # All of it is new, so it is said in one line.
             if not has(whole, top):
                 whole = append(whole, top)
@@ -1425,9 +1449,8 @@ define differences(before: list of BridgeValue, after: list of BridgeValue) -> l
         else if not has(before, leaf):
             out = append(out, leaf)
     loop leaf in before:
-        top = first_name(leaf.field)
-        gone = if has_field(after, top) then leaf.field else top
-        if not has_field(after, gone) and not has(whole, gone):
+        gone = outermost_new(after, leaf.field)
+        if gone is not "" and not has(whole, gone):
             whole = append(whole, gone)
             out = append(out, BridgeValue{field: gone, value: "none"})
     out
@@ -2341,6 +2364,70 @@ define test_changes_are_agreed_to_or_put_back():
     # What is written in the file is somebody else's.
     give_text(edit live, replace(bridge_text(live), "at = 1 ", "at = 8 "))
     require (loop c in changes_of(live): collect c.by) is ["file"]
+
+type BridgeTestKind: plain, round(f32), square(wide: f32, tall: f32)
+type BridgeTestTouch: hand: text, at: f32
+type BridgeTestPose: touches: list of BridgeTestTouch = [], mixes: list of text = []
+type BridgeTestOwn: pose: maybe BridgeTestPose, light: maybe BridgeTestLight, spins: maybe f32
+type BridgeTestAll: stays: maybe f32, at: maybe f32, name: maybe text, hidden: maybe truth, light: maybe BridgeTestLight, form: maybe BridgeTestKind, rows: maybe list of f32, tags: maybe table of number, pose: maybe BridgeTestPose, own: maybe BridgeTestOwn
+type BridgeTestGameAll: who: World, placed: Placed<BridgeTestAll>
+
+define bridge_test_line(field: text, to: text) -> text: if to is "" then "" else "    {field} = {to}\n"
+
+# Each kind of value comes, goes and becomes another, and each of the changes is taken back by itself, and all of them at once.
+define test_any_kind_of_change_is_put_back():
+    kinds = [["at", "1", "2"], ["name", "\"a\"", "\"b\""], ["hidden", "true", "false"], ["light", "(reach: 1, warm: true)", "(reach: 2, warm: true)"], ["form", "round(2)", "square(1, 2)"], ["form", "plain", "round(3)"],
+        ["rows", "[1, 2]", "[]"], ["tags", "\{\"red\": 1\}", "\{\"red\": 1, \"blue\": 2\}"], ["pose", "(touches: [], mixes: [\"a\"])", "(touches: [(hand: \"left\", at: 1)], mixes: [\"a\", \"b\"])"], ["spins", "1", "2"]]
+    owned = [["pose", "(touches: [], mixes: [\"a\"])", "(touches: [(hand: \"left\", at: 1)], mixes: [])"], ["light", "(reach: 1, warm: true)", "(reach: 2, warm: false)"], ["spins", "1", "2"]]
+    edit rounds: list of list of text = []
+    loop k in kinds:
+        loop way in [["", k[1]], [k[1], ""], [k[1], k[2]], [k[2], k[1]]]: rounds = append(rounds, ["thing a:\n    stays = 1\n" + bridge_test_line(k[0], way[0]), "thing a:\n    stays = 1\n" + bridge_test_line(k[0], way[1])])
+    loop k in owned:
+        loop with in ["", "spins: 3, ", "light: (reach: 5, warm: true), "]:
+            if with is not "" and starts_with(with, k[0]): continue
+            loop way in [["", k[1]], [k[1], ""], [k[1], k[2]], [k[2], k[1]]]:
+                rounds = append(rounds, loop to in way: collect if to is "" and with is "" then "thing a:\n    stays = 1\n" else "thing a:\n    stays = 1\n    own = ({part(with, 0, length(with) - (if to is "" then 2 else 0))}{if to is "" then "" else "{k[0]}: {to}"})\n")
+    # All of them at once.
+    all_of = (n: number) -> text: "thing a:\n    stays = 1\n" + join(loop k in kinds where k[0] is not "form" and k[0] is not "spins": collect bridge_test_line(k[0], k[n]), "") + "    own = ({join(loop k in owned: collect "{k[0]}: {k[n]}", ", ")})\n"
+    rounds = rounds + [["thing a:\n    stays = 1\n", all_of(1)], [all_of(1), "thing a:\n    stays = 1\n"], [all_of(1), all_of(2)], [all_of(2), all_of(1)]]
+    loop texts in rounds:
+        before = texts[0]
+        after = texts[1]
+        edit count = 1
+        edit n = 0
+        loop:
+            if n >= count: break
+            edit live: Bridge<BridgeTestGameAll, BridgeTestAll> = open_bridge("", 0)
+            give_text(edit live, before)
+            agree_to_all(edit live)
+            require bridge_why(live) is ""
+            give_text(edit live, after)
+            made = changes_of(live)
+            count = length(made)
+            require is_ok(put_back(edit live, made[n])) and length(changes_of(live)) is count - 1
+            loop c in changes_of(live): _ = put_back(edit live, c)
+            require length(changes_of(live)) is 0
+            n += 1
+
+# What a game has of its own is changed where the scene says it, with `own.` or without.
+define test_what_is_the_games_own_is_changed_where_it_is_said():
+    loop said in ["spins = 1", "own.spins = 1"]:
+        loop field in ["spins", "own.spins"]:
+            loop how in 0 until 3:
+                edit live: Bridge<BridgeTestGameAll, BridgeTestAll> = open_bridge("", 0)
+                give_text(edit live, "thing a:\n    at = 2\n    {said}\n")
+                done = choose how:
+                    0 then change_values(edit live, "a", [BridgeValue{field: field, value: "3"}])
+                    1 then change_all(edit live, [step_set("a", field, "3")], "")
+                    _ then change_all(edit live, [step_set("a", field, "3"), step_set("a", "at", "2")], "")
+                require is_ok(done) and bridge_text(live) is "thing a:\n    at = 2\n    {replace(said, "1", "3")}\n"
+                require live.scene.things[0].has.own is some(BridgeTestOwn{pose: none, light: none, spins: some(3)})
+    # The engine's own light is another than the game's.
+    edit live: Bridge<BridgeTestGameAll, BridgeTestAll> = open_bridge("", 0)
+    give_text(edit live, "thing a:\n    light = (reach: 1, warm: true)\n")
+    agree_to_all(edit live)
+    _ = change_values(edit live, "a", [BridgeValue{field: "own.light", value: "(reach: 2, warm: true)"}])
+    require contains(bridge_text(live), "    light = (reach: 1, warm: true)\n") and is_ok(put_back(edit live, changes_of(live)[0])) and length(changes_of(live)) is 0
 
 define test_play_and_stop():
     edit g = bridge_test_game()
