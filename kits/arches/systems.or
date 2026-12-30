@@ -2,9 +2,14 @@
 # `use tiles` is the ground and who runs on it, and this is how it looks. In the scene, `stands = "tree"` is a part from `art` that
 # stands at `at`, `large` how large it is (below 0 the other way round) and `far` how far behind the course it lies, 0 to 1.
 # The compiler puts this in a program that uses `arches` and has no `main`.
+use cutout
+use editor
+use engine (in_editor)
 use flat
 use math
 use physics
+use poser
+use tile_brush
 use tiles
 use window (Screen)
 use world
@@ -12,26 +17,48 @@ use world
 component stands: text
 component large: f32
 component far: f32
+# Moves of its own for who runs, by name, instead of the figure's or beside them, and what one move has of another. The hand makes both: Pose in the editor.
+component moves: table of CutoutKeys
+component mixes: list of CutoutMix
 
 # Who runs, as it is seen. `cheers` in seconds is for how long it is glad.
 singleton Hero: runs: Runs = new_runs()
 
 system course_is_seen(edit view: View) every 1 seconds: view.high = 7.6
 
-system hero_moves(edit hero: Hero, ground: Ground, now) after run_about:
+define moves_said(moves: maybe table of CutoutKeys) -> table of CutoutKeys:
+    nothing: table of CutoutKeys = {}
+    choose moves:
+        some(it) then it
+        none then nothing
+
+define mixes_said(mixes: maybe list of CutoutMix) -> list of CutoutMix:
+    choose mixes:
+        some(it) then it
+        none then []
+
+system hero_moves(_runs, maybe moves, maybe mixes, edit hero: Hero, ground: Ground, now) after run_about:
     choose ground.land:
-        some(w) then runs_on(edit hero.runs, arches_art().figure, w.hero, w.feet, hero_body(w).speed, now.seconds)
+        some(w) then runs_on(edit hero.runs, figure_with("who runs", arches_art().figure, moves_said(moves), mixes_said(mixes)), w.hero, w.feet, hero_body(w).speed, now.seconds)
         none then _ = 0
 
 system crates_seen(at, turned, _crate) -> list of Sprite: [Sprite{..stand(arches_art(), "crate", vec2(0, 0)), at: at, turned: turned * 6.2831855}]
 
-system runners_seen(at, _runs, hero: Hero, ground: Ground) -> list of Sprite:
+system runners_seen(at, _runs, look, maybe moves, maybe mixes, hero: Hero, ground: Ground) -> list of Sprite:
     choose ground.land:
-        some(w) then shade_under(arches_art(), w.map, TILE, at) + who_runs(hero.runs, arches_art(), at)
+        some(w) then:
+            edit runs = hero.runs
+            choose poser_pose(look, arches_art().figure, runs.acting, at, 1.45, runs.faces, moves_said(moves), mixes_said(mixes), in_editor()):
+                some(pose) then:
+                    # In the hand it stands still, whatever it was in the middle of.
+                    runs = Runs{..runs, acting: Acting{..runs.acting, pose: some(pose)}, spin: 0, rolls: 0, trail: []}
+                none then _ = 0
+            shade_under(arches_art(), w.map, TILE, at) + who_runs(runs, arches_art(), at)
         none then []
 
 # What stands in the scene in the plane itself. What lies behind it is drawn before, in `orion_layers`.
-system stood_seen(at, stands, maybe large, maybe far) -> list of Sprite:
+system stood_seen(at, stands, maybe large, maybe far, maybe turned, maybe bends, me) -> list of Sprite:
+    if bends is not none: return [bends_here(me)]
     is_near = choose far:
         some(f) then f <= 0
         none then true
@@ -39,28 +66,118 @@ system stood_seen(at, stands, maybe large, maybe far) -> list of Sprite:
     much: f32 = choose large:
         some(l) then l
         none then 1
-    [stand(arches_art(), stands, at, much)]
+    [leant(stand(arches_art(), stands, at, much), at, turned)]
 
-type OrionArt: flat: Flat, land: maybe FarLand, cells: Given, behind: list of Sprite, before: list of Sprite, front: list of Sprite, rows: list of text
+# What bends is one of the parts too, if it does not lie far behind.
+define orion_sprite(_g: Game, e: Entity, at: Vec2) -> maybe Sprite:
+    choose (e.stands, e.picture, e.size):
+        (some(name), _, _) then:
+            if not has_drawing(arches_art(), name) or said_of(e.far, 0) > 0: return none
+            some(leant(stand(arches_art(), name, at, said_of(e.large, 1)), at, e.turned))
+        (none, some(name), some(size)) then some(Sprite{..picture_of(name, at, size, e.turned, e.glow, e.tint), since: seen_since(name, e.shown)})
+        _ then none
+
+define orion_grip(g: Game, id: Id, at: Vec2, bone: text) -> OrionGrip:
+    if not has_part(g.runs, g.who, id): return OrionGrip{at: at, turned: 0, faces: 1}
+    (held, turned) = who_holds(g.hero.runs, arches_art(), at, bone)
+    OrionGrip{at: held, turned: turned, faces: if g.hero.runs.faces < 0 then -1 else 1}
+
+# Turned about where it stands.
+define leant(s: Sprite, foot: Vec2, turned: maybe f32) -> Sprite:
+    choose turned:
+        some(t) then Sprite{..s, at: add2(foot, rot2(sub2(s.at, foot), t * 6.2831855)), turned: t * 6.2831855}
+        none then s
+
+# What the hand takes hold of in the editor: a part as large as its drawing, where it is seen.
+define orion_room(g: Game, it: Entity, at: Vec2, size: maybe Vec2) -> OrionRoom:
+    if it.runs is some(true): return OrionRoom{at: vec2(at.x, at.y + 0.72), size: vec2(0.8, 1.45)}
+    name = if it.crate is some(true) then "crate" else choose it.stands:
+        some(n) then n
+        none then ""
+    if name is "" or not has_drawing(arches_art(), name): return room_for_picture(at, size)
+    much: f32 = choose it.large:
+        some(l) then l
+        none then 1
+    f: f32 = choose it.far:
+        some(far) then max(0, far)
+        none then 0
+    foot = if name is "crate" then vec2(0, 0) else add2(scale2(at, 1 - f), scale2(g.view.at, f))
+    seen = leant(stand(arches_art(), name, foot, much), foot, it.turned)
+    OrionRoom{at: if name is "crate" then at else seen.at, size: vec2(abs(seen.size.x), abs(seen.size.y)), goes: 1 - f}
+
+# What the rings of the editor have for this kit: every part to put there, and a part's size and how far behind it lies, pulled out with the hand.
+# As large to stand on as it is seen.
+define solid_as_seen(w: Worked<OrionGame, OrionThing>, path: text) -> maybe WouldBe:
+    s = w.game.now
+    if not has(s.who, path) or not exists(s.game.who, s.who[path]): return none
+    e = entity_now(s.game, s.who[path])
+    choose e.at:
+        none then none
+        some(at) then:
+            room = orion_room(s.game, e, at, e.size)
+            fine = (x: f32) -> f32: round(x * 100) / 100
+            some(would_change(path, [BridgeValue{field: "solid", value: write_value(Block{size: vec2(fine(room.size.x), fine(room.size.y)), middle: some(vec2(fine(room.at.x - at.x), fine(room.at.y - at.y)))})}]))
+
+define scarf_there(w: Worked<OrionGame, OrionThing>, on: DeedAt) -> maybe WouldBe:
+    loop t in w.live.scene.things: if value_there(w, t.path, "runs") is "true": return some(would_add("thing scarf:\n    stands = \"scarf\"\n    bends = (held: at_right, light: 0.4)\n    hangs = (on: \"{t.path}\", bone: \"head\", by: (0, 0.06))\n", on.at))
+    none
+
+define kit_tools() -> list of Tool<OrionGame, OrionThing>:
+    is_part = (w: Worked<OrionGame, OrionThing>, path: text) -> truth: value_there(w, path, "own.stands") is not ""
+    number_of = (w: Worked<OrionGame, OrionThing>, path: text, field: text, other: f32) -> f32:
+        choose value_there(w, path, "own.{field}") as result f32:
+            ok(n) then n
+            error(_) then other
+    side_of = (w: Worked<OrionGame, OrionThing>, path: text) -> f32: if number_of(w, path, "large", 1) < 0 then -1 else 1
+    large_is = (path: text, x: f32) -> maybe WouldBe: some(would_change(path, [BridgeValue{field: "large", value: write_value(round(x * 100) / 100)}]))
+    sizes: list of Deed<OrionGame, OrionThing> = [
+        deed_pull("Large", "Part", 0.3, 2.5, (w: Worked<OrionGame, OrionThing>, path: text) -> f32: abs(number_of(w, path, "large", 1)), (w: Worked<OrionGame, OrionThing>, path: text, x: f32) -> maybe WouldBe: large_is(path, x * side_of(w, path)), sign: "scale", fits: is_part),
+        deed("Mirror", "Part", (w: Worked<OrionGame, OrionThing>, path: text) -> maybe WouldBe: large_is(path, 0 - number_of(w, path, "large", 1)), sign: "compare", fits: is_part),
+        deed("Stand on it", "Part", (w: Worked<OrionGame, OrionThing>, path: text) -> maybe WouldBe: solid_as_seen(w, path), sign: "drop to ground", fits: (w: Worked<OrionGame, OrionThing>, path: text) -> truth: is_part(w, path) and value_there(w, path, "solid.size") is ""),
+        deed_values("Go through it", "Part", {"solid": "none"}, sign: "hidden", fits: (w: Worked<OrionGame, OrionThing>, path: text) -> truth: value_there(w, path, "solid.size") is not ""),
+        deed_number("Far behind", "Part", "far", 0, 0.9, sign: "world", fits: is_part)]
+    signs = {"tree": "tree", "bush": "hedge", "agave": "plants", "flowers": "flower", "sprout": "moss", "house": "house", "arch": "bridge", "column": "tower", "ruins": "cracks", "plinth": "build"}
+    parts = loop name, sign in signs: collect deed_there("{upper(part(name, 0, 1))}{part(name, 1, length(name))}", if has(["tree", "bush", "agave", "flowers", "sprout"], name) then "Plants" else "Stone", "stands = \"{name}\"\nturned = 0", sign: sign)
+    cloths: list of Deed<OrionGame, OrionThing> = [
+        deed_there("Banner", "Cloth", "stands = \"banner\"\nbends = (held: at_top)", sign: "banner"),
+        Deed{..deed_there("Scarf on who runs", "Cloth", "", sign: "bunting"), would: (w: Worked<OrionGame, OrionThing>, on: DeedAt) -> maybe WouldBe: scarf_there(w, on)}]
+    no_work: maybe Worked<OrionGame, OrionThing> = none
+    [poser_tool(no_work), tile_brush_tool(no_work, TILE, [TilePaint{name: "Moss and stone", sign: "#", icon: "moss"}, TilePaint{name: "Bare stone", sign: "%", icon: "wall"}]), quick("Parts", sizes + parts + cloths)]
+
+type OrionArt: flat: Flat, land: maybe FarLand, cells: Given, behind: list of Sprite, before: list of Sprite, front: list of Sprite, rows: list of text, map: maybe Tiles
+
+define in_light(l: Layer, much: f32, stops: truth) -> Layer: Layer{..l, lit: much, in_light: stops}
 
 define orion_art() -> OrionArt:
     no_cells: list of u32 = []
-    edit seen = new_flat(keep_sheet(arches_art().sheet))
+    edit seen = new_flat(keep_sheet(with_pictures(arches_art().sheet)))
     seen.air = arches_air()
-    OrionArt{flat: seen, land: none, cells: keep_data(no_cells), behind: [], before: [], front: [], rows: []}
+    OrionArt{flat: seen, land: none, cells: keep_data(no_cells), behind: [], before: [], front: [], rows: [], map: none}
+
+# The ground as the scene says it is. While one paints, that is what it would be, and what the runner stands on is the same as before.
+define rows_seen(g: Game, laid: list of text) -> list of text:
+    loop slot in 0 until length(g.rows.items):
+        id = Id{slot: slot, turn: g.rows.turns[slot]}
+        if exists(g.who, id) and has_part(g.rows, g.who, id): return g.rows.items[slot]
+    laid
 
 define orion_layers(edit art: OrionArt, g: Game, s: Screen, things: list of Sprite) -> list of Layer:
     drawn = arches_art()
     choose g.ground.land:
         some(w) then:
-            if art.rows is not w.rows:
+            rows = rows_seen(g, w.rows)
+            map = choose art.map:
+                some(m) then if art.rows is rows then m else tiles_from(rows, ".#%")
+                none then tiles_from(rows, ".#%")
+            if art.rows is not rows:
                 forget(art.cells)
-                art.cells = keep_data(goes_deeper(w.map).cells)
-                art.land = some(far_land(drawn, w.map.across * TILE, w.began.y))
-                art.behind = grown_on(drawn, w.map, TILE)
-                art.before = niches_on(drawn, w.map, TILE) + moss_on(drawn, w.map, TILE)
-                art.front = grown_before(drawn, w.map.across * TILE, g.view.high)
-                art.rows = w.rows
+                art.cells = keep_data(goes_deeper(map).cells)
+                art.land = some(far_land(drawn, map.across * TILE, w.began.y))
+                art.behind = grown_on(drawn, map, TILE)
+                art.before = niches_on(drawn, map, TILE) + moss_on(drawn, map, TILE)
+                art.front = grown_before(drawn, map.across * TILE, g.view.high)
+                art.rows = rows
+                art.map = some(map)
             edit out: list of Layer = [backdrop()]
             choose art.land:
                 some(land) then:
@@ -75,7 +192,14 @@ define orion_layers(edit art: OrionArt, g: Game, s: Screen, things: list of Spri
                 f = g.far.items[slot]
                 # `at` says where it is seen when the eye is beside it.
                 at = g.at.items[slot]
-                out = append(out, Layer{..still([stand(drawn, g.stands.items[slot], scale2(at, 1 - f), much)], far: f), tint: vec4(1, 1, 1, 1)})
-            ground = Layer{..tile_map(art.cells, Grid{at: vec2(0, 0 - TILE), size: TILE, across: w.map.across, down: w.map.down + 1}, arches_kinds(drawn)), lit: 0, in_light: false}
-            out + [still(art.behind), ground, still(art.before), still(things), still(art.front, far: nearest)]
+                out = append(out, Layer{..still([leant(stand(drawn, g.stands.items[slot], scale2(at, 1 - f), much), scale2(at, 1 - f), if has_part(g.turned, g.who, id) then some(g.turned.items[slot]) else none)], far: f), tint: vec4(1, 1, 1, 1)})
+            ground = Layer{..tile_map(art.cells, Grid{at: vec2(0, 0 - TILE), size: TILE, across: map.across, down: map.down + 1}, arches_kinds(drawn)), lit: 0, in_light: false}
+            much = orion_lit_by(g)
+            stands = loop l in orion_woven(g, things): collect Layer{..l, lit: much, in_light: much is not 0}
+            if much is 0: return out + [still(art.behind), ground, still(art.before)] + stands + [still(art.front, far: nearest)]
+            # When the scene says something of light, what stands here takes it and throws shadows, and what is far behind is as bright as the sky.
+            air = orion_air(g, arches_air())
+            behind = loop i, l in out: collect if i is 0 then l else with_mean_air(l, air, arches_air())
+            stone = Layer{..ground, lit: much, in_light: true, kinds: loop k in ground.kinds: collect TileKind{..k, solid: 1.6}}
+            behind + [in_light(still(art.behind), much, false), stone, in_light(still(art.before), much, false)] + stands + [with_mean_air(still(art.front, far: nearest), air, arches_air())]
         none then [backdrop()]
