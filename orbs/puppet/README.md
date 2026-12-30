@@ -27,7 +27,7 @@ choose rig_of(soldier):
 
 | | |
 |---|---|
-| once for a model | `rig_of` `build_of` |
+| once for a model | `rig_of` `build_of` `body_nodes` |
 | from a recording | `pose_from` `pose_put` |
 | to a model | `puppet` |
 
