@@ -305,6 +305,8 @@ export function llToWasm(text, runtime, roots = ['main', 'orion_map_get', 'orion
       } else if (what === 'ret' || what === 'unreachable') block.end = { what, r };
       else if (what === 'switch') throw new Error('a page does not know switch');
       else block.rows.push({ into, what, r, line });
+      // What follows without a label is a block that nobody goes to.
+      if (block.end) block = null;
     }
 
     const byName = new Map(blocks.map((b) => [b.name, b]));

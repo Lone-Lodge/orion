@@ -13,7 +13,7 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 | `define`, `public define` | `fn`, `def`, `pub` |
 | `edit x = 0` for anything reassigned | `mut`, `let`, plain `x = 0` |
 | `loop i in 0 until n by 2:`, `loop while a > 0:`, `loop (k, v) in pairs:`, `loop c in word:` | `for`, `while`, `range` |
-| `choose x:` with `pattern then body` | `match`, `->`, `case` |
+| `choose x:` with `pattern then body`; `[first, ..rest] then` takes a list apart | `match`, `->`, `case` |
 | `is`, `is not` | `==`, `!=` |
 | `number`, `text`, `truth`, `table of T`, `list of T` | `int`, `float`, `str`, `bool`, `Map` |
 | `some` / `none`, `ok` / `error` | `Some`, `None`, `Ok`, `Err` |
@@ -50,6 +50,7 @@ No `main`: components, events and systems (`docs/ENGINE.md`), the world in `scen
 
 ## Gotchas
 - A parameter is written to only as `define f(edit xs: ...)`, called `f(edit xs)`.
+- A function that takes an `edit` is a value: `f: function(edit World)`, called `f(edit w)`; written on the spot, `(edit w: World): w.n += 1`.
 - `c.last = grow(edit c)` keeps what `grow` changed in `c`. `n = f(edit n)` and
   `g(n, f(edit n))` are refused: take the answer in a name first.
 - Refused as forgotten: an answer nobody takes (`_ = f(x)` when it does not matter),
@@ -65,7 +66,8 @@ No `main`: components, events and systems (`docs/ENGINE.md`), the world in `scen
 - `u8`, `u32` … beside a `number` gives a `number`; beside a number written out it goes
   round at its own width. `edit d = b` for a `u8` `b` takes only what a `u8` holds: write
   `edit d: number = b`.
-- `+` takes two numbers, two texts or two lists: `"{x}{y}"` for a mix.
+- `+` takes two numbers, two texts or two lists: `"{x}{y}"` for a mix. `"{x:.2}"` is two decimals,
+  `"{x:>8}"` eight letters wide (`<` left, `^` middle), `"{m:02}"` zeros before.
 - `is`, `"{x}"` and `has(xs, v)` work on lists, tables and your own types, by what is
   inside. A generic function is made anew for each type it is given.
 - `proven define` is refused until the compiler sees that nothing in it can stop. The

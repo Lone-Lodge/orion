@@ -17,6 +17,9 @@ Find all references and rename are `orion_names`, over every `.or` file in the
 open folders (not `dist`, `target` or hidden ones) and the orbs. A rename that is
 not sure to be right is refused with the reason.
 
+A quick fix is made from what the error says (`did you mean ..?`, a name that must be
+`edit`, one nobody reads). While a call is written, its declaration is shown.
+
 Completion does not filter by what would type-check at the cursor, because the
 compiler does not expose scope-aware types. That limit is stated in the
 completion section rather than implied by a confident-looking list.

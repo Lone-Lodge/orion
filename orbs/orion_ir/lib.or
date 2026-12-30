@@ -113,12 +113,131 @@ define names_in(msg: text) -> [text]:
             from = i + 1
     names
 
-public define compile_error(msg: text):
+# One place gets one error: what comes of the first says nothing new.
+public define compile_error(told: text):
+    # A function with the name of a builtin has a name of its own inside, see `psr_note_own_words`.
+    msg = if contains(told, "__own_word") then replace(told, "__own_word", "") else told
+    slot_set("err:n", told_so_far() + 1)
+    keeps = slot_has("err:kept")
+    if slot_has("err:quiet") and slot_get_number("err:quiet") is 1: return
+    before: text = if keeps then slot_get("err:kept") else if slot_has("err:said") then slot_get("err:said") else ""
+    ends = index_of(msg, " - ")
+    if ends > 0 and contains(before, "{part(msg, 0, ends)} - "): return
+    # A name nobody knows is of no type, so what the rest of its line says of types is a guess.
+    line = line_said(msg, ends)
+    is_worded = slot_has("err:words") and line is slot_get("err:words")
+    if is_worded: slot_set("err:words", "")
+    is_unknown = is_worded or contains(msg, "is not declared here") or contains(msg, "no function of that name")
+    if (is_worded or not is_unknown) and line is not ":" and slot_has("err:unsure") and contains(slot_get("err:unsure"), line): return
+    if is_unknown and line is not ":": slot_set("err:unsure", "{if slot_has("err:unsure") then slot_get("err:unsure") else ""}{line}\n")
+    # A list nobody knows makes `(d): d.temp` say nothing of `d`. After a text that never ends all is read inside out.
+    if contains(msg, "nothing says what") and contains(before, "is not declared here"): return
+    if contains(before, "is never closed with"): return
     said = told_apart(msg)
     # A compiler that stays tells it to whoever asked.
-    if slot_has("err:kept"): slot_set("err:kept", "{slot_get("err:kept")}{said}\n")
-    else: print_line(said)
+    slot_set(if keeps then "err:kept" else "err:said", "{before}{said}\n")
+    if not keeps: print_line("{said}{shown_line(msg, ends)}")
     orion_err_bump()
+
+# How many faults were found, also those that are not said.
+public define told_so_far() -> number: if slot_has("err:n") then slot_get_number("err:n") else 0
+
+# What is wrong at `where` is how it is written, so what the rest of its line says of types is a guess.
+public define told_in_words(where: text):
+    line = line_said("orion: ERROR at {where} - ", index_of("orion: ERROR at {where} - ", " - "))
+    slot_set("err:words", line)
+
+# `orion: ERROR at C:/a.or:7:19` without the last number.
+define line_said(msg: text, ends: number) -> text:
+    parts = split(if ends > 0 then part(msg, 0, ends) else "", ":")
+    join(part(parts, 0, length(parts) - 1), ":") + ":"
+
+# What is worth a word only in a program where nothing else is wrong: a name nobody reads is
+# often one that is misspelled where it is read.
+public define compile_error_last(msg: text):
+    slot_set("err:last", "{if slot_has("err:last") then slot_get("err:last") else ""}{msg}\n")
+
+public define tell_last_errors(is_right: truth):
+    held: text = if slot_has("err:last") then slot_get("err:last") else ""
+    slot_set("err:last", "")
+    if is_right:
+        loop one in split(held, "\n"):
+            if one is not "": compile_error(one)
+    slot_set("err:said", "")
+    slot_set("err:unsure", "")
+    slot_set("err:quiet", 0)
+
+# The line of the program that the error is about, with a mark below the place.
+define shown_line(msg: text, ends: number) -> text:
+    starts = index_of(msg, " ERROR at ")
+    if starts < 0 or ends < starts: return ""
+    where = split(part(msg, starts + 10, ends), ":")
+    n = length(where)
+    if n < 3: return ""
+    path = join(part(where, 0, n - 2), ":")
+    line = where[n - 2] as number
+    col = where[n - 1] as number
+    lines = split(file_read(path), "\n")
+    if line < 1 or line > length(lines) or col < 0: return ""
+    shown = lines[line - 1]
+    size = bytes_count(shown)
+    if size > 200 or col >= size: return ""
+    edit until_at = col
+    loop:
+        if until_at >= size or not is_name_byte(byte_at(shown, until_at)): break
+        until_at += 1
+    edit marks = ""
+    loop i in 0 until max(until_at, col + 1):
+        b = byte_at(shown, i)
+        # A letter of several bytes takes one place.
+        if b < 128 or b >= 192: marks = marks + (if i >= col then "^" else if b is 9 then "\t" else " ")
+    "\n{pad_left("{line}", 6)} | {shown}\n       | {marks}"
+
+define pad_left(t: text, wide: number) -> text:
+    edit out = t
+    loop i in length(t) until wide: out = " " + out
+    out
+
+# --- A name that is nearly right ---
+
+# How many letters are wrong, one too many, missing or in each other's place.
+define letters_apart(a: text, b: text) -> number:
+    x = bytes_of(a)
+    y = bytes_of(b)
+    n = length(y)
+    edit two_back: list of number = []
+    edit back: list of number = loop j in 0 until n + 1: collect j
+    loop i in 1 until length(x) + 1:
+        edit row: list of number = [i]
+        loop j in 1 until n + 1:
+            same = x[i - 1] is y[j - 1]
+            edit least = min(min(back[j], row[j - 1]) + 1, back[j - 1] + (if same then 0 else 1))
+            if i > 1 and j > 1 and x[i - 1] is y[j - 2] and x[i - 2] is y[j - 1]: least = min(least, two_back[j - 2] + 1)
+            row = append(row, least)
+        two_back = back
+        back = row
+    back[n]
+
+# The one of `names` that was meant by `name`, or "" where none or several are as near.
+public define near_name(name: text, names: [text]) -> text:
+    size = bytes_count(name)
+    edit found = ""
+    # Of names this short any two are alike.
+    if size < 3: return ""
+    edit least = if size < 6 then 2 else 3
+    loop other in names:
+        n = bytes_count(other)
+        if n < 3 or other is name or starts_text(other, "__") or n > size + 2 or n < size - 2: continue
+        away = letters_apart(name, other)
+        if away < least:
+            least = away
+            found = other
+        else if away is least and found is not other: found = ""
+    found
+
+public define did_you_mean(name: text, names: [text]) -> text:
+    found = near_name(name, names)
+    if found is "" then "" else "; did you mean `{found}`?"
 
 # --- A program written once more (`--stay`) ---
 # While `emit:keeps` is there a pass notes what it knew of the whole program, as `base:..`. Then it can
@@ -177,7 +296,7 @@ public define ir_reads() -> table of number:
         reads[op] = 9
     loop op in ["field_load", "load", "br_if", "inot", "int_to_ptr", "int_to_text", "truth_text", "f64_to_text", "f32_to_text", "round32", "widen64", "bits_of_real", "real_of_bits", "sitofp", "fptosi", "list_len", "map_len", "text_len", "text_chars", "text_letters", "text_hash", "text_join", "map_keys", "map_values", "slot_get", "slot_get_int", "slot_get_real", "slot_has", "file_read", "print_int", "print_float", "print_text", "print_raw", "bytes_from_text", "bytes_to_text", "byte_text", "bytes_zeros", "argv", "fmath1", "sleep_ms", "var_lend", "own_given", "own_held", "own_item", "field_move", "lanes_own", "call_part", "debug_name"]:
         reads[op] = 1
-    loop op in ["store", "list_at", "list_push", "list_push_mut", "map_get", "map_has", "map_remove", "slot_set", "text_byte_at", "text_cpoff", "text_contains", "file_write", "bytes_concat", "fmath2", "vec_add", "vec_addi", "vec_sub", "vec_mul", "vec_dot", "item_at", "item_load", "field_back"]:
+    loop op in ["store", "list_at", "list_push", "list_push_mut", "map_get", "map_has", "map_remove", "slot_set", "text_byte_at", "text_cpoff", "text_contains", "file_write", "bytes_concat", "fmath2", "vec_add", "vec_addi", "vec_sub", "vec_mul", "vec_dot", "item_at", "lanes_item", "item_load", "field_back"]:
         reads[op] = 3
     reads["item_set"] = 11
     reads["return"] = 9
