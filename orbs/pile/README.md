@@ -30,7 +30,7 @@ define main():
 | | |
 |---|---|
 | one | `Bulk` `bulk` `bulk_top` `bulk_top_at` `is_over` `is_within` `lies_over` `bulk_met` |
-| together | `piled` `carried_by` `riders` `free_along` `places_beside` |
+| together | `piled` `bulk_carried_by` `riders` `free_along` `places_beside` |
 | in the air | `Stilt` `stilts` |
 
 The kit [`town`](../../kits/town) puts houses on houses with it.

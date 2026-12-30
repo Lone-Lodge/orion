@@ -17,7 +17,7 @@ choose brought(job):
 | `aside(work, given)` | begins `work(given)` and answers with a `Job` |
 | `aside_in_order(work, given)` | the same by the one helper that remembers: jobs in order, and what one leaves with `slot_set` the next finds with `slot_get` |
 | `brought(job)` | what came of it, once; `none` as long as it is not done |
-| `is_done(job)` | is it? |
+| `job_is_done(job)` | is it? |
 | `leave_answers(on)`, `leaves_answers()` | nothing is done meanwhile, and `wait_for` leaves its answer to be taken, for who only goes through something |
 | `wait_for(job)` | the answer, for who cannot go on without it |
 | `can_wait()`, `wait_until_done(job)` | can one wait here, which a page cannot, and do it; then `brought` has the answer |
@@ -34,7 +34,7 @@ What belongs on the graphics card is made with the orb `soon`, which lays it the
   a slot it writes is its own, and it cannot draw.
 - **An answer is taken once.** `brought` gives it away, and the job is over: who asks again stops the program. So a game
   that keeps a job in what it hands on goes on from the new one, and not from a copy of the old.
-- **With no helpers a job is done when somebody asks**, by `brought`, `is_done` or `wait_for`,
+- **With no helpers a job is done when somebody asks**, by `brought`, `job_is_done` or `wait_for`,
   and that takes its time. Large work is then better done here a piece at a time: ask
   `helpers()`.
 - **In a page `wait_for` does the work itself** if it is not back, since a page cannot wait.
