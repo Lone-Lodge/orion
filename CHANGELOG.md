@@ -82,7 +82,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Recordings in a folder, for every body** - put `wave.bvh` or `sword.glb` in `moves` and `moves = "sword/Slash"` has anybody on two legs do it, on arms and legs of their
   own length: models, the engine's own figure and the one who is steered, who walks on meanwhile. They are in the ring, and one let go over the game is there at once (`movebook`).
 - **A move made by hand** - New move in Animate: pull the line of time, pull a hand, and it is a key. Keys are pulled along the line, and the way between them is soft. It can lie on top
-  of a walk or a recording, and everybody on two legs can do it. It is text in `moves/name.move`. A window that shows a thing by itself no longer stops the game when it is made wider.
+  of a walk or a recording, and everybody on two legs can do it. It is text in `moves/name.move`, and it can tell the game when a sword strikes or a foot is set down: `MoveSays`. A window that shows a thing by itself no longer stops the game when it is made wider.
 - **A window where a figure plays its moves** - Animate in the editor shows the figure by itself, with all its moves to press, the line of time, and hands and feet to
   pull. A game with nobody who walks, as Bramblewick, has the engine's own figure there.
 - **Names and lines in NVIDIA Nsight Graphics** - start what `orbit build --nsight game.or` made from Nsight, and every pass, picture, list and shader is

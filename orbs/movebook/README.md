@@ -31,6 +31,9 @@ keys = [
 ]
 ```
 
+With `says = [(when: 0.4, says: "hit")]` the game is told when it comes there: `system struck(it: MoveSays): if it.says is "hit": ...`. For a recording, make a move that goes on top of
+it and has no keys.
+
 `from` is what lies under it: a move of [`posture`](../posture/README.md), or a movement in another file, which is how a recording is put right. `part`, `by`, `turned` and `bent` are
 as in a `PostureTouch`, for somebody 1.75 metres tall. Each part goes softly through its keys, and from the last to the first again.
 
@@ -49,10 +52,10 @@ choose move_held("wave", seconds, build, in_place: true):
 | one movement | `has_move` `move_lasts` `move_found` `MoveFound` |
 | on a figure of `motion` | `move_held` `model_move_held` `stood_at` |
 | on a model | `lend_move` |
-| made by hand | `MadeMove` `MadeKey` `made_there` `keep_made` `take_made` `forget_moves` `made_as_text` |
-| its keys | `with_key` `without_keys` `keys_moved` `key_times` `made_as_long` |
+| made by hand | `MadeMove` `MadeKey` `made_there` `keep_made` `take_made` `forget_moves` `made_as_text` `made_read` |
+| its keys and what it says | `with_said` `with_key` `without_keys` `keys_moved` `key_times` `made_as_long` |
 | how it is held | `made_held` `made_at` `made_under` `move_looked_at` `any_move_seconds` |
-| over what one does | `acts_on` `acts_nothing` `ActsNow` `over_it` |
+| over what one does | `acts_on` `acts_said` `acts_nothing` `ActsNow` `over_it` |
 
 ## Watch out for
 

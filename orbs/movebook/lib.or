@@ -22,6 +22,7 @@ use glb
 use iter (any, keep, sort_by)
 use math
 use motion
+use option (is_some, unwrap_or)
 use os (mkdir_all, write_file)
 use posture
 use puppet
@@ -36,7 +37,7 @@ define files_known() -> table of MoveFile: slot_get("movebook:files", no_files()
 public define take_moves(file: text, bytes: text) -> text:
     example take_moves("cube", "solid cube") is "this is not a .bvh file"
     is_glb = bytes_count(bytes) > 4 and part(bytes, 0, 4) is "glTF"
-    if not is_glb and looks_made(bytes): return choose bytes as result MadeMove:
+    if not is_glb and looks_made(bytes): return choose made_read(bytes):
         error(why) then why
         ok(m) then:
             take_made(file, m)
@@ -163,9 +164,22 @@ define in_the_model(g: Glb, rig: Rig, b: Build, p: Pose) -> Stance:
 #   ]
 #
 # `from` is what lies under it, one of `move_names` in `posture` or a movement in another file, that is as long as this one. After the last key it goes back to the first.
-public type MadeMove: from: text = "stand", seconds: f32 = 1, keys: list of MadeKey = []
+# `says` is what the game is told when it comes to a moment: "hit" as the sword strikes, "step" as a foot is set down.
+public type MadeMove: from: text = "stand", seconds: f32 = 1, keys: list of MadeKey = [], says: list of MadeSays = []
+public type MadeSays: when: f32, says: text
 # From `when`, in seconds, `part` is moved and turned so. `by`, `turned` and `bent` are as in a `PostureTouch`.
 public type MadeKey: when: f32, part: text, by: maybe Vec3 = none, turned: maybe Vec3 = none, bent: maybe f32 = none
+
+# As it stands in a file, where what is not said is as in `MadeMove`.
+type MadeFile: from: maybe text, seconds: maybe f32, keys: maybe list of MadeKey, says: maybe list of MadeSays
+
+public define made_read(says: text) -> result MadeMove:
+    example is_ok(made_read("seconds = 2\n"))
+    choose says as result MadeFile:
+        error(why) then error(why)
+        ok(f) then:
+            plain = MadeMove{}
+            ok(MadeMove{from: unwrap_or(f.from, plain.from), seconds: max(unwrap_or(f.seconds, plain.seconds), least_made), keys: unwrap_or(f.keys, plain.keys), says: unwrap_or(f.says, plain.says)})
 
 define looks_made(bytes: text) -> truth:
     start = part_or_all(bytes, 4000)
@@ -221,7 +235,9 @@ define try_write(path: text, says: text) -> truth: write_file(path, says) is 1
 public define made_as_text(m: MadeMove) -> text:
     example made_as_text(MadeMove{}) is "from = \"stand\"\nseconds = 1\nkeys = []\n"
     lines = loop k in m.keys: collect "    " + key_as_text(k)
-    "from = {write_value(m.from)}\nseconds = {write_value(hundredths(m.seconds))}\nkeys = [{if length(lines) is 0 then "" else "\n" + join(lines, ",\n") + "\n"}]\n"
+    "from = {write_value(m.from)}\nseconds = {write_value(hundredths(m.seconds))}\nkeys = [{if length(lines) is 0 then "" else "\n" + join(lines, ",\n") + "\n"}]\n{says_as_text(m)}"
+
+define says_as_text(m: MadeMove) -> text: if length(m.says) is 0 then "" else "says = [{join(loop s in m.says: collect "(when: {write_value(hundredths(s.when))}, says: {write_value(s.says)})", ", ")}]\n"
 
 define hundredths(x: f32) -> f32: round(x * 100) / 100
 define key_as_text(k: MadeKey) -> text:
@@ -360,7 +376,36 @@ public define keys_moved(m: MadeMove, from: f32, to: f32) -> MadeMove:
 public define made_as_long(m: MadeMove, seconds: f32) -> MadeMove:
     example made_as_long(MadeMove{keys: [MadeKey{when: 0.5, part: "head"}]}, 2).keys[0].when is 1
     long = max(seconds, least_made)
-    MadeMove{..m, seconds: long, keys: loop k in m.keys: collect MadeKey{..k, when: k.when * long / m.seconds}}
+    MadeMove{..m, seconds: long, keys: loop k in m.keys: collect MadeKey{..k, when: k.when * long / m.seconds}, says: loop s in m.says: collect MadeSays{..s, when: s.when * long / m.seconds}}
+
+# With this said at a moment, or nothing any more with "".
+public define with_said(m: MadeMove, when: f32, says: text) -> MadeMove:
+    example with_said(with_said(MadeMove{}, 0.5, "step"), 0.5, "hit").says is [MadeSays{when: 0.5, says: "hit"}]
+    rest = keep(m.says, (s: MadeSays) -> truth: abs(s.when - when) >= same_moment)
+    MadeMove{..m, says: if says is "" then rest else sort_by(append(rest, MadeSays{when: when, says: says}), (a: MadeSays, b: MadeSays) -> truth: a.when < b.when)}
+
+# What the movement says after `from` and no later than `to`, both in seconds from when it began, round after round.
+define said_between(called: text, from: f32, to: f32) -> list of text:
+    choose made_there(called):
+        none then []
+        some(m) then:
+            edit out: list of text = []
+            if to <= from: return out
+            edit nth = floor(from / m.seconds)
+            loop while nth * m.seconds <= to:
+                loop s in m.says where s.when + nth * m.seconds > from and s.when + nth * m.seconds <= to: out = append(out, s.says)
+                nth += 1
+            out
+
+# What is said on the way from one step to the next, to be told to the game.
+public define acts_said(before: ActsNow, after: ActsNow, lasts: function(text) -> f32 = move_lasts) -> list of text:
+    example acts_said(acts_nothing(), acts_nothing()) is []
+    is_same = before.name is after.name and after.into >= before.into and before.says is after.says
+    if after.name is "": return if before.name is not "" and before.once then said_between(before.name, before.into, lasts(before.name) - 0.0001) else []
+    if is_same: return said_between(after.name, before.into, if after.once then min(after.into, lasts(after.name)) else after.into)
+    # It is another: the end of the one before, unless that was broken off, and the beginning of this.
+    ends = if before.once and before.says is after.says then said_between(before.name, before.into, lasts(before.name) - 0.0001) else []
+    ends + said_between(after.name, -0.0001, after.into)
 
 # --- Over what one does otherwise ---
 
@@ -458,6 +503,26 @@ define test_something_is_done_once_over_the_rest():
     loop _i in 0 until 60: a = acts_on(a, "wave", 0.05, lasts)
     require a.much is 1 and a.into > 2
 
+define test_a_move_says_when_it_strikes():
+    take_made("test strike", with_said(with_said(MadeMove{seconds: 1}, 0, "begins"), 0.5, "hit"))
+    told = (says: text, steps: number) -> list of text:
+        edit a = acts_nothing()
+        edit out: list of text = []
+        loop _i in 0 until steps:
+            b = acts_on(a, says, 0.03)
+            out = out + acts_said(a, b)
+            a = b
+        out
+    # Once, and then no more. Over and over it is said each time.
+    require told("test strike, idle", 80) is ["begins", "hit"]
+    require told("test strike", 53) is ["begins", "hit", "begins", "hit"]
+    choose made_there("test strike"):
+        some(m) then:
+            choose made_read(made_as_text(m)):
+                ok(again) then: require again.says is m.says
+                error(why) then: require why is ""
+        none then require false
+
 define test_who_walks_does_it_with_the_arms_only():
     p = rest_pose(vec3(1, 1, 1))
     bent = quat_about(vec3(1, 0, 0), 1)
@@ -476,7 +541,7 @@ define test_a_move_is_made_by_hand():
     require up(1) - up(0) > 0.5 and abs(up(2) - up(0)) < 0.001 and abs(up(0.5) - up(1.5)) < 0.01
     loop i in 0 to 20: require up(i / 10) <= up(1) + 0.001 and up(i / 10) >= up(0) - 0.001
     require abs(up(0.03) - up(0)) < 0.01 and abs(up(0.97) - up(1)) < 0.01
-    choose made_as_text(m) as result MadeMove:
+    choose made_read(made_as_text(m)):
         ok(again) then: require length(again.keys) is 2 and again.seconds is 2 and made_as_text(again) is made_as_text(m)
         error(why) then: require why is ""
     require take_moves("my wave", made_as_text(m)) is "" and has(moves_there(), "my wave") and abs(move_lasts("my wave") - 2) < 0.01
