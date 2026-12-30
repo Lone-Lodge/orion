@@ -24,7 +24,7 @@ use horde
 use material
 use math
 use motion (Build, person, rest_pose)
-use oldwood (Oldwood, Timber, load_more, oldwood_of, stem_near, timber, wood_round)
+use oldwood (Oldwood, Timber, load_more, oldwood_of, stem_near, stems_by, timber, wood_round)
 use pending (note_pending)
 use render
 use ride (Rider, RiderDoing, gets_on, rides_on)
@@ -53,7 +53,7 @@ type RiderNow: pose: Pose, rider: Rider
 public type WoodReins: go: Vec2 = Vec2{x: 0, y: 0}, turned: f32 = 0, tilt: f32 = 0.16, fast: truth = false
 
 # `time` is where in the film it is. `reins` are there when one rides oneself, and `hunted` is how long the wolves have been at it then.
-public type Wildwood: time: f32, shot: number, ground: list of Copies, town: list of Copies, wood: Oldwood, far_woods: list of Grove, grass: list of Turf, sky: Heaven, fx: Vfx, wild: Wildlife, herd: list of Beast, pack: list of Beast, mount: Mount, look: MountLook, rider: Rider, build: Build, pose: Pose, him: Extra, people: Villagers, walks: Throng, works: Works, fight: Battle, glass: Model, lamps: list of Vec3, coarse: truth, reins: maybe WoodReins, hunted: f32
+public type Wildwood: time: f32, shot: number, ground: list of Copies, town: list of Copies, wood: Oldwood, far_woods: list of Grove, grass: list of Turf, sky: Heaven, fx: Vfx, wild: Wildlife, herd: list of Beast, pack: list of Beast, mount: Mount, look: MountLook, rider: Rider, build: Build, pose: Pose, him: Extra, people: Villagers, walks: Throng, works: Works, fight: Battle, glass: Model, lamps: list of Vec3, bars: list of Bar, coarse: truth, reins: maybe WoodReins, hunted: f32
 
 define eased_in(low: f32, high: f32, x: f32) -> f32:
     t = clamp((x - low) / (high - low), 0, 1)
@@ -132,7 +132,7 @@ define put_together(c: WildwoodComing, fight: Battle, f: Folk, r: Riding) -> Wil
     edit w = Wildwood{
         time: 0, shot: -1, ground: f.ground, town: f.town, wood: c.wood[0], far_woods: r.far_woods, grass: r.grass, sky: new_heaven(), fx: r.fx, wild: r.wild, herd: [], pack: [],
         mount: r.mount, look: r.look, rider: gets_on(rest_pose(vec3(0, 1, 0))), build: person(1.82), pose: rest_pose(vec3(0, 1, 0)), him: f.him, people: f.people, walks: f.walks, works: f.works,
-        fight: fight, glass: r.glass, lamps: way_lanterns() + town_lanterns(), coarse: c.wish.coarse, reins: none, hunted: 0}
+        fight: fight, glass: r.glass, lamps: way_lanterns() + town_lanterns(), bars: vale_bars(), coarse: c.wish.coarse, reins: none, hunted: 0}
     begins_shot(edit w, 0)
     w
 
@@ -185,8 +185,11 @@ define saddles_at(edit w: Wildwood, z: f32):
     w.rider = Rider{..gets_on(rest_pose(vec3(0, 1, 0))), doing: RiderDoing.sits, since: 0}
     loop _i in 0 until 3: rides(edit w, path_way(z), 0, 0.0166667)
 
-define rides(edit w: Wildwood, way: Vec3, fast: f32, dt: f32):
+define rides(edit w: Wildwood, way: Vec3, fast: f32, dt: f32, stops = false):
+    from = w.mount.horse.at
+    faced = w.mount.horse.ahead
     goes_on(edit w.mount, way, fast, land_at, dt)
+    if stops: holds_back(edit w, from, faced, dt)
     w.pose = rides_on(edit w.rider, w.build, back_of(w.mount, land_at), dt)
 
 # A step on, `dt` seconds. After the last shot comes the first.
@@ -211,6 +214,9 @@ public define wildwood_on(edit w: Wildwood, dt: f32):
     if name is "town": town_lives(edit w, dt)
 
 define town_lives(edit w: Wildwood, dt: f32):
+    # They make room for all of the horse, from its breast to its tail.
+    h = w.mount.horse
+    w.works.guests = loop part in [0.9, 0.0, -0.9]: collect Guest{at: add(h.at, scale(h.ahead, part)), ahead: h.ahead, wide: 0.85}
     stroll(edit w.walks, dt)
     at_work(edit w.walks, edit w.works, dt)
     go_about(edit w.people, w.walks, w.works, dt, wildwood_eye(w).from)
@@ -264,11 +270,11 @@ public define wildwood_rides(edit w: Wildwood, reins: WoodReins, dt: f32):
     much = min(magnitude(wants), 1)
     way = if much > 0.1 then way_round(w, norm(wants)) else none
     choose way:
-        some(it) then rides(edit w, it, much * (if reins.fast then 10.5 else 4.2), dt)
+        some(it) then rides(edit w, it, much * (if reins.fast then 10.5 else 4.2), dt, true)
         none then:
             # It does not run on into what it stopped for.
             if much > 0.1: w.mount.horse.speed = min(w.mount.horse.speed, 0.6)
-            rides(edit w, w.mount.horse.ahead, 0, dt)
+            rides(edit w, w.mount.horse.ahead, 0, dt, true)
     glade = distance(h, glades()[0].at)
     if glade < deer_wake:
         # They hear the horse, and the wolves were there already.
@@ -282,23 +288,119 @@ public define wildwood_rides(edit w: Wildwood, reins: WoodReins, dt: f32):
 
 # The way nearest to `way` that is free. A horse goes round a tree by itself.
 define way_round(w: Wildwood, way: Vec3) -> maybe Vec3:
+    close = bars_by(w, w.mount.horse.at)
     loop side in [0.0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.5, -1.5]:
         to = turn(quat_about(vec3(0, 1, 0), side), way)
-        if is_free(w, to): return some(to)
+        if is_free(w, to, close): return some(to)
     none
 
-define is_free(w: Wildwood, way: Vec3) -> truth:
+# What stands so close to `at` that one can get to it at once.
+define bars_by(w: Wildwood, at: Vec3) -> list of Bar:
+    stems = loop p in stems_by(w.wood, at, 7): collect Bar{a: p, b: p, thick: 0.3}
+    keep(w.bars, (q: Bar) -> truth: bar_near([q], at, 7)) + stems
+
+define is_free(w: Wildwood, way: Vec3, close: list of Bar) -> truth:
     h = w.mount.horse.at
     # As far ahead as it needs to turn or stop.
     far = 1.6 + w.mount.horse.speed * 0.28
     loop part in [0.5, 1.0]:
         p = add(h, scale(way, far * part))
-        if stem_near(w.wood, p, 0.75) or fighter_near(w.fight, p, 0.7): return false
+        if fighter_near(w.fight, p, 0.7): return false
         # Not up a cliff, and not over the edge of the world.
         if land_at(p) - land_at(h) > 1.1 * far * part or p.z < -590 or p.z > 90 or abs(off_path(p)) > 130: return false
     # A wall is thin, so the way is gone along in small steps.
-    loop n in 1 to to_whole(far / 0.3): if in_house(w, add(h, scale(way, n * 0.3))): return false
-    true
+    loop n in 1 to to_whole(far / 0.3):
+        p = add(h, scale(way, n * 0.3))
+        if in_house(w, p) or bar_near(close, p, 0.4): return false
+    # People step aside and are pushed aside, and animals run. Who can not get away is not ridden down.
+    breast = add(h, scale(way, 1.25))
+    not somebody_near(w, breast, 0.35) and not beast_near(w, breast, 0.6, -1)
+
+define somebody_near(w: Wildwood, p: Vec3, room: f32) -> truth:
+    loop o in w.walks.all:
+        x = o.at.x - p.x
+        z = o.at.z - p.z
+        if o.state is not 2 and x * x + z * z < room * room: return true
+    false
+
+# Whether another animal than number `but` is there. The wolves are counted after the deer.
+define beast_near(w: Wildwood, p: Vec3, room: f32, but: number) -> truth:
+    loop i, b in w.herd + w.pack:
+        at = beast_at(w.wild, b)
+        x = at.x - p.x
+        z = at.z - p.z
+        if i is not but and x * x + z * z < room * room: return true
+    false
+
+# In a gallop it turns in a wide bow, and comes where nobody asked it to go, and when it turns its hind part swings. Then it
+# slides along what stands there, or steps aside, or does not move and does not turn.
+define holds_back(edit w: Wildwood, from: Vec3, faced: Vec3, dt: f32):
+    to = w.mount.horse.at
+    ahead = w.mount.horse.ahead
+    close = bars_by(w, to)
+    if room_at(w, to, ahead, close) >= 0: return
+    before = room_at(w, from, faced, close)
+    w.mount.horse.speed = min(w.mount.horse.speed, 1.5)
+    edit tries = if abs(to.x - from.x) > abs(to.z - from.z) then [vec3(to.x, to.y, from.z), vec3(from.x, to.y, to.z)] else [vec3(from.x, to.y, to.z), vec3(to.x, to.y, from.z)]
+    loop n in 0 until 16: tries = append(tries, add(from, vec3(1.8 * dt * cos(n * 0.3926991), 0, 1.8 * dt * sin(n * 0.3926991))))
+    loop p in tries:
+        now = room_at(w, p, ahead, close)
+        if now >= 0 or now > before + 0.001:
+            w.mount.horse.at = p
+            return
+    w.mount.horse.at = from
+    w.mount.horse.ahead = faced
+
+# How much room it has where it stands at `at`: below 0 its breast, its middle or its hind part is in something.
+define room_at(w: Wildwood, at: Vec3, ahead: Vec3, close: list of Bar) -> f32:
+    breast = add(at, scale(ahead, 0.95))
+    behind = sub(at, scale(ahead, 0.9))
+    if in_house(w, breast) or in_house(w, at) or somebody_near(w, breast, 0.35) or beast_near(w, breast, 0.5, -1) or fighter_near(w.fight, breast, 0.3): return -1
+    min(min(clear_of(close, breast), clear_of(close, at)), clear_of(close, behind)) - 0.2
+
+# How far `p` is from the horse, from its breast to its tail, seen from above, and which way is out from it.
+define off_horse(w: Wildwood, p: Vec3) -> (f32, Vec3):
+    h = w.mount.horse
+    off = vec3(p.x - h.at.x, 0, p.z - h.at.z)
+    along = clamp(dot(off, h.ahead), -1.1, 1.1)
+    out = sub(off, scale(vec3(h.ahead.x, 0, h.ahead.z), along))
+    far = magnitude(out)
+    (far, if far > 0.01 then scale(out, 1 / far) else vec3(h.ahead.z, 0, 0 - h.ahead.x))
+
+# The way that an animal takes when it wants `way`: round trees, rocks and fences, and round the horse.
+define beast_way(w: Wildwood, at: Vec3, way: Vec3, fast: f32) -> Vec3:
+    if fast < 0.1: return way
+    close = bars_by(w, at)
+    far = 1.2 + fast * 0.25
+    loop side in [0.0, 0.3, -0.3, 0.6, -0.6, 1.0, -1.0, 1.5, -1.5, 2.2, -2.2]:
+        to = turn(quat_about(vec3(0, 1, 0), side), way)
+        edit free = true
+        loop part in [0.35, 0.7, 1.0]:
+            p = add(at, scale(to, far * part))
+            (off, _out) = off_horse(w, p)
+            if off < 0.9 or bar_near(close, p, 0.35): free = false
+        if free: return to
+    way
+
+# Nobody runs through the horse, or through another.
+define keeps_apart(edit w: Wildwood, dt: f32):
+    many = length(w.herd)
+    loop i in 0 until many + length(w.pack):
+        edit b = if i < many then w.herd[i] else w.pack[i - many]
+        at = beast_at(w.wild, b)
+        (off, out) = off_horse(w, at)
+        edit by = if off < 0.8 then scale(out, min(0.8 - off, 4 * dt)) else vec3(0, 0, 0)
+        loop k, o in w.herd + w.pack:
+            if k is i: continue
+            to = beast_at(w.wild, o)
+            x = at.x - to.x
+            z = at.z - to.z
+            far = sqrt(x * x + z * z)
+            if far < 0.9 and far > 0.01: by = add(by, scale(vec3(x / far, 0, z / far), min((0.9 - far) * 0.5, 2 * dt)))
+        if by.x is 0 and by.z is 0: continue
+        nudge_beast(edit b, w.wild, by)
+        if i < many: w.herd[i] = b
+        else: w.pack[i - many] = b
 
 # Whether a wall or a stall of the town stands there. Outside of its square there are the backs of the houses, but where the path comes in.
 define in_house(w: Wildwood, p: Vec3) -> truth:
@@ -346,7 +448,8 @@ define hunts(edit w: Wildwood, since: f32, dt: f32):
                     off = sub(at, beast_at(w.wild, o))
                     far = magnitude(off)
                     if far < 2.4: way = add(way, scale(off, 1.1 / max(far * far, 0.2)))
-            move_beast(edit b, w.wild, norm(vec3(way.x, 0, way.z)), 8.2 + 2.4 * dice(i, 37), ground, dt)
+            fast = 8.2 + 2.4 * dice(i, 37)
+            move_beast(edit b, w.wild, beast_way(w, at, norm(vec3(way.x, 0, way.z)), fast), fast, ground, dt)
         w.herd[i] = b
     loop i in 0 until length(w.pack):
         edit b = w.pack[i]
@@ -360,8 +463,9 @@ define hunts(edit w: Wildwood, since: f32, dt: f32):
                 far = magnitude(off)
                 if far < 1.8: way = add(way, scale(off, 0.8 / max(far * far, 0.2)))
         fast = if since <= 0 then 0 else if since < startles - 0.4 then 1.3 + 0.3 * dice(i, 38) else 9 + 1.2 * dice(i, 39)
-        move_beast(edit b, w.wild, norm(vec3(way.x, 0, way.z)), fast, ground, dt)
+        move_beast(edit b, w.wild, beast_way(w, at, norm(vec3(way.x, 0, way.z)), fast), fast, ground, dt)
         w.pack[i] = b
+    keeps_apart(edit w, dt)
 
 # --- Where one looks from ---
 
