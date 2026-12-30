@@ -249,6 +249,8 @@ i64 gpu_step_aside(void) { page_card_step_aside(); return 0; }
 i64 gpu_step_back(i64 w, i64 h) { (void)w, (void)h; page_card_step_back(); return 0; }
 i64 gpu_rest(i64 ms) { return page_window_rest((int)ms); }
 i64 gpu_coming(i64 id) { return page_card_coming(row_of(id)); }
+/* Afterwards nothing is waited for: a page can show something else in the middle of what is drawn. */
+i64 gpu_rehearse(i64 on) { return on; }
 i64 gpu_lend(const void *list) { return page_card_lend(list_items(list), items_bytes(list)); }
 i64 gpu_buffer(const void *list) { gone_forget(); return made(page_card_buffer(list_items(list), items_bytes(list))); }
 i64 gpu_room(i64 bytes) { gone_forget(); return made(page_card_room((int)bytes)); }
