@@ -734,6 +734,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     edit nm_seen = build_name_index(current_scope.names)
     edit nm_prev_len = length(current_scope.names)
     edit last_id = 0 - 1
+    edit after_let = false
     loop index in 0 until total_stmts:
         stmt = if index is total_stmts - 1 then marked_as(stmts[index], node) else unread(stmts[index])
         stmt_kind = get(stmt, "kind")
@@ -767,6 +768,7 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # Stop processing further stmts in this block if a prior one
         # already terminated the current basic block (e.g. via break).
         already_done = is_block_terminated(current_fn)
+        if is_let or is_expr: after_let = is_let
         if already_done is 0 and is_expr:
             er = ast_value_to_ir(current_fn, current_scope, get(stmt, "expr"))
             current_fn = er.function
@@ -1037,6 +1039,8 @@ define ast_block_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             pr_chk = ir_fn_push(ws.function, ir_call(checker, [cr.id, ws.id], "i64"))
             current_fn = pr_chk.function
             current_scope = cr.scope
+            # A name given just above is no answer: `main` ended with it as its exit code.
+            if after_let: last_id = 0 - 1
         # `measure "x":` tells the runtime when it begins, and each way out tells when it ends.
         if already_done is 0 and is_measure_stmt:
             if get(stmt, "way") is "in":
@@ -5578,10 +5582,12 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     # last-resort rule: an enum of your own with a variant `ok` keeps it.
     written_arms = spoken_arms(scope, get_list(node, "arms"))
     n_arms = length(written_arms)
-    n = length(fn_value.instructions)
+    before = length(fn_value.instructions)
+    scrut_r = ast_expr_to_ir(fn_value, scope, scrutinee_node)
+    # Named after what stands before it, for what is chosen between may be a `choose` itself.
+    n = length(scrut_r.function.instructions)
     end_lbl = "match_{n}_end"
 
-    scrut_r = ast_expr_to_ir(fn_value, scope, scrutinee_node)
     scrut_id = scrut_r.id
     scrut_type = get_value_type(scrut_r.function, scrut_id)
     arms = arms_said(scope, written_arms, scrut_type)
@@ -5856,7 +5862,9 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             loop abi in 0 until n_arm_bindings:
                 bind_name = bindings[abi]
                 bind_type = if abi < n_payload_types then payload_types[abi] else "i64"
-                pr_load_val = ir_fn_push(current_fn, ir_field_load(scrut_id, 1 + abi, bind_type))
+                edit payload = ir_field_load(scrut_id, 1 + abi, bind_type)
+                if member_is_told("{variant_enum}${pat_value}", abi, bind_type, scrut_type): payload.name = "told"
+                pr_load_val = ir_fn_push(current_fn, payload)
                 current_fn = pr_load_val.function
                 # A nested sub-pattern tests the slot's own tag and binds its
                 # names; a plain slot just binds the whole payload.
@@ -5949,13 +5957,15 @@ define ast_match_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 
     # One arm has a fraction and another is a whole number: all are written anew, now that it is known what they are to be.
     if gives_whole and gives_real is not "" and not has(node, "answers"):
-        clean = IRFn{..fn_value, instructions: part(current_fn.instructions, 0, n)}
+        clean = IRFn{..fn_value, instructions: part(current_fn.instructions, 0, before)}
         return ast_match_to_ir(clean, scope, set(node, "answers", gives_real))
 
     # End block: load result.
     pr_end_lbl = ir_fn_push(current_fn, ir_label(end_lbl))
     result_type = met_type(result_type, told_result)
-    pr_load = ir_fn_push(retype_slot(pr_end_lbl.function, result_ptr_id, result_type), ir_load(result_ptr_id, result_type))
+    # Every arm says a number, so the answer is as sure as a name declared `number`.
+    held = if told_result is "i64" and result_type is "i64" then ir_fn_set_inst(pr_end_lbl.function, result_ptr_id, ir_declared_alloca("i64")) else retype_slot(pr_end_lbl.function, result_ptr_id, result_type)
+    pr_load = ir_fn_push(held, ir_load(result_ptr_id, result_type))
     ConvResult{function: pr_load.function, scope: scrut_r.scope, id: pr_load.id}
 
 define retype_slot(fn_value: IRFn, slot_id: number, type_text: text) -> IRFn:
@@ -7553,6 +7563,13 @@ define member_type(owner: text, index: number, erased: text, in_type: text) -> t
     gens = generics_of(strip_struct_prefix(in_type))
     if length(held) is 0 or length(held) is not length(gens) then erased else filled(tv_subst(member_source(owner, index), erased, gens, held, held))
 
+# Is what slot `index` holds said, by the declaration or by the value's own type?
+define member_is_told(owner: text, index: number, erased: text, in_type: text) -> truth:
+    held = held_types(in_type)
+    gens = generics_of(strip_struct_prefix(in_type))
+    if length(gens) is 0: return true
+    length(held) is length(gens) and not contains(tv_subst(member_source(owner, index), erased, gens, held, held), "_")
+
 # What the function in field `index` answers with in a value of type `in_type`:
 # `begins: function(number) -> S` in a `Trial<Game>` answers a `Game`.
 define field_answer(erased: text, owner: text, index: number, in_type: text) -> text:
@@ -7772,6 +7789,12 @@ define is_sure_number(fn_value: IRFn, value_id: number) -> truth:
     # A binding is as sure as the value it was born with.
     if op is "load" and fn_value.instructions[inst.value].op is "alloca":
         return fn_value.instructions[inst.value].name is "declared" or is_sure_number(fn_value, first_stored(fn_value, inst.value)) or (holds_words(inst.type_text) and is_filled_with_numbers(fn_value, inst.value))
+    if op is "field_load" and inst.name is "told": return true
+    # A plain function and a plain type say `number` where they mean one.
+    if op is "call" and inst.type_text is "i64": return slot_has(otir_k1("decl", inst.name)) and not slot_has(otir_k1("gen", inst.name))
+    if op is "field_load" and inst.type_text is "i64":
+        made = get_value_type(fn_value, inst.value)
+        return starts_text(made, "struct:") and length(generics_of(strip_struct_prefix(made))) is 0
     if not holds_words(inst.type_text):
         return false
     if op is "list_slice":
@@ -15110,8 +15133,35 @@ define owner_block(block: table, names: table) -> Placed:
         if kind is "MutLet" and starts_text(get(s, "name"), "__yield"): yields = get(s, "name")
     Placed{n: set(block, "stmts", out), t: last}
 
+# `find(name) or nobody`: what a `maybe` or a `result` holds, or what stands after `or`. With one
+# of the same kind after it the answer is one too, so that `a or b or 0` asks each in turn.
+define owner_or(node: table, names: table) -> Placed:
+    left = owner_in(get_map(node, "left"), names)
+    choice = get_or(left.t, "name", "")
+    if get(left.t, "kind") is not "Named" or not otir_core_enum(choice):
+        right = owner_in(get_map(node, "right"), names)
+        return Placed{n: set(set(node, "left", left.n), "right", right.n), t: owner_same([left.t, right.t])}
+    held = num_held_type(left.t)
+    right = owner_in(said(get_map(node, "right"), held), names)
+    again = get(right.t, "kind") is "Named" and get_or(right.t, "name", "") is choice and not (get(held, "kind") is "Named" and get_or(held, "name", "") is choice)
+    line = dfv_line(node)
+    col = dfv_col(node)
+    # A name of its own at each place, for what is known of a name is known in the whole function.
+    name = "__or_{line}_{col}_{slot_int_or_zero("owner:ors")}"
+    slot_set("owner:ors", slot_int_or_zero("owner:ors") + 1)
+    word = if choice is "Option" then "Some" else "Ok"
+    value = {"kind": "Ident", "name": name, "line": line, "col": col}
+    there = if again then {"kind": "Call", "callee": word, "args": [value], "line": line, "col": col} else value
+    arms = [
+        {"pattern": word, "pat_kind": "ident", "bindings": [name], "body": there, "line": line, "col": col},
+        {"pattern": "_", "pat_kind": "ident", "bindings": part([""], 0, 0), "body": right.n, "line": line, "col": col}
+    ]
+    t = if again then (if lacks_held(left.t) then right.t else left.t) else if get(held, "kind") is "" then right.t else held
+    Placed{n: {"kind": "Match", "scrutinee": left.n, "arms": arms, "line": line, "col": col}, t: t}
+
 define owner_in(node: table, names: table) -> Placed:
     kind = get_or(node, "kind", "")
+    if kind is "Binary" and get(node, "op") is "or": return owner_or(node, names)
     if has(node, "or_choice"): return Placed{n: node, t: untold_type()}
     if kind is "Block": return owner_block(node, names)
     if kind is "Str" or kind is "Int" or kind is "Float":
@@ -15289,7 +15339,7 @@ define owner_fn(d: table) -> table:
     set(set(d, "params", params), "body", meant(owner_in(said(get_map(d, "body"), answer), names).n, answer))
 
 define owner_pass(decls: [table]) -> [table]:
-    if num_none() and not slot_has("either:any") and not slot_has("psr:lambdas"): return decls
+    if num_none() and not slot_has("either:any") and not slot_has("psr:lambdas") and not slot_has("psr:or"): return decls
     edit owners: table of text = {}
     loop d in decls:
         loop f in (if get(d, "kind") is "Data" then get_list(d, "fields") else []):
@@ -16481,7 +16531,7 @@ public define not_again(why: text):
 # What a program without a single tuple, lambda or fraction leaves undone for all of it.
 public define again_flags() -> text:
     edit out = ""
-    loop key in ["psr:tuples", "psr:says_orb", "psr:lambdas", "lex:reals", "either:any"]: out = "{out}{if slot_has(key) then 1 else 0}"
+    loop key in ["psr:tuples", "psr:says_orb", "psr:lambdas", "psr:or", "lex:reals", "either:any"]: out = "{out}{if slot_has(key) then 1 else 0}"
     out
 
 define again_name(orb: text, name: text) -> text:
@@ -16680,7 +16730,7 @@ define again_numbers(given: [table], news: table) -> [table]:
     out = []
     loop d in told:
         made_by(get(d, "name"))
-        out = append(out, if num_none() and not slot_has("either:any") and not slot_has("psr:lambdas") then d else owner_fn(d))
+        out = append(out, if num_none() and not slot_has("either:any") and not slot_has("psr:lambdas") and not slot_has("psr:or") then d else owner_fn(d))
         made_by("")
     edit rounds = 0
     loop:

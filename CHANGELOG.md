@@ -44,6 +44,10 @@ versions follow [Semantic Versioning](https://semver.org/).
   or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways, and `action = "jump"` has a button pressed with it.
 - **JSON straight into your own types** - `file_read("save.json") as result Save` reads JSON and says line and column of what is wrong, and `write_json(value)`
   writes any value: `none` is `null`, the choice `red` is `"red"`, `ball(3)` is `{"ball": 3}`.
+- **`or` for what may be missing** - `find(name) or "nobody"` gives what a `maybe` or a `result` holds, or what stands after `or`, and that is worked out
+  only when it is needed. Several in a row are asked one after another: `mine(x) or yours(x) or 0`.
+- **Patterns that find, change and split** - `regex` has `regex_find` and `regex_all` with the parts of what was found, `regex_replace` (`"$2: $1"`),
+  `regex_replace_by`, `regex_split`, `\b`, `{2,4}` and as few as possible. It counts letters, not bytes, and no pattern can make it stand still.
 - **Functions put together** - `compose(shout, count)` works for functions of any types: what a handed function takes tells the types. A pair out of a loop is known
   too, so `sort_by(pairs, ((a, n), (b, m)): n > m)` needs no types. What a case holds may have a name, `box(wide: f32, high: f32)`, and `"12a" as number` stops with its line.
 - **A page begins sooner** - almost all of the wait before the first picture was the browser making large shaders ready. `shader` writes them in half
@@ -1056,6 +1060,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A figure runs up a stair as fast as on the flat** - `hero` took the steps a little farther up for a wall, slowed down and stood there, up to
   five times slower on a steep road. Stairs drawn by hand, bridges and steep roads are now as quick up as down, at a walk and at a run.
 - **The menu can be read over a light game in the plane** - what is behind the menu and the settings goes dark there too.
+- A `choose` whose arms gave a number and a text, a number out of a field handed on as a text, and `t: text = n` with a number from a function crashed the
+  program while it ran. All three are refused, and say which is which. A `choose` between what another `choose` gives is built.
+- A `main` that ends with `require` ends with 0, and not with the name that was given just above it.
 - **Lit windows and lanterns stand still at night** - what has `shade: false` and no look of its own is drawn solid, and now counts as solid too. It was
   taken for smoke and drawn raw, so in the castle 22 of 100 pixels round the windows leapt in every picture, and now 0.04.
 - **Edges have no dots when few pixels are drawn** - with a quarter of the window's pixels drawn, a pixel of the window that happened to have a drawn
