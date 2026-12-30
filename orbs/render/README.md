@@ -267,6 +267,11 @@ that come and go or change places keep a number each: `with_numbers([4, 7, 9], l
 What is seen of all lists is worked out in one go, however many they are. Things that move by themselves are
 still best kept in few lists, since each is drawn by itself.
 
+## The same things from elsewhere
+
+`show_beside([SideView{name: "above", width: 600, height: 400, eye: eye, busy: false}])` before `draw_scene`, and `picture_beside("above")` is what is seen from there.
+Give the list anew when it changes, and `[]` when nobody looks. At most one of them is drawn for each picture of the game, and none while nothing has changed.
+
 ## DLSS, FSR and pictures in between
 
 `use_upscaler(by, detail)` lets NVIDIA's DLSS (`"dlss"`) or AMD's FSR 3.1 (`"fsr"`) make the sharp picture out of few pixels, in a Windows program where

@@ -1,0 +1,97 @@
+# The layout Four views of the orb `editor` with what `render` draws for it: the game's picture and three others in a square, with the marks of what is chosen
+# in all of them. tools/screen_test.sh runs it. With a file to write, as `views picture.png 1280 760`, it keeps what it drew.
+use bridge
+use editor
+use gpu
+use inspect
+use math
+use png
+use render
+use scene
+use shape (box_mesh)
+use ui
+use window
+
+type Has: at: maybe Vec3, size: maybe Vec3
+type ViewsGame: scene: Scene<Has>
+
+define stand(_before: ViewsGame, scene: Scene<Has>) -> ViewsGame: ViewsGame{scene: scene}
+define has_now(g: ViewsGame, path: text) -> maybe Has:
+    loop t in g.scene.things where t.path is path: return some(t.has)
+    none
+
+define at_of(h: Has) -> Vec3:
+    choose h.at:
+        some(p) then p
+        none then vec3(0, 0, 0)
+define size_of(h: Has) -> Vec3:
+    choose h.size:
+        some(p) then p
+        none then vec3(1, 1, 1)
+
+define tell(what: text, is_so: truth, found: text) -> number:
+    print_line("{if is_so then "ok  " else "FAIL"} {what}{if is_so then "" else ": {found}"}")
+    if is_so then 0 else 1
+
+# How many pixels in a part of the picture are as red as the crate.
+define reds(p: list of u32, wide: number, r: ScreenRoom) -> number:
+    edit out = 0
+    loop y in r.y until r.y + r.height by 3: loop x in r.x until r.x + r.width by 3:
+        c = p[y * wide + x] as number
+        if c % 256 > 90 and c % 256 > c // 256 % 256 * 2: out += 1
+    out
+
+define main() -> number:
+    wide = if length(arguments) > 3 then arguments[2] as number else 1000
+    high = if length(arguments) > 3 then arguments[3] as number else 600
+    choose card_start(wide, high):
+        ok(name) then print_line("card: {name}")
+        error(why) then:
+            print_line("SKIP no graphics card here: {why}")
+            return 0
+    edit live: Bridge<ViewsGame, Has> = open_bridge("", 0)
+    give_text(edit live, "thing floor:\n    at = (0, -0.1, 0)\n    size = (14, 0.2, 14)\nthing crate:\n    at = (0, 1, 0)\n    size = (2, 2, 2)\nthing post:\n    at = (3, 1.5, -2)\n    size = (0.5, 3, 0.5)\n")
+    tools: list of Tool<ViewsGame, Has> = engine_tools(live) + view_tools(live)
+    edit w = Worked{game: ViewsGame{scene: Scene{things: []}}, live: live, desk: new_desk("views screen test")}
+    edit r = new_render(1, simple())
+    box = model(box_mesh(vec3(1, 1, 1)))
+    eye = eye_at(vec3(5, 5, 9), vec3(0, 1, 0))
+    edit wrong = 0
+    last = 70
+    loop i in 0 to last:
+        edit events: list of Event = []
+        if i is 1: events = [Event{what: "key_down", key: "f1", x: 0, y: 0}]
+        # Found as anybody finds it, in the search.
+        if i is 3: events = [Event{what: "key_down", key: "f2", x: 0, y: 0}]
+        if i is 5: events = [Event{what: "text", key: "layout: four", x: 0, y: 0}]
+        if i is 8: events = [Event{what: "key_down", key: "enter", x: 0, y: 0}, Event{what: "key_up", key: "enter", x: 0, y: 0}]
+        if i is 14: w.desk.inside.chosen = "crate"
+        s = Screen{width: wide, height: high, scale: 1, time: i / 30, step: 1 / 30, events: events, down: [], mouse_x: 5, mouse_y: high - 5}
+        boxes = loop t in w.game.scene.things: collect thing_box(t.path, at_of(t.has), size_of(t.has))
+        edit after = edit_turn(tools, w, s, Sights{from: eye.from, at: eye.at, up: vec3(0, 1, 0), fov: eye.fov, boxes: boxes})
+        edit live_now = after.live
+        edit g = after.game
+        _ = meet(edit live_now, edit g, stand, has_now)
+        after.live = live_now
+        after.game = g
+        w = after
+        show_beside(loop e in eyes_on(w.desk): collect SideView{name: e.name, width: e.width, height: e.height, eye: Eye{..eye, from: e.flies.from, at: flies_at(e.flies), fov: flies_fov(e.flies, eye.fov), near: flies_near(e.flies)}, busy: e.busy})
+        keep_to(w.desk.room)
+        things = loop t in w.game.scene.things: collect copy(at_of(t.has), size_of(t.has), if t.path is "crate" then vec3(0.7, 0.06, 0.04) else vec3(0.5, 0.5, 0.48))
+        if length(things) > 0: draw_scene(edit r, view(screen_in(w.desk.room, s), eye, day(10)), [copies(box, data(things), matte)])
+        loop e in eyes_on(w.desk):
+            choose picture_beside(e.name):
+                some(sheet) then show_eye(edit w.desk, e.name, sheet, times_beside(e.name))
+                none then _ = 0
+        keep_to(whole_screen())
+        draw_desk(edit w.desk, s)
+        if i is last:
+            p = screen_pixels()
+            if length(arguments) > 1: _ = write_file(arguments[1], png_of(wide, high, p))
+            wrong += tell("three views stand beside the game's own", length(eyes_on(w.desk)) is 3, "{length(eyes_on(w.desk))}")
+            wrong += tell("the crate is in the game's picture", reds(p, wide, w.desk.room) > 40, "{reds(p, wide, w.desk.room)}")
+            loop name, room in w.desk.eye_rooms: wrong += tell("and {lower(name)}", reds(p, wide, room) > 40, "{reds(p, wide, room)}")
+    show_beside([])
+    card_stop()
+    print_line("views: drawn")
+    if wrong > 0 then 1 else 0
