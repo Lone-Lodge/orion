@@ -139,16 +139,17 @@ weight() {
         reached:*) echo $((10 + $(echo $REACHED | wc -w) / 3)) ;;
         example_check|orb_test) [ -n "$touched" ] && echo 40 || echo 250 ;;
         wasm_conformance:*) [ -n "$touched" ] && echo 100 || echo 250 ;; value_check) echo 180 ;;
-        speed_test) echo 250 ;; test) echo 100 ;; fuzz_test) echo 40 ;;
-        play_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 1 ;;
+        speed_test) [ "$(uname -s)" = Linux ] && echo 120 || echo 230 ;; test) echo 100 ;; fuzz_test) echo 40 ;;
+        play_test) [ "$(uname -s)" = Linux ] && echo 320 || echo 1 ;;
         # Linux on GitHub draws all of it, with a graphics card made of software.
         screen_test) echo 60 ;;
-        screen_test:*) [ "$(uname -s)" = Linux ] && echo 280 || echo 70 ;;
+        screen_test:*) [ "$(uname -s)" = Linux ] && echo 340 || echo 70 ;;
         count_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 100 ;;
-        blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 220 || echo 700; } ;;
-        flaws_test) [ "$(uname -s)" = Linux ] && echo 200 || echo 60 ;;
-        project_test) echo 160 ;; project_identity_test) echo 90 ;; learn_test) [ -n "$touched" ] && echo 30 || echo 90 ;;
-        bridge_test|memory_test) echo 45 ;; first_game_test|orb_shapes|negative_test|combo_test|lsp_test|wire_test) echo 30 ;;
+        blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 310 || echo 700; } ;;
+        flaws_test) [ "$(uname -s)" = Linux ] && echo 260 || echo 60 ;;
+        project_test) echo 160 ;; project_identity_test) echo 330 ;; learn_test) echo 110 ;;
+        whole_test|games_test) echo 270 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;;
+        bridge_test) echo 45 ;; memory_test) echo 130 ;; first_game_test|orb_shapes|negative_test|combo_test|lsp_test|wire_test) echo 30 ;;
         *) echo 15 ;;
     esac
 }
