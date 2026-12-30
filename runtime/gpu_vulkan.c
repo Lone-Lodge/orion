@@ -1186,11 +1186,12 @@ static VkResult work_made(const thing *t, VkPipeline *made) {
 
 /* The driver takes up to a second for a shader it has not seen, and a game has a hundred.
  * They are made on threads of their own while the program goes on, and waited for when they
- * are used. One that nobody has begun by then is made by the one who waits, and one that is `wanted` goes before the rest. */
-struct making { thing of; int bright, begun, done, wanted; VkResult said; VkPipeline made; making *next; };
+ * are used. One that nobody has begun by then is made by the one who waits, and one that is `wanted` goes before the rest.
+ * What a look is not said to be for may still be asked of it, so that is made too, but `later`: one at a time, when the program has begun. */
+struct making { thing of; int bright, begun, done, wanted, later, elsewhere; VkResult said; VkPipeline made; making *next; };
 #define MAKERS 8
 static making *making_first, *making_last;
-static int makers, making_ends;
+static int makers, making_ends, making_later, program_begins;
 #ifdef _WIN32
 static HANDLE maker[MAKERS];
 static SRWLOCK making_lock = SRWLOCK_INIT;
@@ -1248,18 +1249,22 @@ static void *maker_works(void *unused) {
     (void)unused;
     MAKING_LOCK();
     while (!making_ends) {
-        making *it = making_first;
+        making *it = NULL;
+        for (making *other = making_first; other; other = other->next)
+            if (other->wanted && !other->begun) {
+                it = other;
+                break;
+            } else if (!it && (!other->later || (!program_begins && !making_later))) it = other;
         if (!it) {
             MAKING_WAIT();
             continue;
         }
-        for (making *other = it; other; other = other->next)
-            if (other->wanted && !other->begun) {
-                it = other;
-                break;
-            }
         making_leaves(it);
-        if (!it->begun) pipeline_make(it);
+        if (it->begun) continue;
+        int later = it->later && !it->wanted;
+        making_later += later;
+        pipeline_make(it);
+        making_later -= later;
     }
     MAKING_GIVE();
     return 0;
@@ -1304,11 +1309,12 @@ static void makers_end(void) {
     makers = 0;
 }
 
-static making *pipeline_begin(const thing *t, int bright) {
+static making *pipeline_begin(const thing *t, int bright, int later) {
     making *it = calloc(1, sizeof *it);
     if (!it) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
     it->of = *t;
     it->bright = bright;
+    it->later = later;
     if (!makers) makers_begin();
     MAKING_LOCK();
     if (making_first) making_last->next = it;
@@ -1356,9 +1362,14 @@ i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corn
     call_it(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)(uintptr_t)t->pixel, "%s", t->name);
     call_it(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)(uintptr_t)t->holes, "%s, only where it is empty", t->name);
     /* What is deep is never drawn flat, and what covers all it is drawn on mostly comes first there. */
+    int held = (how & LOOK_HELD) != 0;
     for (int i = 0; i < 4; i++)
-        if (how & LOOK_DEEP ? i < 2 : i > 1 || !(how & LOOK_PLAIN)) t->pipelines[i] = pipeline_begin(t, i);
-    if (how & LOOK_DEEP && how & LOOK_PLAIN && !(how & (LOOK_ON_LIGHT | LOOK_ON_USUAL))) t->pipelines[ON_DEPTH] = pipeline_begin(t, ON_DEPTH);
+        if (how & LOOK_DEEP ? i < 2 : i > 1 || !(how & LOOK_PLAIN)) {
+            int elsewhere = how & (i & 1 ? LOOK_ON_USUAL : LOOK_ON_LIGHT) || (i < 2 && !(how & LOOK_DEEP));
+            t->pipelines[i] = pipeline_begin(t, i, held || elsewhere);
+            t->pipelines[i]->elsewhere = elsewhere;
+        }
+    if (how & LOOK_DEEP && how & LOOK_PLAIN && !(how & (LOOK_ON_LIGHT | LOOK_ON_USUAL))) t->pipelines[ON_DEPTH] = pipeline_begin(t, ON_DEPTH, held);
     return id;
 }
 
@@ -1369,7 +1380,7 @@ i64 gpu_work(const char *text, const void *words, const char *shapes) {
     layout_make(t, shapes);
     t->vertex = module_of(words);
     call_it(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)(uintptr_t)t->vertex, "%s", t->name);
-    t->pipelines[0] = pipeline_begin(t, 0);
+    t->pipelines[0] = pipeline_begin(t, 0, 0);
     return id;
 }
 
@@ -1481,13 +1492,15 @@ i64 gpu_clear(double r, double g, double b, double a, i64 once) {
     return 0;
 }
 
-/* Whether all that a look needs is made, so that nobody waits for it. */
+/* Whether a look is made for what it is said to be drawn on, so that nobody waits for it. One that is `held` is made from now on. */
 i64 gpu_made(i64 id) {
     int all = 1;
     MAKING_LOCK();
     for (int i = 0; i < 7; i++) {
         making *it = thing_at(id)->pipelines[i];
-        if (it && !it->done) all = 0;
+        if (!it || it->done || it->elsewhere) continue;
+        all = 0;
+        if (it->later) it->later = 0, MAKING_TELL();
     }
     MAKING_GIVE();
     return all;
@@ -1568,7 +1581,7 @@ static void draw_ready(i64 look, double corners) {
     int alone = thing_at(target)->bright == DEEP_ALONE;
     if (alone && !(t->how & LOOK_DEEP)) must((VkResult)-3, "draw on a picture of depth with a look that is not `deep`");
     int kind = alone ? ON_DEPTH : thing_at(target)->bright + (thing_at(target)->smooth ? 4 : pass_flat ? 2 : 0);
-    if (!t->pipelines[kind]) t->pipelines[kind] = pipeline_begin(t, kind);
+    if (!t->pipelines[kind]) t->pipelines[kind] = pipeline_begin(t, kind, 0);
     pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_of(t->pipelines[kind]));
     pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, t->layout, 0, 1, &set, 0, NULL);
 }
@@ -1874,10 +1887,16 @@ i64 gpu_step_back(i64 w, i64 h) {
     has_lent = aside.has_lent;
     return 0;
 }
-/* Here the screen sets the pace of what is shown. With `ms` it waits so long, or until one more shader is there. */
+/* Here the screen sets the pace of what is shown. With `ms` it waits so long, or until one more shader is there, and below 0 the program has begun. */
 i64 gpu_rest(i64 ms) {
-    if (ms <= 0) return 1;
+    if (!ms) return 1;
     MAKING_LOCK();
+    if (ms < 0) {
+        program_begins = 0;
+        MAKING_TELL();
+        MAKING_GIVE();
+        return 1;
+    }
     MAKING_WAIT_MS(ms);
     MAKING_GIVE();
     return 1;
@@ -1889,7 +1908,7 @@ static int rehearsed_count;
 static int kind_comes(i64 id, int kind) {
     thing *t = thing_at(id);
     if (t->kind != THING_LOOK && t->kind != THING_WORK) return 0;
-    if (!t->pipelines[kind]) t->pipelines[kind] = pipeline_begin(t, kind);
+    if (!t->pipelines[kind]) t->pipelines[kind] = pipeline_begin(t, kind, 0);
     making *it = t->pipelines[kind];
     MAKING_LOCK();
     it->wanted = 1;
@@ -1923,6 +1942,7 @@ i64 gpu_rehearse(i64 on) {
     if (on) rehearsed_count = 0, lent_before = has_lent;
     else has_lent = lent_before, target = screen_picture;
     rehearsing = on != 0;
+    program_begins = 1;
     return 1;
 }
 static int is_let_be;
