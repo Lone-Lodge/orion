@@ -457,7 +457,8 @@ public define is_near given own (t: Things<own>, one: text, other: text, within:
 
 # Those that are objects in a game of components: what has something of the game's own, and the sky.
 # no example: needs a placed scene - proven by templates/3d
-public define with_own given own (t: Things<own>) -> list of Id: loop id in ids(t.who) where has_part(t.mine, t.who, id) or part_or(t.has, t.who, id, nothing_had()).sky is not none: collect id
+public define with_own given own (t: Things<own>) -> list of Id: loop id in ids(t.who) where has_part(t.mine, t.who, id) or has_sky(t, id): collect id
+define has_sky given own (t: Things<own>, id: Id) -> truth: has_part(t.has, t.who, id) and t.has.items[id.slot].sky is not none
 
 # no example: needs a placed scene - proven by templates/3d
 public define own_of given own (t: Things<own>, id: Id) -> maybe own: maybe_part(t.mine, t.who, id)
@@ -2368,7 +2369,7 @@ public type Moved: at: Vec3, turned: f32, tilted: f32, size: Vec3, turns: truth
 # taken back in time. `said` is what the scene gave those that the game has changed, `moved` where `move_thing` has put
 # those it was asked to, `stamps` is another number for each as soon as something is seen
 # of it that was not, and `changed` one for them all. `clock` is how long `things_go` has let them go, in seconds. `base` is what one stands on that has left the thing it was under.
-public type Things given own: who: World, has: Column<Has<own> >, said: Column<Has<own> >, paths: Column<text>, named: table of Id, loose: Column<truth>, moved: Column<Moved>, base: Column<Where>, stamps: Column<Mark>, changed: u32, clock: f32, land: Land<own>, left_of: Column<f32>, made: number, mine: Column<own>
+public type Things given own: who: World, has: Column<Has<own> >, said: Column<Has<own> >, paths: Column<text>, named: table of Id, loose: Column<truth>, moved: Column<Moved>, base: Column<Where>, stamps: Column<Mark>, changed: u32, clock: f32, land: Land<own>, left_of: Column<f32>, made: number, mine: Column<own>, stood: number
 
 # `of` is another number each time it looks different, and `spot_no` each time it is somewhere else.
 type Mark: of: u32, spot_no: u32
@@ -2378,18 +2379,57 @@ public type Where: at: Vec3, turned: Quat, size: Vec3
 
 # no example: says its type where it is made - proven by test_a_thing_stands_on_the_one_above_it
 public define new_things given own () -> Things<own>:
-    Things{who: new_world(), has: new_column(), said: new_column(), paths: new_column(), named: {}, loose: new_column(), moved: new_column(), base: new_column(), stamps: new_column(), changed: 0, clock: 0, land: Land{cut: "", fresh: false, waits: false, eye: vec3(0, 0, 0), near: {}, kept: {}, gone: {}, away: {}, of: new_column()}, left_of: new_column(), made: 0, mine: new_column()}
+    Things{who: new_world(), has: new_column(), said: new_column(), paths: new_column(), named: {}, loose: new_column(), moved: new_column(), base: new_column(), stamps: new_column(), changed: 0, clock: 0, land: Land{cut: "", fresh: false, waits: false, eye: vec3(0, 0, 0), near: {}, kept: {}, gone: {}, away: {}, of: new_column()}, left_of: new_column(), made: 0, mine: new_column(), stood: 0}
 
 # Puts a scene there, or changes the one that stands there into it. A thing with the same path is the same one, and what the
 # game has done to things that are the same in both stays as it is.
 # no example: changes what it is given - proven by test_a_scene_is_changed_while_it_stands
 public define stand_things given own (edit t: Things<own>, scene: Scene<Has<own> >):
-    settle(edit t, scene)
-    loop it in scene.things: bring(edit t, LandThing{path: it.path, said: some(it.has), now: it.has, reach: 0, under: []})
+    what = stands_now()
+    if not only_some(edit t, scene, what) and not only_values(edit t, scene): stand_all(edit t, scene)
+    t.stood = what.now
     if has_masonry(): order_masonry(loop it in scene.things where it.has.line is not none: collect it.path)
     if t.clock > 0: go_to(edit t)
 
-# What stands there becomes what the scene says now. What is new in it is not made here.
+# The bridge knows which things were changed since the edition that stands here, and then no other is looked at.
+define only_some given own (edit t: Things<own>, scene: Scene<Has<own> >, what: BridgeStands) -> truth:
+    if what.before is 0 or what.before is not t.stood or what.upto > length(scene.things): return false
+    ids = loop i in what.from until what.upto where has(t.named, scene.things[i].path): collect t.named[scene.things[i].path]
+    if length(ids) is not what.upto - what.from: return false
+    loop id in ids: if not exists(t.who, id) or is_made(t, id): return false
+    loop i, id in ids:
+        now = scene.things[what.from + i].has
+        if not is_as_said(t, id, now): change_said(edit t, id, now)
+    true
+
+# When the same things stand there already, in the order they are in the scene, only those that have another value are looked at: a hand that pulls one
+# of ten thousand comes here in each picture. Says whether that was so, and changes nothing if not.
+define only_values given own (edit t: Things<own>, scene: Scene<Has<own> >) -> truth:
+    count = length(scene.things)
+    if count is 0 or length(t.named) < count: return false
+    edit others: list of (Id, number) = []
+    edit at = 0
+    edit made = 0
+    loop slot, path in t.paths.items:
+        id = Id{slot: slot, turn: t.paths.turns[slot]}
+        if not exists(t.who, id) or not has_part(t.paths, t.who, id): continue
+        if has_part(t.land.of, t.who, id) and t.land.of.items[slot].made:
+            made += 1
+            continue
+        if at >= count: return false
+        if scene.things[at].path is not path: return false
+        if not is_as_said(t, id, scene.things[at].has): others = append(others, (id, at))
+        at += 1
+    if at < count or length(t.named) is not count + made: return false
+    loop one in others:
+        id, i = one
+        change_said(edit t, id, scene.things[i].has)
+    true
+
+define stand_all given own (edit t: Things<own>, scene: Scene<Has<own> >):
+    settle(edit t, scene)
+    loop it in scene.things: bring(edit t, LandThing{path: it.path, said: some(it.has), now: it.has, reach: 0, under: []})
+
 define settle given own (edit t: Things<own>, scene: Scene<Has<own> >):
     edit places: table of number = {}
     loop i, it in scene.things: places[it.path] = i
@@ -2405,14 +2445,7 @@ define settle given own (edit t: Things<own>, scene: Scene<Has<own> >):
             if not is_made(t, id): drop_thing(edit t, id)
         else if not is_made(t, id):
             now = scene.things[places[path]].has
-            before = as_said(t, id)
-            if before is not now:
-                # Where the game has moved it to it stays, unless the scene has it somewhere else than before.
-                stays = now.goes is none and before.goes is none and has_part(t.moved, t.who, id) and before.at is now.at and before.turned is now.turned
-                went = if stays then t.moved.items[id.slot] else moved_as(now)
-                change_thing(edit t, id, now)
-                take_out(edit t.said, id)
-                if stays: move_thing(edit t, id, went.at, if went.turns then some(went.turned) else none)
+            if as_said(t, id) is not now: change_said(edit t, id, now)
     edit named: table of Id = {}
     loop path, id in t.named:
         if exists(t.who, id): named[path] = id
@@ -2470,7 +2503,7 @@ define bring given own (edit t: Things<own>, it: LandThing<own>, base: maybe Whe
     stamp(edit t, id, mark_of(it.now, length(t.named) as u32), false)
 
 # What the scene gave it, and whether it is not of the scene at all.
-define as_said given own (t: Things<own>, id: Id) -> Has<own>: part_or(t.said, t.who, id, has_now(t, id))
+define as_said given own (t: Things<own>, id: Id) -> Has<own>: if has_part(t.said, t.who, id) then t.said.items[id.slot] else has_now(t, id)
 define is_made given own (t: Things<own>, id: Id) -> truth: part_or(t.land.of, t.who, id, somewhere).made
 
 define is_here given own (t: Things<own>, path: text) -> truth: has(t.named, path) and exists(t.who, t.named[path])
@@ -2495,13 +2528,29 @@ public define things_where given own (t: Things<own>, test: function(Has<own>) -
 
 # A thing that has nothing yet, for a game that makes its scene itself: `Has{..nothing_had(), at: some(p)}`.
 # no example: needs a type - proven by games/bramblewick
+# Asked of ten thousand things in a picture, so nothing is made to be compared.
+define is_as_said given own (t: Things<own>, id: Id, now: Has<own>) -> truth:
+    if has_part(t.said, t.who, id): return t.said.items[id.slot] is now
+    if has_part(t.moved, t.who, id) or not has_part(t.has, t.who, id): return has_now(t, id) is now
+    t.has.items[id.slot] is now
+
+# What the scene says of a thing is another now.
+define change_said given own (edit t: Things<own>, id: Id, now: Has<own>):
+    before = as_said(t, id)
+    # Where the game has moved it to it stays, unless the scene has it somewhere else than before.
+    stays = now.goes is none and before.goes is none and has_part(t.moved, t.who, id) and before.at is now.at and before.turned is now.turned
+    went = if stays then t.moved.items[id.slot] else moved_as(now)
+    change_thing(edit t, id, now)
+    take_out(edit t.said, id)
+    if stays: move_thing(edit t, id, went.at, if went.turns then some(went.turned) else none)
+
 public define nothing_had given own () -> Has<own>:
     Has{at: none, turned: none, tilted: none, size: none, form: none, model: none, words: none, paint: none, coat: none, wears: none, glass: none, skin: none, light: none, sky: none, hidden: none, locked: none, seen_to: none, painted: none, plant: none, effect: none, line: none, goes: none, looks_at: none, lasts: none, scene: none, mix: none, mix_mood: none, sound_zone: none, own: none}
 
 # What a thing has now.
 # no example: needs a placed scene - proven by test_a_thing_stands_on_the_one_above_it
 public define has_now given own (t: Things<own>, id: Id) -> Has<own>:
-    it = part_or(t.has, t.who, id, nothing_had())
+    it = if has_part(t.has, t.who, id) then t.has.items[id.slot] else nothing_had()
     if not has_part(t.moved, t.who, id): return it
     m = t.moved.items[id.slot]
     Has{..it, at: some(m.at), turned: if m.turns then some(m.turned) else it.turned}
@@ -4262,6 +4311,22 @@ define taken_away(edit t: Things<EngineTestOwn>, path: text):
         some(id) then remove_thing(edit t, id)
         none then:
             require path is ""
+
+define test_only_what_the_bridge_says_was_changed_is_looked_at():
+    lines = "thing a:\n    at = (1, 0, 0)\nthing b:\n    at = (2, 0, 0)\nthing c:\n    at = (3, 0, 0)\n"
+    edit t: Things<EngineTestOwn> = new_things()
+    slot_set("bridge:stands", BridgeStands{before: 0, now: 7, from: 0, upto: 0})
+    stand_things(edit t, engine_test_scene(lines))
+    # Two are others, and the bridge says that the second one is: so it is the only one that is set anew.
+    both = engine_test_scene(replace(replace(lines, "(2,", "(5,"), "(3,", "(6,"))
+    slot_set("bridge:stands", BridgeStands{before: 7, now: 8, from: 1, upto: 2})
+    stand_things(edit t, both)
+    require place_in(t, t.named["b"]).at.x is 5 and place_in(t, t.named["c"]).at.x is 3
+    # It did not stand the edition before this one, and looks at them all.
+    slot_set("bridge:stands", BridgeStands{before: 9, now: 10, from: 1, upto: 2})
+    stand_things(edit t, both)
+    slot_set("bridge:stands", BridgeStands{before: 0, now: 0, from: 0, upto: 0})
+    require place_in(t, t.named["c"]).at.x is 6
 
 define test_a_scene_is_changed_while_it_stands():
     lines = "template lamp:\n    paint = (0.1, 0, 0)\n    thing bulb:\n        paint = (0.2, 0, 0)\nthing hall:\n    lamp a\n    lamp b\nthing yard:\n    paint = (0.5, 0, 0)\n"
