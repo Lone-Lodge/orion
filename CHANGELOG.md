@@ -224,6 +224,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   presses and no longer the whole net of 8 MB.
 - **What has no moss is not searched for it** - `by_cells`, `marks_come` and `marked_side` in `render` make two lists of what stands still, and the one that nothing
   of `Render.marks` lies on is drawn with a shader that does not look for any. 48,000 of the 57,000 stones of the castle in Bramblewick are in it.
+- **The ground asks the card for less** - `country_skin` in `vista` looks its noise up (`slanted_in`, `hills_in` and `close_grain_in` in `render`) and lays one size of it on before it
+  asks for the next. Counted for an RTX 3050 the card has room for 28 groups of pixels at once and not 20 by day, and for 24 and not 16 with lamps. A look of your own
+  gives it `grains: Layers`.
 - **A course among old arches** - `orbit new x 2d` begins with a course of light stone and moss, the Orion figure, stars to take and a ring to reach.
   It is built of parts in the new kit `arches`: `rows` is the ground, `stands = "tree"` a part of it, and the rest grows by itself.
 - **Drawings and figures of outlines** - `svg` paints a `.svg` file at any size, and `cutout` moves a figure of such pieces by its joints, one move
