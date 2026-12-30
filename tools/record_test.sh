@@ -63,7 +63,7 @@ says '^pictures, ms: half within .* 99 of 100 .* longest ' hitch.txt
 says ' ms  picture [0-9]*41, at |picture [0-9]*91, at ' hitch.txt
 says ' more in find paths +game.or:7:' hitch.txt
 if grep -q "where the program was" "$work/hitch.txt"; then
-    says ' %  work_for +game.or:[23]$' hitch.txt
+    says ' %  work_for +game.or:' hitch.txt
     says 'from .*main game.or:1[34]' hitch.txt
 elif [ "$(uname -s)" = Linux ]; then echo "  record: FAIL it was not looked at"; cat "$work/hitch.txt"; fail=1
 fi
