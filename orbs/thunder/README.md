@@ -1,8 +1,9 @@
 # thunder
 
 The weather of [`weather`](../weather/README.md) to be heard: rain, wind in gusts, and
-thunder that comes as long after the flash as sound takes. Nothing is recorded; it is made
-with [`sound`](../sound/README.md).
+thunder that comes as long after the flash as sound takes. It is made with [`sound`](../sound/README.md), or recorded
+if the game says so: `new_voices(edit ears, rain: some(wild_rain()), wind: some(wild_wind()), claps: claps())` takes them from
+[`wilds`](../wilds/README.md).
 
 ```orion
 edit ears = new_speakers()
