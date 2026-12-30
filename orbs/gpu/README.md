@@ -57,6 +57,7 @@ define main():
 | `breathe()` | within something that takes long: a picture of the loading screen or the first menu, if it is time for one. `keep_data`, `picture`, `look` and `work` do it by themselves |
 | `keep_room(like, n)` | room for `n` items like those of the list `like`, for a `work` to write in |
 | `picture(w, h, pixels)` | a picture; `draw_on(p)` draws on it, `draw_on_part(x, y, w, h)` on a part of it, `draw_on_screen()` goes back, `copy_part(from, from_x, from_y, w, h, to, x, y)` moves a part of one to another |
+| `show_beside_window(n, p)` | shows a picture in a window from `window_beside` in [`window`](../window/README.md), until it gets another; `is_shown_beside(n)` says that the screen has it |
 | `keep_to(room)` | for a tool beside a program: all that goes on the screen lies in a part of it, a `ScreenRoom` in pixels, until `keep_to(whole_screen())`. `screen_in(room, s)` is the screen as the program is to see it |
 | `new_layers(format, w, h, n)` | `n` pictures of one size with their smaller versions, read as `Layers`; `fill_layer` puts something in each |
 | `light_picture(w, h)` | the same for light: numbers far above 1, 16 bits each, for shaders to read |
