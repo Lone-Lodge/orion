@@ -948,6 +948,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Small shine keeps still, and rough metal is as light as it is** - where the way a surface faces changes much from one pixel to the next, `lit` takes it as rougher, so
   wet stone and thin edges do not glitter as the eye moves. Light that is thrown about in the pits of a rough metal comes out again.
 - **Moonlight instead of blue** - night and dusk in `heaven` and `skydial` are nearer to grey, as a night looks to the eye, also in games with the plain sky of `render`. A sunset lays less rose on what it does not reach.
+- **What is the same in a whole picture is read as fast as a number in the shader** - what a shader is given as one thing and not as a list, such as the
+  `Air` of `render`, now lies where a card keeps such things (a uniform buffer, on Windows, Linux, Macs and in a page). Counted for an RTX 3050 with Mesa's compiler
+  the pixels of a house take 22 % less by night and 31 % less by day.
+- **The light asks in an order that leaves less to keep** - the sun first, then the light round about, and the lamps last, laid on the rest; and what lies clear
+  over a skin is no turn of a loop. A card like that then has room for 24 groups of pixels at once on houses and ground by night and not 16, and 28 by day and not 20.
 - **More pixels at a time in houses and ground** - the light of `render` keeps fewer numbers for each pixel while it works, so a card has room for more of
   them at once: a quarter less at night and a sixth less by day, as Mesa counts it. The light is the same.
 - **Lit windows cost less at night** - lamps that lie together get a square of cells of their own, wherever the eye is, and what a place asks
