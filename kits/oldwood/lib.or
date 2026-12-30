@@ -381,7 +381,17 @@ define plants_of(w: Wood, kind: number) -> Mesh:
 # `far` never asks for finer pieces than this.
 define kind_of(name: text, m: Mesh, far: f32) -> Kind:
     d = crown_in_pieces(m)
-    Kind{name: name, near: fine_model(d), far: fine_model(for_afar(d, far * 0.0012)), extra: []}
+    Kind{name: name, near: fine_model(d), far: fine_model(crowns_afar(for_afar(d, far * 0.0012))), extra: []}
+
+# Farther off than about 35 metres a crown may be coarser than a wall: nobody knows how a twig is to be, and a needle smaller than
+# a pixel only flickers. Two leaves that have become one are as large as both were, so it is as dense as before.
+crowns_exact = 0.042
+crowns_loose = 0.5
+
+define loosened(off: f32) -> f32: if off <= crowns_exact then off else crowns_exact + (off - crowns_exact) * crowns_loose
+
+define crowns_afar(d: Detail) -> Detail:
+    Detail{..d, pieces: loop p in d.pieces: collect detail.Piece{..p, made_off: loosened(p.made_off), left_off: loosened(p.left_off)}}
 
 # What is all of stone or bark is made coarser by itself as it is farther off.
 define solid_kind(name: text, m: Mesh) -> Kind:
@@ -656,13 +666,15 @@ public define firs_from(f: FarFirs, from: f32) -> list of Copies:
     in_steps(loop i, m in f.forms: collect not_in_blocks(Copies{..copies(m, f.places, matte), look: some(f.look), stays: true, from: from * far_steps[i], until: if i + 1 < length(far_steps) then from * far_steps[i + 1] else 900}))
 
 # A low bush in few faces: tufts that lean out from a middle.
-define far_shrub() -> Mesh:
+define far_shrub(tufts: number) -> Mesh:
     edit m = new_mesh()
-    loop k in 0 until 11:
+    # Fewer of them are wider, so that it covers as much.
+    broad = sqrt(11 / tufts)
+    loop k in 0 until tufts:
         a = k * 2.399963
         far = if k is 0 then 0 else 0.25 + 0.7 * luck(k, 81)
         high = 0.4 - 0.25 * far + 0.16 * luck(k, 82)
-        wide = 0.3 + 0.16 * luck(k, 83)
+        wide = (0.3 + 0.16 * luck(k, 83)) * broad
         first = length(m.corners)
         at = vec3(cos(a) * far, 0, sin(a) * far)
         m.corners = append(m.corners, Corner{at: vec3(at.x * 1.15, high, at.z * 1.15), facing: vec3(0, 1, 0), on: vec2(1, 0.8)})
@@ -674,9 +686,12 @@ define far_shrub() -> Mesh:
 
 # Low bushes at `places`, from where the real plants end and as far as one sees them. Those that stand where the leaves have turned are red.
 # no example: needs a graphics card - proven by games/darkwood
-public define far_shrubs(places: list of Copy) -> Copies:
+public define far_shrubs(places: list of Copy) -> list of Copies:
     painted = loop c in places: collect Copy{..c, paint: if turned_red(c.at.x, c.at.z) then vec3(2.6 * c.paint.x, 0.22 * c.paint.x, 0.3 * c.paint.x) else vec3(0.62 * c.paint.x, 0.66 * c.paint.x, 0.5 * c.paint.x)}
-    not_in_blocks(Copies{..copies(model(far_shrub()), keep_data(painted), matte), look: some(own_look(shader_of(paint_far_fir))), stays: true, shade: false, from: plants_far - 4, until: 190})
+    kept = keep_data(painted)
+    look = own_look(shader_of(paint_far_fir))
+    form = (tufts: number, from: f32, until: f32) -> Copies: not_in_blocks(Copies{..copies(model(far_shrub(tufts)), kept, matte), look: some(look), stays: true, shade: false, from: from, until: until})
+    in_steps([form(11, plants_far - 4, 85), form(4, 85, 190)])
 
 # --- By hand ---
 
@@ -769,7 +784,9 @@ define paint_crag(s: Surface, air: Air, blown: Blown, tints: Layers, bumps: Laye
         rough = rough + (0.8 - rough) * lies
     # What the ground outside throws in under the roof, most near the mouths.
     thrown_in = inside * (0.03 + 0.25 * pow(abs(s.on.x * 2 - 1), 3)) * (0.7 - 0.3 * facing.y)
-    light = lit(Skin{colour: colour, facing: facing, rough: rough, metal: 0, glow: 0}, s, air, lamps, near_shade, far_shade, lamp_shade, open)
+    # And how little of the sky gets there: only what comes in at the mouths, and none of it from above.
+    let_in = 1 - inside * (1 - (0.4 + 0.6 * pow(abs(s.on.x * 2 - 1), 3)) * (1 - 0.65 * clamp(facing.y + 0.2, 0, 1)))
+    light = scale(lit(Skin{colour: colour, facing: facing, rough: rough, metal: 0, glow: 0}, s, air, lamps, near_shade, far_shade, lamp_shade, open), let_in)
     finished(add(light, scale(times(colour, air.horizon), thrown_in)), p, air)
 
 even = Vec3{x: 1, y: 1, z: 1}
@@ -788,6 +805,22 @@ public define wood_fog(low: f32, thick: f32 = 0.009) -> Fog:
     Fog{..new_fog(thick), mist: Mist{..new_mist(thick), sinks: 0.07, low: low, paint: vec3(0.2, 0.42, 0.75)}}
 
 # --- Tests ---
+
+define test_crowns_far_off_are_coarser_and_as_dense():
+    d = for_afar(crown_in_pieces(shape_of(wood_in(embed "wood.bin"), "fir_a")), trees_near * 0.0012)
+    loose = crowns_afar(d)
+    spread = (e: Detail, chosen: list of number) -> f32:
+        edit sum: f32 = 0
+        loop i in chosen:
+            loop f in i * in_a_piece until (i + 1) * in_a_piece:
+                t = e.faces[f]
+                sum += magnitude(cross(sub(e.corners[t.b].at, e.corners[t.a].at), sub(e.corners[t.c].at, e.corners[t.a].at))) / 2
+        sum
+    loop away in [25.0, 60.0, 100.0]:
+        before = pieces_for(d, vec3(away, 2, 0), 0.0012)
+        now = pieces_for(loose, vec3(away, 2, 0), 0.0012)
+        if away > 50: require length(now) < length(before) * 0.75
+        require spread(loose, now) > spread(d, before) * 0.87
 
 define test_a_far_fir_is_slim_and_gets_simpler():
     edit before = 1000
