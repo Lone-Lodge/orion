@@ -34,6 +34,19 @@ A quest without conditions starts with `begin_quest`. Call `follow_quests` after
 facts change and apply rewards from its news once. A goal with `fresh` starts counting
 when it opens. Other goals can use facts that already hold.
 
+## Try it in every order
+
+```orion
+loop fault in stuck_quests(book, {"wolf slain": 2, "key": 0}): print_line(fault)
+# `wolves` can never be done after: wolf slain, promised
+```
+
+does all that a player could do, in every order there is, and tells of a quest that can never be
+begun, never be done, or be begun so that it never ends, with the shortest way there. Say how many
+there are of what the world has only a few of; there is plenty of the rest. What one quest gives
+another is counted. Nothing is taken from the player and no time goes, so it does not see what is
+lost by that. Put it in a test: `require stuck_quests(book, there_is) is []`.
+
 ## In a game
 
 ```
