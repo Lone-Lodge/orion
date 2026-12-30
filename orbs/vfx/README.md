@@ -82,7 +82,7 @@ define frame(it: State, s: Screen) -> State:
 | in one | `alive` `air_at` `carried` `stopped` `chance` |
 
 There from the beginning, one metre wide each: `fire`, `smoke`, `dust`, `sparks`, `spray`, `splash`,
-`foam`, `slosh`, `steam`, `burst`, `torch`, `embers`, `magic` and `muzzle`. They are written in [basic.effects](basic.effects) in the same
+`foam`, `slosh`, `steam`, `burst`, `torch`, `embers`, `magic`, `muzzle` and `firework`. They are written in [basic.effects](basic.effects) in the same
 words, and `learn` changes them as any other.
 
 ## The words
@@ -113,7 +113,7 @@ An effect has parts, blows and lamps. Each `part` is one kind of mote.
 
 | how they look | | unless said |
 |---|---|---|
-| `look` | `puff` `flame` `streak` `speck` `hoop` `glint` `haze` `ripple` `drop`, `band`, or `model("name")` from `add_model` | `speck` |
+| `look` | `puff` `flame` `streak` `speck` `hoop` `glint` `haze` `ripple` `drop` `stain`, `band`, or `model("name")` from `add_model` | `speck` |
 | `size` `size_spread` `sizes` | metres, how much that differs, and times that over the life | 0.1, 0.3 |
 | `colours` `fades` `glows` | over the life: colour, how much is seen, and how much it shines | |
 | `covers` `lit` | 0 only adds light, 1 hides what is behind; how much the light of the world counts | 0.8 for `puff`, else 0 |
@@ -128,14 +128,16 @@ life. A `band` goes through those that one mote leaves behind it, so it needs `f
 A `puff` is a cloud that has been worked out once on the card, in three dimensions and at four ages, with how much light
 comes through it from six sides: it has shadow in its folds whichever way the light falls. A `flame` stands up along
 its way, is drawn out and lets go. A `haze` is hot air that makes what is behind it dance, a `ripple` a ring that bends
-it as a blast goes out, and a `drop` is water with the sky and the sun in it. Smoke in the air shades the ground.
+it as a blast goes out, and a `drop` is water with the sky and the sun in it. A `stain`
+lies down on what is solid within `size` of it, as soot after a blast, and what stands up is only stained at its foot. Smoke in the air shades the ground.
 
 Forms and models are added before the text that names them is learnt.
 
 A `blow` does something to the air: `go` and `along` push it, `heat` `smoke` `wet` fill it, `swell`
 blows it apart and `clears` makes a hole in the mist, `wide` metres of it from `after` for as long as it
 `lasts`. With `jet = true` it goes as far as the `way` takes it. A `lamp` has `at`, `reach`, `colour`,
-`after` and `lasts`.
+`after` and `lasts`, and with `go`, `along` and `falls` it flies as a stone would that was thrown when the effect
+began: beside a part that does the same and `follows` 0, as in `firework`.
 
 ## For a small game or a slow card
 

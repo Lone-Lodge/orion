@@ -7,8 +7,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 - **Effects of 2026** - smoke is clouds with shadow in their folds, worked out once on the card and lit from six sides. Flames stand, are drawn out and let go, and are no longer
-  burnt out to white. New looks in an `.effects` text: `haze` (hot air), `ripple` (a blast that bends what is seen through it) and `drop` (water with the sky in it), with `bends`. Smoke
-  shades the ground. `burst` has a flash, a wave, glowing soot, a skirt of dust and clods that trail smoke, `splash` a crown and a pillar, and `torch`, `embers`, `magic` and `muzzle` are there from the start.
+  burnt out to white. New looks in an `.effects` text: `haze` (hot air), `ripple` (a blast that bends what is seen through it) `drop` (water with the sky in it) and `stain` (soot on
+  the ground), with `bends`. Smoke shades the ground, and a lamp may fly with a part (`go`, `along`, `falls`). `burst` has a flash, a wave, glowing soot, a skirt of dust and clods that trail smoke, `splash` a crown and a pillar, and `torch`, `embers`, `magic`, `muzzle` and `firework` are there from the start.
 - **Fire, smoke and surfaces from the ring** - press a thing in the editor while the game runs, and point: the ball is gold, the fire is violet, and a
   press writes it in the scene. `effect = (name: "fire", high: 1.4, tint: (0.1, 0.35, 1))` puts any effect of `vfx` in a scene (`use effects`), its height, glow, colour and
   each part of it changed while it burns. A window beside the ring shows the surface on a ball and the effect burning by itself. A brush lays one surface on many things, and "Keep" writes one's own fire or surface as a template. The castle's walls, roofs and banners each have a ring of surfaces, and wear what one points at before it is pressed.
