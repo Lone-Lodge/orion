@@ -948,6 +948,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Small shine keeps still, and rough metal is as light as it is** - where the way a surface faces changes much from one pixel to the next, `lit` takes it as rougher, so
   wet stone and thin edges do not glitter as the eye moves. Light that is thrown about in the pits of a rough metal comes out again.
 - **Moonlight instead of blue** - night and dusk in `heaven` and `skydial` are nearer to grey, as a night looks to the eye, also in games with the plain sky of `render`. A sunset lays less rose on what it does not reach.
+- **Less to do for a picture while lighter shaders are made** - `render` looks through the text of a shader once for what a list has no use for, and not again in every picture.
 - **What is the same in a whole picture is read as fast as a number in the shader** - what a shader is given as one thing and not as a list, such as the
   `Air` of `render`, now lies where a card keeps such things (a uniform buffer, on Windows, Linux, Macs and in a page). Counted for an RTX 3050 with Mesa's compiler
   the pixels of a house take 22 % less by night and 31 % less by day.
