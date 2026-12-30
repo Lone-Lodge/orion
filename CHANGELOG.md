@@ -44,6 +44,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   as you like and keep it under a name, for every game. A view that is away costs nothing. `show_beside` in `render`.
 - **The 3D template starts each time again** - now and then it stopped before the first picture, for something a picture that is only gone through had given back.
 - **`orbit package` again with nothing changed is at once** - before 40 s for the 3D template on three systems.
+- **A function says which errors it can give** - `-> result number or BuyError`, where `BuyError` is a type of one's own. A `choose` must have an arm for each, and the build names the
+  one that is missing. `?` hands on an error of the same type, puts it in the case that is there for it in another, and makes it a text for a plain `result T`.
+- **Types with a condition** - `type Month = 1 to 12`, `type Share = 0.0 to 1.0`, `type Name = text where length(value) > 0`. A value that is not one is stopped when the program is
+  built wherever that can be told, `after(13)`, and else where it is given, with the value and the place. `x as maybe Month` asks, `text as result Hero` answers with an error that
+  names the field, and `proven` counts on it.
 - **Values in the editor stand in groups** - Place, Light, Surface and the others fold, names and fields stand in line, a turn is in degrees and a model is chosen by its picture.
   The chain changes all sides of a size together, the bent arrow has a value as it is by itself, and Add lists what the thing does not have yet. `orbs/inspect/values.told` says what each is called.
 - **Cost says whether the game holds 60 and 120** - and what the card does is told in groups with a sum, as Light and Shadows, that open to show each shader.
@@ -126,6 +131,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   the one who runs. *Bend* and *Cloth* in the rings. The orb `swing` is how they swing, and `bent_along` in `flat` draws any picture along a line.
 - **Fire, smoke, rain and snow in 2D** - `effect = (name: "fire")` in the scene, or *Effects* in the rings, with eleven ready ones, and one's own as data. What glows lights what is round
   it, and `PlayEffect` plays one once. The orb `particles`. *Physics shapes* in the ring draws what the game really meets with over the picture.
+- **Graphics settings as other games have them** - Low, Medium, High and Epic, and each part by itself: anti-aliasing (off, FXAA, MSAA 4x, TAA), texture filtering, textures,
+  the sharpness of shadows and reflections, lamps with shadows, detail far off, grass and effects. A game has its own row with one line, `quality("crowd", low: 0.3, medium: 0.6, epic: 1.5)`,
+  that says what each level gives. In `game.config` the levels are now called `low`, `medium`, `high` and `epic`, before `simple`, `middle` and `full`.
 - **Aseprite files and sprite sheets** - `pictures()` in a 2D game names `.aseprite` files, sheets in rows and sheets with a .json from Aseprite or TexturePacker. Tags are
   moves, each picture is seen for as long as the file says, and *Pictures* and *Plays* in the rings put them out and change what they do. The orb `aseprite`.
 - **Figures in the plane are posed by hand** - *Pose* in the ring round the figure of the 2D template holds time: pull a hand and the arm follows, pull a foot and the knee bends, and
@@ -1173,10 +1181,18 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **A battle by day costs the card less** - while the sun is up what has roots stands still for the shadows of fires, though the wind bends it, and one fire has its turn in each picture:
+  a fifth as many triangles. What `flesh` draws and a horse's harness are no longer drawn into the blocks light bounces between, trees have a fourth form far off, and
+  `without_small` in `detail` leaves out what is less than a pixel of a town.
+- **`orbit run --record` says which shader took the time** - each `make a look ready` has the shader's name in it, and `wait for a look` is when the program stood still for one.
 - **A large game begins sooner after it is built** - the first version that `orbit run` shows takes the parts that are built already as fast as can be, and builds in a hurry only the rest.
   Figures of `extras` are read seven times faster: their pictures are no longer copied for each row.
 - **120 pictures a second where the screen shows them** - `render` gives up pixels, down to two thirds each way, for as many pictures as the screen shows, `aims` (120) at most.
   It was content with 60. Where nobody knows the screen's rate, as on Linux and in a page, all is as before. `window_screen_turns()` says it.
+- **A nearly empty scene costs the card less** - light that bounces is laid out a fourth as often once it has gone round and nothing changes, and a scene
+  with fewer than 700,000 triangles (`Render.hides_from`) does not ask what is behind what. The stone of `terrace` is cut in pieces, so what nobody sees is left out:
+  the 3D template has 135 drawings a picture where it had 235, and 58,000 triangles that nothing culls where it had 900,000. `only_cut` in `detail` cuts without
+  making anything coarser, and `in_pieces` gives up on what hardly gets coarser, as loose stones, which took seconds.
 - **Pixels given up for nothing come back** - a picture that is late with the fewest pixels tries, now and then, whether finer ones cost anything. Before, one made
   coarse while a land was laid out could stay so.
 - **The grass of `terrace` costs less** - its blades are lit as those of a lawn and not as stone, and none lies there twice. It is most of what stands in the 3D template.
@@ -1328,6 +1344,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **A wood no longer has all its shadows drawn anew while one moves** - a list that `stays` is rooted whatever bends it, as wind and where one treads.
+  In Darkwood the sun's shadows were drawn in all four rings in every picture on horseback.
 - **The editor goes on where it stopped** - a hand that moved and let go in the same picture, as where a picture takes long, or Escape in the middle of a pull stopped
   the program, and so did the figure's window in a pane with no room for it. `play_test` has one who builds in the 3D template without a thought.
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of

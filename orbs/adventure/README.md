@@ -103,6 +103,8 @@ certain kind is needed: names as Mixamo, Blender, Unreal and most others write t
 
 A land that is no thing in the scene, but a mesh of your own, is told of in `before_start()`: `walk_on(high_at)`, with a function that says how high
 it is in a place. Without that it is only seen, and one walks through it.
+`walk_on_land` tells of more: how high the water stands, what is heard under a foot, and the trunks one goes round. For a land of [`terrain`](../terrain) all of it
+is one line, with ice that bears and snow that is heard: see [`outdoors`](../outdoors).
 
 `lets_through` says what goes through a thing that is `solid`, one name or several:
 
@@ -125,6 +127,23 @@ Its steps are heard, recorded and never two alike in a row, softer when it steal
 thing that is `solid` says what it sounds like to walk on, by the names of `material_of` in [`sound`](../sound/README.md); without it, it is stone, and the land is grass
 (`WalkSteps.ground`). Whoever lays a ground of its own writes `Footing.on`, as the kit `terrace` does. They are in the group `steps` of the mixer, and `WalkSteps.loud = 0` is
 for a game with steps of its own. Who has no such system asks `steps_heard`.
+
+**Doors and what lies loose** answer who walks:
+
+```
+thing door:                     # opens for who comes, away from them, and shuts behind them
+    solid = true
+    door = true                 # `false` is a locked one
+thing crate:                    # falls, slides when one walks into it, is taken with E and thrown with F
+    form = box((0.5, 0.5, 0.5))
+    loose = 12                  # kilos; it can lift some twenty
+```
+
+**A model is as firm as it looks**: `solid = true` beside `model = "rock"` stops who walks at every side of it, and lets them in under the branches of a tree.
+One that is `loose` falls and rolls as the box round it.
+
+Both are heard, by `underfoot` or else as wood. A thing with `form = ball(0.2)` rolls. A door is as wide as its form and hangs by the edge at the low end of it:
+see [`hinges`](../hinges). What is `solid` may be moved, come and go while somebody stands there.
 
 Water answers who is in it. `splashes_heard` tells of each step, stroke, fall and rise, with where on the water and how hard:
 

@@ -146,7 +146,8 @@ static VkRenderPass deep_pass[2]; /* on a picture of depth: a clean one, and goi
 static VkSampler past;           /* tells how much of the four around a place is no nearer than what is asked about */
 static VkRenderPass pass_for[2][3][4], smooth_pass_for[2][3][4]; /* the second for smooth edges, never flat */
 #define SAMPLES VK_SAMPLE_COUNT_4_BIT /* what every card has */
-static VkSampler smooth, round_and_round; /* the second goes on for ever, for `layers` */
+static VkSampler smooth, aslant[5]; /* the others go on for ever, for `layers`, and see 1, 2, 4, 8 and 16 times as well at a slant */
+static int aslant_now = 3, aslant_can;
 static VkPhysicalDeviceFeatures able;
 
 #define MOMENTS 2
@@ -1165,7 +1166,9 @@ static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
         info.renderPass = deep_pass[0];
     }
     orion_measure_in("make a look ready", NULL);
+    orion_measure_in(t->name, NULL);
     VkResult said = pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    orion_measure_out();
     orion_measure_out();
     return said;
 }
@@ -1174,7 +1177,9 @@ static VkResult work_made(const thing *t, VkPipeline *made) {
     VkComputePipelineCreateInfo info = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, VK_PIPELINE_CREATE_DISPATCH_BASE_BIT,
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, t->vertex, "main", NULL}, t->layout, VK_NULL_HANDLE, 0};
     orion_measure_in("make a look ready", NULL);
+    orion_measure_in(t->name, NULL);
     VkResult said = pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    orion_measure_out();
     orion_measure_out();
     return said;
 }
@@ -1316,8 +1321,12 @@ static making *pipeline_begin(const thing *t, int bright) {
 
 static VkPipeline pipeline_of(making *it) {
     MAKING_LOCK();
-    if (!it->begun) pipeline_make(it);
-    while (!it->done) MAKING_WAIT();
+    if (!it->done) {
+        orion_measure_in("wait for a look", NULL);
+        if (!it->begun) pipeline_make(it);
+        while (!it->done) MAKING_WAIT();
+        orion_measure_out();
+    }
     MAKING_GIVE();
     must(it->said, "take a shader");
     return it->made;
@@ -1396,7 +1405,7 @@ static VkDescriptorSet gifts_set(thing *t) {
         /* Of a list given as one thing only the first is read, and no card has to take more than this there. */
         VkDeviceSize bytes = !one ? gifts[i].bytes : gifts[i].bytes > 16384 ? 16384 : (gifts[i].bytes + 15) / 16 * 16;
         buffers[i] = (VkDescriptorBufferInfo){gifts[i].buffer, gifts[i].from, bytes};
-        images[i] = (VkDescriptorImageInfo){t->shapes[i] == 'l' ? round_and_round : t->shapes[i] == 'd' ? past : smooth, gifts[i].view, VK_IMAGE_LAYOUT_GENERAL};
+        images[i] = (VkDescriptorImageInfo){t->shapes[i] == 'l' ? aslant[aslant_now] : t->shapes[i] == 'd' ? past : smooth, gifts[i].view, VK_IMAGE_LAYOUT_GENERAL};
         writes[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, (uint32_t)i, 0, 1,
                                            sort_of(t->shapes[i]), picture ? &images[i] : NULL,
                                            picture ? NULL : &buffers[i], NULL};
@@ -1722,6 +1731,12 @@ i64 gpu_memory(i64 all) {
     for (uint32_t i = 0; i < memories.memoryHeapCount; i++)
         if (memories.memoryHeaps[i].flags & 1 /* the card's own */) sum += all ? now.may[i] : now.has[i];
     return (i64)(sum / 1000000);
+}
+
+/* In how many places at most a surface is read that is seen aslant: 1, 2, 4, 8 or 16. Answers whether the card has a choice. */
+i64 gpu_filtering(i64 most) {
+    aslant_now = most >= 16 ? 4 : most >= 8 ? 3 : most >= 4 ? 2 : most >= 2 ? 1 : 0;
+    return device && aslant_can;
 }
 
 /* In step with the screen, or at once: then there is less between a press and what is seen, and a picture may be torn. Every
@@ -2156,9 +2171,13 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     sampler.addressModeU = sampler.addressModeV = sampler.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     sampler.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     sampler.maxLod = VK_LOD_CLAMP_NONE;
-    sampler.anisotropyEnable = able.samplerAnisotropy;
-    sampler.maxAnisotropy = card.limits.maxSamplerAnisotropy < 8 ? card.limits.maxSamplerAnisotropy : 8;
-    must(pvkCreateSampler(device, &sampler, NULL, &round_and_round), "start");
+    aslant_can = able.samplerAnisotropy;
+    for (int i = 0; i < 5; i++) {
+        float most = (float)(1 << i);
+        sampler.anisotropyEnable = i && able.samplerAnisotropy;
+        sampler.maxAnisotropy = card.limits.maxSamplerAnisotropy < most ? card.limits.maxSamplerAnisotropy : most;
+        must(pvkCreateSampler(device, &sampler, NULL, &aslant[i]), "start");
+    }
     for (int i = 0; i < 24; i++) {
         pass_for[i / 12][i / 4 % 3][i % 4] = pass_make(i / 12, i / 4 % 3, i % 4, 0);
         if (i % 4 != FLAT) smooth_pass_for[i / 12][i / 4 % 3][i % 4] = pass_make(i / 12, i / 4 % 3, i % 4, 1);
@@ -2203,7 +2222,7 @@ i64 gpu_close(void) {
         if (swap_done[i]) pvkDestroySemaphore(device, swap_done[i], NULL);
     if (swapchain) pvkDestroySwapchainKHR(device, swapchain, NULL);
     pvkDestroySampler(device, smooth, NULL);
-    pvkDestroySampler(device, round_and_round, NULL);
+    for (int i = 0; i < 5; i++) pvkDestroySampler(device, aslant[i], NULL);
     pvkDestroySampler(device, past, NULL);
     for (int i = 0; i < 2; i++) pvkDestroyRenderPass(device, deep_pass[i], NULL);
     for (int i = 0; i < 24; i++) {
