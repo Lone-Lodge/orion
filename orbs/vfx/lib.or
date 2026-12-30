@@ -714,7 +714,7 @@ define band_place(i: number, to: Vec2, m: Mote, w: Worn, motes: list of Mote, ai
 
 # A square towards the eye for each mote, with the light of the sun through the smoke in
 # between, of the sky, and of the lamps.
-define mote_corner(corner: number, item: number, order: list of Order, motes: list of Mote, looks: list of Worn, cells: list of Cell, room: Room, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, mist_picture: Picture) -> Sprite:
+define mote_corner(corner: number, item: number, order: list of Order, motes: list of Mote, looks: list of Worn, cells: list of Cell, shades: list of Vec2, room: Room, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, mist_picture: Picture) -> Sprite:
     who = order[item].who as number
     m = motes[who]
     if m.age >= m.life or dot(sub(m.at, air.eye), air.ahead) < 0 - 2: return not_seen()
@@ -755,10 +755,11 @@ define mote_corner(corner: number, item: number, order: list of Order, motes: li
     edit sun = vec3(0, 0, 0)
     edit around = vec3(0, 0, 0)
     if w.lit > 0:
-        free = sun_at(m.at, vec3(0, 1, 0), air, near_shade, far_shade) * left_through(m.at, air.sun, cells, room)
+        smoky = shade_at(in_cells(m.at, room), shades, room)
+        free = sun_at(m.at, vec3(0, 1, 0), air, near_shade, far_shade) * exp(0 - smoky.x * room.cell * 0.62)
         # Light that goes through a cloud towards the eye is brighter than what comes back.
         through = max(dot(norm(sub(m.at, air.eye)), air.sun), 0)
-        shade = left_through(m.at, vec3(0, 1, 0), cells, room)
+        shade = exp(0 - smoky.y * room.cell * 0.62)
         sun = scale(air.sunlight, w.lit * free * (0.75 + 0.9 * pow(through, 6)))
         around = add(scale(mix(air.horizon, air.above, 0.5), 0.35 + 0.65 * shade), scale(air.below, 0.35))
         around = scale(add(around, lamps_on(m.at, lamps)), w.lit)
@@ -841,6 +842,8 @@ define mote_paint(s: Sprite, looks: list of Worn, puffs: Picture, backs: Picture
     old = s.mote.x
     seed = s.mote.z
     if w.shown is 0:
+        # The corners of its square are empty, a fifth of it.
+        if s.on.x * s.on.x + s.on.y * s.on.y > 0.97: return nothing
         angle = (seed - 0.5) * (5 + old * 1.5) + old * w.spin
         c = puff_there(s.on, angle, to_whole(floor(seed * 4)), old * 0.8 + seed * 0.2, puffs, backs)
         # It is eaten from its thin places as it gets old.
@@ -922,10 +925,41 @@ define bent_paint(s: Sprite, looks: list of Worn, depths: Picture, behind: Pictu
 
 # --- The shadow of smoke ---
 
-define smoke_in(p: Vec3, cells: list of Cell, room: Room) -> f32:
-    c = in_cells(p, room)
-    if c.x < 0 or c.y < 0 or c.z < 0 or c.x >= room.across or c.y >= room.high or c.z >= room.across: return 0
-    cells[cell_number(to_whole(floor(c.x)), to_whole(floor(c.y)), to_whole(floor(c.z)), room)].smoke
+type Sunning: way: Vec3, spare: f32
+
+# How much smoke there is from the middle of each cell towards the sun, and straight up, told in cells: worked out once for the
+# air in each picture, so that every mote and every pixel of the ground only has to read it.
+define shade_air(i: number, edit shades: list of Vec2, cells: list of Cell, room: Room, sunning: Sunning):
+    over = room.across * room.across
+    x = i % room.across
+    y = i // over
+    z = i // room.across % room.across
+    middle = vec3(x + 0.5, y + 0.5, z + 0.5)
+    edit sum = vec2(0, 0)
+    # Every other cell is enough: smoke is wide, and what is read is mixed from eight of these.
+    loop k in 0 until 10:
+        p = add(middle, scale(sunning.way, k * 2 + 1.5))
+        if p.x < 0 or p.y < 0 or p.z < 0 or p.x >= room.across or p.y >= room.high or p.z >= room.across: break
+        sum = vec2(sum.x + cells[cell_number(to_whole(floor(p.x)), to_whole(floor(p.y)), to_whole(floor(p.z)), room)].smoke, sum.y)
+    loop k in 0 until 4:
+        if y + k * 2 + 1 < room.high: sum = vec2(sum.x, sum.y + cells[i + (k * 2 + 1) * over].smoke)
+    shades[i] = vec2(sum.x * 2, sum.y * 2)
+
+define mix_two(a: Vec2, b: Vec2, part: f32) -> Vec2: vec2(blend(a.x, b.x, part), blend(a.y, b.y, part))
+
+# That at a place told in cells, and nothing outside the box.
+define shade_at(c: Vec3, shades: list of Vec2, room: Room) -> Vec2:
+    if room.airy is 0 or c.x < -0.01 or c.y < -0.01 or c.z < -0.01 or c.x > room.across + 0.01 or c.y > room.high or c.z > room.across + 0.01: return vec2(0, 0)
+    x = clamp(c.x - 0.5, 0, room.across - 1.001)
+    y = clamp(c.y - 0.5, 0, room.high - 1.001)
+    z = clamp(c.z - 0.5, 0, room.across - 1.001)
+    i = cell_number(to_whole(floor(x)), to_whole(floor(y)), to_whole(floor(z)), room)
+    j = i + room.across
+    over = room.across * room.across
+    a = x - floor(x)
+    b = y - floor(y)
+    mix_two(mix_two(mix_two(shades[i], shades[i + 1], a), mix_two(shades[i + over], shades[i + over + 1], a), b),
+        mix_two(mix_two(shades[j], shades[j + 1], a), mix_two(shades[j + over], shades[j + over + 1], a), b), z - floor(z))
 
 type Shading: reach: f32, spare: f32
 
@@ -937,7 +971,7 @@ define shading_corner(corner: number, _item: number) -> Shaded:
     Shaded{at: vec4(x, y, 0, 1), on: vec2(x * 0.5 + 0.5, 0.5 - y * 0.5)}
 
 # What is solid at a pixel, dimmed by how much smoke there is between it and the sun, in what the sun gives it and not in the light of the sky.
-define shading_paint(s: Shaded, depths: Picture, near_shade: Picture, far_shade: Picture, cells: list of Cell, room: Room, air: Air) -> Vec4:
+define shading_paint(s: Shaded, depths: Picture, near_shade: Picture, far_shade: Picture, shades: list of Vec2, room: Room, air: Air) -> Vec4:
     nothing = vec4(0, 0, 0, 0)
     sunny = strength_of(air.sunlight)
     if sunny < 0.02 or air.sun.y < 0.02: return nothing
@@ -949,22 +983,17 @@ define shading_paint(s: Shaded, depths: Picture, near_shade: Picture, far_shade:
     up = cross(right, air.ahead)
     way = add(air.ahead, add(scale(right, (s.on.x * 2 - 1) * air.lens.x), scale(up, (1 - s.on.y * 2) * air.lens.y)))
     place = add(air.eye, scale(way, part * air.far))
-    # Only what lies where the light can have come through the box of air.
-    c = in_cells(add(place, scale(air.sun, room.cell * 2)), room)
-    if c.x < -20 or c.z < -20 or c.y < -4 or c.x > room.across + 20 or c.z > room.across + 20 or c.y > room.high: return nothing
-    # First only the cells on the way, one reading each: most of what is seen has no smoke before the sun. They are asked for half a
-    # cell to every side in turn, for the smoke of a cell is seen a little outside it as well.
-    way_on = scale(air.sun, room.cell * 2.2)
-    half = room.cell * 0.5
-    edit any: f32 = 0
-    loop i in 0 until 24:
-        beside = vec3(if i % 2 is 0 then half else 0 - half, if i // 2 % 2 is 0 then half else 0 - half, if i // 4 % 2 is 0 then half else 0 - half)
-        any += smoke_in(add(add(place, scale(way_on, i * 0.44 + 0.3)), beside), cells, room)
-    if any <= 0.002: return nothing
-    # Steps that differ from pixel to pixel, so that no edges are seen between them.
-    start = chance(x % 61 + 3, y % 53 + 7) * 0.25 + 0.5
-    edit thick: f32 = 0
-    loop i in 0 until 10: thick += air_at(add(place, scale(way_on, i + start)), cells, room).smoke * 1.4
+    # Where the way to the sun goes into the box of air, for what lies outside it.
+    c = in_cells(add(place, scale(air.sun, room.cell)), room)
+    edit in_at: f32 = 0
+    if c.x < 0: in_at = max(in_at, (0 - c.x) / max(air.sun.x, 0.0001))
+    else if c.x > room.across: in_at = max(in_at, (c.x - room.across) / max(0 - air.sun.x, 0.0001))
+    if c.z < 0: in_at = max(in_at, (0 - c.z) / max(air.sun.z, 0.0001))
+    else if c.z > room.across: in_at = max(in_at, (c.z - room.across) / max(0 - air.sun.z, 0.0001))
+    if c.y < 0: in_at = max(in_at, (0 - c.y) / air.sun.y)
+    if in_at > 24 or c.y > room.high: return nothing
+    thick = shade_at(add(c, scale(air.sun, in_at)), shades, room).x * 0.64
+    if thick < 0.002: return nothing
     hidden = 1 - exp(0 - thick * room.cell * 5)
     share = sunny / (sunny + strength_of(mix(air.horizon, air.above, 0.6)) * 0.8 + 0.001)
     vec4(0, 0, 0, hidden * share * sun_at(add(place, scale(air.sun, 0.05)), vec3(0, 1, 0), air, near_shade, far_shade))
@@ -1365,7 +1394,8 @@ define read_part(edit m: Reading, n: Named, others: list of Named) -> Part:
         some(name) then name
         none then ""
     # Specks that only shine look the same in any order.
-    loose = worn.covers <= 0 and (number is 2 or number is 3 or number is 5 or number is 6)
+    # Drops are small and many, and nobody sees which of them is before the other.
+    loose = number is 10 or worn.covers <= 0 and (number is 2 or number is 3 or number is 5 or number is 6)
     Part{name: n.name, row: 0, root: 0, mother: mother, each: each, at_once: at_once, a_second: a_second, after: max(real_or(e.after, 0), 0), lasts: e.lasts, life: kind.life * (1 + kind.life_spread),
         most: most, front: worn.front, loose: loose, bends: number is 8 or number is 9, model: model,
         born_on: born_on, goes_to: goes_to, spin: worn.spin, kind: kind, worn: worn}
@@ -1442,13 +1472,13 @@ type Form: name: text, points: list of Vec3
 
 type Body: name: text, model: Model, material: Material
 
-type Works: flow: Work, pile_up: Work, even_press: Work, release: Work, move_on: Work, run_into: Work, set_out: Work, be_born: Work, note_far: Work, join_up: Work, dress: Work, take_over: Work, fill_cloud: Work, light_cloud: Work, fill: Look, ground: Look, motes: Look, bent: Look, shading: Look
+type Works: flow: Work, pile_up: Work, even_press: Work, release: Work, move_on: Work, run_into: Work, set_out: Work, be_born: Work, note_far: Work, join_up: Work, dress: Work, take_over: Work, shade_air: Work, fill_cloud: Work, light_cloud: Work, fill: Look, ground: Look, motes: Look, bent: Look, shading: Look
 
 # All there is of it, kept from one picture to the next. `wind` is how the air goes when
 # nothing is done to it, in metres a second, and may be changed at any time. So may `turns`,
 # how often the pressure is evened out in each picture at most (more is truer and takes longer), and
 # `share`, how many are born of what the effects ask for, 0 to 1: fewer are drawn a little larger.
-public type Vfx: wind: Vec3, turns: number, share: f32, room: Room, recipes: list of Recipe, rows: list of Part, forms: list of Form, points: Given, bodies: list of Body, dressed: list of Given, lots: list of Lot, motes: list of Given, orders: list of Given, kinds: Given, looks: Given, changed: truth, going: list of Going, eye: Vec3, crowded: truth, flying: number, pools: list of Pool, pushes: list of Push, standing: list of Stands, heights: Given, fresh: truth, solids: Given, cells: list of Given, presses: list of Given, puffs: Given, backs: Given, flames: Given, sheets: list of Look, works: Works, quad: Model, seed: number, until: number, blast: f32, smoky: f32, blown: Look, misty: truth
+public type Vfx: wind: Vec3, turns: number, share: f32, room: Room, recipes: list of Recipe, rows: list of Part, forms: list of Form, points: Given, bodies: list of Body, dressed: list of Given, lots: list of Lot, motes: list of Given, orders: list of Given, kinds: Given, looks: Given, changed: truth, going: list of Going, eye: Vec3, crowded: truth, flying: number, pools: list of Pool, pushes: list of Push, standing: list of Stands, heights: Given, fresh: truth, solids: Given, cells: list of Given, shades: Given, presses: list of Given, puffs: Given, backs: Given, flames: Given, sheets: list of Look, works: Works, quad: Model, seed: number, until: number, blast: f32, smoky: f32, blown: Look, misty: truth
 
 no_mote = Mote{at: Vec3{x: 0, y: 0, z: 0}, age: 0, go: Vec3{x: 0, y: 0, z: 0}, life: 0, paint: Vec3{x: 0, y: 0, z: 0}, size: 0, home: Vec3{x: 0, y: 0, z: 0}, event: 0, heat: 0, weight: 0, seed: 0, kind: 0}
 no_birth = Birth{at: Vec3{x: 0, y: 0, z: 0}, wide: 0, go: Vec3{x: 0, y: 0, z: 0}, spread: 0, paint: Vec3{x: 1, y: 1, z: 1}, size: 0.1, life: 1, heat: 0, weight: 0, kind: 0, count: 0, first: 0, pool: 1, seed: 0}
@@ -1479,12 +1509,12 @@ public define new_vfx(cell: f32 = 0.5, across = 64, high = 32, plain = false) ->
         recipes: [], rows: [], forms: [], points: keep_data(no_points), bodies: [], dressed: [],
         lots: [], motes: [keep_data(many(first_places, no_mote)), keep_data(many(first_places, no_mote))], orders: new_orders(first_places), kinds: keep_data(no_kinds), looks: keep_data(no_looks), changed: false, going: [], eye: vec3(0, 0, 0), crowded: false, flying: 0,
         pools: [], pushes: [], standing: [], heights: keep_data(flat), fresh: true,
-        solids: picture(across * 8, (high + 7) // 8 * across, []), cells: [keep_data(still_air), keep_data(still_air)], presses: [keep_data(calm), keep_data(calm)],
+        solids: picture(across * 8, (high + 7) // 8 * across, []), cells: [keep_data(still_air), keep_data(still_air)], shades: keep_data(many(count, vec2(0, 0))), presses: [keep_data(calm), keep_data(calm)],
         puffs: picture(1024, 1024, []), backs: picture(1024, 1024, []), flames: picture(2048, 512, []),
         sheets: [look(shader_of(tile_corner), shader_of(puff_paint), onto: Onto.usual, plain: true), look(shader_of(tile_corner), shader_of(back_paint), onto: Onto.usual, plain: true), look(shader_of(sheet_corner), shader_of(flame_sheet), onto: Onto.usual)],
         works: Works{flow: work(shader_of(flow)), pile_up: work(shader_of(pile_up)), even_press: work(shader_of(even_press)), release: work(shader_of(release)),
             move_on: work(shader_of(move_on)), run_into: work(shader_of(run_into)), set_out: work(shader_of(set_out)), be_born: work(shader_of(be_born)),
-            note_far: work(shader_of(note_far)), join_up: work(shader_of(join_up)), dress: work(shader_of(dress)), take_over: work(shader_of(take_over)), fill_cloud: work(shader_of(fill_cloud)), light_cloud: work(shader_of(light_cloud)),
+            note_far: work(shader_of(note_far)), join_up: work(shader_of(join_up)), dress: work(shader_of(dress)), take_over: work(shader_of(take_over)), shade_air: work(shader_of(shade_air)), fill_cloud: work(shader_of(fill_cloud)), light_cloud: work(shader_of(light_cloud)),
             fill: look(shader_of(fill_corner), shader_of(fill_paint), onto: Onto.usual), ground: look(shader_of(ground_corner), shader_of(ground_paint), onto: Onto.usual), motes: look(shader_of(mote_corner), shader_of(mote_paint), onto: Onto.bright),
             bent: look(shader_of(mote_corner), shader_of(bent_paint), onto: Onto.bright), shading: look(shader_of(shading_corner), shader_of(shading_paint), onto: Onto.bright)},
         quad: Model{corners: keep_data(nothing), faces: keep_data(no_faces), count: 6, reach: 0, cut: none}, seed: 1, until: 0, blast: 0, smoky: 0,
@@ -1536,7 +1566,7 @@ define can_stir(edit fx: Vfx) -> truth:
     if goes_on_without():
         w = fx.works
         edit all = true
-        loop one in [w.flow, w.pile_up, w.even_press, w.release, w.move_on, w.run_into, w.set_out, w.be_born, w.note_far, w.join_up, w.dress, w.take_over, w.fill_cloud, w.light_cloud]:
+        loop one in [w.flow, w.pile_up, w.even_press, w.release, w.move_on, w.run_into, w.set_out, w.be_born, w.note_far, w.join_up, w.dress, w.take_over, w.shade_air, w.fill_cloud, w.light_cloud]:
             if not is_work_made(one): all = false
         loop l in [w.fill, w.ground] + fx.sheets:
             if not is_made(l): all = false
@@ -1917,6 +1947,7 @@ public define clear_air(edit fx: Vfx):
     fx.pushes = []
     fx.until = 0
     fx.smoky = 0
+    fx.shades = replace_data(fx.shades, many(fx.shades.count, vec2(0, 0)))
 
 # What there is to do now, to look at while an effect is made: how many effects go on, how many
 # motes at the most fly, and how many places there are for them on the card. `crowded` says that
@@ -2266,7 +2297,9 @@ public define stir(edit fx: Vfx, v: View) -> list of Copies:
         if fx.fresh and busy:
             fill_solids(fx, room)
             fx.fresh = false
-        if airy and fx.until > now: move_air(edit fx, room)
+        if airy and fx.until > now:
+            move_air(edit fx, room)
+            compute(fx.works.shade_air, [fx.shades, fx.cells[0], room, one(Sunning{way: v.light.sun, spare: 0})])
         if length(fx.lots) > 0: move_motes(edit fx, room)
         loop i, was in fx.pools:
             if was.until > now:
@@ -2361,10 +2394,10 @@ define seen_now(edit fx: Vfx, eye: Eye) -> list of Copies:
     edit bent: list of Copies = []
     edit flying: list of Copies = []
     seer = one(Seer{from: eye.from, far: 0, ahead: norm(sub(eye.at, eye.from)), spare: 0})
-    edit more = {"motes": fx.motes[0], "looks": fx.looks, "cells": fx.cells[0], "room": room, "puffs": fx.puffs, "backs": fx.backs, "flames": fx.flames}
+    edit more = {"motes": fx.motes[0], "looks": fx.looks, "cells": fx.cells[0], "shades": fx.shades, "room": room, "puffs": fx.puffs, "backs": fx.backs, "flames": fx.flames}
     # Smoke in the way of the sun, where there is air to know it by and somebody has done something to it.
     if fx.room.airy is 1 and fx.smoky > fx.room.time:
-        out = append(out, Copies{..copies(Model{..fx.quad, count: 3}, one(Shading{reach: fx.room.across * fx.room.cell * 0.4, spare: 0}), matte), look: some(fx.works.shading), more: {"cells": fx.cells[0], "room": room}, shade: false, until: 100000})
+        out = append(out, Copies{..copies(Model{..fx.quad, count: 3}, one(Shading{reach: fx.room.across * fx.room.cell * 0.4, spare: 0}), matte), look: some(fx.works.shading), more: {"shades": fx.shades, "room": room}, shade: false, until: 100000})
     # Air that bends first, so that what burns in it is not bent as well.
     loop which, runs in [covering, shining, bending]:
         if length(runs) > 0:
