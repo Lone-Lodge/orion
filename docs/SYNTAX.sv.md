@@ -32,12 +32,34 @@ define greet_all(scores: table of number):
 | `table of T` | nyckel-värde. `{"name": "Ada"}`, läses `t[k]`. Bar `table` vägrar `t[k]` |
 | `list of T` | `list of enemy`, `list of number`. Skrivs även `[T]` |
 | `maybe T` | ett värde eller inget: `some(v)` / `none` |
-| `result T` | lyckades eller fel: `ok(v)` / `error(msg)` |
+| `result T`, `result T or E` | lyckades eller fel: `ok(v)` / `error(msg)`, där felet är en text eller ett `E` |
 
 `maybe` och `result` bor i `orbs/core` och finns i varje program utan `use`. De tar aldrig ett
 namn ifrån dig: en egen enum, en egen variant eller en egen funktion vid samma namn vinner alltid.
 `dag = if känd then dag else return error("nej")`: den ena vägen ger ett värde, den andra lämnar funktionen.
 `find(namn) or error("finns inte")` gör en `maybe` till ett `result`. `?` lämnar bara vidare det som funktionen själv kan svara med.
+
+Ett fel är en text, om inget annat sägs. `-> result Item or BuyError` säger precis vilka fel som kan komma, och då måste en
+`choose` ha en rad för varje:
+
+```python
+type BuyError: too_poor(number), sold_out
+
+define buy(edit b: Bag, what: text) -> result number or BuyError:
+    cost = price(what)?                              # samma sorts fel går rakt vidare
+    if b.gold < cost: return error(too_poor(cost - b.gold))
+    b.gold -= cost
+    ok(b.gold)
+
+choose buy(edit b, "sword"):
+    ok(left) then print_line("{left} kvar")
+    error(too_poor(n)) then print_line("{n} för lite")
+    error(sold_out) then print_line("slut")
+```
+
+`?` i en funktion med ett annat fel lägger det i det fall som är till för det, `type TripError: no_road, shop(BuyError)`,
+och i en med bara `result T` blir det en text. Efter `as` betyder `or` som annars vad som ska gälla i stället.
+
 `find(namn) or "ingen"` ger det som finns i en `maybe` eller en `result`, annars det som står efter `or`. Det räknas ut bara
 när det behövs, och flera i rad frågas i tur och ordning: `mitt(x) or ditt(x) or 0`.
 Funktionerna ÖVER dem (`unwrap_or`, `is_some`, `err_msg`) ligger kvar bakom `use option` / `use result`.
@@ -281,6 +303,31 @@ proven define largest_of(xs: list of number) -> number:
 Säger inget att ett index, en nyckel, en division eller en summa håller, står det i felet vad som
 saknas: `ask first, i < length(..)`. Det gäller också allt som funktionen anropar. Löftet rör inte
 minne som tar slut, för djup rekursion eller en loop utan slut.
+
+## Typer med villkor
+
+En typ kan säga vilka värden den tar. Efter det behöver ingen fråga igen:
+
+```python
+type Month = 1 to 12                                # hela tal
+type Share = 0.0 to 1.0                             # med decimaler
+type Name = text where length(value) > 0            # `value` är värdet
+type Summer = Month where value >= 6 and value <= 8
+
+type Hero: name: Name, born: Month, luck: Share = 0.5
+
+proven define after(m: Month) -> Month:
+    if m is 12 then 1 else m + 1
+```
+
+- Frågan ställs där ett värde får typen: när en funktion får det eller svarar med det, när ett namn
+  med typen skrivs, när ett fält skrivs och vid `x as Month`. Annars är det ett vanligt tal, en vanlig text.
+- `after(13)` byggs inte, och felet säger vad en `Month` är. Det som inte
+  kan avgöras då prövas när programmet kör. I en `proven` måste det kunna avgöras.
+- `x as maybe Month` och `x as result Month` stoppar inte: det som inte håller är `none` eller ett fel. Samma
+  sak när en hel post läses, `text as result Hero`.
+- `maybe Month` går bra. I en lista, en tabell eller ett val skrivs den vanliga typen, eller ett villkor för det
+  hela: `type Hand = list of number where length(value) <= 5`.
 
 ## Kontrakt, effekter, determinism
 

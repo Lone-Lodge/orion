@@ -94,7 +94,7 @@ $name"*) return 0 ;; esac; done
         slow="$slow $gate"
     done
     # The tests of a few orbs are one gate. Those of all of them take a quarter of an hour, and are cut.
-    [ -z "${ONLY// /}" ] || slices="${slices/ orb_test/}"
+    [ -z "${ONLY// /}" ] || [ "$(echo $ONLY | wc -w)" -gt 40 ] || slices="${slices/ orb_test/}"
     [ -z "${REACHED// /}" ] || { slow="$slow reached"; slices="$slices reached"; }
     echo "  changed: $(echo $files | wc -w) files, orbs: ${ONLY:-none}${compiler:+ and the compiler}; reached: $(echo $REACHED | wc -w)"
 fi

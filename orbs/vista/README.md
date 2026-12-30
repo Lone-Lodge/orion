@@ -27,6 +27,8 @@ draw_scene(edit render, view, scenery(v) + houses + waters(v))
 - **Waves roll in to the shore**, rise as it gets shallow, break, wash up and draw back, with foam, and the sand is dark and shiny after them. All of it is reckoned from place and time (`wash_at` in
   [`sea`](../sea)), so a program knows it too. `let_blow(edit v.sea, wind, rolls)` makes them higher (`beach_tall`), and lakes and rivers high up only lap.
   Where they come in close to the eye the net of the water is half a metre wide (`shore_faces`), so that `waters` may give one more list.
+  Who is in the water leaves rings and a wake: tell `Vista.rings` with `stirs` and `wades` of [`sea`](../sea), and give `waters` the time.
+  `washed_to` says how high the water stands now, with the wave that is there.
   `is_washed` says whether a wave stands over a place now: with `wash_where` in [`tracks`](../tracks) the waves take the prints in the sand, as in Bramblewick.
   Against what is steep or stands in the water (rocks, cliffs, piers) no wave rolls up: the surface rises and sinks there, and foam comes and goes.
 - **With the eye under the surface** `waters` brings the colour of the water, light that plays on the bottom and the sky in a window overhead. Give clouds before it in the list.

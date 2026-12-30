@@ -74,7 +74,7 @@ define frame(it: State, s: Screen) -> State:
 | for a program | `new_vfx` `stir` `lights` `clear_air` `busy_of` |
 | effects as text | `learn_effect` `effect_names` `effects_made` `add_form` `points_on` `add_model` |
 | one in another way | `vary_effect(edit fx, "camp", "fire", Tuning{high: 0.6, parts: {"smoke": 0.3}})`: larger, higher, longer, calmer, brighter, and more or less of a part |
-| once | `set_off`, and in short `burst` `dust_cloud` `sparks` |
+| once | `set_off`, and in short `burst` `dust_cloud` `sparks` `splash` |
 | for every picture | `keep_up`, and in short `fire` `smoke` `spray` `gust` `blown` |
 | the world around it | `around` `stands` `on_ground` |
 | for the game to go by | `spray_reaches` |
@@ -108,7 +108,7 @@ An effect has parts, blows and lamps. Each `part` is one kind of mote.
 | `whirl` `whirl_fine` | small whirls, metres a second, and how small they are | 0, 1 |
 | `swirl` `pull` `pulls` | round the middle, in towards it, and how that pull differs over the life | 0, 0, 1 |
 | `to` | the form whose points it is pulled to, one for each | |
-| `meets` `back` `slides` | at the ground and walls it `passes`, `bounces`, `stays` or `ends`; speed kept back and along | `passes`, 0.35, 0.6 |
+| `meets` `back` `slides` | at the ground and walls it `passes`, `bounces`, `stays` or `ends`, and one that `sinks` ends also where it falls below the place it was set off at, as in water; speed kept back and along | `passes`, 0.35, 0.6 |
 | `soaks` | how much sooner it dies where the air is wet | 0 |
 
 | how they look | | unless said |

@@ -12,6 +12,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Blows and bites are seen** - `move = "strike"` on an ability in the `.rules` has the one who uses it do that movement out of the folder `moves`, and with a `cast_time`
   it hurts when the blow lands. People with `character` do what `moves` and `PlayMove` say, over how they walk.
   `move("flinch")` in a rule has the one who is hit do something too.
+- **Water answers who is in it** - each step, stroke, jump and rise throws up drops, is heard and leaves rings, and who swims or wades has a wake behind it.
+  `splashes_heard` in `adventure`, `Rings` in `sea`, `splash` in `vfx` and `splash_on` in `thuds`; in Bramblewick one meets it on foot (P). It costs the card nothing where nobody is.
 - **Several movements at once** - `moves = "dance + wave on left arm at 0.5"` lays them on each other, for all of the body or a part of it, each as much as one says, and one goes softly
   over into the next. The window Animate has a row for each. Models from Blender do it too, with `on bone Tail`.
 - **Curves for movements made by hand** - Curves in the window Animate shows how a hand, a foot or the head goes from star to star: pull a star up, down or along, pull how steep it is
@@ -33,6 +35,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   as you like and keep it under a name, for every game. A view that is away costs nothing. `show_beside` in `render`.
 - **The 3D template starts each time again** - now and then it stopped before the first picture, for something a picture that is only gone through had given back.
 - **`orbit package` again with nothing changed is at once** - before 40 s for the 3D template on three systems.
+- **A function says which errors it can give** - `-> result number or BuyError`, where `BuyError` is a type of one's own. A `choose` must have an arm for each, and the build names the
+  one that is missing. `?` hands on an error of the same type, puts it in the case that is there for it in another, and makes it a text for a plain `result T`.
+- **Types with a condition** - `type Month = 1 to 12`, `type Share = 0.0 to 1.0`, `type Name = text where length(value) > 0`. A value that is not one is stopped when the program is
+  built wherever that can be told, `after(13)`, and else where it is given, with the value and the place. `x as maybe Month` asks, `text as result Hero` answers with an error that
+  names the field, and `proven` counts on it.
 - **Values in the editor stand in groups** - Place, Light, Surface and the others fold, names and fields stand in line, a turn is in degrees and a model is chosen by its picture.
   The chain changes all sides of a size together, the bent arrow has a value as it is by itself, and Add lists what the thing does not have yet. `orbs/inspect/values.told` says what each is called.
 - **Cost says whether the game holds 60 and 120** - and what the card does is told in groups with a sum, as Light and Shadows, that open to show each shader.

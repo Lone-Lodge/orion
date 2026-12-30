@@ -2,7 +2,7 @@
 # made in the squares of `roam` while somebody walks, and drawn with `render`.
 #
 #   the country  Vista  new_vista  see  scenery  waters  changed_in  is_settled  is_ground_new
-#   to stand on  height_in  water_in
+#   to stand on  height_in  water_in  is_washed  washed_to
 #   things of a game  Stock  new_stock  put_things  take_things  seen_far  far_look
 #   a look of its own  Style  plain_style  shedding  sheds  leaving_out  country_skin  is_country_water  country_water  country_lake  highest_water
 #   roads in the ground  Cobble  cobble_at
@@ -18,7 +18,7 @@ use gpu
 use math
 use render
 use roam
-use sea (Sea, SeaNow, ShoreSpot, Swell, Veil, Wash, foam_seen, from_below, new_sea, new_veil, rolled_over, threads, veiled_by, wash_at)
+use sea (Ring, Rings, Sea, SeaNow, ShoreSpot, Swell, Veil, Wash, foam_seen, from_below, new_rings, new_sea, new_veil, rings_at, rings_told, rolled_over, threads, veiled_by, wash_at)
 use shader
 use shape
 use terrain
@@ -57,7 +57,7 @@ public type Style: ground: text, water: text, leaves: text, trees: list of Mesh,
 
 type Looks: near: maybe Look, ground: Look, water: Look, mirrors: list of Look, far: Look, tree: Look, grove: Look, shift: Work, glide: Work
 
-public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, ground_sent: Sent<Field>, woods_sent: Sent<Wood>, herbs_sent: Sent<Wood>, spots: Given, net: Model, coarse_net: Model, shore_net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, gliding: Gliding, sea: Sea, turn: number, left: number, bare: f32, veil: Veil
+public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of Plant>, herbs_begun: Begun<list of Plant>, ground_sent: Sent<Field>, woods_sent: Sent<Wood>, herbs_sent: Sent<Wood>, spots: Given, net: Model, coarse_net: Model, shore_net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, gliding: Gliding, sea: Sea, rings: Rings, turn: number, left: number, bare: f32, veil: Veil
 
 # Squares of ground that somebody has changed, on their way from how they were to how they are: they glide there instead of
 # taking a step each time new ones are made. What is made waits in `held` until all that was changed is there, so that no
@@ -132,7 +132,7 @@ public define new_vista(far: f32 = 12000, room: number = 700, fine: f32 = 2, gro
             tree: own_form(shader_of(stand_tree), own.leaves),
             grove: own_form(shader_of(stand_grove), own.leaves), shift: work(shader_of(shift_over)), glide: work(shader_of(glide_over))},
         gliding: Gliding{held: [], since: 0, ways: [], goal: keep_room(spots, way_count * corner_count), on_card: [], at: 0},
-        sea: new_sea(vec3(0, 0, 0), 0), turn: 0, left: 1, bare: 0, veil: new_veil()}
+        sea: new_sea(vec3(0, 0, 0), 0), rings: new_rings(), turn: 0, left: 1, bare: 0, veil: new_veil()}
 
 # How it looks when nobody has said otherwise, to change some of.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -842,15 +842,20 @@ public define water_in(v: Vista, at: Vec3) -> maybe f32:
 # Whether water stands over the ground at `at` now, with the waves that wash up on the beach. `time` is the time of the picture.
 # With `wash_where` in `tracks` the waves take the prints in the sand.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define is_washed(v: Vista, at: Vec3, time: f32) -> truth:
+public define is_washed(v: Vista, at: Vec3, time: f32) -> truth: washed_to(v, at, time) is not none
+
+# How high up it stands there: where somebody splashes in it. `at` is on the ground, also where that is deep down.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define washed_to(v: Vista, at: Vec3, time: f32) -> maybe f32:
     loop size in 0 until v.ground.sizes:
         s = square_at(v.ground, v.home, at, size)
         slot = made_at(v.ground, s)
         if slot >= 0:
             it = v.ground.things[slot]
+            if not it.wet: return none
             # Water is known a bit up on land too, and that is where the waves go.
-            return it.wet and is_under_wave(at, high_between(it.water, sub(at, low_of(v.ground, v.home, s)), finest << size), v.sea.now, time)
-    false
+            return under_wave(at, high_between(it.water, sub(at, low_of(v.ground, v.home, s)), finest << size), v.sea.now, time)
+    none
 
 # How high the highest water stands that is shown now, far below everything where there is none.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -951,9 +956,10 @@ public define scenery(v: Vista) -> list of Copies:
 
 fine_until = 130
 
-# The seas, lakes and rivers near the eye, for the end of that list: one sees through them.
+# The seas, lakes and rivers near the eye, for the end of that list: one sees through them. What moves in them is told to `Vista.rings` with
+# `stirs` and `wades` in `sea`; `time` is `Screen.time`, and spares the card the rings that are gone.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define waters(v: Vista) -> list of Copies:
+public define waters(v: Vista, time: f32 = -1) -> list of Copies:
     items = squares_of(v, true)
     if length(items) is 0: return []
     level = choose water_in(v, v.eye):
@@ -962,7 +968,7 @@ public define waters(v: Vista) -> list of Copies:
     sea = SeaNow{..v.sea.now, dive: level - v.eye.y}
     # The same water seen from under it: only the sea has waves that count there.
     around = SeaNow{..sea, level: level, count: if abs(level - v.sea.now.level) < 1 then sea.count else 0 as i32, across: 0}
-    given = {"spots": v.spots, "seat": one(seat_of(v)), "swells": data(v.sea.swells), "sea": one(sea)}
+    given = {"spots": v.spots, "seat": one(seat_of(v)), "swells": data(v.sea.swells), "sea": one(sea), "rings": data(rings_told(v.rings, time))}
     drawn = (net: Model, some_of: list of ShownSquare) -> Copies: steadied(Copies{..copies(net, data(loop s in some_of: collect s.it), earth), balls: loop s in some_of: collect s.ball, look: some(v.looks.water), mirrors: v.looks.mirrors, in_blocks: some(v.coarse_net), more: given, shade: false, until: wood_far})
     # Where waves come in close by the net is closer.
     close = keep(items, (s: ShownSquare) -> truth: is_shore_near(v, s))
@@ -1289,10 +1295,10 @@ public define beach_tall(level: f32, sea: SeaNow) -> f32:
     example beach_tall(40, new_sea(vec3(0, 0, 0)).now) < beach_tall(0, new_sea(vec3(0, 0, 0)).now)
     (0.24 + 0.22 * sea.surf) * (if abs(level - sea.level) < 1 then 1 else 0.3)
 
-# The same for ground at `at` by water that stands at `level` in a calm.
-define is_under_wave(at: Vec3, level: f32, sea: SeaNow, time: f32) -> truth:
-    deep = level - at.y
-    deep + wash_at(at.x, at.z, deep, time, beach_tall(level, sea)).high > 0
+# How high the water stands over ground at `at`, by water that stands at `level` in a calm.
+define under_wave(at: Vec3, level: f32, sea: SeaNow, time: f32) -> maybe f32:
+    now = level + wash_at(at.x, at.z, level - at.y, time, beach_tall(level, sea)).high
+    if now > at.y then some(now) else none
 
 # How the water rises and sinks out where it is deep, so that it is never still against a rock, a cliff or a pier.
 define lapping(x: f32, z: f32, deep: f32, away: f32, air: Air) -> f32:
@@ -1311,7 +1317,7 @@ define beach_wash(x: f32, z: f32, deep: f32, steep: f32, level: f32, away: f32, 
 
 # Water that one sees down through, for a `Style` of your own that lays something on it: `s.on.x` is how deep it is.
 # no example: runs on the card - proven by tools/screen_test.sh
-public define country_lake(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, mirrors: Picture, blocks: Picture, behind: Picture, sea: SeaNow, mist_picture: Picture) -> Vec4:
+public define country_lake(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, mirrors: Picture, blocks: Picture, behind: Picture, sea: SeaNow, rings: list of Ring, mist_picture: Picture) -> Vec4:
     p = s.place
     deep = s.on.x
     # How much deeper it is one pixel on: asked before any `if`, as a card wants it.
@@ -1322,12 +1328,12 @@ public define country_lake(s: Surface, air: Air, near_shade: Picture, far_shade:
     # each stands here once: a card has no calls, so what is asked for twice makes the whole look larger and slower.
     part = softly(300, 500, away)
     edit seen = vec3(0, 0, 0)
-    if part < 1 or sea.dive > 0: seen = near_water(s, away, falls, air, near_shade, far_shade, depths, mirrors, blocks, behind, sea)
+    if part < 1 or sea.dive > 0: seen = near_water(s, away, falls, air, near_shade, far_shade, depths, mirrors, blocks, behind, sea, rings)
     if sea.dive > 0 and p.y > air.eye.y: return vec4(seen.x, seen.y, seen.z, 1)
     if part > 0: seen = mix(seen, far_water(p, max(deep, 0), air, blocks), part)
     in_mist(finished(seen, p, air), p, air, mist_picture)
 
-define near_water(s: Surface, away: f32, falls: f32, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, mirrors: Picture, blocks: Picture, behind: Picture, sea: SeaNow) -> Vec3:
+define near_water(s: Surface, away: f32, falls: f32, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, mirrors: Picture, blocks: Picture, behind: Picture, sea: SeaNow, rings: list of Ring) -> Vec3:
     p = s.place
     # What washes up on the beach makes it deeper there for a while.
     whole = s.on.x + p.y - s.own.y
@@ -1335,20 +1341,22 @@ define near_water(s: Surface, away: f32, falls: f32, air: Air, near_shade: Pictu
     # The edge on land runs out in tongues, and no two are alike.
     ragged = if whole < 0.3 and away < 60 then noise(vec3(s.own.x * 1.9, t * 0.9, s.own.z * 1.9)) * 0.045 * (1 - softly(25, 60, away)) * (1 - softly(0.1, 0.3, whole)) else 0
     deep = whole - ragged
+    # Whoever is in it moves it: rings, and foam where it was struck.
+    stirred = rings_at(p.x, p.z, air.time, rings)
     slope = lake_slope(s, away, t)
     way = scale(sub(p, air.eye), 1 / max(away, 0.001))
     steep = steep_of(s.paint)
     beach = beach_wash(s.own.x, s.own.z, s.on.x, steep, s.own.y, away, sea, air)
     # Far off a wave on its way in is a line, and what it mirrors would glimmer.
     leans = beach.steep * (1 - softly(10, 40, away))
-    facing = norm(vec3(slope.x * -0.1 - s.paint.x * leans, 1, slope.z * -0.1 - s.paint.z * leans))
+    facing = norm(vec3(slope.x * -0.1 - s.paint.x * leans - stirred.x, 1, slope.z * -0.1 - s.paint.z * leans - stirred.z))
     sun = sun_at(p, vec3(0, 1, 0), air, near_shade, far_shade)
     edit white: f32 = 0
     edit froth: f32 = 0.5
     # Foam: the edge itself, and what the waves leave.
     # The edge is as wide as some pixels are, or it would come and go, and as much fainter where the bottom falls fast.
     pixel = away * 0.0016
-    edit much = max(beach.white, (1 - softly(0.01 + pixel, 0.045 + pixel + falls, deep)) * 0.1 / (0.1 + falls) * (1 - 0.45 * softly(15, 60, away)) * (1 - steep))
+    edit much = max(max(beach.white, stirred.w), (1 - softly(0.01 + pixel, 0.045 + pixel + falls, deep)) * 0.1 / (0.1 + falls) * (1 - 0.45 * softly(15, 60, away)) * (1 - steep))
     from_below_it = sea.dive > 0 and p.y > air.eye.y
     # What stands in the water has foam round it that comes and goes, whatever it is: how near it is one sees behind the surface.
     straight = behind_at(p, air, depths, behind)
@@ -1373,12 +1381,14 @@ define near_water(s: Surface, away: f32, falls: f32, air: Air, near_shade: Pictu
         return vec3(up.x, up.y, up.z)
     mirror = (0.03 + 0.97 * pow(1 - max(0 - dot(way, facing), 0), 5)) * softly(0, 0.05 + pixel, deep)
     light = add(scale(air.sunlight, 0.3 * sun * max(air.sun.y, 0)), mix(air.horizon, air.above, 0.5))
-    edit under = behind_at(add(p, scale(slope, 0.25 * clamp(deep, 0, 1))), air, depths, behind)
+    edit under = behind_at(add(p, scale(add(slope, vec3(stirred.x * -2, 0, stirred.z * -2)), 0.25 * clamp(deep, 0, 1))), air, depths, behind)
     if under.w < 0: under = straight
     through = max(under.w, 0) + softly(1.5, 5, deep) * 30
     left = vec3(exp(0 - through * 0.6), exp(0 - through * 0.2), exp(0 - through * 0.16))
     own = times(water_colour(deep), light)
-    body = add(times(vec3(under.x, under.y, under.z), left), times(own, sub(vec3(1, 1, 1), left)))
+    # The top of a ring gathers the light on the bottom, and the hollow beside it spreads it out.
+    gathers = 1 + clamp(stirred.y * 22, -0.35, 0.5) * softly(0.02, 0.2, deep)
+    body = add(scale(times(vec3(under.x, under.y, under.z), left), gathers), times(own, sub(vec3(1, 1, 1), left)))
     back = sub(way, scale(facing, 2 * dot(way, facing)))
     leant = norm(vec3(back.x, abs(back.y), back.z))
     seen = with_sky(from_mirrors(p, leant, air, mirrors), leant, air, blocks)
@@ -1523,7 +1533,7 @@ define test_a_square_glides_in_one_place():
 
 define test_a_wave_covers_the_beach_and_leaves_it():
     sea = new_sea(vec3(0, 0, 0)).now
-    wet = loop i in 0 until 200 where is_under_wave(vec3(3, 0.05, 4), 0, sea, i * 0.2): collect i
+    wet = loop i in 0 until 200 where under_wave(vec3(3, 0.05, 4), 0, sea, i * 0.2) is not none: collect i
     require length(wet) > 5 and length(wet) < 195
-    dry = loop i in 0 until 200 where not is_under_wave(vec3(3, 0.6, 4), 0, sea, i * 0.2): collect i
+    dry = loop i in 0 until 200 where under_wave(vec3(3, 0.6, 4), 0, sea, i * 0.2) is none: collect i
     require length(dry) is 200
