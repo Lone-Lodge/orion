@@ -50,5 +50,31 @@ alike() {
 }
 alike guest.txt
 [ $page = no ] || alike page.txt
+# Of two hundred ports all but one are taken for pages and free for datagrams, as in the rows that Windows keeps.
+if command -v python3 > /dev/null && unshare -rn sh -c 'echo "40000 40199" > /proc/sys/net/ipv4/ip_local_port_range' 2> /dev/null; then
+    cat > any.or <<'OR'
+use wire
+define main() -> number:
+    edit opened = 0
+    loop _i in 0 until 20:
+        edit w = open_wire(0)
+        if w.why is "": opened += 1
+        close_wire(edit w)
+    20 - opened
+OR
+    cat > taken.py <<'PY'
+import socket, subprocess, sys
+held = []
+for port in range(40000, 40200):
+    if port != 40150:
+        held.append(socket.socket())
+        held[-1].bind(("0.0.0.0", port))
+        held[-1].listen()
+sys.exit(subprocess.run(["./any"]).returncode)
+PY
+    "$ORBIT" build any.or > any.txt 2>&1 || wrong "it does not build: $(cat any.txt)"
+    unshare -rn sh -c 'echo "40000 40199" > /proc/sys/net/ipv4/ip_local_port_range; python3 -I taken.py' > any.txt 2>&1; missed=$?
+    [ $missed = 0 ] || wrong "no port was found $missed times of 20 though one was free: $(cat any.txt)"
+fi
 [ $fail = 0 ] && echo "wire: a host, a guest$([ $page = no ] || echo " and a page") came to the same world"
 exit $fail
