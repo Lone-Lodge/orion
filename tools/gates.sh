@@ -87,7 +87,7 @@ $name"*) return 0 ;; esac; done
                     [ "$(echo $SCREENS | wc -w)" -gt 6 ] || slices="${slices/ screen_test/}"; } ;;
             # They look at whole games, so what they see comes from all that draws.
             flaws_test|blinks_test) about "$gate" || draws || continue ;;
-            value_check|count_test|speed_test|play_test|project_test|first_game_test|bridge_test) about "$gate" || continue ;;
+            value_check|count_test|speed_test|play_test|project_test|new_game_test|first_game_test|bridge_test) about "$gate" || continue ;;
             docs_check|orb_form_test|shared_names_test) ;;
             *) [ -z "$games" ] || about "$gate" || builds_reached "$gate" || continue ;;
         esac
@@ -149,7 +149,7 @@ weight() {
         count_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 100 ;;
         blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 310 || echo 700; } ;;
         flaws_test) [ "$(uname -s)" = Linux ] && echo 260 || echo 60 ;;
-        project_test) echo 420 ;; negative_test) echo 270 ;; project_identity_test) echo 330 ;; learn_test) echo 110 ;;
+        project_test) echo 150 ;; new_game_test) echo 300 ;; negative_test) echo 270 ;; project_identity_test) echo 330 ;; learn_test) echo 110 ;;
         whole_test:*) echo 210 ;; whole_test) echo 550 ;; games_test) [ "$(uname -s)" = Linux ] && echo 200 || echo 370 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;;
         bridge_test) echo 45 ;; memory_test) echo 130 ;; first_game_test|combo_test|lsp_test|wire_test) echo 30 ;;
         *) echo 15 ;;
