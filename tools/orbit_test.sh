@@ -143,7 +143,7 @@ mkdir -p "$work/whole/scenes"; cp "$ROOT/templates/empty/scenes/start.scene" "$w
 printf '[package]\nname = "whole"\n' > "$work/whole/Orbit.toml"
 printf 'use engine\nuse poison\n\nsystem ends(life, edit world, me): if life <= 0: destroy(edit world, me)\n\ndefine test_of_the_game(): require weaker(3) is 2\n' > "$work/whole/whole.or"
 printf 'component life: number\n\nsystem poisoned(edit life): life = weaker(life)\n\npublic define weaker(life: number) -> number: life - 1\n\ndefine test_beside_it(): require weaker(1) is 0\n' > "$work/whole/poison.or"
-does whole "2 test(s) passed" test
+does whole "2 held" test
 
 # ----- Programs with a window of their own -----
 refused bare "usage: orbit native [ship]" native boat
