@@ -532,11 +532,19 @@ static long long *slot_word(long long at) {
 /* Write `word`, which the caller holds for the slot if `held`, and answer what the
  * slot held before, or 0. */
 #define SLOT_HELD 4
+#if !defined(__wasm__)
+static int drafts_taken; /* orion_drafts.c */
+static void slot_has_changed(long long at, long long was, long long word, int kinds);
+static int threads_there(void);
+#endif
 static long long slot_write(const char *key, long long word, long long kind, int held) {
     if (!orion_slots) orion_hold((long long)(uintptr_t)(orion_slots = orion_table_new(16)));
     long long was = 0, at = orion_table_find(orion_slots, key);
     if (at >= 0) {
         if (slot_kinds[at] & SLOT_HELD) was = *slot_word(at);
+#if !defined(__wasm__)
+        if (drafts_taken) slot_has_changed(at, *slot_word(at), word, slot_kinds[at] == (kind | (held ? SLOT_HELD : 0)));
+#endif
         if (slot_makers && slot_kinds[at] == SLOT_GONE) slot_made(at);
     } else {
         at = ((long long *)orion_slots)[2];
@@ -563,17 +571,9 @@ static void slots_let_go(void) {
     orion_slots = NULL;
 }
 
-/* What the emitter calls. */
-long long orion_slot_store(const char *key, long long word, long long kind) {
-    int held = orion_hold_sure(word) != 0;
-    slots_enter();
-    long long was = slot_write(key, word, kind, held);
-    slots_leave();
-    if (was) orion_drop(was);
-    return 0;
-}
-
 typedef struct { long long at, word, kind; } slot_seen;
+
+static const char *slot_key(long long at) { return (const char *)(uintptr_t)*(slot_word(at) - 1); }
 
 static slot_seen slot_find(const char *key) {
     slot_seen seen = {-1, 0, SLOT_WHOLE};
@@ -586,7 +586,66 @@ static slot_seen slot_find(const char *key) {
     return seen;
 }
 
+#if defined(__wasm__)
+/* Here one turn runs after another. */
+long long slots_draft_helps(void) { return 0; }
+long long slots_draft_begins(void) { return 0; }
+long long slots_draft_ends(void) { return 0; }
+long long slots_drafting(void) { return 0; }
+long long slots_draft_fault(void) { return 0; }
+long long slots_draft_faults(void) { return 0; }
+long long slots_draft_taken(long long draft) { return draft; }
+long long slots_draft_remembers(long long does) { return does; }
+const char *slots_draft_broke(void) { return orion_text_empty(); }
+long long slots_drafts_begin(void) { return 0; }
+long long slots_drafts_end(void) { return 0; }
+#else
+#include "orion_drafts.c"
+#endif
+
+/* The names of `places` that stand anywhere in `word`, a value made of tables and lists. */
+static void names_within(long long word, void *places, void *found) {
+    heap_head *cell = value_at(word);
+    const long long *at = (const long long *)(uintptr_t)word;
+    if (!cell) return;
+    if (cell->kind == KIND_TEXT) {
+        const char *name = (const char *)at;
+        long long place = orion_table_find(places, name);
+        if (place >= 0 && orion_table_find(found, name) < 0) orion_table_set(found, name, table_entries((const long long *)places)[place * 2 + 1]);
+    } else if (cell->kind == KIND_LIST && list_shape(at) == SHAPE_WORD) {
+        for (long long i = 0; i < at[1]; i++) names_within(at[2 + i], places, found);
+    } else if (cell->kind == KIND_TABLE) {
+        for (long long i = 0; i < at[2]; i++)
+            if (table_holds(at, i * 2 + 1)) names_within(table_entries(at)[i * 2 + 1], places, found);
+    }
+}
+void *table_names_within(void *node, void *places) {
+    void *found = orion_table_new(4);
+    names_within((long long)(uintptr_t)node, places, found);
+    return found;
+}
+
+/* What the emitter calls. */
+long long orion_slot_store(const char *key, long long word, long long kind) {
+    int held = orion_hold_sure(word) != 0;
+#if !defined(__wasm__)
+    if (drafts_open && draft_now) {
+        long long was = draft_write(draft_now, key, word, kind, held);
+        if (was) orion_drop(was);
+        return 0;
+    }
+#endif
+    slots_enter();
+    long long was = slot_write(key, word, kind, held);
+    slots_leave();
+    if (was) orion_drop(was);
+    return 0;
+}
+
 static slot_seen slot_read(const char *key) {
+#if !defined(__wasm__)
+    if (drafts_open && draft_now) return draft_find(draft_now, key);
+#endif
     slots_enter();
     slot_seen seen = slot_find(key);
     slots_leave();
@@ -597,6 +656,13 @@ long long orion_slot_holds(const char *key) { return slot_read(key).at >= 0; }
 
 /* From now on `who` writes. Answers who did. */
 long long slots_written_by(long long who) {
+#if !defined(__wasm__)
+    if (drafts_open && draft_now) {
+        long long mine = draft_now->maker;
+        draft_now->maker = (int)who;
+        return mine;
+    }
+#endif
     long long was = slot_maker;
     if (!slot_makers) slot_made(orion_slots ? ((long long *)orion_slots)[2] : 0);
     slot_maker = (int)who;
@@ -610,12 +676,13 @@ static void slot_let_go(long long at) {
 }
 
 long long slot_forgotten(const char *key) {
+#if !defined(__wasm__)
+    if (drafts_open && draft_now) return ++draft_now->faults;
+#endif
     slot_seen seen = slot_find(key);
     if (seen.at >= 0) slot_let_go(seen.at);
     return seen.at >= 0;
 }
-
-static const char *slot_key(long long at) { return (const char *)(uintptr_t)*(slot_word(at) - 1); }
 
 /* Every slot that `who` was the first to write and that has `part` in its name; how many. */
 long long slots_let_go_of(long long who, const char *part) {
@@ -683,6 +750,13 @@ static const char *slot_pointer(const char *key, slot_seen seen) {
 
 /* Held once for the caller, before another thread can empty the slot. */
 const char *orion_slot_take(const char *key) {
+#if !defined(__wasm__)
+    if (drafts_open && draft_now) {
+        slot_seen seen = draft_find(draft_now, key);
+        orion_hold(seen.word);
+        return slot_pointer(key, seen);
+    }
+#endif
     slots_enter();
     slot_seen seen = slot_find(key);
     orion_hold(seen.word);
@@ -2181,14 +2255,18 @@ static void helper_main(void) {
     }
 }
 
-static long long par_turns(par_turn turn, void *what, long long count) {
-    if (par_inside || count < 2) return turns_in_place(turn, what, count);
+static int threads_there(void) {
     if (par_helpers < 0) {
         long long want = core_count() - 1;
         par_helpers = 0;
         while (par_helpers < PAR_HELPERS && (par_helpers < 1 || par_helpers < want) && thread_start(helper_entry)) par_helpers++;
     }
-    if (par_helpers == 0) return turns_in_place(turn, what, count);
+    return par_helpers > 0;
+}
+
+static long long par_turns(par_turn turn, void *what, long long count) {
+    if (par_inside || count < 2) return turns_in_place(turn, what, count);
+    if (!threads_there()) return turns_in_place(turn, what, count);
     heap_loop_begins();
     long long step = count / ((par_helpers + 1) * 8);
     par_loop.turn = turn;

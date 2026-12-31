@@ -157,10 +157,8 @@ define lists_kept(functions: list of IRFn, all: list of IRFn) -> list of IRFn:
     edit bodies: table of number = {}
     loop f in all:
         if length(f.instructions) > 0: bodies[f.name] = 1
-    edit out: list of IRFn = []
-    loop f in functions:
-        out = append(out, if has_constant_list(f) then lists_kept_in(f, bodies, reads) else f)
-    out
+    named = bodies
+    fns_at_once("lists kept", functions, (f: IRFn): if has_constant_list(f) then lists_kept_in(f, named, reads) else f)
 
 define has_constant_list(f: IRFn) -> truth:
     loop inst in f.instructions:
@@ -3712,6 +3710,16 @@ define is_in_a_name(b: number) -> truth: b >= 48 and b <= 57 or b >= 65 and b <=
 define stands_at(whole: text, start: text, at: number) -> truth:
     at + bytes_count(start) <= bytes_count(whole) and part(whole, at, at + bytes_count(start)) is start
 
+# Each by itself, on all cores: nothing that one function is written with is told by another.
+define written_functions(module: IRModule, facts: CountFacts) -> text:
+    functions = module.functions
+    # One without a body is declared: the symbol is found when it is linked. What `emit_runtime`
+    # defines is not even that, since LLVM refuses both of one name.
+    orion_text_join(at_once("written out", length(functions), (i: number): if length(functions[i].instructions) is 0 then emit_outside(functions[i]) else emit_fn(functions[i], module, i, facts) + "\n"))
+
+define written_texts(strings: list of text) -> text:
+    orion_text_join(at_once("texts", length(strings), (i: number): emit_string_global(strings[i], i) + "\n"))
+
 public define emit_module(given: IRModule) -> text:
     begin_shapes()
     # A program that is written anew piece by piece, and one with every type told, keep what they were given.
@@ -3742,30 +3750,15 @@ public define emit_module(given: IRModule) -> text:
     chunks = append(chunks, "\n")
     # Emit one global per distinct string literal in the module.
     chunks = append(chunks, emit_shapes())
-    n_strings = length(strings)
-    loop index in 0 until n_strings:
-        chunks = append(chunks, emit_string_global(strings[index], index))
-        chunks = append(chunks, "\n")
+    chunks = append(chunks, written_texts(strings))
     chunks = append(chunks, emit_constant_lists(module))
     chunks = append(chunks, "\n")
-    total = length(module.functions)
     facts = count_facts(module.functions)
     if keeps_base():
         slot_set("base:final", module.functions)
         slot_set("base:facts", facts)
         slot_set("base:shapes", slot_get_number("pack:count"))
-    loop index in 0 until total:
-        fn_value = module.functions[index]
-        # Body-less fn = extern declaration → typed declare; the symbol
-        # resolves at link time (C shim / libc). Runtime symbols skip
-        # even the declare: emit_runtime DEFINES those and LLVM rejects
-        # declare+define of one name in a module. Guard-if style, not
-        # if/else, because a dangling else binds to the inner if.
-        is_extern_decl = length(fn_value.instructions) is 0
-        if is_extern_decl: chunks = append(chunks, emit_outside(fn_value))
-        if not is_extern_decl:
-            chunks = append(chunks, emit_fn(fn_value, module, index, facts))
-            chunks = append(chunks, "\n")
+    chunks = append(chunks, written_functions(module, facts))
     # Wrapper @main: stash argc/argv to globals so argc()/argv(i) can read
     # them, then delegate to user's orion_main. We always emit this - if
     # the user didn't define a main, clang will complain about undefined

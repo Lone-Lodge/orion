@@ -141,12 +141,14 @@ static thread_lock blocks_lock = THREAD_LOCK_NEW;
 #endif
 
 #define HEAP_LAPSED 0xffff      /* `far` of a value that is in heap_lapsed */
-#define OWN_NOTES 256
+#define OWN_NOTES 4096
 static unsigned short heap_loop = 0; /* the number of the loop that runs, or 0 */
 static unsigned short heap_loops = 0;
 static heap_head **heap_lapsed = NULL; /* from before it, and perhaps not held any more */
 static size_t lapsed_count = 0, lapsed_room = 0;
 static ORION_TLS struct { heap_head *cell; long long change; } own_notes[OWN_NOTES];
+static ORION_TLS unsigned short own_noted[OWN_NOTES]; /* the places that have been used */
+static ORION_TLS int own_noted_count = 0;
 
 static void note_settle(int at) {
     heap_head *cell = own_notes[at].cell;
@@ -166,14 +168,23 @@ static void note_settle(int at) {
     heap_leave();
 }
 
-static int note_place(const heap_head *cell) {
+/* Where the note of `cell` is: at one of two places, or -1. */
+static inline int note_place(const heap_head *cell) {
     return (int)(((uintptr_t)cell >> 4) * 2654435769u >> 16) & (OWN_NOTES - 1);
+}
+static inline int note_find(const heap_head *cell) {
+    int at = note_place(cell);
+    return own_notes[at].cell == cell ? at : own_notes[at ^ 1].cell == cell ? at ^ 1 : -1;
 }
 
 static void note_change(heap_head *cell, int change) {
-    int at = note_place(cell);
-    if (own_notes[at].cell != cell) {
-        note_settle(at);
+    int at = note_find(cell);
+    if (at < 0) {
+        /* One that has nothing to tell gives way first: what all threads hold for long is not settled over and over. */
+        at = note_place(cell);
+        if (own_notes[at].change) at ^= 1;
+        if (own_notes[at].cell) note_settle(at);
+        else if (own_noted_count < OWN_NOTES) own_noted[own_noted_count++] = (unsigned short)at;
         own_notes[at].cell = cell;
     }
     own_notes[at].change += change;
@@ -596,6 +607,22 @@ static void own_push(int class, heap_head *cell) {
     own_cells[class].count++;
 }
 
+/* A whole block for this thread alone, when it takes many: then no other writes beside its values, and
+ * nobody stands in line for each of them. */
+static int own_block(int class) {
+    size_t size = class_size[class], end = BLOCK_SIZE / size * size;
+    heap_enter();
+    blocks_enter();
+    size_t b = blocks_take(1, 1);
+    if (b == heap_blocks) heap_out_of_memory();
+    heap_block mine = {BLOCK_SMALL, (unsigned char)class, 1, 0, (unsigned int)(end / size), 0, (unsigned int)end, 0, 0};
+    heap_info[b] = mine;
+    blocks_leave();
+    heap_leave();
+    for (size_t at = end; at > 0; at -= size) own_push(class, (heap_head *)(heap_base + (b << BLOCK_SHIFT) + at - size));
+    return 1;
+}
+
 /* Down to `keep` cells of this size. */
 static void own_shrink(int class, int keep) {
     heap_enter();
@@ -609,7 +636,7 @@ __attribute__((noinline)) static void own_free(heap_head *cell) {
     if (info->state == BLOCK_SMALL) {
         int class = info->class;
         own_push(class, cell);
-        if (own_cells[class].count > own_batch(class) * 2) own_shrink(class, own_batch(class));
+        if (own_cells[class].count > own_batch(class) * 2 + (int)(BLOCK_SIZE / class_size[class])) own_shrink(class, own_batch(class));
         return;
     }
 #endif
@@ -925,6 +952,7 @@ __attribute__((noinline)) static heap_head *own_take(size_t size, size_t room) {
     if (!own_cells[class].first) {
         /* A few at first, for what is not used is given back, and more for each time. */
         int all = own_batch(class), more = own_cells[class].took ? own_cells[class].took * 2 : 8;
+        if (own_cells[class].took == all && own_block(class)) return own_pop(class);
         own_cells[class].took = more = more < all ? more : all;
         heap_enter();
         while (more-- > 0) own_push(class, small_take(class));
@@ -954,8 +982,11 @@ static heap_head *heap_take(size_t size, size_t room) {
 #define OWN_KEPT 16384 /* bytes of each size */
 static void heap_thread_done(void) {
     if (own_waiting) heap_tidy(&own_waiting, 0x7fffffffffffffffLL);
-    for (int i = 0; i < OWN_NOTES; i++)
-        if (own_notes[i].cell) note_settle(i);
+    if (own_noted_count == OWN_NOTES)
+        for (int i = 0; i < OWN_NOTES; i++) own_noted[i] = (unsigned short)i;
+    for (int i = 0; i < own_noted_count; i++)
+        if (own_notes[own_noted[i]].cell) note_settle(own_noted[i]);
+    own_noted_count = 0;
     for (int c = 0; c < class_count; c++) {
         int keep = (int)(OWN_KEPT / class_size[c]) < own_batch(c) ? (int)(OWN_KEPT / class_size[c]) : own_batch(c);
         own_cells[c].took = 0;
@@ -1758,8 +1789,8 @@ long long orion_own_held_known(long long word) { return has_holders(value_known(
  * may write in it as in one that it made. */
 static void take_over(heap_head *cell) {
     if (!cell || !from_before(cell) || __atomic_load_n(&cell->count, __ATOMIC_ACQUIRE) != 1) return;
-    int at = note_place(cell);
-    if (own_notes[at].cell == cell) {
+    int at = note_find(cell);
+    if (at >= 0) {
         if (own_notes[at].change) return;
         own_notes[at].cell = NULL;
     }
