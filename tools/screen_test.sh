@@ -63,7 +63,8 @@ if [ "${1:-}" = --about ]; then
     shift
     for word in "$@"; do
         case "$word" in gpu|shader) echo card ;; samples) echo overture ;; tests/screen/*.or) word="${word##*/}"; word="${word%.or}" ;; esac
-        for name in $ALL; do [ "$name" != "$word" ] || echo "$name"; done
+        for name in $ALL; do # The picture of a part has the name of its file: `foliage` has that of `turf`.
+            if [ "$name" = "$word" ] || [ -f "orbs/$word/$name.or" ]; then echo "$name"; fi; done
     done | sort -u
     exit 0
 fi

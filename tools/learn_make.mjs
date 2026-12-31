@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { hasPicture, newOrion, packed } from '../docs/learn/run.js';
+import { orbSource } from './orb_source.mjs';
 import { tunable, wrongPoints } from '../docs/learn/numbers.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..'), OUT = path.join(ROOT, 'dist/learn'), SITE = path.join(OUT, 'site');
@@ -31,8 +32,10 @@ pages.unshift({ orb: 'first-game', title: /^# (.+)/.exec(first)[1], guide: first
 // Large pictures only of those that an example uses.
 const orbs = {}, beside = {}, used = new Set(pages.flatMap((page) => page.examples.flatMap((it) => [...it.source.matchAll(/^use (\w+)/gm)].map(([, name]) => name))));
 for (const orb of fs.readdirSync(path.join(ROOT, 'orbs')).sort()) {
-  if (orb.startsWith('orion_') || !fs.existsSync(path.join(ROOT, 'orbs', orb, 'lib.or'))) continue;
-  orbs[orb] = read(`orbs/${orb}/lib.or`);
+  if (orb.startsWith('orion_')) continue;
+  const whole = orbSource(path.join(ROOT, 'orbs', orb));
+  if (!whole) continue;
+  orbs[orb] = whole;
   for (const [, name] of orbs[orb].matchAll(/\bembed (?:beside )?"([^"]+)"/g)) {
     const file = `orbs/${orb}/${name}`;
     if (fs.existsSync(path.join(ROOT, file)) && fs.statSync(path.join(ROOT, file)).size < (used.has(orb) ? 4000000 : 200000)) beside[file] = fs.readFileSync(path.join(ROOT, file)).toString('base64');

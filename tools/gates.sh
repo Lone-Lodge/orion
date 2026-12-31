@@ -31,7 +31,7 @@ case "$(uname -s)" in
 esac
 
 # What changed, and with it which of the slow gates have something to say about it.
-touched="" slices="wasm_conformance screen_test orb_test" slow="$GATES"
+touched="" slices="wasm_conformance screen_test orb_test whole_test" slow="$GATES"
 if [ "${1:-}" = --touched ]; then
     touched="$ROOT/dist/.gates/touched.txt"
     bash tools/touched.sh ${2:-} > "$touched" || exit 1
@@ -52,7 +52,7 @@ $name"*) return 0 ;; esac; done
     # Whether an orb was changed that says how things look. Most of what flickered came with one of these.
     draws() {
         local name
-        for name in render gpu shader vista climate heaven turf flora scenery sea woodland beams flat shine tiles flaws engine; do
+        for name in render gpu shader vista weather heaven foliage water beams flat shine tiles flaws engine; do
             case " $ONLY" in *" $name "*) return 0 ;; esac
         done
         case "$files" in *games/bramblewick/*) return 0 ;; esac
@@ -65,7 +65,7 @@ $name"*) return 0 ;; esac; done
             case "$word" in
                 tests/) ;;
                 tests/*) grep -qE "^(reached|within|file) $word" "$touched" && return 0 ;;
-                *) grep -qxE "(reached|within) (orbs|kits)/$word/lib.or" "$touched" && return 0 ;;
+                *) grep -qxE "(reached|within) (orbs|kits)/$word/[^/]+\.or" "$touched" && return 0 ;;
             esac
         done
         return 1
@@ -151,7 +151,7 @@ weight() {
         blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 310 || echo 700; } ;;
         flaws_test) [ "$(uname -s)" = Linux ] && echo 260 || echo 60 ;;
         project_test) echo 420 ;; negative_test) echo 270 ;; project_identity_test) echo 330 ;; learn_test) echo 110 ;;
-        whole_test|games_test) echo 270 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;;
+        whole_test:*) echo 210 ;; whole_test) echo 550 ;; games_test) echo 270 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;;
         bridge_test) echo 45 ;; memory_test) echo 130 ;; first_game_test|orb_shapes|combo_test|lsp_test|wire_test) echo 30 ;;
         *) echo 15 ;;
     esac

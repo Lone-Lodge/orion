@@ -6,7 +6,7 @@ use file (size_of)
 use save (saves_folder)
 use ship
 use net (accept_within, close, connect_within, listen, readable_within, recv, send_raw, set_timeout, timed_out)
-use qr
+use images
 use tls
 
 external define orion_console_color() -> int
@@ -634,7 +634,7 @@ define orb_says(name: text) -> text:
     here = orb_below(path_parent(default_orbs()), name)
     at = if here is "" then orb_below(outlines(), name) else here
     said = if file_exists(at + "/Orb.toml") then nb_setting(nb_lines(read_file(at + "/Orb.toml")), "description", "") else ""
-    if said is "" then first_sentence(read_file(at + "/lib.or"), name) else said
+    if said is "" then first_sentence(orb_source(at), name) else said
 
 # Of `# json - reads and writes. More.` what stands after the name, to the first full stop.
 define first_sentence(source: text, name: text) -> text:
@@ -698,7 +698,7 @@ define cmd_orbs():
     edit ours: list of text = []
     loop from in [root, outlines()]:
         loop dir in with_kits([from + "/orbs"]) where is_dir(dir):
-            loop name in list_dirs(dir) where is_file("{dir}/{name}/lib.or") and not starts_with(name, "orion_") and not list_contains(ours, name): ours = append(ours, name)
+            loop name in list_dirs(dir) where is_an_orb("{dir}/{name}") and not starts_with(name, "orion_") and not list_contains(ours, name): ours = append(ours, name)
     loop name in theirs + sort_by(ours, (a: text, b: text) -> truth: a < b):
         is_theirs = list_contains(theirs, name)
         says = if is_theirs then "somebody else's, from its address in Orbit.toml" else orb_says(name)
@@ -2931,7 +2931,7 @@ define say_missing_models(path: text):
             if not starts_with(trim(line), "model = \""): continue
             name = split(line, "\"")[1]
             if has(known, name) or contains(written, "\"{name}\""): continue
-            if any(with_kits([default_orbs()]), (dir: text) -> truth: any(split(host_subdirs(dir), "\n"), (orb: text) -> truth: orb is not "" and contains(read_file("{dir}/{orb}/lib.or") + read_file("{dir}/{orb}/systems.or"), "\"{name}\""))): continue
+            if any(with_kits([default_orbs()]), (dir: text) -> truth: any(split(host_subdirs(dir), "\n"), (orb: text) -> truth: orb is not "" and contains(orb_source("{dir}/{orb}") + join(loop file in orb_files("{dir}/{orb}", "engine"): collect read_file(file), "\n"), "\"{name}\""))): continue
             known[name] = true
             print_line("{c_red("not there: ")}{file}:{i + 1} has the model `{name}`, and there is no models/{name}.glb")
 
@@ -3173,7 +3173,7 @@ define licences_of(path: text) -> text:
     loop file in ["NOTICE", "LICENSE"]: if is_file("{root}/{file}"): out = append(out, headed("Orion", file, "{root}/{file}"))
     dirs = with_kits(places.dirs)
     loop name in sorted(orbs_said(capture_stdout(places.compiler, [path, "orbs"] + dirs))):
-        homes = loop dir in dirs where is_file("{dir}/{name}/lib.or"): "{dir}/{name}"
+        homes = loop dir in dirs where is_an_orb("{dir}/{name}"): "{dir}/{name}"
         if length(homes) is 0: continue
         loop folder in [homes[0], homes[0] + "/assets"]:
             if not is_dir(folder): continue
@@ -3710,10 +3710,31 @@ define cmd_update():
 
 define outlines() -> text: path_parent(default_orbs()) + "/outlines"
 
+# An orb is a folder with an `Orb.toml`, or with nothing but a `lib.or`.
+define is_an_orb(folder: text) -> truth: file_exists("{folder}/Orb.toml") or file_exists("{folder}/lib.or")
+
+# The files of an orb that begin `with` this, as `engine`, or with "" those that are the orb itself.
+define orb_files(folder: text, wanted: text) -> [text]:
+    if not is_an_orb(folder): return []
+    names = sorted(keep(list_dir(folder), (name: text) -> truth: ends_with(name, ".or") and not starts_with(name, "_")))
+    loop name in names where begins_with(read_file("{folder}/{name}")) is wanted: collect "{folder}/{name}"
+
+# What the first line that is no remark says after `with`, or "".
+define begins_with(source: text) -> text:
+    example begins_with("# more\n\nwith engine\nuse a\n") is "engine"
+    example begins_with("use a\nwith engine\n") is ""
+    loop raw in split(source, "\n"):
+        line = trim(raw)
+        if line is "" or starts_with(line, "#"): continue
+        return if starts_with(line, "with ") then part(line, 5, length(line)) else ""
+    ""
+
+define orb_source(folder: text) -> text: join(loop file in orb_files(folder, ""): collect read_file(file), "\n")
+
 # The folder of orb `name` below `root`, among the orbs or the kits, or "".
 define orb_below(root: text, name: text) -> text:
     loop kind in ["orbs", "kits"]:
-        if file_exists("{root}/{kind}/{name}/lib.or"): return "{root}/{kind}/{name}"
+        if is_an_orb("{root}/{kind}/{name}"): return "{root}/{kind}/{name}"
     ""
 
 # The orbs that `said`, the compiler's answer to `orbs`, names.
@@ -3722,7 +3743,7 @@ define orbs_said(said: text) -> list of text:
 
 # Orb `name` and all it is made with, as its outline says.
 define made_with(name: text) -> list of text:
-    [name] + (loop line in split(read_file("{orb_below(outlines(), name)}/lib.or"), "\n") where starts_with(line, "use "): collect trim(part(line, 4, length(line))))
+    [name] + (loop line in split(orb_source(orb_below(outlines(), name)), "\n") where starts_with(line, "use "): collect trim(part(line, 4, length(line))))
 
 # Sees to it that every orb the program at `path` reaches is here. `dirs` is where its build looks for them.
 define fetch_what_lacks(path: text, compiler: text, dirs: [text]):
@@ -3769,7 +3790,7 @@ define fetched_into(room: text, root: text, lacks: list of text) -> text:
         place = "{root}{part(lies, length(room), length(lies))}"
         mkdir_all(path_parent(place))
         # Another build may have been first.
-        if move_path(lies, place) is not 0 and not file_exists(place + "/lib.or"): return "could not put `{name}` in {place}"
+        if move_path(lies, place) is not 0 and not is_an_orb(place): return "could not put `{name}` in {place}"
     ""
 
 # Collect an orb's dir plus every orb reachable through its own Orbit.toml,
@@ -3789,7 +3810,7 @@ define nb_expand_orb(orb_dir: text, acc: [text]) -> [text]:
         out
 
 # Orb search dirs for the native compiler. It resolves `use X` by scanning
-# these for X/lib.or, so a LIBRARY orb's own path deps must contribute too:
+# these for the folder X, so a LIBRARY orb's own path deps must contribute too:
 # an `ecs` that says `use log` has to find it via its own Orbit.toml,
 # without the consuming executable re-declaring log. So expand the project's
 # direct deps transitively, then map each orb dir to its parent (the search
@@ -4317,14 +4338,14 @@ define android_library(runtime: text, ll: text, to: text, extra_link: text) -> t
     _ = remove_file(ll)
     to
 
-# A game has no `main`: an orb it uses, as `engine`, has a `start.or` that says how it begins.
+# A game has no `main`: an orb it uses, as `engine`, has a file that begins `with no main` and says how.
 define begins_by_itself(source: text) -> truth:
     if contains("\n" + source, "\ndefine main(") or contains("\n" + source, "\npublic define main("): return false
     any(split(source, "\n"), (line: text) -> truth: starts_with(line, "use ") and is_a_beginning(split(trim(part(line, 4, length(line))), " ")[0]))
 
 # Whether an orb or a kit says how a game begins, or is a feature that stands on one that does.
 define is_a_beginning(orb: text) -> truth:
-    any(with_kits([default_orbs(), outlines() + "/orbs"]), (dir: text) -> truth: file_exists("{dir}/{orb}/start.or") or file_exists("{dir}/{orb}/systems.or"))
+    any(with_kits([default_orbs(), outlines() + "/orbs"]), (dir: text) -> truth: length(orb_files("{dir}/{orb}", "no main")) + length(orb_files("{dir}/{orb}", "engine")) > 0)
 
 # Returns the PROGRAM's exit code, not a pass/fail. Every Orion main returns an
 # int, and the guide says that int becomes the process exit code -- but this
@@ -4377,7 +4398,7 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
     code
 
 # `orbit test` discovers every `define test_*` in the entry file AND in
-# each path-orb's lib.or (tests live with the code they test), and runs
+# each path-orb (tests live with the code they test), and runs
 # them all, fail-fast per target: a generated build/__tests_<tag>.or
 # carries the target's source with any `main` renamed aside and a main
 # calling each test appended. A project with no test functions anywhere
@@ -4393,9 +4414,8 @@ define __os_orbit_test_keeping(path: text, keep: truth, is_named: truth) -> numb
     slot_set("orbit:live", 1)
     edit targets = [path]
     # A file named in another folder is tested by itself, and not with every orb here.
-    orb_files = if is_named and ot_dirname(path) is not "" then [] else ot_orb_libs()
-    loop i in 0 until length(orb_files):
-        targets = append(targets, orb_files[i])
+    orb_files_there = if is_named and ot_dirname(path) is not "" then [] else ot_orb_libs()
+    targets = targets + orb_files_there
     # A program without `main` is one with its files: the tests of them all run in it.
     is_whole = file_exists(path) and begins_by_itself(read_file(path)) and not is_a_part(path)
     own = ot_own_files(path)
@@ -4405,12 +4425,13 @@ define __os_orbit_test_keeping(path: text, keep: truth, is_named: truth) -> numb
     loop i in 0 until length(targets):
         f = targets[i]
         if file_exists(f):
-            src = read_file(f)
+            # An orb is tested as the one thing it is, whatever files it lies in.
+            src = if list_contains(orb_files_there, f) then orb_source(path_parent(f)) else read_file(f)
             is_all = is_whole and f is path
             tested = if is_all then join([src] + loop o in own: collect read_file(o), "\n") else src
             names = ot_test_names(tested)
             # An orb's own are asked by `tools/example_check.sh`.
-            claims = if ends_with(f, "/lib.or") then [] else ot_examples(tested)
+            claims = if list_contains(orb_files_there, f) then [] else ot_examples(tested)
             if length(names) + length(claims) > 0:
                 total = total + length(names) + length(claims)
                 mkdir_all("build")
@@ -4422,7 +4443,8 @@ define __os_orbit_test_keeping(path: text, keep: truth, is_named: truth) -> numb
                 theirs = if is_all then (loop o in own where length(ot_examples(read_file(o))) > 0: collect o) else []
                 asked = if length(claims) is 0 then "" else ot_asked(ot_examples(src)) + join(loop o in theirs: collect "    test_examples_of_{ot_file_stem(o)}()\n", "")
                 there = join(loop o in theirs: collect ot_asked_there(o, read_file(o)), "")
-                write_or_stop(driver, ot_driver(if is_all then ot_with_files(src, own) else src, names, nb_lines(tested), asked, length(claims)) + there)
+                is_orb = list_contains(orb_files_there, f)
+                write_or_stop(driver, if is_orb then ot_asks_orb(names, tested) else ot_driver(if is_all then ot_with_files(src, own) else src, names, nb_lines(tested), asked, length(claims)) + there)
                 print_line(c_dim(f))
                 # The orbs of a whole game have been tested where they are made.
                 slot_set("orbit:whole", if is_all then 0 else 1)
@@ -4460,7 +4482,7 @@ define ot_own_files(path: text) -> [text]:
         if ends_with(name, ".or") and f is not path and not starts_with(name, "__") and not contains("\n" + read_file(f), "\ndefine main("): out = append(out, f)
     out
 
-# lib.or of every orb that belongs to THIS project: explicit
+# The first file of every orb that belongs to THIS project: explicit
 # `name = "path:<dir>"` deps in Orbit.toml, plus every orb under the
 # project's own orbs/ directory. Shared orbs elsewhere (the stdlib) are
 # other projects' responsibility - their tests run in their repos.
@@ -4473,13 +4495,13 @@ define ot_orb_libs() -> [text]:
             if length(parts) is 2:
                 rest = split(parts[1], "\"")
                 if length(rest) >= 1 and rest[0] is not "":
-                    out = append(out, rest[0] + "/lib.or")
+                    out = out + part(orb_files(rest[0], ""), 0, min(1, length(orb_files(rest[0], ""))))
     if is_dir("orbs"):
         subs = split(host_subdirs("orbs"), "\n")
         loop i in 0 until length(subs):
             e = subs[i]
-            if e is not "" and not list_contains(out, "orbs/" + e + "/lib.or"):
-                out = append(out, "orbs/" + e + "/lib.or")
+            files = if e is "" then [] else orb_files("orbs/" + e, "")
+            if length(files) > 0 and not list_contains(out, files[0]): out = append(out, files[0])
     out
 
 # The directory of a path, trailing slash kept ("" for a bare name).
@@ -4497,7 +4519,7 @@ define ot_dirname(f: text) -> text:
 # file stem for the entry ("src/main.or" -> "main").
 define ot_target_tag(f: text) -> text:
     segs = split(replace(f, "\\", "/"), "/")
-    if length(segs) >= 2 and segs[length(segs) - 1] is "lib.or":
+    if length(segs) >= 2 and is_an_orb(path_parent(f)):
         segs[length(segs) - 2]
     else:
         split(segs[length(segs) - 1], ".")[0]
@@ -4579,6 +4601,23 @@ define ot_asked_there(f: text, src: text) -> text:
     lines = ["public define test_examples_of_{stem}():"] + nb_lines(asked)
     join(loop line in lines where line is not "": collect "#asks {stem}#{line}\n", "")
 
+define ot_calls(names: [text], tested: [text]) -> text:
+    edit out = ""
+    loop i in 0 until length(names):
+        nm = names[i]
+        # The name goes out BEFORE the test runs, the verdict after -
+        # so a failed `require` aborts mid-line and the line itself
+        # says which test died: `test_x ... orion: requirement failed`.
+        out = out + "    print(\"" + nm + " ... \")\n"
+        out = out + "    " + ot_call(tested, nm) + "\n"
+        out = out + "    print_line(\"ok\")\n"
+    out
+
+# What runs the tests of an orb: one more file of it for a while, so that it sees all the orb does.
+define ot_asks_orb(names: [text], tested: text) -> text:
+    lines = nb_lines(tested)
+    "with its orb\n\npublic define ask_its_tests():\n" + ot_calls(names, lines) + "    print_line(\"{length(names)} test(s) passed\")\n"
+
 define ot_driver(src: text, names: [text], tested: [text], claims: text, many: number) -> text:
     lines = nb_lines(src)
     edit out = ""
@@ -4590,14 +4629,7 @@ define ot_driver(src: text, names: [text], tested: [text], claims: text, many: n
         out = out + kept + "\n"
     out = out + "\n# generated by `orbit test` - runs every test_* in the entry file\n"
     out = out + "define main():\n"
-    loop i in 0 until length(names):
-        nm = names[i]
-        # The name goes out BEFORE the test runs, the verdict after -
-        # so a failed `require` aborts mid-line and the line itself
-        # says which test died: `test_x ... orion: requirement failed`.
-        out = out + "    print(\"" + nm + " ... \")\n"
-        out = out + "    " + ot_call(tested, nm) + "\n"
-        out = out + "    print_line(\"ok\")\n"
+    out = out + ot_calls(names, tested)
     out = out + claims
     said = if many is 0 then "" else " and {many} example(s)"
     out + "    print_line(\"{length(names)} test(s){said} passed\")\n"
@@ -4606,7 +4638,7 @@ define ot_driver(src: text, names: [text], tested: [text], claims: text, many: n
 define __os_orbit_stdlib_orbs() -> [text]:
     edit out: [text] = []
     loop dir in with_kits(nb_orb_dirs(nb_lines(read_file("Orbit.toml"))) + [outlines() + "/orbs"]) where is_dir(dir):
-        loop name in list_dirs(dir) where is_file("{dir}/{name}/lib.or") and not list_contains(out, name): out = append(out, name)
+        loop name in list_dirs(dir) where is_an_orb("{dir}/{name}") and not list_contains(out, name): out = append(out, name)
     out
 
 define cmd_native():

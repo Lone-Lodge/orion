@@ -232,7 +232,7 @@ if bash "$ROOT/tools/orb_reference.sh" --stdout > "$WORK/reference.html" 2> "$WO
     for dir in "$ROOT"/orbs/*/ "$ROOT"/kits/*/; do
         orb="$(basename "$dir")"
         case "$orb" in orion_*) continue ;; esac
-        [ ! -f "$dir/lib.or" ] || grep -q "<h2 id=\"$orb\">" "$WORK/reference.html" || without="$without $orb"
+        [ ! -f "$dir/Orb.toml" ] || grep -q "<h2 id=\"$orb\">" "$WORK/reference.html" || without="$without $orb"
     done
     if [ -z "$without" ]; then echo "  reference: every orb has its chapter"
     else echo "  reference: FAIL - no chapter for$without"; fail=$((fail + 1)); fi
