@@ -6,7 +6,7 @@ use file (size_of)
 use orion_reach
 use save (saves_folder)
 use ship
-use net (accept_within, close, connect_within, listen, readable_within, recv, send_raw, set_timeout, timed_out)
+use net (accept_within, close_socket, connect_within, listen, readable_within, recv, send_raw, set_timeout, timed_out)
 use images
 use tls
 
@@ -218,7 +218,7 @@ define with_times(ll: text) -> text:
     loop i, line in all:
         at = if starts_with(line, "define ") then index_of(line, " @") else -1
         name = if at < 0 then "" else part(line, at + 2, index_of(line, "("))
-        if name is "" or not contains(name, "__") or contains(name, ".in") or contains(name, "nlambda") or not (is_long(all, i) or name is "gpu__one_picture" or starts_with(name, "gpu__one_picture$")):
+        if name is "" or not contains(name, "__") or contains(name, ".in") or contains(name, "nlambda") or not (is_long(all, i) or ends_with(name, "__one_picture") or contains(name, "__one_picture$")):
             out = append(out, line)
         else:
             takes = part(line, index_of(line, "("), index_of(line, ")") + 1)
@@ -295,10 +295,9 @@ define default_orbs() -> text:
     if length(d) > 0 and is_dir(path_parent(d) + "/orbs") then path_parent(d) + "/orbs"
     else "../orion/orbs"
 
-# What the program does not reach in the orbs that came with orbit is left out before it
-# is compiled. `check` and `test` go through it all.
-define only_used() -> [text]:
-    if slot_get("orbit:whole", 0) is 1 then [] else ["--lib={default_orbs()}"]
+# Of the orbs that came with orbit only what the program uses is read. What it holds itself, and the orb that is
+# tested, is always read whole.
+define only_used() -> [text]: if slot_get("orbit:whole", 0) is 1 then [] else ["--lib={default_orbs()}"]
 
 # `dir/hello.or` -> `dir/hello`. Keeps the directory, so building a file that
 # is not in the working directory puts the exe beside its source rather than
@@ -1815,7 +1814,7 @@ define run_page(path: text) -> number:
             look_at_files(edit desk)
         # It says nothing more, so what can be read is that it is gone.
         if desk.waits >= 0 and readable_within(desk.waits, 0):
-            _ = close(desk.waits)
+            _ = close_socket(desk.waits)
             desk.waits = -1
             desk.heard_ms = to_whole(monotonic_ms())
         loop:
@@ -1847,7 +1846,7 @@ define run_page(path: text) -> number:
 define page_port(port: number) -> number:
     other = if os_kind() is 0 then connect_within("127.0.0.1", port, 50) else -1
     if other >= 0:
-        _ = close(other)
+        _ = close_socket(other)
         return -1
     listen(port)
 
@@ -1900,7 +1899,7 @@ define tell_page(edit desk: PageDesk):
 define page_answer(call: number, status: text, mime: text, body: text):
     _ = send_raw(call, "HTTP/1.1 {status}\r\nContent-Type: {mime}\r\nContent-Length: {bytes_count(body)}\r\nCache-Control: no-store\r\nCross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n\r\n")
     if body is not "": _ = send_raw(call, body)
-    _ = close(call)
+    _ = close_socket(call)
 
 # Where the head of a request ends: after the first empty line, or -1.
 define head_end(bytes: text) -> number:
@@ -1932,7 +1931,7 @@ define page_call(edit desk: PageDesk, call: number):
         end = head_end(got)
         if chunk is "" or end >= 0 or bytes_count(got) > 65536: break
     if end < 0:
-        _ = close(call)
+        _ = close_socket(call)
         return
     head = split(text_of(bytes_part(got, 0, end)), "\r\n")
     asks = split(head[0], " ")
@@ -2131,14 +2130,14 @@ define cmd_phone():
         loop c in calls:
             edit it = c
             if not readable_within(it.call, 0) or phone_heard(desk, edit it, is_app): left = append(left, it)
-            else: _ = close(it.call)
+            else: _ = close_socket(it.call)
         calls = left
 
 # Windows lets two programs listen at the same port, so it is asked for first.
 define phone_door(port: number) -> number:
     other = if os_kind() is 0 then connect_within("127.0.0.1", port, 50) else -1
     if other >= 0:
-        _ = close(other)
+        _ = close_socket(other)
         return -1
     wire_door(port)
 
@@ -2649,7 +2648,7 @@ define cmd_learn():
         there = if is_number(told) then to_whole(told as number) else 0
         answers = if there > 0 then connect_within("127.0.0.1", there, 200) else -1
         if answers >= 0:
-            _ = close(answers)
+            _ = close_socket(answers)
             print_line("ready http://127.0.0.1:{there}/{what}")
             if not has(args_after(2), "--quiet"): _ = shell_open("http://127.0.0.1:{there}/{what}")
             return
@@ -2775,18 +2774,8 @@ define file_copy_or_die(src: text, dst: text):
 define os_tag() -> text:
     ["win", "linux", "macos"][target_os()]
 
-# Only a project that depends on the `app` orb can open a webview - a
-# native game ships without the loader dll.
-define webview_project() -> truth:
-    if not file_exists("Orbit.toml"):
-        return false
-    lines = nb_lines(read_file("Orbit.toml"))
-    edit found = false
-    loop w_index in 0 until length(lines):
-        line = trim(lines[w_index])
-        if starts_with(line, "app ") or starts_with(line, "app="):
-            found = true
-    found
+# What the runtime looks for by name lies in a program that opens a page in a window of its own, and in no other.
+define opens_a_page(exe: text) -> truth: contains(read_file(exe), "WebView2Loader.dll")
 
 # `is_project` when what is made is the project here, and not a file that happens to lie in it.
 type Package: is_project: truth, path: text, name: text, title: text, version: text, publisher: text, out: text, icon: text, png: text, assets: list of text, held: text, work: text
@@ -3193,9 +3182,8 @@ define package_program(p: Package):
         _ = run_command_quiet("codesign", ["--force", "--sign", "-", app])
     # The webview loader ships beside the exe: open_app_window looks for it
     # there first, and falls back to the borrowed Edge window without it.
-    # A project that never opens a webview ships clean.
     loader = default_runtime() + "/WebView2Loader.dll"
-    if system is 0 and file_exists(loader) and webview_project():
+    if system is 0 and file_exists(loader) and opens_a_page(shipped):
         file_copy_or_die(loader, folder + "/WebView2Loader.dll")
     print_line(c_bold(if system is 2 then app else shipped) + " " + c_green("ok"))
     zipped = pack_archive(p, folder)
@@ -3460,7 +3448,6 @@ define pack_archive(p: Package, folder: text) -> text:
     tgz
 
 define cmd_test():
-    slot_set("orbit:whole", 1)
     slot_set("orbit:tests", 1)
     # As `orbit run`: what is only there while a program is worked on is there to be tested.
     slot_set("orbit:live", 1)
@@ -3870,11 +3857,8 @@ define made_with(name: text) -> list of text:
 define fetch_what_lacks(path: text, compiler: text, dirs: [text]):
     if not is_dir(outlines()): return
     ours = default_orbs()
-    asked = [path, "orbs"] + loop dir in dirs: if dir is ours then outlines() + "/orbs" else dir
-    edit needs = orbs_said(capture_stdout(compiler, asked))
-    # The tools under F12 are laid over a program with a window, though nothing in it says so.
-    if length(its_tools()) > 0 and list_contains(needs, "gpu"): needs = needs + made_with("devtools")
-    if not fetch_orbs(needs): exit_with(1)
+    asked = [path, "orbs"] + (loop dir in dirs: if dir is ours then outlines() + "/orbs" else dir) + (loop flag in its_tools() where flag is "--tools": flag)
+    if not fetch_orbs(orbs_said(capture_stdout(compiler, asked))): exit_with(1)
 
 # Fetches those of `names` that Orion has and that are not here yet. Whether they all are here afterwards.
 define fetch_orbs(names: list of text) -> truth:
@@ -4443,7 +4427,7 @@ define cli_built(path: text) -> text:
     # A project build gets the webview loader beside its exe, so a dev run's
     # open_app_window finds it the same way a shipped one does. Projects
     # that never open a webview stay clean.
-    if not standalone and os_kind() is 0 and webview_project():
+    if not standalone and os_kind() is 0 and opens_a_page(exe):
         loader = runtime + "/WebView2Loader.dll"
         if file_exists(loader):
             _ = copy_file(loader, "build/WebView2Loader.dll")
@@ -4550,8 +4534,6 @@ define test_all(path: text, is_named: truth) -> truth:
         # Beside the source it stands for: what is embedded is found from there.
         driver = ot_dirname(f) + (if length(own) > 0 or begins_by_itself(read_file(f)) then "__tests_all_" else "__tests_") + ot_target_tag(f) + ".or"
         write_or_stop(driver, if is_orb then ot_orb_driver(asked) else ot_driver(f, own, asked) + tries)
-        # The orbs of a whole game have been tested where they are made.
-        slot_set("orbit:whole", if is_orb or length(own) > 0 then 0 else 1)
         exe = cli_build(driver)
         remove_file(driver)
         wrong = if exe is "" then 1 else ot_run(exe, asked)

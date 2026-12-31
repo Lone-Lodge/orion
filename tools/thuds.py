@@ -1,9 +1,9 @@
-"""Makes orbs/thuds/assets/thuds.ogg out of the footsteps and blows in Kenney's Impact Sounds (CC0).
+"""Makes orbs/sound/assets/thuds.ogg out of the footsteps and blows in Kenney's Impact Sounds (CC0).
 
-    python3 -I tools/thuds.py <its folder Audio> orbs/thuds/assets
+    python3 -I tools/thuds.py <its folder Audio> orbs/sound/assets
 
 All of them lie after each other in one file, and a comment `KEYS` tells where: the pitch is the number of its
-group in `groups` of orbs/thuds/lib.or, counted from 1. Needs numpy, scipy and ffmpeg.
+group in `groups` of orbs/sound/thuds.or, counted from 1. Needs numpy, scipy and ffmpeg.
 """
 import glob, os, subprocess, sys
 import numpy as np

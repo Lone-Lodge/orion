@@ -48,7 +48,7 @@ language = "sv"
 ```orion
 made = embed "game.config" as Settings
 
-play(title: "The bay", ..., settings: made)          # or `show_by(made, start, frame)`
+play_game(title: "The bay", ..., settings: made)          # or `show_by(made, start, frame)`
 render = render_by(made)                             # in place of `new_render`
 set_speakers(edit g.speakers, made)
 set_steering(edit g.steering, actions, made)
@@ -61,7 +61,7 @@ set_steering(edit g.steering, actions, made)
   that does not exist is told when the game starts, and `wrong_in(made, actions) is []` is a
   good line in a test.
 - **What is off costs nothing.** What `picture` switches off, the switches of `Effort` in
-  [`render`](../render/README.md), is neither drawn nor given room on the card. A group of sounds at 0 is not made at all. An orb that the
+  [`render`](../render/docs/render.md), is neither drawn nor given room on the card. A group of sounds at 0 is not made at all. An orb that the
   game never calls is not in the program to begin with, so there is no switch for it.
 - **While you work on it**, `orbit run` puts a changed file in the running game.
 

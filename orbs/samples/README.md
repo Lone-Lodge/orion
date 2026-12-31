@@ -5,7 +5,7 @@ walls, its roof and its wood stand round it. The house wears the one under the h
 There is no colour wheel: whoever makes the kit chooses what goes together, and nothing one can press is ugly.
 
 ```orion
-use craft
+use building
 use math
 use samples
 use window
