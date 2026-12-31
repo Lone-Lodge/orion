@@ -40,10 +40,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   `window_beside` in `window`, `show_beside_window` in `gpu` and `draw_ui_beside` in `ui` do the same for any program.
 - **Four views and layouts in the editor** - see the scene from above, from the front and from the side beside the game, and choose and pull things in any of them. Set the desk
   as you like and keep it under a name, for every game. A view that is away costs nothing. `show_beside` in `render`.
+- **An error says where the wrong value came from** - "argument 1 to `total` is a `[text]` but the parameter is declared `[number]`; `b` is given on line 9, from `names` on line 2". One mistake is told once, and not again of all that is read from it.
 - **The 3D template starts each time again** - now and then it stopped before the first picture, for something a picture that is only gone through had given back.
 - **A packaged game does not say what files it is made of** - where it would say `foes.or:137` it says `#3f2a9c1b-12`, and `orbit way` tells its maker which line that is.
   `licences.txt` goes along with every game, with the thanks that the fonts, faces and recordings in it ask for. `orbit get` says when an orb is somebody else's code.
 - **`orbit package` again with nothing changed is at once** - before 40 s for the 3D template on three systems.
+- **An orb from somebody else reaches only what you allow** - `orbit add` asks before it takes one in: files, the net, other programs, the rest of the computer, or
+  C code that nobody can check. The answer stands under `[allow]` in Orbit.toml. The compiler follows everything the orb calls and makes no program when it reaches more, and
+  `orbit update` asks again when a new version wants more. Before, an orb had all that the program has.
 - **A function says which errors it can give** - `-> result number or BuyError`, where `BuyError` is a type of one's own. A `choose` must have an arm for each, and the build names the
   one that is missing. `?` hands on an error of the same type, puts it in the case that is there for it in another, and makes it a text for a plain `result T`.
 - **Types with a condition** - `type Month = 1 to 12`, `type Share = 0.0 to 1.0`, `type Name = text where length(value) > 0`. A value that is not one is stopped when the program is
@@ -58,6 +62,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A new game is there at once** - what `orbit new` makes is the template under another name until something is changed in it, so it starts as the program
   that the template was built to before: 0.1 s to its window, before 28 s. Its own code is built meanwhile, and a first change is seen as fast as any. The launcher of an
   installed Orion builds the templates while one looks around.
+- **`orbit check` says what is wrong in seconds** - it makes no program any longer, so a whole game takes 25 s and not 83, and the compiler stays for five minutes: after a
+  change the answer is there in 2 to 3 s. `--whole` goes through all of the orbs as well. A change in a game's main file is seen as fast as one in any other under `orbit run`, and
+  one mistake is no longer told of as several.
+- **What moves goes evenly on fast screens** - the time that a program is told was in whole milliseconds, so on a screen with 165 pictures a second a step was 6 or 7 ms for 6.06.
+  Now it is exact, and evened out by how the screen shows its pictures. Turns that come as they can are told as they are.
 - **An installer that takes away only its own** - the setup exe of a game keeps a list of what it laid there, and uninstalling removes that and nothing else;
   before, it removed the whole folder, whatever folder one had chosen. It has the game's icon and name, speaks English or Swedish, can be made on Linux
   too, and runs without its window with `--silent --to=C:/Games/boat`.
@@ -1350,6 +1359,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of
   its own is changed where the scene says it, as `spins` or `own.spins`, and not beside it, where nobody read it.
 - **The keys in the texts are the game's** - the free flight in the editor and in photo mode told of its own, and `[jump]` was left as it is written.
+- **`orbit run --record` does not hang at the start on Windows** - a program that loaded a dll, as a graphics driver does, while it was looked at could stand still for ever.
 - **Craggy stones are cheaper from afar** - one bad step no longer spoils the coarser models of a `fine_model`: as fair to the eye, the rocks of Bramblewick are
   1.6 million triangles in a picture and were 2.8.
 - **Stone from close by looks like stone** - the grain one sees there is small pits, and no longer dark spots as on a hide.

@@ -117,6 +117,8 @@ i64 wnd_most(double a_second) { page_window_most(a_second); return 0; }
 i64 wnd_ease(double a_second) { page_window_ease(a_second); return 0; }
 i64 wnd_rests(void) { return page_window_rests(); }
 i64 wnd_screen_turns(void) { return 0; }
+__attribute__((import_module("env"), import_name("host_monotonic_ms"))) double page_clock(void);
+double wnd_clock(void) { return page_clock(); }
 /* A page has one window. */
 i64 wnd_side(i64 which, i64 what) { return which ? 0 : what == 0 ? 1 : what == 3 ? page_window_width() : what == 4 ? page_window_height() : 0; }
 i64 wnd_side_open(const char *title, i64 x, i64 y, i64 wide, i64 high) { (void)title, (void)x, (void)y, (void)wide, (void)high; return 0; }

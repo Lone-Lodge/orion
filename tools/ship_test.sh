@@ -145,6 +145,23 @@ rm -f dist/boat-2.0-*
 grep -q "start.scene:2 has the model .hutt." said.txt || { cat said.txt; fail "a misspelled model is not told"; }
 [ $tag != win ] || [ -n "$(ls hut/dist/*-setup.exe 2>/dev/null)" ] || { cat said.txt; fail "no setup exe for a new project"; }
 
+# A game that is handed out carries no comments from its embedded config-family text (orbs/orion_parse,
+# psr_shipped_clean): the formats read `#` as a comment anyway, so the game reads the same, but the prose a
+# maker wrote in a `.scene` or `.tune` is not left in the program for anyone to read.
+mkdir -p hid/data
+printf '# SHIPSECRET this line is design prose, must not ship\ntitle = "DATALINE"\n' > hid/data/level.scene
+cat > hid/hid.or <<'END'
+define main():
+    if has(arguments, "peek"): print_line(embed "data/level.scene")
+END
+"$ORBIT" package hid/hid.or $tag_said > said.txt 2>&1 || { cat said.txt; fail "a game with an embedded scene cannot be packaged"; }
+hidexe="$(find hid/dist -type f \( -name hid -o -name hid.exe \) 2>/dev/null | head -1)"
+[ -n "$hidexe" ] || { cat said.txt; fail "no program for the embedded-scene game"; }
+[ "$("$WORK/$hidexe" peek | grep -c DATALINE)" = 1 ] || fail "the embedded scene's real line is gone from the packaged game"
+grep -qa DATALINE "$hidexe" || fail "the embedded scene's data is not in the packaged game"
+grep -qa SHIPSECRET "$hidexe" && fail "a comment from the embedded scene is left in the packaged game"
+echo "  package: embedded config-family text loses its comments"
+
 # An icon that would look wrong is refused, and so is a system there is no way to.
 printf 'icon = "levels/deep/one.txt"\n' >> Orbit.toml
 "$ORBIT" package > said.txt 2>&1 && fail "a text was taken for an icon"

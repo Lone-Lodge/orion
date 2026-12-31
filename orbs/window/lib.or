@@ -36,6 +36,7 @@ external define wnd_most(a_second: float)
 external define wnd_ease(a_second: float)
 external define wnd_rests() -> int
 external define wnd_screen_turns() -> int
+external define wnd_clock() -> float
 external define wnd_own_top(high: int) -> int
 external define wnd_top_button(x: int, y: int, width: int, height: int, maximises: int)
 external define wnd_does(what: int)
@@ -351,6 +352,39 @@ public define without_mouse(s: Screen) -> Screen:
 define without(names: list of text, gone: text) -> list of text:
     keep(names, (n: text) -> truth: n is not gone)
 
+# How the turns have come lately, all in milliseconds: `real` is when the last one came, `shown` the time the program was told
+# then, and `past` how long the last ones took.
+type Beat: real: number, shown: number, past: list of number
+
+beats_kept = 16
+
+# The time to tell the program when a turn comes at `now`. A program wakes a little early or late, but the screen shows its
+# pictures evenly, so what moves by when it woke is seen to jerk. While the turns come evenly, each is told to be as long as they
+# are for the most part, or two or three such where the screen missed some, and what that is off by is given back little by
+# little. When they do not, it is the time as it is. `hertz` is how many the screen shows a second, or 0 where nobody knows.
+define after_beat(b: Beat, now: number, hertz: number) -> Beat:
+    past = (if length(b.past) >= beats_kept then part(b.past, 1, beats_kept) else b.past) + [now - b.real]
+    gone = now - b.shown
+    each = usual_beat(b.past, hertz)
+    if each <= 0: return Beat{real: now, shown: now, past: past}
+    whole = max(1, round(gone / each)) * each
+    if whole > 3.5 * each or abs(gone - whole) > 0.4 * each: return Beat{real: now, shown: now, past: past}
+    Beat{real: now, shown: b.shown + whole + (gone - whole) * 0.1, past: past}
+
+# How long the turns are when they come evenly, or 0 when they do not.
+define usual_beat(past: list of number, hertz: number) -> number:
+    if length(past) < beats_kept / 2: return 0
+    middle = sorted(past)[length(past) // 2]
+    near = keep(past, (p: number) -> truth: abs(p - middle) < middle / 4)
+    if length(near) is 0: return 0
+    each = sum(near) / length(near)
+    if each < 1: return 0
+    even = keep(past, (p: number) -> truth: abs(p - max(1, round(p / each)) * each) < each * 0.06)
+    if length(even) < length(past) * 0.75: return 0
+    # A card that is slower than the screen, or a screen that waits for it, has no beat to keep.
+    screens = each * hertz / 1000
+    if hertz > 0 and abs(screens - max(1, round(screens))) > 0.03 * screens then 0 else each
+
 # The screen now, after `before`. Asked once a turn.
 # no example: needs a window - proven by tools/screen_test.sh
 public define screen_now(before: maybe Screen) -> Screen uses clock:
@@ -358,11 +392,15 @@ public define screen_now(before: maybe Screen) -> Screen uses clock:
     slot_set("window:writes", 0)
     choose before:
         none then:
-            slot_set("window:began", monotonic_ms())
+            now = wnd_clock()
+            slot_set("window:began", now)
+            slot_set("window:beat", Beat{real: now, shown: now, past: []})
             # A key may be down already when the window opens.
             screen_after(Screen{width: wnd_width(), height: wnd_height(), scale: wnd_scale(), time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}, window_events())
         some(last) then:
-            time = (monotonic_ms() - slot_get_number("window:began")) / 1000
+            beat = after_beat(slot_get("window:beat", Beat{real: 0, shown: 0, past: []}), wnd_clock(), window_screen_turns())
+            slot_set("window:beat", beat)
+            time = (beat.shown - slot_get_number("window:began")) / 1000
             done = screen_after(last, window_events())
             # Asked for, and not only heard: a `resize` that came while the game was loading went to the picture shown meanwhile.
             Screen{..done, width: wnd_width(), height: wnd_height(), scale: wnd_scale(), time: time, step: time - last.time}
@@ -400,6 +438,42 @@ define test_nothing_is_held_when_another_window_has_the_keys():
     one = screen_after(nobody(), [did("key_down", "w", 0, 0), did("blur", "", 0, 0)])
     require not held(one, "w")
     require pressed(one, "w")
+
+# The steps a program is told of when its turns take these milliseconds.
+define told_steps(took: list of number, hertz: number) -> list of number:
+    edit b = Beat{real: 0, shown: 0, past: []}
+    loop t in took:
+        was = b.shown
+        b = after_beat(b, b.real + t, hertz)
+        collect b.shown - was
+
+# On a screen with 165 pictures a second a turn that wakes 1 ms late, and the next that much early, are as long as the others.
+define test_steps_are_even_though_turns_wake_unevenly():
+    each = 1000 / 165
+    late = loop i in 0 until 200: collect each + (if i % 20 is 10 then 1 else if i % 20 is 11 then -1 else 0)
+    loop i, step in told_steps(late, 165):
+        require i < 20 or abs(step - each) < 0.12
+
+# One picture that the screen missed is two long, and a long stop is told as it was.
+define test_what_was_missed_is_told():
+    each = 1000 / 120
+    took = loop i in 0 until 60: collect if i is 40 then 2 * each else if i is 50 then 300 else each
+    told = told_steps(took, 120)
+    require abs(told[40] - 2 * each) < 0.01 and abs(told[41] - each) < 0.01 and abs(told[50] - 300) < 0.01 and abs(told[51] - each) < 0.01
+
+# Turns that come as they can, and a screen that shows them when they do, are told as they are.
+define test_uneven_turns_are_told_as_they_are():
+    took = loop i in 0 until 80: collect 8 + i * 7 % 11 * 0.5
+    require told_steps(took, 0) is told_steps(took, 165)
+    loop i, step in told_steps(took, 0): require abs(step - took[i]) < 0.0001
+    loop step in told_steps(loop i in 0 until 40: collect 10.3 + i * 0.01, 165): require step >= 10.29 and step < 10.8
+
+# What is told never runs from the clock.
+define test_told_time_stays_by_the_clock():
+    edit b = Beat{real: 0, shown: 0, past: []}
+    loop i in 0 until 5000:
+        b = after_beat(b, b.real + 6.06 + (i * 37 % 11 - 5) * 0.06, 0)
+        require abs(b.shown - b.real) < 3
 
 define test_mouse_and_size_follow():
     one = screen_after(nobody(), [did("mouse_down", "mouse_left", 7, 8), did("mouse_move", "", 9, 10), did("resize", "", 300, 200)])
