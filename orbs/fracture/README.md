@@ -68,7 +68,7 @@ larger ones are bodies, in `ruins.chunks`.
 `press_ruins(edit g.ruins, number, pushed)` says how many newtons each block is pushed with, by water,
 wind or a crowd, until it is said again. Every push goes down to the ground through what
 carries it. Where a wall is too thin for that it turns over or slides, and what stood on it
-falls. The orb [`water`](../water/docs/water.md) does it for walls that hold water back.
+falls. The orb [`water`](../water) does it for walls that hold water back.
 
 ## Shards of anything
 
