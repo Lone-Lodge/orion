@@ -49,6 +49,9 @@ printf 'with engine\ncomponent steep: number\ndefine told_steep() -> number: 1\n
 printf 'use pond\nuse shore\nuse hill (steep)\ndefine seen() -> number: hilly() + told_steep()\n' > one.or
 build one.or || fail "a feature that nobody asked for is put into the program"
 sed 's/ (steep)//' one.or > every.or; build every.or && fail "without a list a feature is left out"
+# One feature that asks for another of its own orb takes nothing from a program that asked for all of them.
+printf 'with engine\nuse hill (steep)\ncomponent flat_top: number\ndefine told_top() -> number: told_steep()\n' > orbs/hill/b.or
+sed 's/ (steep)//; s/told_steep/told_top/' one.or > every.or; build every.or || fail "a feature that asks for another one takes the rest away"
 rm -r orbs/hill
 # A choice of a type that the list after `use` leaves out does not stand before a function of that name.
 printf 'public type Bait: still(number, number), gone\n' > orbs/pond/bait.or
