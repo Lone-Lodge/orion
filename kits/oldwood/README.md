@@ -31,7 +31,7 @@ The world [`wildwood`](../wildwood/README.md) has it all round.
 - What grows on a square of the ground is worked out once, from the numbers of the square. Only new
   squares cost anything when the eye goes on.
 - Trees stand 115 metres round the eye and plants 46. The pieces come from `crown_in_pieces` of
-  [`detail`](../../orbs/detail/README.md): a leaf becomes two triangles some metres off, and then
+  [`detail`](../../orbs/render/docs/detail.md): a leaf becomes two triangles some metres off, and then
   fewer and larger leaves. A picture of 960 x 540 draws 6.7 million triangles at `fault: 1.8`,
   counted on the card, and 2.3 million more for the sun's shadows close by.
 - `load_more` brings in a part at a time, 42 in all, so that a page can tell that it goes on.

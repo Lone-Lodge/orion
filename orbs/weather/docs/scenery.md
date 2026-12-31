@@ -3,7 +3,7 @@
 The weather of [`weather`](weather.md) to be seen: rain and snow that go round the
 houses with the wind, puddles that mirror, snow with footprints in it, grass that bends and
 burns, lightning, mist, and a rainbow when the sun comes out. It is drawn with
-[`render`](../../render/README.md), and what flies is [`vfx`](../../vfx/README.md).
+[`render`](../../render/docs/render.md), and what flies is [`vfx`](../../effects/docs/vfx.md).
 
 ```orion
 edit fx = new_vfx(0.7, 64, 28)
