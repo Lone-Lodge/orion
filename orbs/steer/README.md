@@ -56,7 +56,7 @@ buttons. They are only there when somebody uses their fingers. Hand `steered` th
 The mouse turns the view while a button of it is down, and all the while when it is locked: call
 `window_keep_mouse(true)` for each picture. A game made with [`engine`](../engine) says `mouse = locked` instead. `mouse_turns`, `stick_turns` and
 `up_is_down` are for the settings, and `ways` for the keys that go: "ahead", "back", "left",
-"right" and "fast". `thumbs` is false where nobody goes anywhere, and then there is no thumb stick but in a mode with a locked mouse.
+"right" and "fast". An action with such a name is that way: `action("fast", [])` says that nobody runs, and Shift is free. `thumbs` is false where nobody goes anywhere, and then there is no thumb stick but in a mode with a locked mouse.
 With `touch` false a finger is only a mouse, and in a game made with `engine` it is false until `game.config` says
 `touch = true` under `steering`. [`settings`](../settings) sets them all from a file.
 
