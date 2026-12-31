@@ -611,6 +611,27 @@ define orb_of_use(line: text) -> text:
 define used_in(source: text) -> list of text:
     loop line in split(replace(source, "\r", ""), "\n") where orb_of_use(line) is not "": collect orb_of_use(line)
 
+# The names a line of `use` asks for, and none when it asks for all there is.
+define names_of_use(line: text) -> list of text:
+    example names_of_use("use ai (mind, walk_speed)  # who thinks (a little)") is ["mind", "walk_speed"]
+    said = split(line, "#")[0]
+    if not contains(said, "(") then [] else loop one in split(split(split(said, "(")[1], ")")[0], ","): collect trim(one)
+
+# Does that line give what a starter `wants`, as "ai (mind)"?
+define gives_it(line: text, wants: text) -> truth:
+    example gives_it("use ai", "ai (mind)") and gives_it("use ai (mind)", "ai (mind)") and not gives_it("use ai (walk_speed)", "ai (mind)")
+    line_names = names_of_use(line)
+    orb_of_use(line) is orb_of_use("use {wants}") and (length(line_names) is 0 or all(names_of_use("use {wants}"), (name: text) -> truth: has(line_names, name)))
+
+# `source` with that too: in the line it has for the orb, or in one of its own.
+define with_wanted(source: text, wants: text, says: text) -> text:
+    example with_wanted("use ai (walk_speed)  # goes\n", "ai (mind)", "") is "use ai (walk_speed, mind)  # goes\n"
+    lines = split(source, "\n")
+    orb = orb_of_use("use {wants}")
+    if not any(lines, (line: text) -> truth: orb_of_use(line) is orb): return with_use(source, wants, says)
+    more = join(names_of_use("use {wants}"), ", ")
+    join(loop line in lines: collect if orb_of_use(line) is orb and not gives_it(line, wants) then "{split(line, ")")[0]}, {more}){join(part(split(line, ")"), 1, length(split(line, ")"))), ")")}" else line, "\n")
+
 # `source` with a line of `use` after those it has, or else before the first line that is no comment.
 define with_use(source: text, name: text, says: text) -> text:
     example with_use("# a\nuse engine\nx = 1\n", "story", "") is "# a\nuse engine\nuse story\nx = 1\n"
@@ -1096,7 +1117,7 @@ define cmd_run():
     # What is measured is started as fast as it can be, and that is told by its arguments.
     if length(rest) is 0 and not timed and not recorded and not named: slot_set("orbit:hurry", 1)
     # Before it is built, so that what is changed meanwhile is seen as changed.
-    slot_set("orbit:stamps", code_stamps(path))
+    slot_set("orbit:stamps", code_stamps(path, true))
     exit_with(__os_orbit_run(path, fname, rest, not (timed or recorded or named)))
 
 # --- A game that follows its code ---
@@ -1114,8 +1135,9 @@ external define env_put(name: text, value: text) -> int
 define with_kits(dirs: [text]) -> [text]:
     dirs + (loop dir in dirs where ends_with(dir, "orbs") and is_dir(path_parent(dir) + "/kits"): collect path_parent(dir) + "/kits")
 
-# Every source file that the program may be made of, and when it was written.
-define code_stamps(path: text) -> text:
+# Every source file that the program may be made of, and when it was written. A program that runs in a window sees by itself what is `plainly`
+# written in its `.ui` files, so of those it is only the rest.
+define code_stamps(path: text, plainly = false) -> text:
     lines = if file_exists("Orbit.toml") then nb_lines(read_file("Orbit.toml")) else []
     dirs = if length(lines) > 0 then nb_orb_dirs(lines) else [default_orbs()]
     edit out = ""
@@ -1126,7 +1148,7 @@ define code_stamps(path: text) -> text:
         config = beside + "/game.config"
         out = "{sha256_hex(read_file(manifest))}:{if file_exists(config) then sha256_hex(read_file(config)) else ""}\n"
     loop dir in append(with_kits(dirs), beside):
-        loop file in scan_tree(dir) where ends_with(file, ".or") or ends_with(file, ".ui") or (contains(replace(file, "\\", "/"), "/ui/") and (ends_with(file, ".png") or ends_with(file, ".jpg"))): out = "{out}{modified_at(file)}:{file_size(file)} {file}\n"
+        loop file in scan_tree(dir) where ends_with(file, ".or") or ends_with(file, ".ui") or (contains(replace(file, "\\", "/"), "/ui/") and (ends_with(file, ".png") or ends_with(file, ".jpg"))): out = "{out}{if plainly and dir is beside and ends_with(file, ".ui") then sha256_hex(ui_but_plain(read_file(file))) else "{modified_at(file)}:{file_size(file)}"} {file}\n"
     # A sound, a picture or a typeface that the program has in it (`embed`), saved anew.
     if file_exists(manifest): loop file in all_below(beside) where any([".wav", ".ogg", ".png", ".jpg", ".ttf"], (e: text) -> truth: ends_with(lower(file), e)) and not contains(replace(file, "\\", "/"), "/ui/"): out = "{out}{modified_at(file)}:{file_size(file)} {file}\n"
     out
@@ -1521,7 +1543,7 @@ define follow_name(path: text) -> text:
 type Beside: path: text, folder: text, command: text, stamps: text, made: text, builds: number, build: number, stem: text, ready: list of text, wrong: text, wanted_ms: number, base: number
 
 define beside(path: text, folder: text, command: text, made: text) -> Beside:
-    Beside{path: path, folder: folder, command: command, stamps: if slot_has("orbit:stamps") then slot_get("orbit:stamps") else code_stamps(path), made: made, builds: 0, build: -1, stem: "", ready: [], wrong: "", wanted_ms: 0, base: -1}
+    Beside{path: path, folder: folder, command: command, stamps: if slot_has("orbit:stamps") then slot_get("orbit:stamps") else code_stamps(path, command is "__beside"), made: made, builds: 0, build: -1, stem: "", ready: [], wrong: "", wanted_ms: 0, base: -1}
 
 # What it has begun to link it ends, and nothing more.
 define give_up(edit b: Beside):
@@ -1565,7 +1587,7 @@ define look_at_code(edit b: Beside):
         if b.base >= 0: _ = command_result(b.base)
         b.base = start_command_to_file(program_path(), ["__base", stay_folder(b.folder)], "{b.folder}/base.said")
     # A save is often several writes, so the files are to stand still first.
-    fresh = code_stamps(b.path)
+    fresh = code_stamps(b.path, b.command is "__beside")
     if fresh is not b.stamps:
         b.stamps = fresh
         give_up(edit b)
@@ -1660,6 +1682,91 @@ define hand_over(folder: text, path: text, edit job: number):
     if code is not 0: eprint(said)
     _ = write_file("{folder}/packaged", if code is 0 then "ok {if length(made) > 0 then made[length(made) - 1] else "dist"}" else trim(plain(said)))
 
+# --- What a game can be given while it runs ---
+
+# In `starters` in an orb each folder is something that a game can be given: `starter.toml` tells what it is called in the editor, its sign, the orbs it
+# `uses`, each with the one feature it wants of a large one, as "ai (mind), effects", and the engine it `needs` when it is not for them all. The other files are what it begins with, and go beside the program.
+type Starter: name: text, says: text, sign: text, uses: list of text, folder: text
+
+define starters_in(folder: text) -> list of Starter:
+    if not is_dir("{folder}/starters"): return []
+    loop name in sorted(list_dirs("{folder}/starters")):
+        at = "{folder}/starters/{name}"
+        lines = nb_lines(read_file("{at}/starter.toml"))
+        says = nb_setting(lines, "says", "")
+        if says is not "": collect Starter{name: name, says: says, sign: nb_setting(lines, "sign", ""), uses: loop one in split(nb_setting(lines, "uses", ""), ",") where trim(one) is not "": collect trim(one), folder: at}
+
+# Those of every orb that is here or can be fetched.
+define starters_there() -> list of Starter:
+    edit out: list of Starter = []
+    loop root in [path_parent(default_orbs()), outlines()]:
+        loop dir in with_kits(["{root}/orbs"]) where is_dir(dir):
+            loop orb in sorted(list_dirs(dir)):
+                loop s in starters_in("{dir}/{orb}"): if not any(out, (o: Starter) -> truth: o.name is s.name): out = append(out, s)
+    out
+
+# What the files beside the program use, whichever of them says it.
+define uses_beside(path: text) -> list of text:
+    folder = if path_parent(path) is "" then "." else path_parent(path)
+    edit out: list of text = []
+    loop name in list_dir(folder) where ends_with(name, ".or"): out = out + keep(split(replace(read_file("{folder}/{name}"), "\r", ""), "\n"), (line: text) -> truth: orb_of_use(line) is not "")
+    out
+
+# Not those it has already, nor those for another engine.
+define starters_for(path: text) -> list of Starter:
+    used = uses_beside(path)
+    loop s in starters_there():
+        needs = nb_setting(nb_lines(read_file("{s.folder}/starter.toml")), "needs", "")
+        lacks = if length(s.uses) > 0 then any(s.uses, (wants: text) -> truth: not any(used, (line: text) -> truth: gives_it(line, wants))) else any(files_of(s), (name: text) -> truth: not file_exists(next_to(path, name)))
+        if (needs is "" or any(used, (line: text) -> truth: orb_of_use(line) is needs)) and lacks: collect s
+
+# Beside the program, and those in a folder, as `ui/words.ui`, too.
+define files_of(s: Starter) -> list of text:
+    edit out = loop name in list_dir(s.folder) where contains(name, ".") and name is not "starter.toml": collect name
+    loop folder in sorted(list_dirs(s.folder)) where folder is not "": out = out + loop name in list_dir("{s.folder}/{folder}"): collect "{folder}/{name}"
+    out
+
+define next_to(path: text, name: text) -> text: if path_parent(path) is "" then name else "{path_parent(path)}/{name}"
+
+define tell_starters(folder: text, path: text): _ = write_file("{folder}/starters", join(loop s in starters_for(path): collect "{s.name}\t{s.says}\t{s.sign}", "\n"))
+
+# `orbit __give <program> <starter>`: the lines of `use`, and the files that go with it. One that begins as another file of the same kind is left out:
+# then the game has its own. The program is written last, for that is what `orbit run` waits for.
+define cmd_give():
+    path = arg(2)
+    # Without a name it says which there are.
+    if arg(3) is "":
+        loop s in starters_for(path): print_line(s.name)
+        return
+    wanted = keep(starters_for(path), (s: Starter) -> truth: s.name is arg(3))
+    if length(wanted) is 0: die("there is nothing called `{arg(3)}` to give this game")
+    s = wanted[0]
+    if is_dir(outlines()): loop wants in s.uses: if not fetch_orbs(made_with(orb_of_use("use {wants}"))): exit_with(1)
+    folder = if path_parent(path) is "" then "." else path_parent(path)
+    has_kind = (name: text) -> truth: any(list_dir(folder), (other: text) -> truth: ends_with(other, part(name, index_of(name, "."), length(name))))
+    loop name in files_of(s) where not file_exists(next_to(path, name)) and (contains(name, "/") or not has_kind(name)):
+        if path_parent(next_to(path, name)) is not "": mkdir_all(path_parent(next_to(path, name)))
+        _ = copy_file("{s.folder}/{name}", next_to(path, name))
+    used = uses_beside(path)
+    edit source = read_file(path)
+    loop wants in s.uses where not any(used, (line: text) -> truth: gives_it(line, wants)): source = with_wanted(source, wants, split(orb_says(orb_of_use("use {wants}")), ":")[0])
+    write_or_stop(path, source)
+
+# The editor asks for one in the file `give`. The change of the program is then seen as any other, and `given` tells what went wrong.
+define hand_out(folder: text, path: text, edit job: number):
+    asks = "{folder}/give"
+    if job < 0:
+        if not is_file(asks): return
+        name = trim(read_file(asks))
+        _ = remove_file(asks)
+        _ = write_file("{folder}/given", "")
+        job = start_command_to_file(program_path(), ["__give", path, name], "{folder}/give.said")
+        if job < 0: _ = write_file("{folder}/given", "it could not be fetched")
+        return
+    if not finished_within(job, 0): return
+    if command_result(job) is not 0: _ = write_file("{folder}/given", trim(plain(read_file("{folder}/give.said"))))
+    job = -1
+
 # Without the colours of a terminal.
 define plain(said: text) -> text:
     edit out = ""
@@ -1690,13 +1797,19 @@ define run_and_follow(path: text, exe: text, args: list of text) -> number:
     edit seen_ms = 0.0
     edit read_ms = 0.0
     edit package_job = -1
+    edit give_job = -1
+    edit told_for = -1
     loop:
+        if told_for is not code.builds:
+            told_for = code.builds
+            tell_starters(folder, path)
         is_over = has_ended(folder, edit now_is, 100)
         if is_cold and not is_over and monotonic_ms() - begun > 500:
             is_cold = false
             code.base = start_command_to_file(program_path(), ["__warm", stay_folder(folder), path], "{folder}/warm.said")
         teach(folder, edit read_ms)
         hand_over(folder, path, edit package_job)
+        hand_out(folder, path, edit give_job)
         choose next:
             some(new) then
                 has_taken = file_exists("{folder}/took.{new.number}") or file_exists("{folder}/up.{new.number}")
@@ -5014,6 +5127,8 @@ public define main():
             cmd_version()
         else if command is "__merge":
             cmd_merge()
+        else if command is "__give":
+            cmd_give()
         else if command is "__files":
             bring_all()
         else if command is "__ready":

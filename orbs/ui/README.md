@@ -413,4 +413,8 @@ So let what changes all the time, a clock or a bar, stand in a panel of its own 
 room without a word being changed in the program, and `put_parts_back()` ends that. [`devtools`](../devtools/README.md), F12 in
 every program, is made of these.
 
+A program under `orbit run` knows where each part of a `.ui` file is said. After `watch_told(true)`, `told_parts()` is the view of the last
+picture, and `told_part_at(parts, x, y)` the innermost part under a point, with its box and in `told` its file, line and kind. `edge_at` is the
+edge a thing is let go at. What it has and how it is written there is in [`ui_live`](../ui_live/README.md).
+
 `tools/screen_test.sh` looks at what it draws, natively and in a page.

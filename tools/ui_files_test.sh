@@ -154,7 +154,7 @@ open('ui/shield.png', 'wb').write(b'\x89PNG\r\n\x1a\n' + piece(b'IHDR', struct.p
 printf 'singleton Cold: at: number = 0\n' > cold.or
 printf 'title cold:\n    says = cold.at\n' > ui/cold.ui
 # Each kind with each thing it can have, and what every part can have: all of it has to be known to `ui` as well.
-python - "$ROOT/orbs/orion_systems/lib.or" > ui/every.ui <<'P'
+python - "$ROOT/orbs/ui_live/lib.or" > ui/every.ui <<'P'
 import re, sys
 source = open(sys.argv[1], encoding='utf-8').read()
 said = {'says': '"a"', 'written': '"a"', 'tip': '"a"', 'badge': '"1"', 'shows': '"a"', 'hint': '"a"', 'picture': '"=star"', 'key': '"k"', 'pad': '"west"', 'action': '"jump"', 'over': 'vec3(1, 2, 3)', 'above': '2', 'stays': 'true',
@@ -162,7 +162,7 @@ said = {'says': '"a"', 'written': '"a"', 'tip': '"a"', 'badge': '"1"', 'shows': 
     'options': '["a", "b"]', 'back': 'Again', 'also_sends': 'Again', 'from': 'more_of(purse)', 'at': 'top', 'align': 'right', 'tone': 'good', 'colour': 'vec4(1, 0, 0, 1)', 'each': 'n in 0 until 1', 'high': '2'}
 tells = {'value': 'Louder', 'on': 'Turned', 'pick': 'Picked', 'written': 'Wrote', '': 'Again'}
 common = re.search(r'^ui_common = "(.*)"', source, re.M)[1].split()
-have = source[source.index('define ui_can_have'):source.index('\nui_edges')]
+have = source[source.index('define ui_can_have'):source.index('define ui_edges')]
 some = {name: re.findall(r'"(\w+)"', fields) for names, fields in re.findall(r'has\(\[(.*?)\], kind.name\) then \[(.*?)\]', have) for name in re.findall(r'"(\w+)"', names)}
 said.update({'drops': 'PutIn{slot: 1}', 'takes': 'mouse'})
 for i, (name, takes, rest) in enumerate(re.findall(r'\b(?:kind|holder)\("(\w+)", "([^"]*)"(?:, "(\w*)")?\)', source)):
@@ -271,10 +271,42 @@ define main():
     sleep_ms(150)
     _ = run_ui_bag(g)
     seen = run_ui_bag(g)
-    print_line("{live_on()} {read_out(screen(seen))} {seen is [pinned(bottom, panel([title("Store"), words("3 coins")]), margin: 31)]}")
+    print_line("{live_on()} {read_out(screen(seen))} {seen[0].edge} {seen[0].pad}")
+    # A tool that points at the name of the shop writes in the file, and takes it back.
+    edit u = new_ui()
+    watch_told(true)
+    _ = ask(edit u, Screen{width: 1280, height: 720, scale: 1, time: 0, step: 0.1, events: [], down: [], mouse_x: 0, mouse_y: 0}, screen(seen))
+    parts = told_parts()
+    loop p in parts where p.says is "Store":
+        choose told_part_at(parts, p.x + 2, p.y + 2):
+            none then print_line("nothing there")
+            some(hit) then:
+                at = hit.told[0]
+                print_line("{at.file} {at.line} {at.kind}, {ui_values(at.file, at.line)[0].value}")
+                whole = ui_write(at.file, 1, "tone", "good")
+                # Its line is another by now, and it is found all the same.
+                _ = ui_write(at.file, at.line, "says", "The \"best\" shop")
+                _ = run_ui_bag(g)
+                print_line(read_out(screen(run_ui_bag(g))))
+                print_line(join(part(split(read_file(at.file), "\n"), 0, 6), "|"))
+                print_line("{ui_write(at.file, 6, "says", "None") is ""}")
+                ui_put_back(at.file, whole)
+                _ = run_ui_bag(g)
+                print_line(read_out(screen(run_ui_bag(g))))
 P
 "$ROOT/dist/orbit.exe" run lives.or 2>&1 | tr -d '\r' | grep -v '^  ' > said.txt
-printf '1 Store\n3 coins true\n' | diff - said.txt || wrong "what is changed in the file is not seen in the game that runs"
+cat > want.txt <<'P'
+1 Store
+3 coins bottom 31
+ui/bag.ui 4 title, Store
+The "best" shop
+3 coins
+panel bag:|    at = bottom|    margin = 31|    tone = good|    title:|        says = "The \"best\" shop"   # its name
+true
+Store
+3 coins
+P
+diff want.txt said.txt || wrong "what is changed in the file is not seen in the game that runs, or not written there"
 
 cd "$WORK/shown" || exit 1
 # The compiler that stays, as `orbit run` has it.

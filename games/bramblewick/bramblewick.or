@@ -18,7 +18,7 @@ use weather
 use coating (PartCoated, coat_parts)
 use edited
 use effects (Effects, effects_in, play_effects, Vfx, lights, new_vfx, on_ground, water_splash, stir, smoke)
-use editor (Tool, ToolSide, Worked, tool)
+use editor (Deed, Tool, ToolSide, Worked, deed_of_game, tool, with_deeds)
 use building
 use render (in_pieces, SurfaceMark, moss, mud, InCells, by_cells, marked_side, marks_come, noise, Copies, Copy, Daylight, Eye, Model, Render, coarser, copies, copy, day, draw_scene, effort_named, eye_round, fine_model, leafy, model, new_render, use_effort, view, not_in_blocks)
 use heaven
@@ -162,7 +162,7 @@ define bramblewick() -> Engine<Yard, Has<Vec3>, Art, Wish>:
         scene: Scene{things: []},
         file: "",
         actions: [],
-        modes: [mode("building", Mouse.free, []), mode("walking", Mouse.locked, walk_actions()), mode("talking", Mouse.free, [action("use", ["e", "west"], ""), action("build", ["p", "start"], "")])],
+        modes: [mode("building", Mouse.free, []), mode("walking", Mouse.locked, walk_actions()), mode("talking", Mouse.free, [action("use", ["e", "west"], ""), action("build", ["p", "back"], "")])],
         doing: some((y: Yard) -> text: if y.walk is none then "building" else if is_told_something(y) then "talking" else "walking"),
         keeps: "Bramblewick/castle",
         said: some(castle_said),
@@ -359,12 +359,22 @@ define figure_tool() -> Tool<Yard, Has<Vec3> >:
 define castle_tool() -> Tool<Yard, Has<Vec3> >:
     coat_parts(coated_parts, coated_under)
     made = tool("Castle", ToolSide.left_side, (_w: Worked<Yard, Has<Vec3> >, _room: Vec2) -> list of Part<text>: [small(words("Press Space for the pens."))], (w: Worked<Yard, Has<Vec3> >, _did: Did<text>) -> Worked<Yard, Has<Vec3> >: w, sign: "castle")
-    Tool{
+    with_deeds(Tool{
         ..made, to_game: true, hand: some((w: Worked<Yard, Has<Vec3> >, _s: Screen) -> Worked<Yard, Has<Vec3> >: w), offers: (_w: Worked<Yard, Has<Vec3> >) -> list of ToolKind: our_tools(),
         takes: with_castle_pen,
         about: (w: Worked<Yard, Has<Vec3> >, within: text) -> list of ToolKind: if within is "" and has_samples(w.game, edited_id(w.desk.inside.chosen)) then [ToolKind{name: "Style", sign: tool_sign("paint"), paint: vec3(0.8, 0.62, 0.7), tools: [ToolSign{name: "Style", sign: tool_sign("paint")}]}] else [],
         does: with_castle_style
-    }
+    }, (_w: Worked<Yard, Has<Vec3> >) -> list of Deed<Yard, Has<Vec3> >: time_deeds())
+
+# The seasons and the light of the day, seen on the whole castle while one points at them.
+define time_deeds() -> list of Deed<Yard, Has<Vec3> >:
+    seasons = loop it in [("Spring", 0.12, "flower"), ("Summer", 0.3, "light"), ("Autumn", 0.57, "leaf"), ("Winter", 0.88, "snow")]:
+        (name, part_of, sign) = it
+        collect deed_of_game(name, "Season", (y: Yard) -> Yard: at_time(y, part_of, y.hour), sign: sign)
+    hours = loop it in [("Morning", 7.5, "morning"), ("Noon", 13, "light"), ("Evening", 18, "evening"), ("Night", 22, "moon")]:
+        (name, hour, sign) = it
+        collect deed_of_game(name, "Weather", (y: Yard) -> Yard: Yard{..y, hour: hour, dial: new_skydial(hour)}, sign: sign)
+    seasons + hours
 
 define with_castle_pen(before: Worked<Yard, Has<Vec3> >, name: text) -> Worked<Yard, Has<Vec3> >:
     edit w = before
@@ -1464,7 +1474,9 @@ define shaping_step(before: Yard, t: Turn<Wish>) -> Yard:
     think_ahead(edit y, s, l, under_hand, change)
     if not is_crafting(y.craft): come_by_itself(edit y)
     world_goes(edit y, s.step)
-    looked_about(edit y, left, s)
+    looked_about(edit y, left, s, t.hands.go)
+    # Escape lets go of what the hand pulls, and the menu does not come for it.
+    if is_crafting(y.craft): take_key(s, "escape")
     y.middle = vec3(y.middle.x, y.middle.y + (max(high_at(y.still_land, y.middle), 0) - y.middle.y) * 0.1, y.middle.z)
     # From where the hand is, or from the middle of what one sees.
     if not is_crafting(y.craft) and any(s.events, (e: Event) -> truth: e.what is "key_down" and e.key is "p"):
@@ -2218,7 +2230,7 @@ define is_end(c: Craft<Garden, Hold>) -> truth:
 
 # --- Looking about: right button or one finger turns, the wheel and two fingers go nearer, two fingers or shift slide ---
 
-define looked_about(edit y: Yard, left: Screen, s: Screen):
+define looked_about(edit y: Yard, left: Screen, s: Screen, go: Vec2 = vec2(0, 0)):
     edit by = vec2(0, 0)
     edit slide = vec2(0, 0)
     turns = has(left.down, "mouse_right") or has(left.down, "mouse_left") and y.tool is 0 and not is_crafting(y.craft)
@@ -2249,6 +2261,8 @@ define looked_about(edit y: Yard, left: Screen, s: Screen):
     right = vec3(cos(y.turned), 0, 0 - sin(y.turned))
     ahead = vec3(0 - sin(y.turned), 0, 0 - cos(y.turned))
     y.middle = add(y.middle, add(scale(right, 0 - slide.x * wide), scale(ahead, slide.y * wide)))
+    # W A S D, the arrows or a stick: farther off one goes faster, so the picture slides as fast.
+    y.middle = add(y.middle, scale(add(scale(right, go.x), scale(ahead, go.y)), y.far * 0.7 * min(0.1, s.step)))
     y.middle = vec3(clamp(y.middle.x, -500, 500), y.middle.y, clamp(y.middle.z, -500, 500))
 
 # --- The buttons ---
@@ -3923,6 +3937,15 @@ define test_ivy_stands_along_the_whole_stroke():
     require length(half.roots) >= 5 and length(whole.roots) > length(half.roots)
     require part(whole.roots, 0, length(half.roots)) is half.roots
 
+define test_the_keys_that_go_slide_the_view():
+    y = landed(new_yard())
+    s = Screen{width: 960, height: 540, scale: 1, time: 0, step: 1 / 30, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    after = shaping_step(y, Turn{hands: Steer{go: vec2(0, 1), look: vec2(0, 0), fast: false, down: []}, began: [], did: [], step: 1 / 30, screen: s})
+    a = eye_of(y)
+    slid = sub(after.middle, y.middle)
+    ahead = sub(a.at, a.from)
+    require slid.x * ahead.x + slid.z * ahead.z > 0.01
+
 define test_the_right_button_shows_all_the_handles_of_a_thing():
     edit y = landed(new_yard())
     y.middle = vec3(-43, 14, 39)
@@ -4037,3 +4060,7 @@ define line_with_id(g: Garden, id: number) -> Line:
     choose line_of_id(g, id):
         some(l) then l
         none then stop_with("no line {id}")
+
+define test_no_key_does_two_things():
+    e = bramblewick()
+    require key_clashes(e.actions, e.modes, taken: keys_taken()) is []
