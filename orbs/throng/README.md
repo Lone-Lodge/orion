@@ -1,7 +1,7 @@
 # throng
 
 Thousands of people at once, who walk where they are going, keep apart, flee and scare each
-other. On top of [`motion`](../motion) and, to be seen, [`render`](../render).
+other. On top of [`motion`](../motion/docs/motion.md) and, to be seen, [`render`](../render).
 
 ```orion
 type Game: people: Throng, close: Close

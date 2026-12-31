@@ -15,9 +15,9 @@ all = skeletons(g.crowd, g.bodies, g.who)
 draw_scene(edit g.render, v, scene + dressed_crowd(g.mannes, g.crowd, g.who, all))
 ```
 
-It is held by a `Pose` of [`motion`](../motion), wherever that comes from: walking, falling and
+It is held by a `Pose` of [`motion`](../motion/docs/motion.md), wherever that comes from: walking, falling and
 getting up in `motion`, climbing and carrying in [`hero`](../hero), riding in [`ride`](../ride), recordings in
-[`mimic`](../mimic). [`adventure`](../adventure) draws its figures so already.
+[`mimic`](../motion/docs/mimic.md). [`adventure`](../adventure) draws its figures so already.
 
 ## Yours to change
 

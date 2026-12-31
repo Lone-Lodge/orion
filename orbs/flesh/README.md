@@ -37,5 +37,5 @@ triangles near by, 17,000 from 9 metres and 14,000 from 24. The file is 3 MB.
 
 ## What it does not do
 
-The skin does not know what it touches, so a hand does not press a dent in it; [`soft`](../soft/README.md) does that. What was learnt
+The skin does not know what it touches, so a hand does not press a dent in it; [`soft`](../cloth/docs/soft.md) does that. What was learnt
 misses what the whole body would have given by 4 mm on average, most in the folds.

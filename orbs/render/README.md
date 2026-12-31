@@ -52,7 +52,7 @@ define main():
 - **What the mouse points at** is somewhere along `way_to(v, s.mouse_x, s.mouse_y)` from
   `v.eye.from`.
 - **An `Eye` can lean and be out of focus**: `Eye{..e, lean: 0.1, sharp_at: 4, blur: 0.6}`
-  is sharp four metres away. The orb [`camera`](../camera) has eyes for games and films.
+  is sharp four metres away. The orb [`camera`](../camera/docs/camera.md) has eyes for games and films.
 - **What is not seen is not drawn**, and not what is smaller than half a pixel. The card
   finds that out by itself for each list of 64 items or more, for the eye and for each
   shadow, so put a whole world in one list. `from` and `until` in `Copies` are how many

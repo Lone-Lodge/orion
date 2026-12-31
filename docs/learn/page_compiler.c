@@ -40,8 +40,21 @@ static const char *said_again(const char *said) {
     for (size_t i = 0; i <= n; i++) out[i] = said[i];
     return out;
 }
+/* Is it the folder of an orb, `orbs/water`? All its files are one here, `lib.or`. */
+static int is_an_orb(const char *dir) {
+    const char *orbs = "orbs/";
+    for (int i = 0; orbs[i]; i++) if (dir[i] != orbs[i]) return 0;
+    for (const char *at = names; *at;) {
+        const char *want = dir + 5;
+        while (*want && *want == *at) want++, at++;
+        if (!*want && want != dir + 5 && (!*at || *at == '\n')) return 1;
+        while (*at && *at++ != '\n');
+    }
+    return 0;
+}
 /* And there are no scenes beside a page, but what is on the screen can be. */
 const char *orion_dir_list(const char *dir) {
+    if (is_an_orb(dir)) return said_again("lib.or");
     const char *ui = "./ui";
     for (int i = 0; i < 5; i++) if (dir[i] != ui[i]) return said_again("");
     return said_again(shown);

@@ -3,7 +3,7 @@
 A horse, and somebody on it. The horse goes where it is asked over uneven ground, jumps what
 it dares, goes round a post and stops short at what is too high. The rider gets on, sways with
 every start, stop and turn, and is thrown when that is too much or the horse falls. Both are
-figures of [`motion`](../motion) among bodies of [`physics`](../physics).
+figures of [`motion`](../motion/docs/motion.md) among bodies of [`physics`](../physics).
 
 ```orion
 type Game: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, steeds: Column<Steed>, riders: Column<Rider>
