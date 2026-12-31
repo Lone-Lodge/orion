@@ -1,0 +1,410 @@
+# waterfall - water that goes over an edge: a sheet that breaks up as it falls, foam in the pool, mist that takes the
+# light, and ice in winter. A step of a hand's height in a brook is one too.
+#
+#   Fall  a_fall  falls_along              what falls, and where it does along a stream
+#   FallView  new_fall_view  draw_falls    to see them
+#   fall_loud  fall_wets  fall_pushes      what is heard, what gets wet and how hard one is pushed
+#   fall_marks                             the wet rock behind it and round the pool, for `Render.marks`
+#
+#   falls = falls_along(places, halves)
+#   draw_scene(edit render, view, land + water + draw_falls(sheet, falls, view))
+#
+# Nothing is kept from one picture to the next: where every drop is follows from the time. So a fall that nobody sees costs nothing.
+
+use gpu
+use math
+use render
+use shape
+
+# The middle of the edge is `lip`, and where it lands `foot`. `way` is the flat way that the water runs out over it. `wide`
+# is from side to side, `much` how much water there is, from 0 for a trickle to 1 for a river, and `ice` how much of it is frozen.
+public type Fall: lip: Vec3, foot: Vec3, way: Vec3, wide: f32, much: f32, seed: f32, ice: f32 = 0
+
+# Lower than this it is only a rapid.
+least_drop = 0.22
+# Lower than this there is no mist.
+misty_from = 1.6
+
+public define a_fall(lip: Vec3, foot: Vec3, wide: f32, much: f32 = 0.5) -> Fall:
+    example a_fall(vec3(0, 9, 0), vec3(0, 0, 2), 4).way is vec3(0, 0, 1)
+    require wide > 0
+    flat = vec3(foot.x - lip.x, 0, foot.z - lip.z)
+    way = if magnitude(flat) < 0.001 then vec3(0, 0, 1) else norm(flat)
+    spot = lip.x * 0.37 + lip.z * 0.71 + 40
+    Fall{lip: lip, foot: foot, way: way, wide: wide, much: clamp(much, 0, 1), seed: (spot - floor(spot)) * 60}
+
+public define drop_of(f: Fall) -> f32:
+    example drop_of(a_fall(vec3(0, 9, 0), vec3(0, 0, 2), 4)) is 9
+    f.lip.y - f.foot.y
+
+# How many seconds a drop is on its way down.
+define falls_for(drop: f32) -> f32: sqrt(max(drop, 0.01) * 2 / 9.81)
+
+# How fast the water leaves the edge: so that it lands at the foot, and never slower than it runs.
+define leaves_at(f: Fall) -> f32:
+    out = magnitude(vec3(f.foot.x - f.lip.x, 0, f.foot.z - f.lip.z))
+    max(out / falls_for(drop_of(f)), 0.7 + 0.8 * f.much)
+
+# Where a stream falls. `places` is the surface of the water along its middle, from its spring and down, and `halves` how far
+# it is from there to its banks. Stretches that fall more steeply than they are long are one fall together.
+public define falls_along(places: list of Vec3, halves: list of f32, much: f32 = 0.5) -> list of Fall:
+    example length(falls_along([vec3(0, 5, 0), vec3(4, 4.9, 0), vec3(5, 1, 0), vec3(9, 0.9, 0)], [2, 2, 2, 2])) is 1
+    example length(falls_along([vec3(0, 5, 0), vec3(9, 4, 0)], [2, 2])) is 0
+    require length(places) is length(halves)
+    edit out: list of Fall = []
+    edit from = -1
+    loop i in 1 to length(places):
+        steep = i < length(places) and is_steep(places[i - 1], places[i])
+        if steep and from < 0: from = i - 1
+        if not steep and from >= 0:
+            lip = places[from]
+            foot = places[i - 1]
+            if lip.y - foot.y >= least_drop: out = append(out, a_fall(lip, foot, halves[from] * 2, much))
+            from = -1
+    out
+
+define is_steep(a: Vec3, b: Vec3) -> truth:
+    a.y - b.y > magnitude(vec3(b.x - a.x, 0, b.z - a.z)) * 0.8 and a.y > b.y
+
+# --- For the ear, and for who walks in it ---
+
+# How loud it is where one stands, from 0 to 1: a high one is heard across a valley, a step in a brook only beside it.
+public define fall_loud(f: Fall, ear: Vec3) -> f32:
+    example fall_loud(a_fall(vec3(0, 9, 0), vec3(0, 0, 2), 4), vec3(0, 0, 2)) > fall_loud(a_fall(vec3(0, 9, 0), vec3(0, 0, 2), 4), vec3(0, 0, 40))
+    power = sqrt(drop_of(f) * f.wide * (0.2 + f.much)) * (1 - 0.8 * f.ice)
+    near = 1.5 + power
+    away = max(distance(ear, f.foot) - f.wide * 0.5, 0)
+    clamp(power / 5, 0.04, 1) * near * near / (near * near + away * away)
+
+# How wet something gets there, from 0 to 1: at once under the water, and little by little in the mist.
+public define fall_wets(f: Fall, p: Vec3) -> f32:
+    example fall_wets(a_fall(vec3(0, 9, 0), vec3(0, 0, 2), 4), vec3(0, 1, 2)) is 1
+    example fall_wets(a_fall(vec3(0, 9, 0), vec3(0, 0, 2), 4), vec3(0, 1, 60)) is 0
+    if is_under_fall(f, p): return 1 - f.ice
+    drop = drop_of(f)
+    if drop < misty_from: return 0
+    reach = f.wide * 0.5 + drop * 0.6
+    0.5 * (1 - f.ice) * clamp(1 - distance(p, f.foot) / reach, 0, 1)
+
+# How it pushes whoever stands there, as metres a second each second: down and out where it lands, and out of the pool.
+public define fall_pushes(f: Fall, p: Vec3) -> Vec3:
+    example fall_pushes(a_fall(vec3(0, 9, 0), vec3(0, 0, 2), 4), vec3(0, 1, 60)) is vec3(0, 0, 0)
+    hard = sqrt(drop_of(f)) * (0.4 + f.much) * (1 - f.ice)
+    if is_under_fall(f, p): return vec3(f.way.x * hard * 3, 0 - hard * 4, f.way.z * hard * 3)
+    reach = f.wide * 0.5 + 1 + drop_of(f) * 0.25
+    away = distance(p, f.foot)
+    if away > reach or p.y > f.foot.y + 1: return vec3(0, 0, 0)
+    scale(f.way, hard * (1 - away / reach))
+
+# What it has wetted: the rock behind it and beside it, and what lies round the pool.
+public define fall_marks(f: Fall) -> list of SurfaceMark:
+    example length(fall_marks(a_fall(vec3(0, 9, 0), vec3(0, 0, 2), 4))) > 2
+    drop = drop_of(f)
+    if drop < 0.6 or f.ice > 0.9: return []
+    reach = f.wide * 0.62 + drop * 0.12
+    count = clamp(to_whole(ceil(drop / (reach * 0.9))), 1, 6)
+    wet = (at: Vec3, facing: Vec3, wide: f32, deep: f32) -> SurfaceMark: SurfaceMark{..mark(at, facing, wide, vec3(0.72, 0.75, 0.74)), deep: deep, rough: 0.12, clear: 1, high: 0.004, ragged: 0.8, soft: 0.5, grain: 0.3, drips: 0.6}
+    wall = loop i in 0 until count: collect wet(add(add(f.lip, scale(f.way, 0.4)), vec3(0, 0 - drop * (i + 0.5) / count, 0)), f.way, reach * (1 + 0.25 * i / count), 2.5)
+    append(wall, SurfaceMark{..wet(add(f.foot, scale(f.way, 0.5)), vec3(0, 1, 0), reach + drop * 0.3 + 1, 1.2), drips: 0})
+
+define is_under_fall(f: Fall, p: Vec3) -> truth:
+    if p.y > f.lip.y or p.y < f.foot.y - 1: return false
+    from = vec3(p.x - f.lip.x, 0, p.z - f.lip.z)
+    out = dot(from, f.way)
+    aside = abs(from.x * f.way.z - from.z * f.way.x)
+    abs(out - leaves_at(f) * falls_for(f.lip.y - p.y)) < 0.5 + drop_of(f) * 0.04 and aside < f.wide * 0.5
+
+# --- To see them ---
+
+# What drawing them needs: make it once.
+public type FallView: net: Model, few: Model, disc: Model, puffs: Model, water: Look, foam: Look, mist: Look
+
+across = 28
+down = 56
+puff_count = 54
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_fall_view() -> FallView:
+    edit puffs = new_mesh()
+    loop i in 0 until puff_count:
+        a = length(puffs.corners)
+        loop k in 0 until 4: puffs.corners = append(puffs.corners, Corner{at: vec3(k % 2 * 2 - 1, k // 2 * 2 - 1, 0), facing: vec3(0, 1, 0), on: vec2(i, 0)})
+        puffs.faces = append(append(puffs.faces, Face{a: a, b: a + 1, c: a + 2}), Face{a: a + 1, b: a + 3, c: a + 2})
+    FallView{net: Model{..model(fall_net(across, down)), reach: 0}, few: Model{..model(fall_net(10, 14)), reach: 0}, disc: Model{..model(fall_net(24, 18)), reach: 0}, puffs: Model{..model(puffs), reach: 0},
+        water: look(shader_of(stand_fall), shader_of(paint_fall), deep: true, holes: true, onto: Onto.bright, held: true),
+        foam: look(shader_of(stand_foam), shader_of(paint_foam), onto: Onto.bright, held: true),
+        mist: look(shader_of(stand_mist), shader_of(paint_mist), onto: Onto.bright, held: true)}
+
+# A net from 0 to 1 both ways: `x` from side to side and `y` down.
+define fall_net(wide: number, high: number) -> Mesh:
+    edit m = new_mesh()
+    loop k in 0 to high:
+        loop i in 0 to wide: m.corners = append(m.corners, Corner{at: vec3(i / wide, k / high, 0), facing: vec3(0, 1, 0), on: vec2(i / wide, k / high)})
+    loop k in 0 until high:
+        loop i in 0 until wide:
+            a = k * (wide + 1) + i
+            m.faces = append(append(m.faces, Face{a: a, b: a + wide + 1, c: a + 1}), Face{a: a + 1, b: a + wide + 1, c: a + wide + 2})
+    m
+
+# The falls that are seen, for the end of the list of `draw_scene`, after the water they fall into. `wind` carries the mist.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define draw_falls(sheet: FallView, falls: list of Fall, v: View, wind: Vec3 = vec3(0, 0, 0)) -> list of Copies:
+    seen = sort_by(loop f in falls where is_in_view(f, v): collect f, (a: Fall, b: Fall) -> truth: distance(a.foot, v.eye.from) > distance(b.foot, v.eye.from))
+    if length(seen) is 0: return []
+    high = loop f in seen where is_large(f, v): collect as_item(f)
+    low = loop f in seen where not is_large(f, v): collect as_item(f)
+    foams = loop f in seen where distance(f.foot, v.eye.from) < 60 + 30 * drop_of(f): collect as_item(f)
+    mists = loop f in seen where drop_of(f) > misty_from and f.ice < 0.9: collect as_item(f)
+    more = {"blows": one(vec4(wind.x, wind.y, wind.z, 0))}
+    drawn = (m: Model, all: list of Copy, l: Look) -> list of Copies: if length(all) is 0 then [] else [Copies{..copies(m, data(all), matte), look: some(l), more: more, shade: false}]
+    drawn(sheet.disc, foams, sheet.foam) + drawn(sheet.net, high, sheet.water) + drawn(sheet.few, low, sheet.water) + drawn(sheet.puffs, mists, sheet.mist)
+
+define is_large(f: Fall, v: View) -> truth: drop_of(f) > 1.2 and distance(f.foot, v.eye.from) < 160
+
+# Nothing of what is behind the eye, or too small to be seen.
+define is_in_view(f: Fall, v: View) -> truth:
+    middle = mix(f.lip, f.foot, 0.5)
+    reach = drop_of(f) + f.wide
+    to = sub(middle, v.eye.from)
+    away = magnitude(to)
+    if away < reach * 1.5: return true
+    if away > reach * 160: return false
+    # As a cone round the picture, up to its corners.
+    ahead = norm(sub(v.eye.at, v.eye.from))
+    side = tan(v.eye.fov * 0.5) * sqrt(1 + pow(v.width / v.height, 2))
+    dot(to, ahead) + reach * 1.5 > away / sqrt(1 + side * side)
+
+# How it lies on the card: `turned` is its way, how fast it leaves the edge and its seed, `size` how wide, how high and how
+# many seconds down, `paint` how much water, how much ice and how far out the foot is.
+define as_item(f: Fall) -> Copy:
+    drop = drop_of(f)
+    Copy{at: f.lip, turned: Quat{x: f.way.x, y: f.way.z, z: leaves_at(f), w: f.seed}, size: vec3(f.wide, drop, falls_for(drop)), paint: vec3(f.much, f.ice, leaves_at(f) * falls_for(drop))}
+
+# --- On the card ---
+
+define soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define dice_of(n: f32) -> f32:
+    x = sin(n * 12.9898 + 4.1) * 43758.5453
+    x - floor(x)
+
+define seen_at(place: Vec3, air: Air) -> Vec4: mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+
+define corner_of(corner: number, corners: list of PackedCorner, faces: list of Face) -> Corner:
+    face = faces[corner // 3]
+    which = corner % 3
+    unpacked_corner(corners[if which is 0 then face.a else if which is 1 then face.b else face.c])
+
+# How long it runs on the level before it goes over, in seconds.
+runs_up = 0.22
+
+# Where the water is `t` seconds after it left the edge and `x` metres from the middle, and how thick it stands out there.
+define on_fall(it: Copy, x: f32, t: f32, time: f32) -> Vec3:
+    fell = max(t, 0)
+    part = fell / it.size.z
+    # Lumps that go down with the water, and larger the farther it has come.
+    rides = t - time
+    lump = noise(vec3(x * 1.1 + it.turned.w, rides * 2.4, 3.5)) - 0.5
+    fine = noise(vec3(x * 3.1 + it.turned.w, rides * 5.5, 9.5)) - 0.5
+    loose = min(part, 1) * min(it.size.y * 0.09, 0.8) * (1 - it.paint.y)
+    # Ice stands out in columns.
+    column = (noise(vec3(x * 1.5 + it.turned.w, part * 1.6, 21)) * 1.5 + noise(vec3(x * 3.7, part * 2.5, it.turned.w)) * 0.6 - 0.5) * it.paint.y * min(it.size.y * 0.1, 0.9)
+    out = it.turned.z * t + (lump * 1.2 + fine * 0.5) * loose + column
+    aside = x * (1 + 0.16 * part * part) + (noise(vec3(x * 0.6, rides * 0.9, it.turned.w)) - 0.5) * loose * 0.7
+    # The edge is worn round, and it lands a little under the surface.
+    y = 0 - 0.5 * 9.81 * fell * fell - 0.04 - 0.05 * soft(-0.2, 0.1, t)
+    vec3(it.at.x + it.turned.x * out + it.turned.y * aside, it.at.y + y, it.at.z + it.turned.y * out - it.turned.x * aside)
+
+define stand_fall(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air) -> Surface:
+    c = corner_of(corner, corners, faces)
+    it = items[item]
+    x = (c.on.x - 0.5) * it.size.x
+    t = c.on.y * (it.size.z * 1.02 + runs_up) - runs_up
+    place = on_fall(it, x, t, air.time)
+    # Which way it faces, from what lies beside it.
+    side = sub(on_fall(it, x + 0.12, t, air.time), place)
+    below = sub(on_fall(it, x, t + 0.03, air.time), place)
+    n = norm(cross(below, side))
+    facing = if n.x * it.turned.x + n.z * it.turned.y + n.y * 0.5 < 0 then scale(n, -1) else n
+    at = seen_at(place, air)
+    Surface{at: at, place: place, facing: facing, paint: it.paint, on: vec2(x, t), own: vec3(it.size.x, it.size.z, it.turned.w), deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: quat_none()}
+
+define paint_fall(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    x = s.on.x
+    t = s.on.y
+    part = clamp(t / s.own.y, 0, 1)
+    much = s.paint.x
+    ice = s.paint.y
+    wide = pixel_wide(s.place, air)
+    rides = t - air.time
+    # Where rock under the edge parts it: this stands still, and opens the farther down it is.
+    parted = noise(vec3(x * 0.85 + s.own.z, t * 0.8, 41))
+    bends = (noise(vec3(x * 0.9, rides * 1.4, s.own.z)) - 0.5) * 0.5 * part
+    # Three sizes of strings. The same number of them come each second, so they are drawn out as the water goes faster.
+    a = noise(vec3((x + bends) * 2.2 + s.own.z, rides * 2.6, 5))
+    b = 0.5 + (noise(vec3((x + bends) * 6.5, rides * 6.5 + a, s.own.z + 7)) - 0.5) * soft(0.16, 0.04, wide)
+    c = 0.5 + (noise(vec3((x + bends * 0.6) * 19, rides * 15 + b * 1.5, s.own.z + 13)) - 0.5) * soft(0.055, 0.012, wide)
+    string = a * 0.42 + b * 0.34 + c * 0.24
+    # Whole and clear at the edge, then strings, then clouds of drops with air between.
+    holds = 0.14 + part * 0.3 - much * 0.2 + soft(0.58, 0.28, parted) * (0.08 + 0.2 * part)
+    rim = s.own.x * 0.5 * (0.9 + 0.1 * a) - abs(x) - (0.5 - parted) * 0.5 * min(s.own.x * 0.12, 1)
+    edge = soft(0, 0.12 + 0.5 * part, rim + (string - 0.5) * (0.25 + 0.7 * part))
+    there = soft(holds - 0.1, holds + 0.22, string) * edge
+    broken = soft(-0.05, 0.3, t + (a - 0.5) * 0.25)
+    covers = there * (0.45 + 0.5 * broken) * soft(0 - runs_up, 0 - runs_up * 0.4, t) * (1 - 0.35 * soft(0.75, 1, part))
+    # Ice closes it from the sides and in, and the last of the water runs down the middle.
+    frozen_to = ice * 1.25 - soft(0, 1, 1 - abs(x) / (s.own.x * 0.5)) * 0.3
+    # Icicles hang down as far as each has grown.
+    hangs = 0.25 + ice * 0.55 + noise(vec3(x * 3.1 + s.own.z, 2, 5)) * 0.35 + noise(vec3(x * 9 + s.own.z, 4, 5)) * 0.2
+    icy = soft(0, 0.12, frozen_to + (noise(vec3(x * 1.7, part * 3, s.own.z + 3)) - 0.5) * 0.35) * edge * soft(0, 0.02 + wide * 0.2, hangs - part)
+    if max(covers, icy) < 0.02: return vec4(0, 0, 0, 0)
+    ribs = noise_slope(vec3(x * 5.2 + s.own.z, t * 1.1, 17))
+    drips = noise_slope(vec3(x * 15, t * 2.6, s.own.z))
+    across_it = norm(vec3(s.facing.z, 0, 0 - s.facing.x))
+    leans = scale(across_it, ((a - 0.5) * 0.9 + (b - 0.5) * 0.7) * (1 - icy) - (ribs.x * 0.8 + drips.x * 0.45) * icy)
+    facing = norm(add(s.facing, leans))
+    glass = vec3(0.1, 0.17, 0.155)
+    white = scale(vec3(0.74, 0.8, 0.83), 0.3 + 0.85 * soft(0.25, 0.75, string))
+    wet = mix(glass, white, broken * (0.55 + 0.45 * soft(0.3, 0.6, string)))
+    blue = mix(vec3(0.11, 0.18, 0.21), vec3(0.6, 0.69, 0.74), soft(0.25, 0.85, ribs.w * 0.65 + drips.w * 0.35))
+    k = Skin{colour: mix(wet, blue, icy), facing: facing, rough: (0.2 + 0.7 * broken) * (1 - icy) + (0.18 + 0.4 * drips.w) * icy, metal: 0, glow: 0}
+    # The sun shines through it from behind.
+    shines = scale(k.colour, 0.22 + 0.12 * a - 0.12 * icy)
+    light = lit_leaf(k, s, shines, air, lamps, near_shade, far_shade, lamp_shade, open)
+    e = in_mist(finished(light, s.place, air), s.place, air, mist_picture)
+    vec4(e.x, e.y, e.z, covers * (1 - icy) + 0.97 * icy)
+
+# How far out from where it lands the pool is white.
+define foamy(it: Copy) -> f32: 0.35 + it.size.x * 0.28 + sqrt(it.size.y) * (0.35 + 0.75 * it.paint.x)
+
+# The pool boils where it lands, and rings go out from there. `on` is metres downstream and aside.
+define stand_foam(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air) -> Surface:
+    c = corner_of(corner, corners, faces)
+    it = items[item]
+    reach = foamy(it)
+    far = c.on.y * c.on.y
+    turn = c.on.x * 6.2831853
+    along = cos(turn) * far * reach * (if cos(turn) > 0 then 1.9 else 0.8)
+    aside = sin(turn) * (far * reach + it.size.x * 0.42 * min(c.on.y * 3, 1))
+    out = it.paint.z + along
+    boils = (1 - far) * (1 - far) * min(it.size.y * 0.03, 0.22) * (1 - it.paint.y)
+    y = 0.025 + boils * (noise(vec3(along * 1.7, air.time * 2.2, aside * 1.7)) * 1.6 - 0.2) + 0.03 * boils * sin(far * 24 - air.time * 5)
+    place = vec3(it.at.x + it.turned.x * out + it.turned.y * aside, it.at.y - it.size.y + y, it.at.z + it.turned.y * out - it.turned.x * aside)
+    at = seen_at(place, air)
+    Surface{at: at, place: place, facing: vec3(0, 1, 0), paint: it.paint, on: vec2(along, aside), own: vec3(far, it.size.y, it.turned.w), deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: quat_none()}
+
+define paint_foam(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, depths: Picture, behind: Picture, mist_picture: Picture) -> Vec4:
+    over = behind_at(s.place, air, depths, behind).w
+    if over < 0 or s.own.x > 0.995: return vec4(0, 0, 0, 0)
+    away = distance(s.place, air.eye)
+    # It is carried off downstream, and drawn out into threads.
+    x = s.on.x - air.time * 0.9
+    web = if away < 70 then threads(x * 1.3, s.on.y * 1.3, air.time * 0.5) else 0.72
+    small = if away < 25 then noise(vec3(x * 8, air.time * 1.3, s.on.y * 8)) else 0.5
+    n = noise(vec3(x * 0.8, air.time * 0.4, s.on.y * 0.8 + s.own.z))
+    much = clamp((1 - s.own.x) * (0.6 + 0.6 * s.paint.x) * (0.5 + 0.9 * n) + 0.35 * soft(0.25, 0, s.own.x), 0, 1) * (1 - s.paint.y)
+    foam = foam_seen(much, web, small) * soft(1, 0.8, s.own.x) * soft(0, 0.03, over)
+    if foam < 0.01: return vec4(0, 0, 0, 0)
+    k = Skin{colour: scale(vec3(0.7, 0.76, 0.78), 0.4 + 0.35 * small + 0.35 * web), facing: norm(vec3((n - 0.5) * 0.9, 1, (small - 0.5) * 1.1 + (web - 0.6) * 0.7)), rough: 0.8, metal: 0, glow: 0}
+    c = in_mist(finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air), s.place, air, mist_picture)
+    vec4(c.x, c.y, c.z, foam * 0.92)
+
+# The first of the puffs are what is thrown up where it lands, and the rest the mist that hangs there and drifts off.
+thrown_up = 26
+
+define stand_mist(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, blows: list of Vec4, air: Air) -> Surface:
+    c = corner_of(corner, corners, faces)
+    it = items[item]
+    n = c.on.x + it.turned.w * 3
+    drop = it.size.y
+    leaps = c.on.x < thrown_up - 0.5
+    life = if leaps then 0.55 + 0.07 * sqrt(drop) + 0.35 * dice_of(n) else 3.5 + 0.35 * drop + 2.5 * dice_of(n)
+    turns = air.time / life + dice_of(n + 0.3)
+    age = turns - floor(turns)
+    # Another place each time it is born.
+    m = n + floor(turns) * 7.3
+    side = (dice_of(m + 0.11) - 0.5) * it.size.x * 0.95
+    a = dice_of(m + 0.57) * 6.2831853
+    old = age * life
+    hard = sqrt(drop) * (0.55 + 0.6 * dice_of(m + 0.77))
+    edit out = it.paint.z
+    edit aside = side
+    edit up: f32 = 0
+    edit size: f32 = 0
+    if leaps:
+        out += (0.25 + 0.5 * cos(a)) * hard * old
+        aside += sin(a) * hard * old * 0.55
+        up = hard * old * 0.95 - 3.4 * old * old
+        size = (0.16 + 0.075 * drop) * (0.35 + 1.1 * age)
+    else:
+        spread = 1 - exp(0 - old * 0.5)
+        out += (0.25 + 0.75 * dice_of(m + 0.9)) * drop * 0.42 * spread
+        aside += sin(a) * drop * 0.3 * spread
+        up = drop * (0.06 + 0.3 * dice_of(m + 0.4) * spread)
+        size = drop * (0.1 + 0.16 * spread) + 0.3
+    w = blows[0]
+    lifts = if leaps then 0.15 else 0.6
+    middle = vec3(it.at.x + it.turned.x * out + it.turned.y * aside + w.x * old * lifts, it.at.y - drop + up, it.at.z + it.turned.y * out - it.turned.x * aside + w.z * old * lifts)
+    right = norm(cross(air.ahead, vec3(0, 1, 0)))
+    above = cross(right, air.ahead)
+    place = add(middle, add(scale(right, c.at.x * size), scale(above, c.at.y * size)))
+    at = seen_at(place, air)
+    strong = (if leaps then soft(0, 0.12, age) * soft(1, 0.35, age) * 0.8 else soft(0, 0.2, age) * soft(1, 0.45, age) * 0.17) * (0.45 + 0.55 * it.paint.x) * (1 - it.paint.y)
+    Surface{at: at, place: place, facing: scale(air.ahead, -1), paint: vec3(strong, if leaps then 1 else 0, size), on: vec2(c.at.x, c.at.y), own: vec3(m, middle.y, age), deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: quat_none()}
+
+define paint_mist(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, behind: Picture, mist_picture: Picture) -> Vec4:
+    round = 1 - s.on.x * s.on.x - s.on.y * s.on.y
+    over = behind_at(s.place, air, depths, behind).w
+    if round <= 0 or over <= 0: return vec4(0, 0, 0, 0)
+    leaps = s.paint.y
+    m = s.own.x * 1.7
+    large = noise(vec3(s.on.x * 1.9 + m, s.on.y * 1.9 - s.own.z * 1.5, m))
+    small = noise(vec3(s.on.x * 5.5 + m, s.on.y * 5.5 + s.own.z * 3, m + 5))
+    grains = noise(vec3(s.on.x * 17 + m, s.on.y * 17 + s.own.z * 6, m + 9))
+    cloud = large * 0.62 + small * 0.38
+    drops = soft(0.42, 0.72, large * 0.35 + small * 0.35 + grains * 0.3)
+    thick = round * round * (soft(0.25, 0.75, cloud) * (1 - leaps) + drops * leaps) * s.paint.x
+    # Softly in behind the rock, and nothing right in front of the eye.
+    away = distance(s.place, air.eye)
+    seen = thick * soft(0, s.paint.z * 0.7, over) * soft(0.3, 1.5 + s.paint.z * 2, away)
+    if seen < 0.004: return vec4(0, 0, 0, 0)
+    way = scale(sub(s.place, air.eye), 1 / max(away, 0.001))
+    towards = dot(way, air.sun)
+    sun = sun_at(s.place, air.sun, air, near_shade, far_shade)
+    # Drops throw most of the light on, the way it goes, and a little back in a bow.
+    forward = 0.34 + 1.5 * pow(max(towards, 0), 6)
+    bow = bow_at(towards)
+    light = add(scale(times(air.sunlight, add(vec3(forward, forward, forward), scale(bow, 1 - leaps))), sun), scale(mix(air.horizon, air.above, 0.5), 0.75))
+    c = in_mist(finished(light, s.place, air), s.place, air, mist_picture)
+    vec4(c.x, c.y, c.z, min(seen, 1))
+
+# The rainbow, by the cosine to the sun: red outermost, 42 degrees from the shadow of one's own head.
+define bow_at(towards: f32) -> Vec3:
+    scale(vec3(band_at(towards, 0.7396), band_at(towards, 0.7501), band_at(towards, 0.7604)), 0.9)
+
+define band_at(towards: f32, middle: f32) -> f32: soft(0.013, 0, abs(towards + middle))
+
+# --- Tests ---
+
+define test_a_brook_falls_where_the_ground_does():
+    places = [vec3(0, 12, 0), vec3(2, 11.9, 0), vec3(4, 3, 0), vec3(6, 2.9, 0), vec3(8, 2.8, 0), vec3(8.3, 2.3, 0), vec3(10, 2.2, 0)]
+    all = falls_along(places, [2, 2, 3, 3, 1, 1, 1], 0.4)
+    require length(all) is 2
+    require all[0].lip is places[1] and all[0].foot is places[2] and all[0].wide is 4
+    require all[1].lip is places[4] and all[1].foot is places[5]
+    require falls_along([], []) is []
+
+define test_it_lands_at_its_foot(high: number, out: number):
+    if high < 1 or high > 60 or out < 1 or out > 40: return
+    f = a_fall(vec3(3, high, 2), vec3(3 + out, 0, 2), 4)
+    require leaves_at(f) * falls_for(drop_of(f)) >= out * 0.999
+    require fall_wets(f, vec3(3 + leaves_at(f) * falls_for(high), 0, 2)) is 1
+
+define test_ice_makes_it_quiet_and_dry():
+    f = a_fall(vec3(0, 9, 0), vec3(0, 0, 2), 4)
+    held = Fall{..f, ice: 1}
+    require fall_loud(held, f.foot) < fall_loud(f, f.foot) * 0.5
+    require fall_wets(held, f.foot) is 0 and magnitude(fall_pushes(held, f.foot)) is 0
+    require magnitude(fall_pushes(f, f.foot)) > 1

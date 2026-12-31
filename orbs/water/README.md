@@ -1,6 +1,6 @@
 # water
 
-Water that runs, falls and breaks dams, and a sea that rolls.
+Water that runs, floods and breaks dams, waterfalls, and a sea that rolls.
 
 ```orion
 edit w = new_water(vec3(-32, 0, -32), 128, 128, 0.5, (p: Vec3) -> f32: high_at(land, p))
@@ -17,3 +17,4 @@ draw_scene(edit render, view, land + draw_sea(edit sheet, sea, view))
 |---|---|
 | [`water`](docs/water.md) | rivers, floods, lakes and falls over any ground; it carries what floats and brings down walls |
 | [`sea`](docs/sea.md) | waves, surf and ships, rings round who wades, and the look under the surface |
+| [`waterfall`](docs/waterfall.md) | sheets that break up as they fall, foam, spray, mist and ice; what is heard, wetted and pushed |
