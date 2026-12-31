@@ -47,6 +47,8 @@ static int key_of(LPARAM l) {
     return 0;
 }
 
+#define WM_SCREENS (WM_APP + 41)
+static void screens_changed(void);
 static int kept_now;
 static void pads_begin(void);
 
@@ -279,6 +281,9 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
         if (GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) SetWindowPos(w, NULL, to->left, to->top, to->right - to->left, to->bottom - to->top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
+    /* A screen was pulled out, came back after sleep or has another size. */
+    case WM_DISPLAYCHANGE: PostMessageW(w, WM_SCREENS, 0, 0); break;
+    case WM_SCREENS: screens_changed(); return 0;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         if (!(l & (1 << 30))) event_add(EV_KEY_DOWN, key_of(l), 0, 0);
         /* Alt+F4 and the like are for the system. */
@@ -550,6 +555,25 @@ i64 wnd_to_screen(i64 i) {
     stand_on(&screens[i], r.right - r.left, r.bottom - r.top);
     if (is_large) ShowWindow(window, SW_MAXIMIZE);
     return 0;
+}
+
+/* One that fills its screen fills the one it has now, and one that stands where no screen is any more comes in on the nearest. It is asked
+ * after Windows has moved what it moves by itself. */
+static void screens_changed(void) {
+    if (!window || IsIconic(window)) return;
+    MONITORINFO on = {.cbSize = sizeof on};
+    RECT now;
+    GetWindowRect(window, &now);
+    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &on)) return;
+    if (fills_now()) {
+        RECT r = on.rcMonitor;
+        if (!EqualRect(&r, &now)) SetWindowPos(window, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    } else if (!IsZoomed(window)) {
+        /* The title has to be within reach. */
+        POINT title = {(now.left + now.right) / 2, now.top + 8};
+        one_screen to = {.whole = on.rcMonitor, .free = on.rcWork};
+        if (!MonitorFromPoint(title, MONITOR_DEFAULTTONULL)) stand_on(&to, min(now.right - now.left, to.free.right - to.free.left), min(now.bottom - now.top, to.free.bottom - to.free.top));
+    }
 }
 
 /* The inside gets this size, in pixels. One that fills the screen stays as it is. */
