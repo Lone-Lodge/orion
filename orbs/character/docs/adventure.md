@@ -160,7 +160,7 @@ loop s in splashes_heard(edit wet, a, dt):
 
 with `wades` in `sea` in every picture for the wake. `country` is a `Vista`, and `waters(country, screen.time)` draws them.
 
-`posture` on the figure puts right how it moves, as a hand that does not reach. Press the figure in the editor and take **Pose** to pull it so: see [`animate`](../../animate/README.md).
+`posture` on the figure puts right how it moves, as a hand that does not reach. Pull its hand, foot or head in the editor: see [`animate`](../../animate/README.md).
 
 A plain wall cannot be climbed, only what one reaches the top of. `climbable = true` beside `solid` makes a thing one that can:
 a rock, a ladder, ivy. Hands and feet take hold of whatever stands out from it, if that is climbable too.
