@@ -159,7 +159,8 @@ effect shield:
 
 | | | unless said |
 |---|---|---|
-| `fills` | a `stream` that begins at a point, opens along the `way` and ends where that does, a `dome` that is held up towards the `way`, or a `ball` | `ball` |
+| `fills` | a `stream` that begins at a point, opens along the `way` and ends where that does, a `dome` that is held up towards the `way`, a `ball`, or `air`: the light in the dust round a fire | `ball` |
+| `ahead` | so much of the `way` ahead of the effect, as for a `lamp` | 0 |
 | `wide` `thick` | how far out it goes, and how much of that the wall of a dome is | 1, 0.08 |
 | `flows` `folds` `whirl` | metres a second, how many folds there are across it, and how much they are bent | 3, 3, 0.7 |
 | `colours` `glows` | one to four, from what is hottest to what is nearly out | fire |
@@ -171,6 +172,9 @@ it burns, so that a shield can be held at 0.4 and flare to 1.5.
 
 It burns hottest where something solid stands in it or behind it, by itself. `flare_up(edit fx, at, hard)` tells it of a blow: a hot spot there, that a dome
 flows away from, and a ring that goes out over it.
+
+**A fire that does not light the air looks laid on the picture.** Give each strong one a `volume` that fills `air`, `wide` as far as its light is seen. What
+stands before it is dark against it. With `whirl = 0` it has no dust in it, and costs next to nothing: right for a torch. `fire`, `torch` and `burst` have it.
 
 Light that reaches skin and thin parts is said with a `lamp` beside it, as for all else. What it does in there is `shone_through` in `render`.
 
