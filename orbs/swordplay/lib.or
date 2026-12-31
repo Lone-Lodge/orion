@@ -140,7 +140,7 @@ flow_gives = 0.15
 # So far into the way to where it hits one can still think better of it, and leap aside instead.
 turns_back_until = 0.4
 # So far into the way to where it hits a blow is held back.
-held_back_at = 0.74
+public held_back_at = 0.74
 
 public define swordsman(s: SwordStyle) -> Swordsman:
     example swordsman(SwordStyle{strokes: [], life: 80, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}).life is 80
@@ -170,16 +170,14 @@ public define fences(edit m: Swordsman, s: SwordStyle, wish: Wish, dt: f32) -> l
     if m.stroke >= 0:
         k = s.strokes[m.stroke]
         # Still down: it was a heavy one that was meant, and the light one was only the way back to it.
-        if m.held and k.held is not "" and not m.landed and m.since >= is_held_after:
+        if m.held and k.held is not "" and not m.landed and m.since + dt >= min(is_held_after, k.lands):
             m.breath = min(m.breath + k.breath, s.breath)
             begins_with(edit m, s, place_of(s, k.held), wish.way)
             m.held = true
             return append(news, begins(k.held))
         # Held back with all one's weight, until the button is let go of or there is no more to gather.
-        if m.held and k.charges > 0 and not m.landed and m.since >= k.lands * held_back_at and m.charged < k.charges:
-            m.charged = min(m.charged + dt, k.charges)
-            return news
-        m.since += dt
+        if is_held_back(m, s): m.charged = min(m.charged + dt, k.charges)
+        else: m.since += dt
         if not m.landed and k.lands >= 0 and m.since >= k.lands:
             m.landed = true
             news = append(news, lands(k.name))
@@ -232,7 +230,7 @@ define next_after(m: Swordsman, s: SwordStyle) -> number:
         next = if follows is not "" then place_of(s, follows) else begun_by(s, m.heard)
         if next < 0: return no_stroke
         # Who has put his weight into a blow has to let it go: a leap comes out of it early on, and again when half of what follows is over.
-        leaps = s.strokes[next].sort is StrokeSort.leap and k.sort is not StrokeSort.reel and k.sort is not StrokeSort.leap and (m.since < k.lands * turns_back_until or m.landed and m.since >= (k.lands + k.opens) * 0.5)
+        leaps = s.strokes[next].sort is StrokeSort.leap and k.sort is not StrokeSort.reel and k.sort is not StrokeSort.leap and (m.since < k.lands * turns_back_until or is_held_back(m, s) or m.landed and m.since >= (k.lands + k.opens) * 0.5)
         return if m.since >= k.opens or leaps then next else no_stroke
     if m.last >= 0 and m.past < follows_within:
         follows = get_or(s.strokes[m.last].then, m.heard, "")
@@ -281,6 +279,13 @@ public define harm_now(m: Swordsman, s: SwordStyle) -> f32:
     if m.stroke < 0: return 0
     k = s.strokes[m.stroke]
     k.harm * (1 + flow_gives * m.flow) * (1 + (if k.charges > 0 then m.charged / k.charges else 0))
+
+# Whether a blow is held back just now, and gathers: its button is still down and there is more to gather.
+public define is_held_back(m: Swordsman, s: SwordStyle) -> truth:
+    example is_held_back(swordsman(SwordStyle{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}), SwordStyle{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}) is false
+    if m.stroke < 0 or m.landed or not m.held: return false
+    k = s.strokes[m.stroke]
+    k.charges > 0 and m.since >= k.lands * held_back_at and m.charged < k.charges
 
 # Straight into a stroke, out of whatever was done: the answer to a blow that was turned back. False when the style has none called so.
 # no example: changes what it is given - proven by test_a_button_that_is_held_gives_a_heavy_one
@@ -337,7 +342,7 @@ define swung(u: f32) -> f32:
 # How fast the stroke takes one along now, metres a second: softly up and down again. A blow is wound up where one stands, and the step into it comes with the blade.
 public define goes_now(m: Swordsman, s: SwordStyle) -> f32:
     example goes_now(swordsman(SwordStyle{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}), SwordStyle{strokes: [], life: 1, breath: 1, power: 1, breath_back: 1, power_back: 1, parries: 0, guard: "", guard_from: 0}) is 0
-    if m.stroke < 0 or m.stops > 0: return 0
+    if m.stroke < 0 or m.stops > 0 or is_held_back(m, s): return 0
     k = s.strokes[m.stroke]
     begins_at = if k.lands > 0 then k.lands * 0.4 else 0
     ends_at = if k.lands > 0 then k.lands * 1.12 else k.opens
@@ -435,6 +440,15 @@ define test_a_button_that_is_held_gives_a_heavy_one():
     m = swordsman(s)
     _ = goes_for(edit m, s, Wish{asks: ["light"], holds: true}, 0.3)
     require goes_for(edit m, s, Wish{}, 0.4) is [lands("hard")] and harm_now(m, s) is 3
+    # Held back he stands where he is, and can still leap aside.
+    m = swordsman(s)
+    _ = goes_for(edit m, s, Wish{asks: ["light"], holds: true}, 0.55)
+    require is_held_back(m, s) and goes_now(m, s) is 0
+    require goes_for(edit m, s, Wish{asks: ["aside"], holds: true}, 0.1) is [begins("roll")]
+    # On a slow computer too, where one step goes past the moment the light one lands.
+    m = swordsman(s)
+    _ = fences(edit m, s, Wish{asks: ["light"], holds: true}, 0.01)
+    require fences(edit m, s, Wish{holds: true}, 0.25) is [begins("hard")]
     require begins_now(edit m, s, "two") and not begins_now(edit m, s, "nothing")
 
 define test_blows_in_time_take_more():
