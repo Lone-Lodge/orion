@@ -1911,6 +1911,8 @@ static int kind_comes(i64 id, int kind) {
     if (!t->pipelines[kind]) t->pipelines[kind] = pipeline_begin(t, kind, 0);
     making *it = t->pipelines[kind];
     MAKING_LOCK();
+    /* Those who make rest while all that is left is `later`, so they are told that this one no longer is. */
+    if (!it->wanted && !it->begun) MAKING_TELL();
     it->wanted = 1;
     int comes = !it->done;
     MAKING_GIVE();
