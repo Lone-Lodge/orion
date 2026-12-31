@@ -19,6 +19,8 @@ die() { echo "prove: $*" >&2; exit 1; }
 answer() { gh api "repos/$REPO/commits/$1/status?per_page=100" --jq ".statuses[] | select(.context == \"$2\") | .state" | head -1 | tr -d '\r'; }
 
 if [ "${1:-}" = answer ]; then answer "$2" "$3"; exit; fi
+# Read whole before it begins: one may change this file while it runs.
+main() {
 dev="" all=""
 for word in "$@"; do case "$word" in dev) dev=yes ;; all) all=yes ;; *) sed -n '2,8p' "$0"; exit 1 ;; esac; done
 
@@ -67,3 +69,5 @@ keep=(-f state=$state -f context="$name" -f description="$what, $((SECONDS - beg
 if gh api "repos/$REPO/statuses/$about" "${keep[@]}" --jq '"prove: \(.context) \(.state), \(.description)"'; then :
 else echo "prove: $name $state for $about, but GitHub did not take the answer: $what"; exit 1; fi
 [ $state = success ] || { echo "logs: $room/dist/.gates/"; exit 1; }
+}
+main "$@"; exit
