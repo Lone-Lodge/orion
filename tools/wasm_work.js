@@ -4,12 +4,13 @@
 //
 //   const { countWork } = require('./wasm_work.js');
 //   countWork(bytes) -> bytes
+//   countWork(bytes, { copies: true })     each 16 bytes that are copied or filled at once count as an instruction too
 //
 // The count is added where the way through a function may part: once for all that is done up to the next such place.
 
 const COUNTER = 'orion_work';
 
-function countWork(bytes) {
+function countWork(bytes, { copies = false } = {}) {
   let at = 8;
   const whole = () => { let out = 0, by = 1; for (;;) { const b = bytes[at++]; out += (b & 127) * by; if (b < 128) return out; by *= 128; } };
   const skip = () => { while (bytes[at++] > 127); };
@@ -37,7 +38,7 @@ function countWork(bytes) {
     }
   }
   at = find(6).from;
-  const own = whole(), globalsFrom = at, counter = leb(globals + own);
+  const own = whole(), globalsFrom = at, counter = leb(globals + own), long = leb(globals + own + 1);
 
   // Past what stands after an instruction.
   const place = () => { const align = whole(); if (align & 64) skip(); skip(); };
@@ -87,9 +88,15 @@ function countWork(bytes) {
     end += bytes.copy(out, end, localsFrom, at);
     let from = at, n = 0;
     while (at < stop) {
-      const op = bytes[at++];
+      const here = at, op = bytes[at++];
       past(op);
       n++;
+      // How much stands last before it: that is kept, added, and laid back.
+      if (copies && op === 0xfc && (bytes[here + 1] === 10 || bytes[here + 1] === 11)) {
+        end += bytes.copy(out, end, from, here);
+        put([0x24, ...long, 0x23, ...counter, 0x23, ...long, 0xad, 0x42, 4, 0x88, 0x7c, 0x24, ...counter, 0x23, ...long]);
+        from = here;
+      }
       if (!PARTS.has(op)) continue;
       // The `end` of a block alone is nothing to do.
       if (at - from > 1 || op !== 0x0b) { put([0x23, ...counter, 0x42, ...signed(n), 0x7c, 0x24, ...counter]); }
@@ -109,7 +116,7 @@ function countWork(bytes) {
   const parts = [bytes.subarray(0, 8)];
   for (const { id, from, to } of sections) {
     let body = [bytes.subarray(from, to)];
-    if (id === 6) body = [Buffer.from(leb(own + 1)), bytes.subarray(globalsFrom, to), Buffer.from([0x7e, 1, 0x42, 0, 0x0b])];
+    if (id === 6) body = [Buffer.from(leb(own + 2)), bytes.subarray(globalsFrom, to), Buffer.from([0x7e, 1, 0x42, 0, 0x0b, 0x7f, 1, 0x41, 0, 0x0b])];
     if (id === 7) body = [Buffer.from(leb(names + 1)), bytes.subarray(namesFrom, to), Buffer.from([COUNTER.length, ...Buffer.from(COUNTER), 3, ...counter])];
     if (id === 10) body = [out.subarray(0, end)];
     parts.push(Buffer.from([id, ...leb(body.reduce((sum, it) => sum + it.length, 0))]), ...body);

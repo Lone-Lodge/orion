@@ -10017,6 +10017,16 @@ define held_said(d: table, decls: [table]) -> table:
         loop one in decls where get(one, "kind") is "Fn" and get(one, "name") is get(value, "callee") and length(get_list(one, "generics")) is 0:
             if length(says) is 0 or type_src_text(says[0]) is not type_src_text(get_map(one, "ret")): says = append(says, get_map(one, "ret"))
         if length(says) is 1 and get_or(says[0], "name", "") is not "__nothing": return says[0]
+    if get(value, "kind") is "ListLit" and length(get_list(value, "items")) > 0:
+        edit each = ""
+        loop item in get_list(value, "items"):
+            is_part = get(item, "kind") is "Float" or (get(item, "kind") is "Unary" and get(get_map(item, "operand"), "kind") is "Float")
+            its = if is_part then "f64" else held_seen(item)
+            if its is "" or (each is not "" and each is not its and not (has(["number", "f64"], each) and has(["number", "f64"], its))):
+                each = ""
+                break
+            if each is not "f64": each = its
+        if each is not "": return {"kind": "List", "elem": {"kind": "Named", "name": each}}
     named = held_seen(value)
     if named is "": compile_error("orion: ERROR at {otir_where(dfv_line(d), dfv_col(d))} - say what `{get(d, "name")}` is, since it is kept: `edit {get(d, "name")}: T = ..`")
     {"kind": "Named", "name": named}
@@ -10039,14 +10049,20 @@ define held_made(d: table, orb: text, number: number, decls: [table]) -> [table]
         {"kind": "MutLet", "name": "__was", "value": read, "decl_type": said, "line": line, "col": col},
         {"kind": "ExprStmt", "expr": {"kind": "Ident", "name": "__was", "line": line, "col": col}}
     ]}
+    take_it = "__take_{name}_{number}"
+    empty = {"kind": "ExprStmt", "expr": {"kind": "Call", "callee": "slot_set", "args": [key, {"kind": "Str", "value": "", "line": line, "col": col}], "line": line, "col": col}}
+    all_read = get_list(reads, "stmts")
+    takes = {"kind": "Block", "stmts": [all_read[0], all_read[1], empty, all_read[2]]}
     writes = {"kind": "Block", "stmts": [{"kind": "ExprStmt", "expr": {"kind": "Call", "callee": "slot_set", "args": [key, {"kind": "Ident", "name": name, "line": line, "col": col}], "line": line, "col": col}}]}
     one: table = {"kind": "Fn", "generics": [], "ret": {"kind": "Named", "name": "__nothing"}, "uses": "", "defers": 0, "edits": 0, "pub": 1, "line": line, "col": col}
-    call: table = {"kind": "Call", "callee": get_it, "args": [], "keeps": put_it, "line": line, "col": col}
+    edit call: table = {"kind": "Call", "callee": get_it, "args": [], "keeps": put_it, "line": line, "col": col}
+    if not has(["number", "f64", "f32", "truth", "text"], type_src_text(said)): call = set(call, "takes", take_it)
     slot_set(otir_k2("heldas", orb, name), call)
     [
         set(set(set(set(one, "name", get_it), "params", []), "ret", said), "body", reads),
         set(set(set(one, "name", put_it), "params", [{"name": name, "type": said, "edit": 0}]), "body", writes),
-        {"kind": "Const", "name": name, "value": set(map_remove(call, "keeps"), "held", 1), "line": line, "col": col}
+        set(set(set(set(one, "name", take_it), "params", []), "ret", said), "body", takes),
+        {"kind": "Const", "name": name, "value": set(map_remove(map_remove(call, "keeps"), "takes"), "held", 1), "line": line, "col": col}
     ]
 
 # `decls` with every `edit name = value` at the top made into functions, and the functions
@@ -10071,6 +10087,11 @@ define with_held(decls: [table]) -> [table]:
             number += 1
         else: out = append(out, d)
     if not slot_has(otir_k1("heldany", "")): return decls
+    # Which functions say what they answer, for `held_apart`.
+    edit fns: table of number = {}
+    if slot_has(otir_k1("heldfns", "")): fns = slot_get(otir_k1("heldfns", ""))
+    loop d in out where get(d, "kind") is "Fn" and length(get_list(d, "generics")) is 0 and get_or(get_map(d, "ret"), "name", "") is not "__nothing": fns[get(d, "name") as text] = 1
+    slot_set(otir_k1("heldfns", ""), fns)
     orb = ""
     loop i, d in out:
         if get(d, "kind") is "OrbMark": orb = get(d, "name")
@@ -10086,7 +10107,7 @@ define held_in(d: table, orb: text) -> table:
     loop name in held_of(orb) where not has(params, name):
         names = append(names, name)
         exprs = append(exprs, held_as(orb, name))
-    files: [text] = slot_get(otir_k1("heldfiles", ""))
+    files: [text] = if slot_has(otir_k1("heldfiles", "")) then slot_get(otir_k1("heldfiles", "")) else []
     loop file in files where file is not orb and file is not "" and (orb is "" or is_own_file(orb)) and is_own_file(file) and not has(params, file):
         if held_binds(get_map(d, "body"), file): continue
         names = append(names, file)
@@ -10135,7 +10156,7 @@ define held_beside(node: table, names: [text], exprs: [table]) -> table:
 
 # `hits` for the functions that read and write it, "" for any other.
 define held_name(made: text) -> text:
-    if not starts_with(made, "__keep_") and not starts_with(made, "__held_"): return ""
+    if not starts_with(made, "__keep_") and not starts_with(made, "__held_") and not starts_with(made, "__take_"): return ""
     parts = split(made, "_")
     part(made, 7, length(made) - length(parts[length(parts) - 1]) - 1)
 
@@ -10153,10 +10174,154 @@ define held_given(s: table, names: [text], exprs: [table]) -> table:
         if length(held) is 0:
             compile_error("orion: ERROR at {otir_where(dfv_line(one), dfv_col(one))} - the file `{name}` keeps no `{get(one, "name")}`; it would be `edit {get(one, "name")} = ..` at the top of it")
             return {"kind": "ExprStmt", "expr": {"kind": "Int", "value": "0"}}
-        return held_put(held, subst_expr(get_map(one, "value"), names, exprs), s)
+        whole = set(map_remove(map_remove(map_remove(s, "part"), "moved"), "way"), "name", get(one, "name"))
+        return held_changed(whole, held, subst_expr(get_map(one, "value"), names, exprs))
     if get(s, "kind") is "MutLet" or has(s, "decl_type"):
         compile_error("orion: ERROR at {otir_where(dfv_line(s), dfv_col(s))} - `{name}` is kept at the top of this file; write `{name} = ..` to change it, or call this one something else")
-    held_put(exprs[subst_find(names, name)], subst_expr(get_map(s, "value"), names, exprs), s)
+    held_changed(s, exprs[subst_find(names, name)], subst_expr(get_map(s, "value"), names, exprs))
+
+# `xs[i] = v`, `xs = append(xs, v)` and `hero.at = v` where the value lies: it is taken out of its slot, so
+# that nobody else holds it and nothing is copied, and put back. What calls a function is worked out
+# before that, for the function may read what is kept.
+define held_changed(s: table, held: table, value: table) -> table:
+    if not has(held, "takes"): return held_put(held, value, s)
+    what = HeldWhat{own: "__mine_{get(s, "name")}", read: get(held, "callee") as text}
+    apart = held_apart(value, what, [])
+    if not apart.is_calm or not apart.reads: return held_put(held, value, s)
+    line = dfv_line(s)
+    col = dfv_col(s)
+    change = set(set(s, "name", what.own), "value", apart.node)
+    stmts = apart.first + [held_out(held, what.own, s), change, held_put(held, {"kind": "Ident", "name": what.own, "line": line, "col": col}, s)]
+    {"kind": "ExprStmt", "expr": {"kind": "Block", "edits": 1, "stmts": stmts, "line": line, "col": col}, "line": line, "col": col}
+
+# `edit own = ` what is kept, which its slot no longer has.
+define held_out(held: table, own: text, at: table) -> table:
+    taken = {"kind": "Call", "callee": get(held, "takes"), "args": [], "line": dfv_line(at), "col": dfv_col(at)}
+    {"kind": "MutLet", "name": own, "value": taken, "line": dfv_line(at), "col": dfv_col(at)}
+
+# What is kept, as it stands in a tree: the call of `read`, the name `root`, or `root.field` when `root` is a file.
+type HeldWhat: own: text, read: text = "", root: text = "", field: text = ""
+
+define is_held_here(node: table, what: HeldWhat) -> truth:
+    kind = get(node, "kind")
+    if kind is "Call": return what.read is not "" and get(node, "callee") is what.read
+    if what.root is "": return false
+    if what.field is "": return kind is "Ident" and get(node, "name") is what.root
+    kind is "Field" and get(node, "field") is what.field and get(get_map(node, "object"), "kind") is "Ident" and get(get_map(node, "object"), "name") is what.root
+
+# `first` are the lines before, `reads` whether what is kept is in it, and `is_calm` whether nothing else can run in it.
+type HeldApart: node: table, first: list of table = [], reads: truth = false, is_calm: truth = true
+
+define held_is_calm_call(callee: text) -> truth: has(["append", "set", "__set_inplace", "__push_inplace", "length", "get", "get_or", "has", "at", "map_remove", "part"], callee)
+
+# Does nothing in here call a function?
+define held_is_calm(node: table) -> truth:
+    kind = get_or(node, "kind", "")
+    if kind is "" or own_is_leaf(node) or kind is "Lambda": return true
+    if kind is "MethodCall" or kind is "Perform" or kind is "Question" or (kind is "Call" and not held_is_calm_call(get(node, "callee"))): return false
+    loop kid in own_kids(node, "read", "read"):
+        if not held_is_calm(kid.n): return false
+    true
+
+# Is the type of this known without asking where it goes?
+define held_says(node: table) -> truth:
+    kind = get_or(node, "kind", "")
+    if kind is "Str" or kind is "Cast": return true
+    if kind is "Call":
+        fns: table of number = slot_get(otir_k1("heldfns", ""))
+        return has(fns, get(node, "callee") as text) or has(["to_text", "to_whole", "to_real", "length", "text_of"], get(node, "callee") as text)
+    if kind is "Binary": return has(["and", "or", "==", "!=", "<", ">", "<=", ">="], get(node, "op") as text) or held_says(get_map(node, "left")) or held_says(get_map(node, "right"))
+    if kind is "Question": return held_says(get_map(node, "inner"))
+    if kind is "ExprStmt": return held_says(get_map(node, "expr"))
+    if kind is "Block":
+        stmts = get_list(node, "stmts")
+        return length(stmts) > 0 and held_says(stmts[length(stmts) - 1])
+    if kind is "If": return held_says(get_map(node, "then")) or held_says(get_map(node, "else"))
+    if kind is "Match":
+        loop arm in get_list(node, "arms"): if held_says(get_map(arm, "body")): return true
+    false
+
+# `node` with what is kept by the name `what.own`.
+define held_apart(node: table, what: HeldWhat, first: [table]) -> HeldApart:
+    kind = get_or(node, "kind", "")
+    if is_held_here(node, what): return HeldApart{node: {"kind": "Ident", "name": what.own, "line": dfv_line(node), "col": dfv_col(node)}, first: first, reads: true}
+    if kind is "Ident" or kind is "Int" or kind is "Str" or kind is "Float" or kind is "Lambda": return HeldApart{node: node, first: first}
+    waits = kind is "Binary" and (get(node, "op") is "and" or get(node, "op") is "or")
+    is_other = not has(["Call", "Binary", "Unary", "Field", "Index", "StructCons", "ListLit", "MapLit"], kind)
+    if waits or is_other or (kind is "Call" and not held_is_calm_call(get(node, "callee"))):
+        if held_is_calm(node): return HeldApart{node: node, first: first}
+        # Only what says its type itself can have a line of its own.
+        if not held_says(node): return HeldApart{node: node, is_calm: false}
+        name = "{what.own}_{dfv_line(node)}_{dfv_col(node)}"
+        let_it = {"kind": "MutLet", "name": name, "value": node, "line": dfv_line(node), "col": dfv_col(node)}
+        return HeldApart{node: {"kind": "Ident", "name": name, "line": dfv_line(node), "col": dfv_col(node)}, first: append(first, let_it)}
+    edit out = HeldApart{node: node, first: first}
+    loop key in own_reads(node):
+        its = held_apart(get_map(node, key), what, out.first)
+        out = HeldApart{node: set(out.node, key, its.node), first: its.first, reads: out.reads or its.reads, is_calm: out.is_calm and its.is_calm}
+    many = if kind is "Call" then "args" else if kind is "ListLit" then "items" else if kind is "MapLit" then "pairs" else if kind is "StructCons" then "fields" else ""
+    if many is "": return out
+    is_bare = many is "args" or many is "items"
+    edit parts = get_list(node, many)
+    loop i, one in parts:
+        its = held_apart(if is_bare then one else get_map(one, "value"), what, out.first)
+        parts[i] = if is_bare then its.node else set(one, "value", its.node)
+        out = HeldApart{node: out.node, first: its.first, reads: out.reads or its.reads, is_calm: out.is_calm and its.is_calm}
+    out.node = set(out.node, many, parts)
+    out
+
+# `kept.xs = append(kept.xs, v)` and `kept.xs[i].x = v` are several lines: the parser has taken each part out under a name
+# of its own (`__part_..`), and the last line puts it all back. Those lines from `at` with what is kept taken out of its
+# slot meanwhile, or [] for any other. The last of them is the one that writes the name.
+define held_run(stmts: [table], at: number, names: [text], exprs: [table]) -> [table]:
+    none_of = part(stmts, 0, 0)
+    if get(stmts[at], "kind") is not "MutLet" or not starts_with(get(stmts[at], "name"), "__part_"): return none_of
+    root = held_root(stmts[at])
+    if root is "" or not is_held_name(root, names, exprs): return none_of
+    last = held_run_end(stmts, at, root)
+    if last < 0: return none_of
+    kept = exprs[subst_find(names, root)]
+    is_file = has(kept, "file")
+    put = get_map(stmts[last], "value")
+    if is_file and get(put, "kind") is not "StructCons": return none_of
+    field = if is_file then get(get_list(put, "fields")[0], "name") as text else ""
+    held = if is_file then held_as(root, field) else kept
+    if not has(held, "takes"): return none_of
+    own = "__mine_{if is_file then field else root}"
+    what = HeldWhat{own: own, root: root, field: field}
+    edit first: [table] = []
+    edit lines: [table] = []
+    loop i in at to last:
+        s = stmts[i]
+        # What a file keeps is written by itself, not the whole file.
+        value = if is_file and i is last then get_map(get_list(get_map(s, "value"), "fields")[0], "value") else get_map(s, "value")
+        apart = held_apart(value, what, first)
+        if not apart.is_calm: return none_of
+        first = apart.first
+        lines = append(lines, set(if i is last then set(s, "name", own) else s, "value", apart.node))
+    # `town.xs` is all there is to take: the part is what is kept.
+    ends = length(lines) - 1
+    edit mine = own
+    if is_file and is_held_here(get_map(stmts[at], "value"), what):
+        mine = get(stmts[at], "name") as text
+        lines = part(lines, 1, ends)
+    edit out: [table] = []
+    loop s in first: out = append(out, subst_stmt(s, names, exprs))
+    out = append(out, held_out(held, mine, stmts[at]))
+    loop s in lines: out = append(out, subst_stmt(s, names, exprs))
+    append(out, held_put(held, {"kind": "Ident", "name": mine, "line": dfv_line(stmts[at]), "col": dfv_col(stmts[at])}, stmts[at]))
+
+# `kept` for `edit __part_1 = kept.xs[i]`.
+define held_root(s: table) -> text:
+    edit from = get_map(s, "value")
+    loop while get(from, "kind") is "Field" or get(from, "kind") is "Index": from = get_map(from, "object")
+    if get(from, "kind") is "Ident" then get(from, "name") as text else ""
+
+define held_run_end(stmts: [table], at: number, root: text) -> number:
+    loop i in at + 1 until length(stmts):
+        if get(stmts[i], "kind") is "LetOrAssign" and get(stmts[i], "name") is root: return i
+        if get(stmts[i], "kind") is not "MutLet" and get(stmts[i], "kind") is not "LetOrAssign": break
+    0 - 1
 
 # `town.cart.load` as `cart.load`, also where it is put back.
 define held_rooted(node: table, file: text, name: text) -> table:
@@ -10899,7 +11064,14 @@ define subst_block(block: table, names: [text], exprs: [table]) -> table:
     edit with = exprs
     stmts = get_list(block, "stmts")
     edit out = part(stmts, 0, 0)
-    loop s in stmts:
+    edit past = 0
+    loop i, s in stmts:
+        if i < past: continue
+        run = held_run(stmts, i, seen, with)
+        if length(run) > 0:
+            out = out + run
+            past = held_run_end(stmts, i, held_root(s)) + 1
+            continue
         done = subst_stmt(s, seen, with)
         name = if get(s, "kind") is "MutLet" then get(s, "name") else ""
         own = subst_inner_name(name)
