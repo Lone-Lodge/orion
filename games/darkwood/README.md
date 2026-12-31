@@ -38,6 +38,7 @@ The warden is a man in black plate with his helm shut. His harness is [Knight (F
 fires by the path and meet light blows with their own blade, a brute gives way for heavy ones only, and wolves go round one, leap, and run when half of
 them have fallen. In a small glade off the path stand those who wear the skulls of beasts: one swings a whole tree and gives way for hardly anything, and three thin
 ones run round one and strike from the side. By the path farther up three travellers rest at a fire ([`resting.or`](resting.or)). In the glade two hosts stand before each other; the battle comes in three waves, the king with the last, and when he falls it is won.
+In another glade, on the other side of the path, hangs a giant of red threads: it falls when its three knots are cut.
 
 **What there is to do.** Runa stands by the stairs in the square, and her son has not come down from the bell in the wood. Talk to her with F: the journal, the
 corner and the map tell where to go. It is written in [`darkwood.quests`](darkwood.quests) and [`darkwood.talks`](darkwood.talks), and ends in two ways. What the warden can learn
