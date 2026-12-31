@@ -1,0 +1,537 @@
+# villagers - men and women of a medieval town, no two alike, who do what there is to do.
+#
+#   Villagers  villagers  move_in  move_out  go_about  dressed
+#   take_trades  told_to  one_dressed  traveller  held_as
+#
+#   v = villagers()
+#   edit w = works_of(edit t, spots)          `t` is a throng, `spots` where there is something to do
+#   move_in(edit v, edit t, edit w, 300)
+#   each step:  stroll(edit t, dt)   at_work(edit t, edit w, dt)   go_about(edit v, t, w, dt, eye)
+#   draw_scene(edit r, view, all_dressed(v, eye.from))
+#
+# The faces, clothes and movements are made by tools/villagers. See README.md for where they are from.
+
+use company (Company, Cue, cue_of, takes_trade)
+use extras
+use gpu (data)
+use models (Glb, Stance, add_movement, movement_length, stance, at_rest, grips_in, held_at, model_in)
+use math
+use motion (Build, Limb, Pose, leg_length)
+use render (Copies, Copy, Model, copies, lying_at, matte, model)
+use shape (Mesh, box_mesh, join_mesh, lathe, new_mesh, place_mesh)
+use throng (One, Throng, Works, busy_with, comes_to_work, keep_working)
+
+# One of them. `look` is how it looks and stands. Until `next` it does what it does now, and `told` is a
+# movement that somebody asked for, until then. `goods` is what it always carries, or -1. `pace` is how fast it has gone lately.
+# `nth` is the last thing it did with others, `heed` what it looks at and reaches for with `holds` in its hand,
+# and `turns` how far round it has turned for them.
+type Villager: man: truth, look: Extra, next: f32, told: truth, goods: i32, pace: f32, nth: number, heed: Heed, holds: text, turns: f32, indoors: truth, trade: text
+
+# `fine` below 1 makes them coarser nearer by. `near_men` and `near_women` are those that are held bone by bone, each in a place
+# that it keeps, or -1.
+public type Villagers: men: Folk, women: Folk, all: list of Villager, time: f32, turn: number, fine: f32, joints: list of Joint, near_men: list of number, near_women: list of number, held_men: list of HeldNear, held_women: list of HeldNear, things: list of Thing
+
+# How one of those near is held, and who it is: so the next in that place is not held as the one before.
+public type HeldNear: who: number, bent: BentFigure
+
+# What one can have in the hand.
+type Thing: name: text, model: Model, paint: Vec3, lies: Quat
+
+# The colours that cloth had, and those of leather and of hair.
+wools = [vec3(0.62, 0.55, 0.43), vec3(0.45, 0.36, 0.26), vec3(0.36, 0.42, 0.30), vec3(0.28, 0.36, 0.47), vec3(0.55, 0.24, 0.19), vec3(0.66, 0.50, 0.24), vec3(0.42, 0.30, 0.38), vec3(0.34, 0.33, 0.33), vec3(0.52, 0.38, 0.28), vec3(0.25, 0.42, 0.40), vec3(0.70, 0.42, 0.24), vec3(0.40, 0.44, 0.50)]
+linens = [vec3(0.84, 0.80, 0.70), vec3(0.76, 0.70, 0.58), vec3(0.88, 0.86, 0.80), vec3(0.70, 0.62, 0.48), vec3(0.62, 0.66, 0.68), vec3(0.74, 0.60, 0.44)]
+leathers = [vec3(0.34, 0.23, 0.15), vec3(0.24, 0.17, 0.12), vec3(0.45, 0.31, 0.19), vec3(0.20, 0.18, 0.17)]
+hairs = [vec3(0.20, 0.14, 0.10), vec3(0.36, 0.24, 0.15), vec3(0.50, 0.34, 0.20), vec3(0.72, 0.55, 0.34), vec3(0.48, 0.22, 0.11), vec3(0.12, 0.10, 0.09), vec3(0.62, 0.60, 0.57)]
+men_skins = [vec3(0.893, 0.670, 0.541), vec3(0.838, 0.646, 0.523), vec3(0.901, 0.681, 0.528), vec3(0.847, 0.651, 0.524), vec3(0.838, 0.646, 0.523), vec3(0.325, 0.212, 0.152), vec3(0.772, 0.494, 0.343), vec3(0.817, 0.636, 0.525)]
+women_skins = [vec3(0.879, 0.720, 0.616), vec3(0.856, 0.679, 0.568), vec3(0.844, 0.673, 0.571), vec3(0.895, 0.700, 0.598), vec3(0.881, 0.705, 0.591), vec3(0.411, 0.237, 0.168), vec3(0.851, 0.618, 0.477), vec3(0.899, 0.715, 0.596)]
+
+# The colours: 0 skin, 1 hair, 2 next to the body, 3 over it, 4 on the legs, 5 outermost, 6 leather, 7 what one holds.
+men_wear = [
+    "shirt:2 kilt:3 trousers:4 boots:6 belt:6", "shirt:2 jerkin:6 trousers:4 boots:6 belt:6", "shirt:2 mantle:5 trousers:4 boots:6", "shirt:2 mantle:5 robe:3 boots:6", "rolled:2 apron:5 kilt:3 trousers:4 boots:6 forearms:0",
+    "shirt:3 cloak:5 kilt:3 trousers:4 boots:6", "shirt:2 jerkin:3 kilt:3 hose:4 boots:6 belt:6", "rolled:2 kilt:2 hose:4 boots:6 belt:6 forearms:0", "shirt:3 trousers:4 boots:6", "shirt:3 robe:3 boots:6 belt:6"]
+
+women_wear = [
+    "bodice:3 skirt:3 boots:6 belt:6", "shift:2 corset:6 skirt:3 boots:6 forearms:0", "shift:2 corset:4 skirt:3 apron:5 boots:6 forearms:0", "bodice:4 skirt:4 overskirt:3 boots:6", "bodice:3 skirt:3 shawl:5 boots:6",
+    "shift:2 corset:3 skirt:4 overskirt:3 boots:6 forearms:0", "bodice:4 skirt:3 apron:5 boots:6", "bodice:3 skirt:4 overskirt:4 shawl:5 boots:6"]
+
+men_also = "head0:0 head1:0 head2:0 head3:0 head4:0 head5:0 head6:0 head7:0 short01:1 short02:1 short03:1 short04:1 afro01:1 straw:7 felt:5 coif:2 lute:7 flute:7 drum:7 mug:6 basket:7"
+women_also = "head0:0 head1:0 head2:0 head3:0 head4:0 head5:0 head6:0 head7:0 long01:1 ponytail01:1 braid01:1 afro01:1 veil:2 straw:7 felt:5 coif:2 lute:7 flute:7 drum:7 mug:6 basket:7 stick_l:7 stick_r:7"
+
+# How far out each thing is worn.
+layers = {"shirt": 1, "rolled": 1, "shift": 1, "bodice": 1, "boots": 1, "kilt": 2, "skirt": 2, "robe": 2, "jerkin": 3, "corset": 3, "overskirt": 3, "apron": 4, "belt": 5, "mantle": 5, "shawl": 5, "cloak": 6, "veil": 7, "coif": 3, "straw": 4, "felt": 4, "lute": 6, "flute": 6, "drum": 6, "basket": 6, "mug": 6}
+
+define clothes(line: text) -> list of Garment:
+    loop w in split(line, " "):
+        bits = split(w, ":")
+        collect Garment{part: bits[0], dye: to_whole(bits[1] as f64), over: if has(layers, bits[0]) then layers[bits[0]] else 0}
+
+# All that is needed to have them. `coarse` is for a telephone.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define villagers(coarse: truth = false) -> Villagers:
+    bare = " hands:0 chest:0"
+    men = loop l in men_wear: collect Outfit{wears: clothes(l + bare)}
+    women = loop l in women_wear: collect Outfit{wears: clothes(l + bare)}
+    man = who_stands_with_it(model_in(embed "male.glb"))
+    Villagers{
+        joints: joints_in(man), men: folk_of(man, men, clothes(men_also), coarse), women: folk_of(who_stands_with_it(model_in(embed "female.glb")), women, clothes(women_also), coarse),
+        all: [], time: 0, turn: 0, fine: if coarse then 0.55 else 1, near_men: nobody_near(), near_women: nobody_near(), held_men: nobody_held(), held_women: nobody_held(), things: all_things()}
+
+# To stand still with a basket in one's arms: the arms of who walks with it, on somebody who waits.
+define who_stands_with_it(g: Glb) -> Glb:
+    edit out = g
+    arms = loop n in g.nodes: collect any(["uarm_", "elbow_", "farm_", "twist_", "hand_", "grip_", "curl_", "shoulder_"], (w: text) -> truth: starts_with(n.name, w))
+    carried = stance(g, "carry_1", 0.3)
+    often = 6
+    stances = loop i in 0 to to_whole(movement_length(g, "listen_1") * often):
+        s = stance(g, "listen_1", i / often)
+        collect Stance{..s, places: loop k, p in s.places: collect if arms[k] then carried.places[k] else p}
+    add_movement(edit out, "carry_stand", stances, often)
+    out
+
+define chance(n: number, turn: number) -> f32:
+    h = wrapped((n + turn * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65536
+
+define one_of(colours: list of Vec3, n: number, turn: number) -> u32:
+    c = colours[to_whole(chance(n, turn) * length(colours))]
+    light = 0.82 + 0.32 * chance(n, turn + 50)
+    # Worn by sun and washing: not as clear as when it was dyed.
+    old = (c.x + c.y + c.z) / 3
+    d = mix(c, vec3(old, old, old), 0.12 + 0.3 * chance(n, turn + 53))
+    dye_of(vec3(d.x * light + 0.04 * (chance(n, turn + 51) - 0.5), d.y * light, d.z * light + 0.04 * (chance(n, turn + 52) - 0.5)))
+
+define number_in(f: Folk, part: text) -> i32:
+    loop i, g in f.also:
+        if g.part is part: return i as i32
+    -1
+
+# How the one with that number looks. The same number always looks the same.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define one_dressed(v: Villagers, n: number, man: truth) -> Extra:
+    f = if man then v.men else v.women
+    head = to_whole(chance(n, 1) * 8)
+    dark = head is 5
+    base = extra(vec3(0, 0, 0), move_of(f, "stand"), to_whole(chance(n, 2) * length(f.outfits)))
+    hat = chance(n, 3)
+    covers = if man then (if hat < 0.16 then "straw" else if hat < 0.36 then "felt" else if hat < 0.56 then "coif" else "") else if hat < 0.3 then "veil" else if hat < 0.48 then "coif" else if hat < 0.58 then "straw" else ""
+    style = chance(n, 4)
+    hair = if covers is "veil" or covers is "coif" then "" else if dark and covers is not "straw" then "afro01" else if man then (if style < 0.12 then "" else if style < 0.34 then "short01" else if style < 0.56 then "short02" else if style < 0.78 then "short03" else "short04") else if style < 0.4 then "long01" else if style < 0.65 then "ponytail01" else "braid01"
+    skin = (if man then men_skins else women_skins)[head]
+    sun = 0.9 + 0.14 * chance(n, 5)
+    Extra{..base,
+        size: (if man then 1.0 else 0.985) * (0.94 + 0.12 * chance(n, 6)), stout: chance(n, 7) * chance(n, 8) * 1.3 - 0.25, also_a: number_in(f, "head{head}"), also_b: number_in(f, hair), also_c: number_in(f, covers),
+        dye_0: dye_of(scale(skin, sun)), dye_1: (if dark then dye_of(vec3(0.10, 0.08, 0.07)) else one_of(hairs, n, 9)),
+        dye_2: one_of(linens, n, 10), dye_3: one_of(wools, n, 11), dye_4: one_of(wools, n, 12), dye_5: one_of(wools, n, 13), dye_6: one_of(leathers, n, 14), dye_7: dye_of(vec3(0.72, 0.56, 0.34))}
+
+# So many move in: first those who sell and play, and then the rest. `w` is what there is to do.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define move_in(edit v: Villagers, edit t: Throng, edit w: Works, count: number):
+    stays = loop k, s in w.spots where not w.taken[k] and (s.does is "sell" or s.does is "play"): collect s.does
+    first = length(v.all)
+    loop i in first until first + count:
+        does = if i - first < length(stays) then stays[i - first] else ""
+        man = if does is "play" then i % 3 is not 1 else chance(i, 20) < 0.52
+        f = if man then v.men else v.women
+        carries = does is "" and chance(i, 21) < 0.12
+        can = if does is not "" then [does] else if carries then ["carry", "talk"] else ["buy", "watch", "sit", "talk", "dance"]
+        who = comes_to_work(edit t, edit w, can, i)
+        o = t.all[who]
+        # They have time, and go as their movement does.
+        t.all[who] = One{..o, fast: 0.85 + 0.4 * chance(i, 22)}
+        plays = ["lute", "drum", "flute"][i % 3]
+        goods = if does is "play" then number_in(f, plays) else if carries then number_in(f, "basket") else -1
+        v.all = append(v.all, Villager{man: man, look: Extra{..one_dressed(v, i, man), at: o.at, way: atan2(o.ahead.x, o.ahead.y), also_d: goods}, next: 0, told: false, goods: goods, pace: 0, nth: 0, heed: no_heed(), holds: "", turns: 0, indoors: false, trade: if does is "sell" then "seller" else if does is "play" then "player" else if carries then "porter" else "folk"})
+
+# Each lives by the hours of its trade from now on: `seller`, `player`, `porter` or `folk` in the trades of `c`.
+# no example: needs a graphics card - proven by games/darkwood
+public define take_trades(v: Villagers, edit c: Company):
+    loop i, p in v.all: takes_trade(edit c, i, p.trade)
+
+# Only the first `count` stay.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define move_out(edit v: Villagers, edit t: Throng, edit w: Works, count: number):
+    keep_working(edit t, edit w, count)
+    v.all = loop i, p in v.all where i < count: collect p
+    v.near_men = loop i in v.near_men: collect if i < count then i else -1
+    v.near_women = loop i in v.near_women: collect if i < count then i else -1
+
+# What one can look like while one does something: any of these, for a while each. `wait_1` to `wait_3` and `talk_4` are
+# of people who walk about a little, up to three quarters of a metre: not for who has a table or somebody else before them.
+define ways_of(does: text) -> list of text:
+    choose does:
+        "sell" then ["offer", "offer_1", "offer_2", "talk_1", "talk_3", "call", "point", "listen_1", "knead", "nod"]
+        "buy" then ["listen_1", "listen_2", "pick", "take", "talk_2", "talk_1", "listen_1", "nod", "no", "point"]
+        "watch" then ["wait_1", "wait_2", "wait_3", "wait_4", "listen_1", "clap", "clap", "cheer", "arms", "nod"]
+        "sit" then ["sit_1", "sit_1", "sit_talk_1", "sit_talk_2", "sit_drink", "sit_clap", "sit"]
+        "talk" then ["talk_1", "talk_2", "talk_3", "listen_1", "listen_2", "listen_1", "no", "arms", "drink", "point"]
+        "dance" then ["dance"]
+        _ then ["wait_1", "wait_2", "wait_3", "wait_4"]
+
+# How each of them walks, and how many metres a second the feet go in that.
+define walk_of(i: number, carries: truth) -> text: if carries then "carry_{i % 2 + 1}" else "walk_{i % 3 + 1}"
+
+define goes_at(does: text) -> f32:
+    choose does:
+        "run" then 5
+        "walk_1" then 1.04
+        "walk_2" then 1.09
+        "walk_3" then 1.21
+        "carry_1" then 1.07
+        _ then 1.1
+
+# How far away somebody who stays in one place only moves every fourth step, in metres.
+seldom_from = 35
+
+# They go on for `dt` seconds. After `stroll`, `at_work` and `keep_company`, when `c` says what they do with each other. Those far from `eye` think and move more seldom.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define go_about(edit v: Villagers, t: Throng, w: Works, dt: f32, eye: Vec3, c: maybe Company = none):
+    v.time += dt
+    v.turn = (v.turn + 1) % 4
+    time = v.time
+    men = names_in(v.men)
+    women = names_in(v.women)
+    men_kinds = kinds_in(v.men)
+    women_kinds = kinds_in(v.women)
+    loop i in 0 until min(length(v.all), length(t.all)):
+        o = t.all[i]
+        # Behind a door.
+        if w.busy[i].step is 4:
+            v.all[i].indoors = true
+            continue
+        v.all[i].indoors = false
+        seldom = o.state is 3 and o.speed.x is 0 and o.speed.y is 0 and i % 4 is not v.turn
+        if seldom and far_off(o.at, eye): continue
+        p = v.all[i]
+        cue = with_others(c, i)
+        # Most are too far off for it to be seen what they look at.
+        heed = if minds_something(p.heed) or distance(o.at, eye) < heeds_until then heed_mixed(p.heed, heed_of(cue, o.at, eye), min(dt * 6, 1)) else p.heed
+        f = if p.man then v.men else v.women
+        names = if p.man then men else women
+        # As it has been for a while: who is jostled does not begin to walk and stop again.
+        pace = p.pace + (sqrt(o.speed.x * o.speed.x + o.speed.y * o.speed.y) - p.pace) * min(dt * 5, 1)
+        does = busy_with(w, i)
+        turns = p.turns + (turned_for(cue, o) - p.turns) * min(dt * 3, 1)
+        edit e = p.look
+        edit next = p.next
+        edit told = p.told and time < next
+        edit speed: f32 = 1
+        # Who walks goes on until it nearly stands, and who stands does not take a step for a breath.
+        goes = (if p.man then men_kinds[e.does] else women_kinds[e.does]) is 1
+        if pace > (if goes then 0.12 else 0.3):
+            told = false
+            next = 0
+            way = if (o.fear > 0.15 or pace > 2.4) and p.goods < 0 then "run" else walk_of(i, p.goods >= 0 and does is not "play")
+            e = now_does(e, names[way], e.at_does)
+            speed = pace / goes_at(way) / (if p.man then e.size else e.size * 0.93)
+        else if p.goods >= 0 and does is not "play":
+            e = now_does(e, names["carry_stand"])
+        else if in_time(cue, p.nth):
+            k = names[picked(if does is "sit" then ways_sitting(word_of(cue)) else ways_with(word_of(cue)), i, nth_of(cue))]
+            e = now_does(e, k, if word_of(cue) is "wait" or word_of(cue) is "listen" then chance(i, nth_of(cue)) * 2 else 0)
+            next = time + 1000
+        else if not told and time >= next and nth_of(cue) < 0:
+            word = if does is "play" then f.also[p.goods].part else picked(ways_of(does), i, to_whole(time * 3))
+            k = names[word]
+            e = now_does(e, k, chance(i, to_whole(time * 5)) * 2)
+            next = time + (if does is "play" or does is "dance" then 1000 else max(folk_move_seconds(f, k), 2.5 + 5 * chance(i, 3 + to_whole(time * 5))))
+        # Down on the bench, a little before it, and up again.
+        kind = if p.man then men_kinds[e.does] else women_kinds[e.does]
+        was = if p.man then men_kinds[e.was] else women_kinds[e.was]
+        sits = (if kind is 2 or kind is 3 then e.share else 0) + (if was is 2 or was is 3 then 1 - e.share else 0)
+        out = sits * 0.24 * e.size
+        lift = if sits > 0 then sits * ((if p.man then 0.47 else 0.535) - 0.47 * e.size) else 0
+        mug = kind >= 3
+        e = Extra{..moved_on(e, if o.state is 3 and far_off(o.at, eye) then dt * 4 else dt, speed), at: vec3(o.at.x + o.ahead.x * out, o.at.y + lift, o.at.z + o.ahead.y * out), way: atan2(o.ahead.x, o.ahead.y) + turns, also_d: if mug then number_in(f, "mug") else p.goods}
+        # Done with the others: on with something of its own at once.
+        if p.nth >= 0 and nth_of(cue) < 0: next = 0
+        v.all[i] = Villager{..p, look: e, next: next, told: told, pace: pace, nth: nth_of(cue), heed: heed, holds: held_in(cue), turns: turns}
+    # Who is near is asked in every fourth picture: until then one is held as one was.
+    if v.turn is 0:
+        v.near_men = kept_near(v.near_men, v.all, true, eye)
+        v.near_women = kept_near(v.near_women, v.all, false, eye)
+    v.held_men = held_now(v, v.men, v.near_men, v.held_men, eye)
+    v.held_women = held_now(v, v.women, v.near_women, v.held_women, eye)
+
+# --- With others ---
+
+define with_others(c: maybe Company, i: number) -> maybe Cue:
+    choose c:
+        some(all) then cue_of(all, i)
+        none then none
+
+define nth_of(cue: maybe Cue) -> number:
+    choose cue:
+        some(q) then q.nth
+        none then -1
+
+define word_of(cue: maybe Cue) -> text:
+    choose cue:
+        some(q) then q.does
+        none then ""
+
+define held_in(cue: maybe Cue) -> text:
+    choose cue:
+        some(q) then q.holds
+        none then ""
+
+# How far round one turns to stand before the others, and not only look at them over a shoulder.
+define turned_for(cue: maybe Cue, o: One) -> f32:
+    choose cue:
+        some(q) then:
+            x = q.faces.x - o.at.x
+            z = q.faces.z - o.at.z
+            if x * x + z * z < 0.04 then 0 else clamp(atan2(x * o.ahead.y - z * o.ahead.x, x * o.ahead.x + z * o.ahead.y), -0.75, 0.75)
+        none then 0
+
+# Something new with the others.
+define in_time(cue: maybe Cue, before: number) -> truth: nth_of(cue) >= 0 and nth_of(cue) is not before
+
+# As the movements are called here.
+define ways_with(word: text) -> list of text:
+    choose word:
+        "talk" then ["talk_1", "talk_2", "talk_3"]
+        "listen" then ["listen_1", "listen_2"]
+        "wait" then ["listen_1", "listen_2"]
+        _ then [word]
+
+# The same for who sits, and only what one can do sitting.
+define ways_sitting(word: text) -> list of text:
+    choose word:
+        "talk" then ["sit_talk_1", "sit_talk_2"]
+        "drink" then ["sit_drink"]
+        "clap" then ["sit_clap"]
+        _ then ["sit_1", "sit_2"]
+
+# How far off one still sees that they look at each other, in metres. From there on they are drawn as everybody else.
+heeds_until = 12.0
+
+define heed_of(cue: maybe Cue, at: Vec3, eye: Vec3) -> Heed:
+    choose cue:
+        some(q) then:
+            seen = clamp((heeds_until - distance(at, eye)) / 3, 0, 1)
+            Heed{..no_heed(), sees: q.sees, looks: q.looks * seen, right: q.hand, rights: q.reaches * seen, holds_right: if q.holds is "" then 0 else 0.8 * seen}
+        none then no_heed()
+
+# So many men, and as many women, can be held bone by bone.
+near_most = 8
+
+define nobody_near() -> list of number: loop _i in 0 until near_most: collect -1
+define nobody_held() -> list of HeldNear: loop _i in 0 until near_most: collect HeldNear{who: -1, bent: BentFigure{held: [], left: vec3(0, 0, 0), right: vec3(0, 0, 0)}}
+
+# From here on one is held anew in every other picture only: where one stands is still said in each.
+seldom_held_from = 5.0
+
+define held_now(v: Villagers, f: Folk, who: list of number, before: list of HeldNear, eye: Vec3) -> list of HeldNear:
+    edit out = before
+    loop k in 0 until length(out):
+        i = who[k]
+        if i >= 0:
+            p = v.all[i]
+            if before[k].who is not i or (k + v.turn) % 2 is 0 or distance(p.look.at, eye) < seldom_held_from:
+                out[k] = HeldNear{who: i, bent: bent_to(f.glb, p.look, f.told[p.look.does].name, f.told[p.look.was].name, p.heed)}
+    out
+
+define minds_something(h: Heed) -> truth: h.looks > 0.01 or h.rights > 0.01 or h.lefts > 0.01
+
+# Those who were there and still are keep their places, and the nearest of the others get what is free.
+define kept_near(before: list of number, all: list of Villager, man: truth, eye: Vec3) -> list of number:
+    edit out = loop i in before: collect if i >= 0 and i < length(all) and all[i].man is man and not all[i].indoors and minds_something(all[i].heed) then i else -1
+    loop k, i in out:
+        if i >= 0: continue
+        edit best = -1
+        edit near: f32 = heeds_until
+        loop j, p in all:
+            if p.man is not man or p.indoors or not minds_something(p.heed) or has(out, j): continue
+            far = distance(p.look.at, eye)
+            if far < near:
+                near = far
+                best = j
+        if best < 0: return out
+        out[k] = best
+    out
+
+# What can lie in a hand, by the words of the wares.
+define all_things() -> list of Thing:
+    ball = (r: f32, flat: f32) -> Model: model(lathe([vec2(0, 0 - r * flat), vec2(r * 0.7, 0 - r * flat * 0.7), vec2(r, 0), vec2(r * 0.7, r * flat * 0.7), vec2(0, r * flat)], 10))
+    level = quat_none()
+    [Thing{name: "fish", model: model(lathe([vec2(0, -0.17), vec2(0.028, -0.09), vec2(0.036, 0), vec2(0.02, 0.11), vec2(0.006, 0.14), vec2(0.03, 0.19)], 8)), paint: vec3(0.42, 0.46, 0.5), lies: quat_about(vec3(1, 0, 0), 1.35)},
+        Thing{name: "apple", model: ball(0.042, 0.9), paint: vec3(0.55, 0.1, 0.06), lies: level}, Thing{name: "bread", model: ball(0.08, 0.6), paint: vec3(0.5, 0.29, 0.12), lies: level},
+        Thing{name: "cabbage", model: ball(0.09, 0.9), paint: vec3(0.25, 0.4, 0.14), lies: level}, Thing{name: "pumpkin", model: ball(0.1, 0.9), paint: vec3(0.7, 0.3, 0.05), lies: level}, Thing{name: "cheese", model: ball(0.09, 0.45), paint: vec3(0.72, 0.52, 0.18), lies: level},
+        Thing{name: "coin", model: model(lathe([vec2(0, -0.002), vec2(0.013, -0.002), vec2(0.013, 0.002), vec2(0, 0.002)], 10)), paint: vec3(0.7, 0.55, 0.2), lies: quat_about(vec3(1, 0, 0), 1.2)},
+        Thing{name: "scales", model: model(hand_scales()), paint: vec3(0.42, 0.3, 0.13), lies: level},
+        Thing{name: "goods", model: ball(0.06, 1.2), paint: vec3(0.45, 0.36, 0.24), lies: level}]
+
+# A beam on a hook with two pans in strings, and something in one of them.
+define hand_scales() -> Mesh:
+    edit m = new_mesh()
+    rod = (long: f32, thick: f32) -> Mesh: box_mesh(vec3(long, thick, thick))
+    put_in(edit m, rod(0.34, 0.012), vec3(0, -0.06, 0), quat_none())
+    put_in(edit m, box_mesh(vec3(0.01, 0.1, 0.01)), vec3(0, -0.02, 0), quat_none())
+    loop side in [1.0, -1.0]:
+        low = -0.32 - side * 0.02
+        loop k in 0 until 3:
+            a = k * 2.0944
+            top = vec3(side * 0.165, -0.06, 0)
+            rim = vec3(side * 0.165 + 0.075 * cos(a), low, 0.075 * sin(a))
+            line = sub(rim, top)
+            c = cross(vec3(0, 1, 0), norm(line))
+            put_in(edit m, box_mesh(vec3(0.004, magnitude(line), 0.004)), mix(top, rim, 0.5), quat_norm(Quat{x: c.x, y: c.y, z: c.z, w: 1 + dot(vec3(0, 1, 0), norm(line))}))
+        put_in(edit m, lathe([vec2(0, -0.018), vec2(0.05, -0.014), vec2(0.08, 0), vec2(0.05, -0.008), vec2(0, -0.012)], 12), vec3(side * 0.165, low, 0), quat_none())
+    put_in(edit m, lathe([vec2(0, -0.03), vec2(0.035, -0.02), vec2(0.045, 0.005), vec2(0.03, 0.035), vec2(0, 0.04)], 10), vec3(0.165, -0.31, 0), quat_none())
+    m
+
+define put_in(edit m: Mesh, part: Mesh, at: Vec3, turned: Quat): join_mesh(edit m, place_mesh(part, mat_place(at, turned, vec3(1, 1, 1))))
+
+define thing_called(all: list of Thing, name: text) -> number:
+    loop i, x in all: if x.name is name: return i
+    length(all) - 1
+
+define far_off(at: Vec3, eye: Vec3) -> truth:
+    x = at.x - eye.x
+    z = at.z - eye.z
+    x * x + z * z > seldom_from * seldom_from
+
+# What each movement is, asked of its name once and not for everybody: 1 goes, 2 sits, 3 sits with a mug, 4 stands with one.
+define kinds_in(f: Folk) -> list of number:
+    loop t in f.told:
+        collect if starts_with(t.name, "walk") or (starts_with(t.name, "carry") and t.name is not "carry_stand") or t.name is "run" then 1 else if t.name is "sit_drink" then 3 else if starts_with(t.name, "sit") then 2 else if t.name is "drink" then 4 else 0
+
+define names_in(f: Folk) -> table of number:
+    edit out: table of number = {}
+    loop i, t in f.told: out[t.name] = i
+    out
+
+define picked(xs: list of text, i: number, turn: number) -> text: xs[to_whole(chance(i, turn) * length(xs))]
+
+# The one with that number in the throng does a movement for so many seconds, if it stands still: "wave" is
+# `call`, and there are `point`, `cheer`, `nod`, `no`, `clap`, `talk_1` and all others of its model.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define told_to(edit v: Villagers, who: number, does: text, seconds: f32 = 3):
+    p = v.all[who]
+    v.all[who] = Villager{..p, look: now_does(p.look, move_of(if p.man then v.men else v.women, does)), next: v.time + seconds, told: true}
+
+# All of them as they are now, for `draw_scene`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define all_dressed(v: Villagers, eye: Vec3) -> list of Copies:
+    men = loop i, p in v.all where p.man and not p.indoors and not has(v.near_men, i): collect p.look
+    women = loop i, p in v.all where not p.man and not p.indoors and not has(v.near_women, i): collect p.look
+    near_ones(v, v.men, v.near_men, v.held_men, eye) + near_ones(v, v.women, v.near_women, v.held_women, eye) + crowd(v.men, men, eye, v.fine) + crowd(v.women, women, eye, v.fine)
+
+# Those near the eye who mind something, with what they have in their hands.
+define near_ones(v: Villagers, f: Folk, who: list of number, bent: list of HeldNear, eye: Vec3) -> list of Copies:
+    edit looks: list of Extra = []
+    edit held: list of list of Mat4 = []
+    edit out: list of Copies = []
+    loop k, i in who:
+        # Nobody there, or nobody has said yet how.
+        if i < 0 or length(bent[k].bent.held) is 0:
+            looks = append(looks, extra(vec3(0, 0, 0), 0))
+            held = append(held, [])
+            continue
+        p = v.all[i]
+        b = bent[k].bent
+        looks = append(looks, p.look)
+        held = append(held, b.held)
+        if p.holds is not "":
+            x = v.things[thing_called(v.things, p.holds)]
+            out = append(out, copies(x.model, data([Copy{at: b.right, turned: quat_times(quat_about(vec3(0, 1, 0), p.look.way), x.lies), size: vec3(1, 1, 1), paint: x.paint}]), matte))
+    out + held_ones(f, looks, held, eye, v.fine)
+
+# --- Held by a pose ---
+
+# What turns with what: hips, waist, chest, neck, head, and for each side shoulder, upper arm, elbow, forearm, wrist,
+# hand, fingers, their ends, hip, thigh, knee, shin, foot, toes.
+middles = ["hips", "waist", "chest", "neck", "head"]
+sides = ["shoulder", "uarm", "elbow", "farm", "twist", "hand", "grip", "curl", "hip", "thigh", "knee", "shin", "foot", "toes"]
+held_by = [2, 5, 6, 6, 8, 9, 10, 11, 0, 13, 14, 14, 16, 17]
+
+# Where every joint of a body is as it was made, and how each part of a limb is to be turned to hang straight down.
+type Joint: at: Vec3, straight: Quat
+
+define joints_in(g: Glb) -> list of Joint:
+    rest = at_rest(g)
+    names = middles + (loop n in sides: collect "{n}_l") + (loop n in sides: collect "{n}_r")
+    at = loop n in names: collect mat_point(held_at(g, rest, n), vec3(0, 0, 0))
+    loop i, p in at:
+        k = if i < 5 then -1 else (i - 5) % 14
+        # From where to where each part goes. A foot stands flat, as in `motion`.
+        next = if k is 1 then 2 else if k >= 2 and k <= 4 then 5 else if k >= 5 and k <= 7 then 6 else if k is 9 then 10 else if k is 10 or k is 11 then 12 else -1
+        from = if k is 4 or k is 3 then 2 else if k > 5 and k < 8 then 5 else if k is 11 then 10 else k
+        base = i - k
+        collect Joint{at: p, straight: if next < 0 then quat_none() else onto(sub(at[base + next], at[base + from]), vec3(0, -1, 0))}
+
+# The shortest turn from one way to another.
+define onto(from: Vec3, to: Vec3) -> Quat:
+    a = norm(from)
+    b = norm(to)
+    c = cross(a, b)
+    quat_norm(Quat{x: c.x, y: c.y, z: c.z, w: 1 + dot(a, b)})
+
+define halfway(a: Quat, b: Quat) -> Quat: quat_mix(a, b, 0.5)
+
+define limb_turns(arm: Limb, leg: Limb, chest: Quat, hips: Quat) -> list of Quat:
+    [halfway(chest, halfway(chest, arm.upper)), arm.upper, halfway(arm.upper, arm.lower), arm.lower, halfway(arm.lower, arm.tip), arm.tip, arm.tip, arm.tip, halfway(hips, leg.upper), leg.upper, halfway(leg.upper, leg.lower), leg.lower, leg.tip, leg.tip]
+
+# What each bone does to the corners it holds when somebody of the build `b` is held so. `at` is what the pose is counted from.
+define held_so(joints: list of Joint, b: Build, p: Pose, at: Vec3) -> list of Mat4:
+    turns = [p.hips, halfway(p.hips, p.chest), p.chest, halfway(p.chest, p.head), p.head] + limb_turns(p.arm_left, p.leg_left, p.chest, p.hips) + limb_turns(p.arm_right, p.leg_right, p.chest, p.hips)
+    # As far over the ground as its own legs are long.
+    size = joints[0].at.y / leg_length(b)
+    edit places: list of Vec3 = []
+    edit out: list of Mat4 = []
+    loop i, j in joints:
+        turned = if i < 5 then turns[i] else quat_times(turns[i], j.straight)
+        under = if i < 5 then i - 1 else if held_by[(i - 5) % 14] < 5 then held_by[(i - 5) % 14] else held_by[(i - 5) % 14] + (i - 5) // 14 * 14
+        place = if under < 0 then scale(sub(p.at, at), size) else add(places[under], turn(if under < 5 then turns[under] else quat_times(turns[under], joints[under].straight), sub(j.at, joints[under].at)))
+        places = append(places, place)
+        out = append(out, mat_place(sub(place, turn(turned, j.at)), turned, vec3(1, 1, 1)))
+    out
+
+# Somebody in a hood and a cloak, dusty from the road.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define traveller(v: Villagers, head: number = 2) -> Extra:
+    f = v.men
+    Extra{..extra(vec3(0, 0, 0), move_of(f, "stand"), 5), also_a: number_in(f, "head{head}"), also_b: number_in(f, "short02"), dye_0: dye_of(men_skins[head]), dye_1: dye_of(vec3(0.3, 0.2, 0.13)),
+        dye_2: dye_of(vec3(0.7, 0.64, 0.52)), dye_3: dye_of(vec3(0.42, 0.35, 0.27)), dye_4: dye_of(vec3(0.3, 0.27, 0.24)), dye_5: dye_of(vec3(0.27, 0.33, 0.30)), dye_6: dye_of(vec3(0.3, 0.2, 0.13))}
+
+# A man held as a figure of `motion` is: whoever plays, on foot or on a horse. `pose` is in the world, for the build `b`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define held_as(v: Villagers, look: Extra, pose: Pose, b: Build, eye: Vec3) -> list of Copies:
+    size = leg_length(b) / v.joints[0].at.y
+    at = vec3(pose.at.x, pose.at.y - leg_length(b), pose.at.z)
+    lying_at(held_one(v.men, Extra{..look, at: at, way: 0, size: size}, held_so(v.joints, b, pose, at), eye, v.fine), [pose.at], 2)
+
+define man_with(h: Heed, does: text) -> BentFigure:
+    bent_to(model_in(embed "male.glb"), Extra{..extra(vec3(3, 0, 5), 0, way: 0.8), size: 1.03, at_does: 0.7}, does, does, h)
+
+define test_hands_come_to_what_they_reach_for():
+    # Half a metre before the breast, and then so far away that the back has to help.
+    ahead = vec3(sin(0.8), 0, cos(0.8))
+    loop far in [0.4, 0.75]:
+        to = add(vec3(3, 1.0, 5), scale(ahead, far))
+        b = man_with(Heed{..no_heed(), right: to, rights: 1, left: to, lefts: 1}, "wait_1")
+        require distance(b.right, to) < 0.03 and distance(b.left, to) < 0.03
+    # Half as much is on the way there, and nothing at all is as the movement has it.
+    to = add(vec3(3, 1.0, 5), scale(ahead, 0.4))
+    none_of_it = man_with(no_heed(), "wait_1")
+    half = man_with(Heed{..no_heed(), right: to, rights: 0.5}, "wait_1")
+    require distance(half.right, to) < distance(none_of_it.right, to) * 0.6 and distance(half.right, to) > 0.05
+
+# Which way the head faces, seen from above, and how much up.
+define head_way(b: BentFigure) -> Vec3:
+    m = b.held[4]
+    norm(vec3(m.c.x * cos(0.8) + m.c.z * sin(0.8), m.c.y, m.c.z * cos(0.8) - m.c.x * sin(0.8)))
+
+define test_heads_turn_to_what_they_see():
+    loop off in [vec3(2, 1.6, 2), vec3(-1, 1.0, 2), vec3(0.5, 2.4, 2)]:
+        b = man_with(Heed{..no_heed(), sees: add(vec3(3, 0, 5), off), looks: 1}, "stand")
+        require dot(head_way(b), norm(sub(off, vec3(0, 1.65, 0)))) > 0.96
+
+define test_nobody_steps_through_the_table():
+    g = model_in(embed "male.glb")
+    loop does in ways_of("sell") + ways_of("buy") + ways_with("talk") + ways_with("wait") + ways_with("listen"):
+        long = movement_length(g, does)
+        loop k in 0 until 8:
+            s = stance(g, does, long * k / 8)
+            loop foot in ["foot_l", "foot_r"]: require mat_point(held_at(g, s, foot), vec3(0, 0, 0)).z < 0.3

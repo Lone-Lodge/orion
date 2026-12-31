@@ -1,5 +1,6 @@
 /* slow_card.c - stands where the Vulkan driver is looked for, hands everything on to the real
- * one, and takes a third of a second for every shader, as a driver does that has not seen it before. */
+ * one, and takes a third of a second for every shader, as a driver does that has not seen it before.
+ * It says so each time, so that they can be counted. */
 #include <dlfcn.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,12 +12,18 @@ static any (*instance_real)(void *, const char *);
 static any (*device_real)(void *, const char *);
 static maker look_real, work_real;
 
-static int look(void *device, void *kept, unsigned n, const void *asked, const void *room, void *made) {
+static void slow(void) {
+    static const char says[] = "a shader\n";
+    if (write(2, says, sizeof says - 1) < 0) return;
     usleep(300000);
+}
+
+static int look(void *device, void *kept, unsigned n, const void *asked, const void *room, void *made) {
+    slow();
     return look_real(device, kept, n, asked, room, made);
 }
 static int work(void *device, void *kept, unsigned n, const void *asked, const void *room, void *made) {
-    usleep(300000);
+    slow();
     return work_real(device, kept, n, asked, room, made);
 }
 

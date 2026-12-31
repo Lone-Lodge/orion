@@ -185,6 +185,10 @@ def holds(rig, v, A):
         _, j = cKDTree(v[o][:, 1:]).query(v[i][:, 1:], k=6)
         share[i] += inner[i, None] * (share[o[j]].mean(1) - share[i])
     share = even(A, share, 6)
+    # The ears turn by themselves, from just over where they grow.
+    for n in ("ear_l", "ear_r"):
+        s = np.sign(h.rest[h.index[n]][0])
+        all_to(n, np.where((v[:, 0] * s > .045) & (v[:, 2] > 1.05), (v[:, 1] - 1.962) / .028, 0))
     top = np.argsort(-share, 1)[:, 4:]
     np.put_along_axis(share, top, 0, 1)
     return share / share.sum(1, keepdims=True)
