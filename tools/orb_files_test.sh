@@ -13,7 +13,7 @@ printf 'this is no Orion' > orbs/pond/examples/other.or
 printf 'this is no Orion' > orbs/pond/__tests_pond.or
 printf 'public define wide() -> number: 5\n' > orbs/shore/lib.or
 printf '# what a program without main begins with\nwith no main\nuse pond\nuse shore\ndefine main() -> number: tell() + wide()\n' > orbs/shore/begins.or
-printf '# what is given besides\nwith engine\nuse pond\ndefine tell() -> number: deep_of(Pond{deep: 3, fish: [carp()]})\n' > orbs/pond/seen.or
+printf '# what is given besides\nwith engine\nuse pond\ncomponent wet: truth\ndefine tell() -> number: deep_of(Pond{deep: 3, fish: [carp()]})\n' > orbs/pond/seen.or
 
 printf 'use pond\ndefine main() -> number: deep_of(Pond{deep: 3, fish: [carp()]})\n' > whole.or
 printf 'define main() -> number: length([carp()])\n' > asked.or
@@ -32,6 +32,12 @@ build begun.or || fail "a program without main is not begun"
 # What an orb puts into a program means its own, also where the program calls something of its own the same.
 printf 'use pond\nuse shore\ndefine deep_of(a: text, b: text) -> text: a + b\ndefine said() -> text: deep_of("a", "b")\n' > alike.or
 build alike.or || fail "a name of the program stands before what an orb puts into it"
+# Nor is what a feature it uses puts there taken for what an orb offers.
+mv orbs/pond/seen.or seen.kept; printf 'with engine\ntype Kept: size: number\n' > orbs/pond/kept.or; printf 'public type Kept: mass: number\n' > orbs/shore/kept.or
+mkdir orbs/hill; sed 's/pond/hill/' orbs/pond/Orb.toml > orbs/hill/Orb.toml; printf 'with engine\nuse pond\nuse shore\ncomponent deep: number\ndefine tell() -> number: Kept{size: 3}.size\n' > orbs/hill/high.or; printf "public define hilly() -> number: 1\n" > orbs/hill/lib.or
+printf 'use pond\nuse shore\nuse hill\n' > both.or
+build both.or || fail "a type that another feature puts into the program is taken for one an orb offers"
+rm -r orbs/hill orbs/pond/kept.or orbs/shore/kept.or; mv seen.kept orbs/pond/seen.or
 build orbs/pond/fish.or && build orbs/pond/water.or || fail "an orb cannot be read by one of its files"
 # A choice of a type that the list after `use` leaves out does not stand before a function of that name.
 printf 'public type Bait: still(number, number), gone\n' > orbs/pond/bait.or
