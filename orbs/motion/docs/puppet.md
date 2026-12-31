@@ -1,6 +1,6 @@
 # puppet
 
-Between models with recorded movements ([`glb`](../../models/docs/glb.md)) and figures that move by rules
+Between models with recorded movements ([`glb`](../../models)) and figures that move by rules
 ([`motion`](motion.md)), both ways:
 
 ```orion

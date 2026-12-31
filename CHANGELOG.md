@@ -170,6 +170,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   holds only those it asks for.
 - **A public name means one thing** - 118 names that two or more orbs shared have names of their own, as `CrowdPlace` in `throng` and `LandPlace` in `terrain`, so that a program that uses both need not say
   which, and none stops building because an orb took a name. `shared_names_test` refuses new ones. 45 are left, to go when their orbs are joined.
+- **Fewer orbs, each a whole** - small orbs that one wants together are being joined, with their old names as parts of the new one. First `models`: `glb`, `convert` and `bvh`, so `use models` in their place. `images`: `png`, `jpg`, `svg`, `aseprite`, `texels` and `qr`. `water`: `water` and `sea`. `weather`: `weather`, `outdoors`, `seasons`, `climate`, `scenery` and `skydial`. `foliage`: `turf`, `flora`, `garden`, `woodland`, `vine`, `thrive` and `tracks`. `cloth`: `cloth` and `soft`. `motion`: `motion`, `mimic`, `movebook`, `puppet` and `posture`. `camera`: `camera`, `photo`, `film` and `travel`.
+- **An orb is its folder** - every `.or` file in it is a part of the orb, whatever it is called, and they see each other as one file would. Only `Orb.toml` has a name of its own.
+  A file that begins `with engine` is what a game that uses the orb is given besides, and `with no main` how a program begins that does not say it: before, they had to be called `systems.or` and `start.or`.
 - **Every orb says what it is in one form** - an `Orb.toml` holds its name, version and one line of what it is, also for the 15 that had none. The list of what an orb uses is gone from there:
   it stands in the `use` lines, and the list by hand was wrong in 19 of 90. A gate, `orb_form_test`, keeps it so.
 - **Who walks is heard** - in time with the feet and by what is underfoot, in 3D (`adventure`, with `underfoot` in the scene) and in the plane (`arches`). The orb `thuds` has 103 recorded steps and blows.

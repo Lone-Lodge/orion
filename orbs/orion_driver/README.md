@@ -10,7 +10,7 @@ orion_self <input.or> [output.ll] [orb-root...]
 ## Multi-orb
 
 It scans the entry file for `use NAME` lines, resolves each name to an orb
-source (`NAME/lib.or` under a set of search roots), recursively discovers that
+source (the `.or` files in the folder `NAME` under a set of search roots), recursively discovers that
 orb's own uses, and compiles everything as one program. That replaced
 `tools/bundle_orbs.sh`: no bash, one command builds a whole dependency graph.
 

@@ -60,4 +60,4 @@ first, and mostly has no more to ask: a forest has 26 million pieces to choose a
 
 - Pieces of models that bend: the balls are counted once. `halved(mesh, bends)` makes such a mesh
   coarser as a whole, half as many triangles at a time, and lets corners go that move with
-  their neighbours before those in a knee or the corner of a mouth. [`glb`](../models/docs/glb.md) does it.
+  their neighbours before those in a knee or the corner of a mouth. [`glb`](../models) does it.
