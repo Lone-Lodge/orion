@@ -106,7 +106,7 @@ thing vandraren:
     player = 1
 ```
 
-`walks` och `solid` är **komponenter**: något en sak kan ha. De kommer med `adventure`, och det gör också
+`walks` och `solid` är **komponenter**: något en sak kan ha. De kommer med `character`, och det gör också
 den kod som ser till att den som har `walks` går. Så hänger allt ihop: en sak har komponenter, och för
 varje komponent finns det kod som gör något med alla som har den.
 

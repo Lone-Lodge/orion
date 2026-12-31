@@ -437,18 +437,15 @@ update_with(edit g.at, g.speed, g.who, (at: Vec3, speed: Vec3) -> Vec3: add(at, 
 
 Ett system går över alla som har delarna, på alla kärnor, och svaret är detsamma varje gång.
 Kroppar som faller, krockar och staplas ligger i en likadan kolumn, och lederna mellan dem
-i en till: `physics`-orben. Murar och hus som går sönder ligger i `fracture`,
-och människor och djur som går, springer och faller i `motion`. Vägen dit de ska hittar `path`.
-Vad de kan göra med varandra, som att tända, blöta, bedöva och läka, skrivs som regler
-i en text: `ability`. Figurer som ser, minns och själva räknar ut av reglerna vad som hjälper
-ligger i `mind`, och små neurala nät som lär sig medan spelet går i `brain`.
-Spel i planet ritas med `flat`, får sitt ljus av `shine` och sin mark av `tiles`.
-Tusentals på en gång går i `throng`. Flaggor, segel och mantlar finns i `cloth`,
-och hår, man och päls i `hair`. Muskler som arbetar under huden finns i `flesh`, och en häst och en människa med sådana i `stallion` och `brawn`. Ansikten som ser, känner och pratar gör `face`, med rösten från `voice`,
-och `sculpt` smälter ihop klumpar till en slät form. Berg som formas för hand finns i `clay`, och hela land i `relief`.
-Gelé, bollar som plattas till, plåt som bucklas och lera som tar avtryck finns i `soft`.
+i en till: `physics`-orben, som också har murar och hus som går sönder. Människor och djur som går,
+springer och faller ligger i `motion`. Vad de kan göra med varandra, som att tända, blöta, bedöva
+och läka, skrivs som regler i en text: `gameplay`. Figurer som ser, minns, hittar vägen och själva räknar ut
+av reglerna vad som hjälper ligger i `ai`, med små neurala nät som lär sig medan spelet går och folkmassor
+på tusentals. Där finns också `tester`, som spelar tusentals världar utan bild och säger om det du hoppas på håller.
+Spel i planet ritas med `flat`, ljus och mark också. Flaggor, segel, mantlar, gelé, plåt som bucklas och lera som
+tar avtryck finns i `cloth`. Hår, muskler under huden och ansikten som ser, känner och pratar finns i `people`, med
+rösten från `sound`. `sculpt` smälter ihop klumpar till en slät form, och `terrain` har berg som formas för hand och hela land.
 Flera spelare i samma värld går genom `players`: var och en skickar bara vad händerna gör.
-`tester` spelar tusentals världar utan bild och säger om det du hoppas på håller.
 
 En lista av en egen typ med bara tal, `truth` och enkla enum i ligger tätt, post efter post,
 i samma ordning som en C-struct. Den kan lämnas till ett grafikkort som den är. Ett varv

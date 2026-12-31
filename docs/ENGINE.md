@@ -154,7 +154,7 @@ system comfort_settings(it: Comfort) -> list of Setting:
 `name` is the field that is changed, so a name that leads nowhere does not build. `group` is the category, and after a `/` a heading
 in it: one that is not there comes by being said. `also` shows the same one in a second place, and `rests: true` one that means nothing just now. Besides `a_level` and `a_switch` there is
 `one_of(["Near", "Far"], it.far)` and `a_text_of(it.name)`. Any system reads the singleton as usual. It is for how a game is seen, heard and
-steered: a rule that one could cheat with belongs to the game. An orb brings its own in a file that begins `with engine`, as `adventure` has them for the mouse and the camera.
+steered: a rule that one could cheat with belongs to the game. An orb brings its own in a file that begins `with engine`, as `character` has them for the mouse and the camera.
 
 The engine's own rows are there without a word: the picture, its light one by one, every group that a sound is played in (`play(.., group: "music")`), and less
 shaking and flashes for a game whose camera shakes or whose sky has lightning. What else shakes or flashes asks [`gentle`](../orbs/gentle/README.md) how much is wanted.
