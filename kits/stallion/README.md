@@ -20,6 +20,8 @@ draw_scene(edit r, v, scene + drawn_stallion(it, [living_stallion(s, bay)]))
   them it goes over from one to the next.
 - **A hoof stands where it came down** until it is lifted. The legs are bent from there, as those of a horse
   can be: the knee is locked while the leg carries, and stifle and hock bend together.
+- **`leaps(edit s, 0.9)`** takes it over something so high, at the speed it has, and it goes on as it lands. `leap_now` is how high it is then.
+- **`nimble`** above 1 is a horse with a good rider: quicker away, quicker to stop and to turn.
 - **`ground`** is how high the ground is at a place, so it walks on hills too.
 - **`saddle_of(s, body)`** is where a rider sits, and how the back leans there. There is no saddle yet.
 - **The muscles work by themselves**, by which legs carry and how fast it goes. `tense` makes it work harder than that.

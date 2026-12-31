@@ -11,12 +11,12 @@ orbit package darkwood.or windows                # one .exe
 ```
 
 **One rides as one wants**: W A S D and the mouse, and Shift gallops. The horse
-goes round trees by itself. **The hours go by**, twelve minutes each by day and half that at night, and 7 goes straight to a robbers' fire in the night.
+goes round trees by itself, leaps trunks and fences when it is in haste, and follows the path at a gallop; Space asks for a leap. **The hours go by**, twelve minutes each by day and half that at night, and 7 goes straight to a robbers' fire in the night.
 **9 goes to the hall of the kings**: a ruin with three seated kings twenty metres high above the path, and a stair up to it.
 
 **Beside the town lies another**, of logs on high walls along a river, still in its winter: ride round the lake from the gate.
 
-**X gets off the horse and on again**: it stands where it was left. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
+**X gets off the horse and on again**, from either side, standing or in a run: who gets off in a trot runs on. Far from it X whistles, and it comes. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
 [`swordplay`](../../orbs/swordplay), and what his spells look like is `warden.effects`. Ward is a shield of fire (`firewall.or`): it burns low, and flares up where it is struck.
 
 | Key | Pad | |
@@ -25,7 +25,7 @@ goes round trees by itself. **The hours go by**, twelve minutes each by day and 
 | Left button, held | X held, Y | a heavy one, held back as long as the button is down; no guard stands against it |
 | Right button | LB | guard; raised just as a blow comes it turns it back, and the next strike is an answer |
 | Space | A | leap aside, or up where nobody is near; a strike on the way up out of it is a sharp one |
-| X | left | up on the horse; a step of one's own, or X again, and he lets it be |
+| X | left | up on the horse, or whistle for it; a step of one's own, or X again, and he lets it be |
 | H | down | draw the sword, or put it away in the scabbard; it comes out by itself when somebody is near |
 | Q, held | LT | the ring of spells: rime, ember, thunder, tremor and ward. Time nearly stands, and letting go chooses |
 | R | RT | do the spell that is chosen |
