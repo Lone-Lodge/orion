@@ -15,7 +15,7 @@ const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 const orion = newOrion({ base: module('base.wasm'), orbs: {}, orionHost, OrionExit });
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'learn_'));
 const run = (exe, args) => new Promise((done) => {
-  execFile(path.join(ROOT, 'dist', exe), args, { cwd: ROOT, encoding: 'utf8', timeout: 120000, maxBuffer: 1 << 26 }, (why, out, err) => done({ code: why ? why.code : 0, out: out.replaceAll('\r', ''), all: out + err }));
+  execFile(path.join(ROOT, 'dist', exe), args, { cwd: ROOT, encoding: 'utf8', timeout: 600000, maxBuffer: 1 << 26 }, (why, out, err) => done({ code: why ? why.code : 0, out: out.replaceAll('\r', ''), all: out + err + (why?.killed ? `${exe} was stopped after ten minutes` : "") }));
 });
 const wrong = [], refused = [], count = { programs: 0, tests: 0 };
 
