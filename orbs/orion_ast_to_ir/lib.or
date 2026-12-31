@@ -572,6 +572,22 @@ define parse_int(text: text) -> number:
 # Lower a binding's value; a SIZED integer annotation coerces it - wrap to
 # width and carry the type - so `x: u8 = 200` then `x + 100` wraps (44,
 # not 300) instead of drifting off as plain i64.
+# A number out of an untyped table is one when the name it gets says so. Such a table
+# holds whole numbers only (`refuse_untold_real`).
+define number_told(given: ConvResult, said: text) -> ConvResult:
+    if given.id < 0 or not is_number_ir(said) or is_number_ir(get_value_type(given.function, given.id)) or not is_dynamic_read(given.function, given.id, get_value_type(given.function, given.id) is not "dyn"):
+        return given
+    if given.function.instructions[given.id].op is "slot_get": return given
+    whole = through_slot(given.function, given.id, if is_real_ir(said) or is_sized_int_name(said) then "i64" else said)
+    told = if is_real_ir(said) then as_real(whole.function, whole.id, said) else whole
+    ConvResult{..given, function: told.function, id: told.id}
+
+# The value read back as `said`, by way of a slot of that type.
+define through_slot(fn_value: IRFn, id: number, said: text) -> PushResult:
+    slot = ir_fn_push(fn_value, ir_declared_alloca(said))
+    kept = ir_fn_push(slot.function, ir_store(slot.id, id))
+    ir_fn_push(kept.function, ir_load(slot.id, said))
+
 define let_value_to_ir(fn_in: IRFn, scope_in: Scope, stmt: table, value_node: table) -> ConvResult:
     # `hero: Hero = __tried()`: a value that is made up, for a test that takes something (`orbit test`).
     if get(value_node, "kind") is "Call" and get(value_node, "callee") is "__tried":
@@ -579,7 +595,8 @@ define let_value_to_ir(fn_in: IRFn, scope_in: Scope, stmt: table, value_node: ta
         if refuse_no_data(scope_in, t, stmt): return ConvResult{function: fn_in, scope: scope_in, id: 0 - 1}
         return taken_to_ir(fn_in, scope_in, t, stmt)
     before = told_so_far()
-    base = ast_value_to_ir(fn_in, scope_in, value_node)
+    given = ast_value_to_ir(fn_in, scope_in, value_node)
+    base = if has(stmt, "decl_type") then number_told(given, ast_type_to_ir_with_scope(get_map(stmt, "decl_type"), given.scope)) else given
     if not has(stmt, "decl_type"):
         if told_so_far() is before: return base
         # What went wrong here is said once, and not of every use of the name.
@@ -1045,11 +1062,9 @@ define block_to_ir(fn_value: IRFn, scope: Scope, node: table, room: text) -> Con
                         refuse_other_signature(current_fn, er.id, ann_type, name, stmt)
                         refines = (ann_type is not cur_type or is_unreliable_ptr(current_fn, er.id)) and is_ptr_ir_type(ann_type) and is_ptr_ir_type(cur_type)
                         if refines:
-                            pr_ann_a = ir_fn_push(current_fn, ir_declared_alloca(ann_type))
-                            pr_ann_s = ir_fn_push(pr_ann_a.function, ir_store(pr_ann_a.id, er.id))
-                            pr_ann_l = ir_fn_push(pr_ann_s.function, ir_load(pr_ann_a.id, ann_type))
-                            current_fn = pr_ann_l.function
-                            bind_id = pr_ann_l.id
+                            said = through_slot(current_fn, er.id, ann_type)
+                            current_fn = said.function
+                            bind_id = said.id
                         # `p: number = x` holds 64 bits also when `x` is an `f32`.
                         if ann_type is not cur_type and is_real_ir(ann_type) and is_number_ir(cur_type):
                             wide = as_real(current_fn, er.id, ann_type)
@@ -3600,6 +3615,9 @@ define kept_at_top(value: table, made: text) -> table:
 # The orbs that have a value `name` at the top of a file.
 define const_owners(name: text) -> [text]: slot_get(otir_k1("constin", name))
 
+# What a value is called where its orb is said before it, `physics.gravity`. It is kept by both names.
+define said_with_orb(name: text, orb: text) -> text: "{orb}.{name}"
+
 define const_names(seen: [table]) -> [text]: loop one in seen: collect get(one, "name") as text
 
 define const_values(seen: [table]) -> [table]: loop one in seen: collect get_map(one, "value")
@@ -4110,8 +4128,9 @@ define apart_in(node: table, hidden: [text]) -> table:
         from = get(get_map(node, "object"), "name")
         named = apart_given("type", get(node, "field"), from)
         called = if named is "" then apart_given("fn", get(node, "field"), from) else named
-        if called is not "": return {"kind": "Ident", "name": called, "line": dfv_line(node), "col": dfv_col(node)}
-        return {"kind": "Error", "why": "`{from}` has no type or function `{get(node, "field")}` for others to use", "line": dfv_line(node), "col": dfv_col(node)}
+        value = if called is "" and has(apart_owners("const", get(node, "field")), from) then said_with_orb(get(node, "field"), from) else called
+        if value is not "": return {"kind": "Ident", "name": value, "line": dfv_line(node), "col": dfv_col(node)}
+        return {"kind": "Error", "why": "`{from}` has no type, value or function `{get(node, "field")}` for others to use", "line": dfv_line(node), "col": dfv_col(node)}
     if kind is "Lambda":
         out = set(out, "param_types", apart_types(get_list(node, "param_types"), []))
         if has(node, "ret"): out = set(out, "ret", apart_in_type(get_map(node, "ret"), []))
@@ -5068,6 +5087,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             if type_kind(sc_tgt_type) is not "table" and is_signed_fn(get_value_type(sc_val.function, sc_val.id)): refuse_function_here(args[2])
             if type_kind(sc_tgt_type) is "table":
                 sc_mv = fit_elem(sc_val, sc_tgt.id, extract_map_val(sc_tgt_type), node)
+                if extract_map_val(sc_tgt_type) is "dyn": _ = refuse_untold_real(sc_mv.function, sc_mv.id, node)
             pr_ms = ir_fn_push(sc_mv.function, ir_map_set_val(sc_tgt.id, sc_key.id, sc_mv.id, sc_tgt_type))
             result = ConvResult{function: pr_ms.function, scope: sc_mv.scope, id: pr_ms.id}
         if sc_is_list:
@@ -6843,6 +6863,12 @@ define ast_field_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         result = ConvResult{function: pr_load.function, scope: obj_r.scope, id: pr_load.id}
     result
 
+# A table of mixed things does not say what its numbers are, so one with a fraction would be read as a whole number.
+define refuse_untold_real(fn_value: IRFn, id: number, node: table) -> truth:
+    is_refused = id >= 0 and is_real_ir(get_value_type(fn_value, id))
+    if is_refused: compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this table holds mixed things, and a number with a fraction read out of it could be taken for a whole one; make it a `type`, where each field says what it is")
+    is_refused
+
 define ast_map_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     pairs = get_list(node, "pairs")
     n_pairs = length(pairs)
@@ -6894,6 +6920,9 @@ define ast_map_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResul
                 said_other = untold(other_type)
                 is_one = is_ptr_ir_type(map_val_type) and is_ptr_ir_type(other_type) and has_parts(map_val_type) and declared_name(map_val_type) is declared_name(other_type) and not types_clash(said_first, true, said_other, true)
                 map_val_type = if is_one then met_type(map_val_type, joined(said_first, said_other)) else "dyn"
+    if map_val_type is "dyn":
+        loop i in 0 until n_pairs:
+            if refuse_untold_real(current_fn, pair_ids[i * 2 + 1], node): break
     pr = ir_fn_push(current_fn, ir_map_lit(pair_ids, map_val_type))
     ConvResult{function: pr.function, scope: current_scope, id: pr.id}
 
@@ -7258,6 +7287,9 @@ define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text,
         compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - {argument_said(at, index, spoken)} is a `{friendly_type(got)}`, and a parameter without a type is a `number`; write its type, `: {friendly_type(got)}`")
     if want is "map" and value_id >= 0:
         refuse_operand(fn_value, value_id, 77, spoken, node)
+        if is_real_ir(extract_map_val(got)):
+            at = argument_at(node, index, callee_g)
+            compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - {argument_said(at, index, spoken)} holds numbers with a fraction and the parameter is a `table` that does not say what it holds; write `table of number` there")
     if value_id >= 0:
         note_handed(fn_value, value_id, callee_g, spoken, index, node)
     # The `number` boundary, the same rule arithmetic applies: a whole argument
@@ -18115,6 +18147,11 @@ define program_to_ir(given: table) -> IRModule:
             none_yet: list of number = []
             cn_places[cn_name] = append(get_or(cn_places, cn_name, none_yet), length(all_consts) - 1)
             cn_last[cn_name] = length(all_consts) - 1
+            if cn_orb is not "":
+                said = said_with_orb(cn_name, cn_orb)
+                all_consts = append(all_consts, {"name": said, "value": get_map(all_consts[length(all_consts) - 1], "value"), "orb": cn_orb, "seen": 1})
+                cn_places[said] = [length(all_consts) - 1]
+                cn_last[said] = length(all_consts) - 1
             cn_key = otir_k1("constin", get(cnd, "name"))
             edit owners: [text] = if slot_has(cn_key) then slot_get(cn_key) else []
             # The last one would be what all of the orb reads, also above it.
@@ -18130,7 +18167,7 @@ define program_to_ir(given: table) -> IRModule:
         # What no function or choice shares its name with, in one orb alone, is seen by all.
         loop i, one in all_consts:
             name = get(one, "name")
-            if get(one, "orb") is not "" and length(const_owners(name)) is 1 and length(apart_owners("choice", name)) + length(apart_owners("fn", name)) is 0: all_consts[i] = set(one, "seen", 1)
+            if get(one, "orb") is not "" and not has(one, "seen") and length(const_owners(name)) is 1 and length(apart_owners("choice", name)) + length(apart_owners("fn", name)) is 0: all_consts[i] = set(one, "seen", 1)
         if slot_has("drv:stays"): slot_set("again:consts", all_consts)
         cn_put = with_consts_seen(cn_src, all_consts)
         edit cn_next = 0
@@ -18583,7 +18620,7 @@ public define const_changed(d: table, orb: text):
     edit out: [table] = []
     edit found = false
     loop one in all:
-        if get(one, "name") is name and get(one, "orb") is orb:
+        if (get(one, "name") is name or get(one, "name") is said_with_orb(name, orb)) and get(one, "orb") is orb:
             found = true
             slot_set("apart:orb", orb)
             slot_set("apart:at", otir_k1("again{slot_int_or_zero("again:turns")}", name))
