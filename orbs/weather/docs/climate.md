@@ -1,7 +1,7 @@
 # climate
 
-The weather of [`weather`](weather.md) and the year of [`seasons`](seasons.md) over a whole country of [`vista`](../../vista), and
-over what is built in it with [`rules`](../../rules), also while somebody builds: the ground gets wet and white, crowns turn,
+The weather of [`weather`](weather.md) and the year of [`seasons`](seasons.md) over a whole country of [`vista`](../../terrain/docs/vista.md), and
+over what is built in it with [`rules`](../../building/docs/rules.md), also while somebody builds: the ground gets wet and white, crowns turn,
 nothing grows on a road, and it is dry under a roof.
 
 ```orion

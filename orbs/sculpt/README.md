@@ -26,4 +26,4 @@ mesh = skin_of(lumps, vec3(-0.3, -0.5, -0.4), vec3(0.3, 0.3, 0.4), 0.01)
 Only the blocks that the surface goes through are worked out, and only by the lumps near them: a head of 56,000
 corners and some fifty lumps takes 0.9 s, and 7,000 corners 0.1 s. The answer is the same on every machine.
 
-For a form that breaks and moves, see [`fracture`](../fracture). For ground, see [`terrain`](../terrain).
+For a form that breaks and moves, see [`fracture`](../physics/docs/fracture.md). For ground, see [`terrain`](../terrain/docs/terrain.md).

@@ -11,7 +11,7 @@ Makes the movements of real people out of recordings from Carnegie Mellon Univer
    the collection, and lie among other places at
    `https://raw.githubusercontent.com/una-dinosauria/cmu-mocap/master/data/137/137_28.bvh`.
 2. `dist/orbit.exe run tools/people/pack.or -- <the folder>` writes them where you stand.
-3. Move `people.moves` and `people.acts` to `orbs/mimic/`, and run `bash tools/gates.sh orb_`.
+3. Move `people.moves` and `people.acts` to `orbs/motion/`, and run `bash tools/gates.sh orb_`.
 
 `pack.or` says which recordings are taken and which part of each. Look at one before it is let in: many in
 the collection stoop, look down or hold their arms out. It also mends what is the same in all recordings of one

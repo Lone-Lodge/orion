@@ -1,8 +1,8 @@
 # soft
 
 Jelly that wobbles, balls that flatten, tin that keeps its dent, a car that crumples, and mud
-that takes a mark. On top of [`physics`](../../physics/README.md), whose bodies it pushes and is
-pushed by, and drawn with [`render`](../../render/README.md).
+that takes a mark. On top of [`physics`](../../physics/docs/physics.md), whose bodies it pushes and is
+pushed by, and drawn with [`render`](../../render/docs/render.md).
 
 ```orion
 type Game: who: World, bodies: Column<Body>, space: Space, softs: Column<Soft>, paints: Paints
@@ -74,7 +74,7 @@ is an eighth as many.
 
 ## What it does not do
 
-- Tear: tin crumples but does not crack. For what breaks, see [`fracture`](../../fracture/README.md).
+- Tear: tin crumples but does not crack. For what breaks, see [`fracture`](../../physics/docs/fracture.md).
 - Notice itself: a very long, thin thing that is bent double goes through itself.
 - Bend finer than its lattice: a dent is never narrower than about `step`.
 - Lie on the triangles of `physics`: the ground is the function you hand to `move_softs`.
