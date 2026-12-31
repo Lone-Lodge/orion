@@ -1947,6 +1947,17 @@ i64 gpu_filtering(i64 most) {
 /* In step with the screen, or at once: then there is less between a press and what is seen, and a picture may be torn. Every
  * card can do the first. For the other a picture that is torn comes sooner than one that waits for its turn. */
 static int out_of_step, swap_out_of_step;
+
+/* Whether the window has the screen to itself, or shares it with others that lie over it at once. Left to itself the driver guesses,
+ * and a window without a frame may then blink when one goes to another. */
+typedef struct { VkStructureType type; const void *next; int may; } alone_wish; /* VkSurfaceFullScreenExclusiveInfoEXT */
+static int alone_can, swap_alone;
+#define ALONE_LOST ((VkResult)-1000255000)
+#ifdef _WIN32
+extern int wnd_is_alone(void);
+#else
+static int wnd_is_alone(void) { return 0; }
+#endif
 static VkPresentModeKHR at_once(void) {
     VkPresentModeKHR modes[16];
     uint32_t n = 16;
@@ -2012,6 +2023,9 @@ static int swapchain_make(void) {
     info.compositeAlpha = can.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     info.presentMode = out_of_step ? at_once() : VK_PRESENT_MODE_FIFO_KHR;
     swap_out_of_step = out_of_step;
+    swap_alone = wnd_is_alone();
+    alone_wish alone = {(VkStructureType)1000255000, NULL, swap_alone ? 1 : 2}; /* allowed, and not */
+    if (alone_can && !between_changes()) info.pNext = &alone;
     info.clipped = VK_TRUE;
     info.oldSwapchain = old;
     if (between_changes()) {
@@ -2172,7 +2186,7 @@ static void show_picture(void) {
         return;
     }
     /* The picture may have another size than the window has by now: it is stretched. */
-    if ((!swapchain || swap_width != wnd_width() || swap_height != wnd_height() || swap_out_of_step != out_of_step || between_changes()) && !swapchain_make()) {
+    if ((!swapchain || swap_width != wnd_width() || swap_height != wnd_height() || swap_out_of_step != out_of_step || swap_alone != wnd_is_alone() || between_changes()) && !swapchain_make()) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
         return;
     }
@@ -2180,7 +2194,7 @@ static void show_picture(void) {
     moment *m = &moments[moment_now];
     uint32_t which;
     VkResult r = WAIT(pvkAcquireNextImageKHR(device, swapchain, UINT64_MAX, m->ready, VK_NULL_HANDLE, &which));
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || r == ALONE_LOST) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
         surface_gone = r == VK_ERROR_SURFACE_LOST_KHR;
         swap_width = 0;
@@ -2204,7 +2218,7 @@ static void show_picture(void) {
     shown_as(&show);
     r = WAIT(pvkQueuePresentKHR(queue, &show));
     if (r == VK_ERROR_SURFACE_LOST_KHR) surface_gone = 1;
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || (r == VK_SUBOPTIMAL_KHR && !TURNED_BY_SYSTEM)) swap_width = 0;
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || r == ALONE_LOST || (r == VK_SUBOPTIMAL_KHR && !TURNED_BY_SYSTEM)) swap_width = 0;
     else must(r, "show pictures in the window");
 }
 
@@ -2417,13 +2431,13 @@ static VkRenderPass deep_pass_make(int goes_on) {
 }
 
 /* The best card there is that can draw, count and reach the window. */
-/* Whether the card takes shaders with lines in them that are only for a tool to read. */
-static int noted_shaders(void) {
+/* Whether the card has something that not all have, as shaders with lines in them that are only for a tool to read. */
+static int card_has(const char *name) {
     static VkExtensionProperties has[512];
     uint32_t n = 512;
     pvkEnumerateDeviceExtensionProperties(physical, NULL, &n, has);
     for (uint32_t i = 0; i < n; i++)
-        if (!strcmp(has[i].extensionName, VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME)) return 1;
+        if (!strcmp(has[i].extensionName, name)) return 1;
     return 0;
 }
 
@@ -2463,7 +2477,15 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     pvkCreateInstance = (PFN_vkCreateInstance)find(NULL, "vkCreateInstance");
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "orion", 1, "orion", 1, helped ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1};
 #ifdef _WIN32
-    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
+    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME, "VK_KHR_get_surface_capabilities2", VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
+    /* To say who has the screen, the driver asks for this one too. */
+    static VkExtensionProperties has[128];
+    uint32_t there = 128;
+    typedef VkResult(VKAPI_PTR * tells)(const char *, uint32_t *, VkExtensionProperties *);
+    tells tell = (tells)find(NULL, "vkEnumerateInstanceExtensionProperties");
+    if (tell && tell(NULL, &there, has) >= 0)
+        for (uint32_t i = 0; i < there; i++) alone_can |= !strcmp(has[i].extensionName, reach[2]);
+    if (!alone_can) reach[2] = reach[3];
 #elif defined(__ANDROID__)
     const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
 #else
@@ -2471,7 +2493,7 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
 #endif
     const char *checks[] = {"VK_LAYER_KHRONOS_validation"};
     const char *check = getenv("ORION_GPU_CHECK");
-    VkInstanceCreateInfo info = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, check && *check == '1' ? 1 : 0, checks, with_window ? 3 : 1, with_window ? reach : reach + 2};
+    VkInstanceCreateInfo info = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, check && *check == '1' ? 1 : 0, checks, with_window ? 3 + alone_can : 1, with_window ? reach : reach + 2 + alone_can};
     const char *names = getenv("ORION_GPU_NAMES");
     naming = orion_names_on() && pvkCreateInstance(&info, NULL, &instance) == VK_SUCCESS;
     info.enabledExtensionCount--;
@@ -2511,9 +2533,11 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     features.textureCompressionASTC_LDR = able.textureCompressionASTC_LDR;
     features.textureCompressionETC2 = able.textureCompressionETC2;
     features.samplerAnisotropy = able.samplerAnisotropy;
-    const char *swap[2] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    const char *swap[3] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     uint32_t wanted = with_window ? 1 : 0;
-    if (naming && noted_shaders()) swap[wanted++] = VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME;
+    if (naming && card_has(VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME)) swap[wanted++] = VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME;
+    alone_can = alone_can && with_window && card_has("VK_EXT_full_screen_exclusive");
+    if (alone_can) swap[wanted++] = "VK_EXT_full_screen_exclusive";
     VkDeviceCreateInfo want = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, NULL, 0, 1, &line, 0, NULL, wanted, swap, &features};
     upscale_device(find, &want, &features);
     if (pvkCreateDevice(physical, &want, NULL, &device) != VK_SUCCESS) return fail("%s would not start", card.deviceName);

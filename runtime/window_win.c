@@ -80,6 +80,8 @@ static void look_by(LPARAM l) {
 /* A game may load for seconds before its first picture. Until then its name stands in the
  * window, so that nobody takes it for one that never began. */
 static int begun;
+static int alone; /* has the screen to itself */
+static int fills_now(void);
 static void paint_name(HWND w) {
     PAINTSTRUCT paint;
     RECT all;
@@ -322,6 +324,9 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
         buttons = 0;
         event_add(EV_BLUR, 0, 0, 0);
         return 0;
+    case WM_ACTIVATEAPP:
+        if (!wp && w == window && alone && fills_now()) ShowWindow(window, SW_MINIMIZE);
+        break;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT:
         if (begun) break;
@@ -587,11 +592,15 @@ i64 wnd_size(i64 wide, i64 high) {
     return 0;
 }
 
-/* The frame is taken away and the window laid over all of the screen it stands on. */
+/* The frame is taken away and the window laid over all of the screen it stands on: 1. With 2 it also has the screen to itself, which
+ * `gpu_vulkan.c` tells the driver, and is laid down when another program is taken up. */
+int wnd_is_alone(void) { return alone; }
+i64 wnd_ways(void) { return 3; }
 i64 wnd_fill(i64 on) {
     static WINDOWPLACEMENT before;
     static i64 stood_on;
     if (!window) return 0;
+    alone = on == 2;
     LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
     int fills = fills_now();
     if (fills == (on != 0)) return 0;

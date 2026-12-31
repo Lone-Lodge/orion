@@ -36,7 +36,7 @@ loop e in s.events:
 with ctrl and V (cmd on a Mac), it comes as the event `paste` with the text in `key`. Ctrl and
 A, C or X come as `command`, with `key` "all", "copy" or "cut".
 
-**The whole screen**: `window_fills_screen(true)` takes it, without a frame, and `false` goes back.
+**The whole screen**: `window_fills_screen(true)` takes it, without a frame, and `false` goes back. With `alone: true` it has the screen to itself on Windows.
 In a page it happens when somebody presses the next time, for a browser allows it only then.
 
 **How often there is a turn**: as often as the screen shows a picture, and
