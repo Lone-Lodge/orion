@@ -2,7 +2,7 @@
 
 What `shader_of(f)` becomes. A pass between the lowering and packing: the finished IR of
 `f`, and of every function it calls, is written as a small text that lies in the program as
-a constant. The orb `shader` turns it into Metal, WGSL or SPIR-V when the program runs, so
+a constant. The orb `gpu` turns it into Metal, WGSL or SPIR-V when the program runs, so
 one build of a program fits every card, and nothing binary is made here.
 
 One line a step, words with a space between. Values have the number of their instruction:

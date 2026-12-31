@@ -1,32 +1,24 @@
 # core
 
-The two types every program is allowed to assume: `maybe T` is a value or
-nothing, `result T` is a value or a message.
-
-They live here rather than in `option` and `result` because the syntax
-reference lists them among the types, next to `text` and `table` - and a type
-you have to import first is not one of those.
+What every program has without a `use`: texts, lists, tables, numbers, `maybe` and `result`, chance and time. Only what
+a program names of it is read, and what the program or another orb calls the same goes before it.
 
 ```orion
-define find(k: number) -> maybe number:
-    if k > 0 then some(k * 10) else none
-
-choose div(84, 2):
-    ok(v)    then v
-    error(m) then print_line(m)
+define main():
+    prices = [12, 7, 31]
+    dear = keep(prices, (p): p > 10)
+    print_line("{length(dear)} of them, {sum(dear)} in all: {join(each(dear, (p): "{p}"), ", ")}")
 ```
 
-`some` / `none` / `ok` / `error` are the spoken names; `Some` / `None` / `Ok` /
-`Err` are what the variants are declared as, and both read. The spoken ones
-resolve LAST, so a function of your own by that name keeps its meaning -
-`file.ok(handle)` still asks whether a handle is open.
-
-The FUNCTIONS over these types are still `use option` and `use result`. Only
-the types are free, because only the types are what the surface calls core.
-The two orbs share the name `unwrap_or`, and making both visible everywhere
-would make that one name ambiguous in every program.
-
-## Watch out for
-
-The whole file is two declarations on purpose. Anything added here is added to
-every program in the language.
+| | |
+|---|---|
+| [`core`](docs/core.md) | `maybe T` and `result T` |
+| [`option`](docs/option.md), [`result`](docs/result.md) | what one asks of them: `is_some`, `unwrap_or`, `is_ok`, `result_or` |
+| [`text`](docs/text.md) | split, join, trim, replace, look for |
+| [`regex`](docs/regex.md) | look for a pattern in a text |
+| [`iter`](docs/iter.md) | `each`, `keep`, `combine`, `sort_by` and more, with a function |
+| [`list`](docs/list.md), [`dict`](docs/dict.md) | everyday helpers for lists and tables |
+| [`num`](docs/num.md) | `min`, `max`, `clamp`, read a number out of a text |
+| [`rand`](docs/rand.md) | chance from a seed, and tokens that nobody can guess |
+| [`time`](docs/time.md) | the clock and dates |
+| [`assert`](docs/assert.md) | `assert(x is 42)` |

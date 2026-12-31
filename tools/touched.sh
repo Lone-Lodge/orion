@@ -9,7 +9,7 @@
 #   base                         or something that has no part in drawing or playing, so that
 #                                the language, the tools or any program may lean on it
 #   reached examples/first/...   a program or orb that is built with one of those orbs
-#   within orbs/ui/lib.or        so is this, and it is read as a part of one that is reached
+#   within orbs/ui/ui.or        so is this, and it is read as a part of one that is reached
 #
 # Which orbs a program is made of is the compiler's own answer (`orion file.or orbs`), since
 # most orbs are found by the names a program uses, with no `use` line. An orb that uses a

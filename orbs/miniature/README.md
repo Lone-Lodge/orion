@@ -18,7 +18,7 @@ define main():
 ```
 
 With a graphics card, keep one `new_miniatures()`, and when `can_draw_miniatures` is true, `miniature(with_these, seen)` is a picture for
-`image` in [`ui`](../ui). Ask for one in each picture of the game, before its own is begun: a house of many hundred parts takes a moment.
+`image` in [`ui`](../ui/docs/ui.md). Ask for one in each picture of the game, before its own is begun: a house of many hundred parts takes a moment.
 
 | | |
 |---|---|
