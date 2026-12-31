@@ -20,7 +20,7 @@ goes round trees by itself. It is evening when one comes down to the town.
 | Left button | X | strike. Four follow on each other, and whoever asks for the next just as the one before is done strikes harder each time |
 | Left button, held | X held, Y | a heavy one, held back as long as the button is down; no guard stands against it |
 | Right button | LB | guard; raised just as a blow comes it turns it back, and the next strike is an answer |
-| Space | A | leap aside, or up where nobody is near; a strike on the way up out of it is a sharp one |
+| Space | A | roll the way one goes, a step aside where one stands still or keeps an eye on one (twice is a roll), or up where nobody is near; a strike on the way up out of it is a sharp one |
 | X | left | up on the horse; a step of one's own, or X again, and he lets it be |
 | H | down | draw the sword, or put it away in the scabbard; it comes out by itself when somebody is near |
 | Q, held | LT | the ring of spells: rime, ember, thunder, tremor and ward. Time nearly stands, and letting go chooses |
