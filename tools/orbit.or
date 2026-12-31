@@ -1635,6 +1635,80 @@ define hand_over(folder: text, path: text, edit job: number):
     if code is not 0: eprint(said)
     _ = write_file("{folder}/packaged", if code is 0 then "ok {if length(made) > 0 then made[length(made) - 1] else "dist"}" else trim(plain(said)))
 
+# --- What a game can be given while it runs ---
+
+# In `starters` in an orb each folder is something that a game can be given: `starter.toml` tells what it is called in the editor, its sign, the orbs it
+# `uses`, and the engine it `needs` when it is not for them all. The other files are what it begins with, and go beside the program.
+type Starter: name: text, says: text, sign: text, uses: list of text, folder: text
+
+define starters_in(folder: text) -> list of Starter:
+    if not is_dir("{folder}/starters"): return []
+    loop name in sorted(list_dirs("{folder}/starters")):
+        at = "{folder}/starters/{name}"
+        lines = nb_lines(read_file("{at}/starter.toml"))
+        says = nb_setting(lines, "says", "")
+        if says is not "": collect Starter{name: name, says: says, sign: nb_setting(lines, "sign", ""), uses: words_in(nb_setting(lines, "uses", "")), folder: at}
+
+define words_in(said: text) -> list of text:
+    example words_in(" a  b ") is ["a", "b"]
+    loop w in split(said, " ") where w is not "": collect w
+
+# Those of every orb that is here or can be fetched.
+define starters_there() -> list of Starter:
+    edit out: list of Starter = []
+    loop root in [path_parent(default_orbs()), outlines()]:
+        loop dir in with_kits(["{root}/orbs"]) where is_dir(dir):
+            loop orb in sorted(list_dirs(dir)):
+                loop s in starters_in("{dir}/{orb}"): if not any(out, (o: Starter) -> truth: o.name is s.name): out = append(out, s)
+    out
+
+# What the files beside the program use, whichever of them says it.
+define used_beside(path: text) -> list of text:
+    folder = if path_parent(path) is "" then "." else path_parent(path)
+    edit out: list of text = []
+    loop name in list_dir(folder) where ends_with(name, ".or"): out = out + used_in(read_file("{folder}/{name}"))
+    out
+
+# Not those it has already, nor those for another engine.
+define starters_for(path: text) -> list of Starter:
+    used = used_beside(path)
+    loop s in starters_there():
+        needs = nb_setting(nb_lines(read_file("{s.folder}/starter.toml")), "needs", "")
+        if (needs is "" or has(used, needs)) and any(s.uses, (orb: text) -> truth: not has(used, orb)): collect s
+
+define tell_starters(folder: text, path: text): _ = write_file("{folder}/starters", join(loop s in starters_for(path): collect "{s.name}\t{s.says}\t{s.sign}", "\n"))
+
+# `orbit __give <program> <starter>`: the lines of `use`, and the files that go with it. One that begins as another file of the same kind is left out:
+# then the game has its own. The program is written last, for that is what `orbit run` waits for.
+define cmd_give():
+    path = arg(2)
+    wanted = keep(starters_for(path), (s: Starter) -> truth: s.name is arg(3))
+    if length(wanted) is 0: die("there is nothing called `{arg(3)}` to give this game")
+    s = wanted[0]
+    if is_dir(outlines()): loop orb in s.uses: if not fetch_orbs(made_with(orb)): exit_with(1)
+    folder = if path_parent(path) is "" then "." else path_parent(path)
+    has_kind = (name: text) -> truth: any(list_dir(folder), (other: text) -> truth: ends_with(other, part(name, index_of(name, "."), length(name))))
+    loop name in list_dir(s.folder) where name is not "starter.toml" and not has_kind(name): _ = copy_file("{s.folder}/{name}", "{folder}/{name}")
+    used = used_beside(path)
+    edit source = read_file(path)
+    loop orb in s.uses where not has(used, orb): source = with_use(source, orb, split(orb_says(orb), ":")[0])
+    write_or_stop(path, source)
+
+# The editor asks for one in the file `give`. The change of the program is then seen as any other, and `given` tells what went wrong.
+define hand_out(folder: text, path: text, edit job: number):
+    asks = "{folder}/give"
+    if job < 0:
+        if not is_file(asks): return
+        name = trim(read_file(asks))
+        _ = remove_file(asks)
+        _ = write_file("{folder}/given", "")
+        job = start_command_to_file(program_path(), ["__give", path, name], "{folder}/give.said")
+        if job < 0: _ = write_file("{folder}/given", "it could not be fetched")
+        return
+    if not finished_within(job, 0): return
+    if command_result(job) is not 0: _ = write_file("{folder}/given", trim(plain(read_file("{folder}/give.said"))))
+    job = -1
+
 # Without the colours of a terminal.
 define plain(said: text) -> text:
     edit out = ""
@@ -1665,13 +1739,19 @@ define run_and_follow(path: text, exe: text, args: list of text) -> number:
     edit seen_ms = 0.0
     edit read_ms = 0.0
     edit package_job = -1
+    edit give_job = -1
+    edit told_for = -1
     loop:
+        if told_for is not code.builds:
+            told_for = code.builds
+            tell_starters(folder, path)
         is_over = has_ended(folder, edit now_is, 100)
         if is_cold and not is_over and monotonic_ms() - begun > 500:
             is_cold = false
             code.base = start_command_to_file(program_path(), ["__warm", stay_folder(folder), path], "{folder}/warm.said")
         teach(folder, edit read_ms)
         hand_over(folder, path, edit package_job)
+        hand_out(folder, path, edit give_job)
         choose next:
             some(new) then
                 has_taken = file_exists("{folder}/took.{new.number}") or file_exists("{folder}/up.{new.number}")
@@ -4839,6 +4919,8 @@ public define main():
             cmd_version()
         else if command is "__merge":
             cmd_merge()
+        else if command is "__give":
+            cmd_give()
         else if command is "__files":
             bring_all()
         else if command is "__ready":

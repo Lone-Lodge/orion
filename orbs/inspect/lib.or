@@ -40,8 +40,9 @@ public type Sights: from: Vec3, at: Vec3, up: Vec3, fov: f32, boxes: list of Thi
 
 # The box around a thing, `size` from side to side. The path is that in the scene. A thing the
 # game has made itself can be told of as well, by a path of its own. `goes` is how far it is seen to go for each metre it is moved:
-# less than 1 for what lies far behind in a game in the plane.
-public type ThingBox: path: text, at: Vec3, size: Vec3, turned: Quat, goes: f32 = 1
+# less than 1 for what lies far behind in a game in the plane. One that `is_full` hides what is in it and behind it, as a stone does and a hall
+# does not, and `model` is what is drawn in it, for `meets_are`.
+public type ThingBox: path: text, at: Vec3, size: Vec3, turned: Quat, goes: f32 = 1, is_full: truth = false, model: text = ""
 
 public define thing_box(path: text, at: Vec3, size: Vec3) -> ThingBox:
     example thing_box("a", vec3(0, 0, 0), vec3(1, 1, 1)).turned is quat_none()
@@ -745,7 +746,7 @@ public define values_tall(it: Inspector, seen: Inspected) -> f32:
     # The head is lower when there is no word for what kind it is.
     has_kind = any(book.groups, (g: ValueLine) -> truth: g.told.is_a is not none and has(groups, g.group))
     # The rows of a group lie close, under a head that is as high as its text.
-    row_tall * ((if has_kind then 2 else 1.5) + notes) + it.ui.theme.control_high * rows + 26 * length(groups) + (if seen.is_filed and length(seen.unsaid) > 0 then row_tall + 20 else 0)
+    row_tall * ((if has_kind then 1.6 else 1.1) + notes) + it.ui.theme.control_high * rows + 26 * length(groups) + (if seen.is_filed and length(seen.unsaid) > 0 then row_tall + 4 else 0)
 
 # The groups there are something in, as the book has them, and then the others.
 define groups_in(book: ValueBook, names: list of text) -> list of text:
@@ -1819,16 +1820,31 @@ define met_in(b: ThingBox, e: InspectEye, p: Vec2) -> Vec2:
             order = e.from.z + min(magnitude(b.size), 1000) * 0.001 + (1 - b.goes) * 10
             if abs(q.x) <= max(least, b.size.x / 2) and abs(q.y) <= max(least, b.size.y / 2) then vec2(order, order) else vec2(-1, -1)
 
-type InspectMet: path: text, enters: f32, leaves: f32
+type InspectMet: path: text, enters: f32, leaves: f32, is_full: truth = false
+
+type InspectMeets: met: function(ThingBox, Vec3, Vec3) -> truth
+
+# How it is told whether a look from a place along a way meets the model in a box, and not only the air between its branches.
+# no example: changes what a press meets - proven by test_a_press_beside_a_branch_is_not_on_the_tree
+public define meets_are(met: function(ThingBox, Vec3, Vec3) -> truth): slot_set("inspect:meets", InspectMeets{met: met})
+
+# A small one is met by its box, so that a flower is easy to take.
+define is_touched(b: ThingBox, e: InspectEye, p: Vec2) -> truth:
+    if b.model is "" or e.in_plane or not slot_has("inspect:meets") or magnitude(b.size) / 2 / max(nearest_seen, from_eye(e, b.at).z) * e.zoom < e.half.y * 0.2: return true
+    how: InspectMeets = slot_get("inspect:meets")
+    met = how.met
+    off = e.half.y * 0.02
+    loop by in [vec2(0, 0), vec2(off, 0), vec2(0 - off, 0), vec2(0, off), vec2(0, 0 - off)]: if met(b, e.from, way_through(e, add2(p, by))): return true
+    false
 
 # The things under a place on the screen, the nearest first. The ground a house stands on comes
-# after the house, though its box begins before it; what the house is made of comes after
+# after the house, though its box begins before it, but for one that is full, where nothing is seen behind its side; what the house is made of comes after
 # the house too, so one gets first at the whole and then at the parts.
 define met_by(told: Sights, e: InspectEye, p: Vec2) -> list of text:
     edit all: list of InspectMet = []
     loop b in told.boxes:
         far = met_in(b, e, p)
-        if far.x > 0: all = append(all, InspectMet{path: b.path, enters: far.x, leaves: far.y})
+        if far.x > 0 and is_touched(b, e, p): all = append(all, InspectMet{path: b.path, enters: far.x, leaves: far.y, is_full: b.is_full})
     edit met: list of InspectMet = []
     loop m in all:
         # A door that sticks out of its house is met first, and the house is still the whole.
@@ -1843,7 +1859,7 @@ define met_by(told: Sights, e: InspectEye, p: Vec2) -> list of text:
     edit last: list of text = []
     loop m in met:
         edit is_round = false
-        loop other in met:
+        if not m.is_full: loop other in met:
             if other.enters > m.enters and other.enters < m.leaves and other.leaves < m.leaves + 0.01 and not starts_with(other.path, m.path + "."): is_round = true
         if is_round: last = append(last, m.path)
         else: first = append(first, m.path)
@@ -1897,6 +1913,22 @@ public define thing_under(told: Sights, s: Screen, p: Vec2) -> text:
     example thing_under(Sights{from: vec3(0, 0, 0), at: vec3(0, 0, -1), up: vec3(0, 1, 0), fov: 1, boxes: [thing_box("cup", vec3(0, 0, -5), vec3(1, 1, 1))]}, Screen{width: 200, height: 100, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}, vec2(100, 50)) is "cup"
     met = met_by(told, eye_of(told, s.width, s.height), p)
     if length(met) is 0 then "" else met[0]
+
+# Is it a floor that is pointed at: the top of something that is full and at least three metres each way?
+# no example: takes a page to call - proven by test_what_lies_under_the_ground_is_not_met
+public define is_floor_under(told: Sights, s: Screen, p: Vec2) -> truth: is_floor_met(told, eye_of(told, s.width, s.height), p)
+
+define is_floor_met(told: Sights, e: InspectEye, p: Vec2) -> truth:
+    if told.in_plane: return false
+    met = met_by(told, e, p)
+    if length(met) is 0: return false
+    loop b in told.boxes where b.path is met[0] and b.is_full and b.size.x >= 3 and b.size.z >= 3 and is_upright(b):
+        way = way_through(e, p)
+        return abs(e.from.y + way.y * met_in(b, e, p).x - b.at.y - b.size.y / 2) < 0.01
+    false
+
+# However it is turned round, its top is up.
+define is_upright(b: ThingBox) -> truth: turn(b.turned, vec3(0, 1, 0)).y > 0.99
 
 type InspectGround: high: function(Vec3) -> f32
 
@@ -3038,6 +3070,25 @@ define test_the_whole_comes_before_its_parts():
     door = thing_box("house.door", vec3(0, 0, -8.9), vec3(1, 1, 0.4))
     boxes = [ground, door, house, thing_box("tree", vec3(0, 0, -15), vec3(1, 1, 1))]
     require met_by(Sights{from: e.from, at: e.ahead, up: e.over, fov: 1, boxes: boxes}, e, vec2(100, 100)) is ["house", "house.door", "tree", "ground"]
+
+define test_what_lies_under_the_ground_is_not_met():
+    e = InspectEye{from: vec3(0, 0, 0), right: vec3(1, 0, 0), over: vec3(0, 1, 0), ahead: vec3(0, 0, -1), zoom: 100, half: vec2(100, 100)}
+    ground = ThingBox{..thing_box("ground", vec3(0, 0, -10), vec3(18, 4, 18)), is_full: true}
+    boxes = [thing_box("root", vec3(0, 0, -10), vec3(1, 1, 1)), ground, thing_box("cup", vec3(0, 0, -0.5), vec3(0.2, 0.2, 0.2))]
+    require met_by(Sights{from: e.from, at: e.ahead, up: e.over, fov: 1, boxes: boxes}, e, vec2(100, 100)) is ["cup", "ground", "root"]
+    # The side of it is no floor, and the top is.
+    require not is_floor_met(Sights{from: e.from, at: e.ahead, up: e.over, fov: 1, boxes: [ground]}, e, vec2(100, 100))
+    low = ThingBox{..ground, at: vec3(0, -4, -10)}
+    require is_floor_met(Sights{from: e.from, at: e.ahead, up: e.over, fov: 1, boxes: [low]}, e, vec2(100, 130))
+
+define test_a_press_beside_a_branch_is_not_on_the_tree():
+    e = InspectEye{from: vec3(0, 0, 0), right: vec3(1, 0, 0), over: vec3(0, 1, 0), ahead: vec3(0, 0, -1), zoom: 100, half: vec2(100, 100)}
+    told = Sights{from: e.from, at: e.ahead, up: e.over, fov: 1, boxes: [ThingBox{..thing_box("tree", vec3(0, 0, -10), vec3(8, 8, 8)), model: "tree"}]}
+    # Only its stem is there.
+    meets_are((_b: ThingBox, _from: Vec3, way: Vec3) -> truth: abs(way.x) < 0.02)
+    require met_by(told, e, vec2(100, 100)) is ["tree"] and met_by(told, e, vec2(130, 100)) is []
+    meets_are((_b: ThingBox, _from: Vec3, _way: Vec3) -> truth: true)
+    require met_by(told, e, vec2(130, 100)) is ["tree"]
 
 define test_the_chosen_row_is_scrolled_to():
     edit it = new_inspector()
