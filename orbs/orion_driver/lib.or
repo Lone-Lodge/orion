@@ -28,8 +28,7 @@ define drv_use_name(line: text) -> text:
     # `public use X` (a facade RE-EXPORTING X) loads X exactly like `use X` does -
     # the visibility difference is the compiler's business, not the loader's.
     # Missing this made a facade orb stop pulling in the orbs it re-exports.
-    is_pub_use = length(bs0) > 4 and bs0[0] is 112 and bs0[1] is 117 and bs0[2] is 98 and bs0[3] is 32
-    bs = if is_pub_use then bytes_part(bs0, 4, length(bs0)) else bs0
+    bs = if starts_text(line, "public ") then bytes_part(bs0, 7, length(bs0)) else bs0
     n = length(bs)
     if n < 5:
         return ""
@@ -417,24 +416,10 @@ define drv_places(ast: table) -> number:
 # combined program text (orbs in discovery order, entry last).
 # Quiet by design: one dim summary line instead of a line per orb -
 # unresolved `use` means builtin, which is the normal case, not news.
-# Orbs every program gets without asking. `each` / `keep` / `combine` and
-# `assert` are what the syntax reference calls builtins, and a reader who has
-# to be told to write `use iter` first has been handed a rule that explains
-# nothing. Costs nothing: unused orb functions are already stripped, so a
-# hello-world compiles to the same bytes with and without them.
-#
-# `core` is the two types - `maybe` and `result` - and nothing else. The
-# syntax reference lists them among the types, next to `text` and `table`,
-# and a type you have to import first is not one of those. Their variants
-# resolve LAST (see otir_core_enum), so a program that declares a `Some` or
-# an `Ok` of its own keeps it.
-#
-# The FUNCTIONS over those types (`unwrap_or`, `is_some`, `err_msg`) stay in
-# `option` and `result` behind a `use`. Those two share the name `unwrap_or`,
-# so making both visible everywhere would make that one name ambiguous in
-# every program in the language.
+# The orb every program has without asking: texts, lists, numbers, `maybe` and `result` belong to the language. Only what
+# is named of it is read, and whatever another orb or the program calls the same goes before it.
 define drv_always_used() -> [text]:
-    ["core", "iter", "assert"]
+    ["core"]
 
 # The one-level subdirectory names of `dir`, newline-joined. Same call the LSP
 # uses to find orbs on a root.
@@ -758,8 +743,9 @@ define drv_auto_uses(toks: [table], from: number, upto: number, owner: text, fou
         # what this project declared, so the name a type resolves to is one
         # the project already depends on.
         is_type = ti > from and (not is_call) and (pv is ":" or pv is "->" or pv is "of" or pv is "[" or pv is "maybe" or pv is "result" or (pv is "<" and get(nxt, "value") is ">"))
-        # `as result T` and `embed "file" as T` read data, which is asked of the orb that has it.
-        if get(tok, "value") is "as" and get(tok, "kind") is "ident" and (get(nxt, "value") is "result" or get(nxt, "value") is "maybe" or (ti > from + 1 and get(toks[ti - 2], "value") is "embed" and get(prv, "kind") is "str")) :
+        # `as result T` and `embed "file" as T` read data, which is asked of the orb that has it. A value that is made up,
+        # `hero: Hero = __tried()` in what `orbit test` writes, is made by that one too.
+        if get(tok, "value") is "__tried" or get(tok, "value") is "as" and get(tok, "kind") is "ident" and (get(nxt, "value") is "result" or get(nxt, "value") is "maybe" or (ti > from + 1 and get(toks[ti - 2], "value") is "embed" and get(prv, "kind") is "str")) :
             loop name in drv_always_asked():
                 orb = drv_sole_exporter(name, "expby")
                 if orb is "" or drv_list_has(found, orb): continue
@@ -1236,7 +1222,7 @@ type Around: loaded: [text], files: list of Found, reads: list of Read, own: tab
 # Is `name` the file of the toolchain itself, where `orbit check` and the tests see it all?
 define drv_is_given(name: text, path: text) -> truth:
     dir: text = slot_get("drv:lib", "")
-    dir is not "" and not drv_list_has(drv_always_used(), name) and any(["{dir}/", drv_kits_beside("{dir}/")], (root: text) -> truth: file_read("{root}{name}/{drv_last_of(path)}") is drv_file(path))
+    dir is not "" and any(["{dir}/", drv_kits_beside("{dir}/")], (root: text) -> truth: file_read("{root}{name}/{drv_last_of(path)}") is drv_file(path))
 
 define drv_pieces(tokens: [table], from: number, upto: number, given: truth) -> list of Piece:
     edit out: list of Piece = []
@@ -1380,6 +1366,9 @@ define drv_named(edit all: Around, tokens: [table], from: number, upto: number, 
             loop orb in r.uses where has(all.gives, "{orb} {name}"):
                 out = append(out, "{orb} {name}")
                 is_said = true
+            loop orb in drv_always_used() where not is_said and has(all.gives, "{orb} {name}"):
+                out = append(out, "{orb} {name}")
+                is_said = true
             if not is_said and has(all.loose, name): out = append(out, all.loose[name])
             else if not is_said:
                 all.missed[name] = true
@@ -1480,7 +1469,7 @@ define drv_find_orb(edit all: Around, name: text):
     loop f, file in all.files where file.owner is name and file.whole: _ = drv_read_file(edit all, f)
     loop file in all.files where file.owner is name and file.whole and package_of(file.path) is not "" and package_of(file.path) is not package_of(asked.path):
         drv_note_stranger(name, file.path, asked.roots, all.reads[file.read].tokens)
-    loop key in came + (loop asks in drv_always_asked(): collect "{name} {asks}"): drv_keep_named(edit all, key)
+    loop key in came + (loop asks in drv_always_asked() + ["Option", "Result"]: collect "{name} {asks}"): drv_keep_named(edit all, key)
 
 # Does the program do without what `key` says, as "orb name"?
 define drv_is_left(all: Around, key: text) -> truth: has(all.own, key) and any(all.own[key], (f: number) -> truth: not all.files[f].whole)
@@ -1594,6 +1583,7 @@ public define drv_collect(asked_src: text, roots: [text], entry_path: text) -> [
         files = loop r in all.reads where r.file >= 0: collect File{owner: r.owner, path: all.files[r.file].path, src: all.files[r.file].src, base: r.base}
         drv_tell_files(files, entry_path)
         slot_set("drv:files", append(files, File{owner: "", path: entry_path, src: entry_src, base: ENTRY_LINE}))
+        drv_note_made_of(files)
         slot_set("drv:loaded", all.loaded)
         slot_set("drv:around", all)
     slot_set("drv:bytes", size + bytes_count(entry_src))
@@ -1880,6 +1870,11 @@ define drv_wants_wasm(p: text) -> truth:
 # or the folder is gone.
 # When what it was started with does not compile it does not stay, and there is `folder/over`. For `check` it
 # does when only functions are wrong, and there is `folder/wrong`.
+
+# `folder/made_of` names the files that the program is made of, for `orbit run`, which watches their orbs and no others.
+define drv_note_made_of(files: list of File):
+    folder = slot_get("drv:stays", "")
+    if folder is not "": _ = file_write("{folder}/made_of", join(loop f in files: f.path, "\n") + "\n")
 
 const STAYS_MS = 20000
 # What was built may be linked for a while before anybody lives to write there.
@@ -2180,6 +2175,7 @@ define drv_changed(entry_path: text) -> [table]:
                 line = drv_line_of(tokens, p) - base
                 moved["{f.path} {p.name}"] = Moved{from: then_at.base + then_at.line, count: if line is then_at.line then 0 else then_at.count, line: line}
     slot_set("drv:files", now)
+    drv_note_made_of(now)
     if length(consts) > 0 and not drv_const_change(const_tokens): return nothing
     # And every function that reads what has another value, or calls what is called in another way.
     loop name, orb in consts: others[name] = orb

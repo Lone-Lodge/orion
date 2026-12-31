@@ -3,7 +3,7 @@
 Several scenes of a game open at once in the [`editor`](../editor/README.md), as the tabs of a browser. A game on
 [`engine`](../engine/README.md) has it by itself while it is worked on: every file in `scenes` can be opened, and a new one is begun with a press: a floor, a sky, and whoever is played in the scene one comes from.
 
-- Each has a game of its own, a [`bridge`](../bridge/README.md) of its own to its file, and so its own changes to undo. What is chosen, and from where one looks, stays with each.
+- Each has a game of its own, a [`bridge`](../bridge/docs/bridge.md) of its own to its file, and so its own changes to undo. What is chosen, and from where one looks, stays with each.
 - Only the one that is seen is drawn. The others rest exactly where they were left, or go on when they are told to: then their systems take as many steps as the
   one that is seen, and hear nothing of the hand.
 - One that is shut is taken from the row. It is as it was when it is opened again, for as long as the program runs.

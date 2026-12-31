@@ -1263,7 +1263,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
 }
 
 // The function that a shader was made of is told in its first line.
-// The functions of a shader: name, answer, and where the body is. orbs/shader writes the name after each.
+// The functions of a shader: name, answer, and where the body is. orbs/gpu writes the name after each.
 const shaderParts = (text) => [...text.matchAll(/^fn (o\d+)\([^\n]*?(?: -> (\w+))? \{\n([^]*?)^\} \/\/ (\S+)$/gm)].map((m) => ({ own: m[1], answer: m[2], same: m[0].startsWith(`fn ${m[1]}(g0: ${m[2]}`) && /^T/.test(m[2]), body: m[3], name: m[4], at: m.index, end: m.index + m[0].length }));
 // With one function that answers at once, with what it was given first where that is of the same kind and with
 // nothing where not. '' where there is none by that name.
@@ -1661,7 +1661,7 @@ const orionMeter = {
       this.tell();
     }
   },
-  // What is slow or wrong, the worst first, with the file and line, as text. A program that is worked on knows itself (orbs/blame), after
+  // What is slow or wrong, the worst first, with the file and line, as text. A program that is worked on knows itself (orbs/profiling), after
   // some seconds. Any other tells what each look and each work takes on the card, and where their shaders are written.
   async blame() {
     const wait = (ms) => new Promise((done) => { setTimeout(done, ms); }), { exports } = orionSends, { card } = this, { clock } = card;
@@ -2037,7 +2037,7 @@ function orionStopped({ report, card, at_card, sent, again }) {
   sent.then((is) => { if (is && card) where.textContent = says.sent; });
 }
 
-// What lies over the canvas until the program's first picture: Orion's mark, with its star on its way round. The orb `loading` has
+// What lies over the canvas until the program's first picture: Orion's mark, with its star on its way round. The orb `ui` has
 // the same one and goes on from there. A page may ask for it before it has the program, and get the program with it:
 // `orionLoading(canvas).get('game.wasm')`. `data-loading="none"` on the canvas is without it, and the colours are
 // `--orion-ground`, `--orion-ink` and `--orion-accent`.

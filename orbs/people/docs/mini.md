@@ -34,7 +34,7 @@ all = mixed(badger.meshes, 192)
 items = posed(all, 0, badger, at, facing_there, vec3(1, 1, 1), walk_turns(gone * 6), blue)
 ```
 
-- A figure is `clay_bit`s, lumps from [`sculpt`](../../sculpt) that melt together, and `hard_bit`s. Each goes with one of six
+- A figure is `clay_bit`s, lumps from [`sculpt`](../../math/docs/sculpt.md) that melt together, and `hard_bit`s. Each goes with one of six
   joints: body, head, two arms, two legs. They are said where they are when the figure stands on y 0 and looks along z.
 - **`posed`** answers copies from a place, a way and a turn for each joint. **`walk_turns`** needs only how far one has gone, so a
   crowd has nothing to remember for each.

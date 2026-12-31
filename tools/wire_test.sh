@@ -53,7 +53,7 @@ alike guest.txt
 # Of two hundred ports all but one are taken for pages and free for datagrams, as in the rows that Windows keeps.
 if command -v python3 > /dev/null && unshare -rn sh -c 'echo "40000 40199" > /proc/sys/net/ipv4/ip_local_port_range' 2> /dev/null; then
     cat > any.or <<'OR'
-use wire
+use net
 define main() -> number:
     edit opened = 0
     loop _i in 0 until 20:

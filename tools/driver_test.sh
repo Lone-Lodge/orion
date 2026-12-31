@@ -53,6 +53,11 @@ for orb in shown far swept; do says orbs "ORB $orb"; done
 printf 'external define twice(x: int) -> int\ndefine main() -> number: twice(2)\n' > c.or
 asked c.or orbs "$ROOT/orbs"; ends "a name from C" 0
 case "$out" in *"ORB shown"*) echo "  FAIL a name from C: brought an orb of that name"; bad=1 ;; esac
+# A name that two orbs have: the program says which.
+mkdir -p orbs/again; printf 'public define twice(x: number) -> number: x + x\n' > orbs/again/lib.or
+printf 'use shown\nuse again\ndefine main() -> number: twice(2)\n' > d.or
+asked d.or d.ll "$ROOT/orbs" --scan sweep; ends "a name of two orbs" $no; says "a name of two orbs" 'say which in the call'
+rm -r orbs/again
 asked a.or refs "$ROOT/orbs" --scan sweep; ends refs 0
 says refs 'a.or:11:1:area:prog__area'
 says refs 'FIELD a.or:8:75:across:Point:0'

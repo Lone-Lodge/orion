@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A program that serves pages and one that asks for them: the orbs `app` and `http` over a socket.
+# A program that serves pages and one that asks for them: the orbs `window` and `net` over a socket.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 command -v curl > /dev/null || { echo "  serve: SKIP no curl here"; exit 0; }

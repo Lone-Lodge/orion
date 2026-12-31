@@ -21,7 +21,7 @@ define frame(it: State, s: Screen) -> State:
 ```
 
 `embed` puts the file in the program when it is built. To read it while the game goes on, take
-the bytes from [`assets`](../../assets/README.md): `model_in(asset_or(files, "fox.glb", ""))`.
+the bytes from [`assets`](../../assets/docs/assets.md): `model_in(asset_or(files, "fox.glb", ""))`.
 
 - **In Blender:** File, Export, glTF 2.0, and the format glTF Binary (.glb). Leave
   compression off. Every action becomes a movement with its name. Up is y here and ahead

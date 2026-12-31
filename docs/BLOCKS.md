@@ -29,7 +29,7 @@ Rules that keep layers thin:
 - **The gate rule**: a shared orb gets a proof that is not its first
   consumer, so reuse is demonstrated, never claimed.
 
-First proof outside the engine: the `app` orb (serve + routes + window +
+First proof outside the engine: the `window` orb (serve + routes + window +
 run-until-interrupted). Its window layer is the reason a local web app can
 look native: `window_frameless` clips the browser's own title strip away at
 the window level, and the page draws the bar instead -
