@@ -1,7 +1,7 @@
 # villagers
 
 Men and women of a medieval town, no two alike, who do what there is to do. On top of
-[`extras`](../../orbs/extras), which draws them, and [`throng`](../../orbs/throng), where they walk.
+[`extras`](../../orbs/people), which draws them, and [`throng`](../../orbs/ai), where they walk.
 
 ```orion
 v = villagers()                                # `coarse: true` for a telephone

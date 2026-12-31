@@ -3,7 +3,7 @@
 People and animals that move. Say where somebody wants to go, and it walks, runs, turns and
 stops as its legs allow. Rules put the feet where they stand, and how people hold the rest of
 their body comes from recordings and drawings. On top
-of [`world`](../../world) and [`physics`](../../physics).
+of [`world`](../../world) and [`physics`](../../physics/docs/physics.md).
 
 ```orion
 type Game: who: World, bodies: Column<Body>, space: Space, crowd: Crowd
@@ -19,7 +19,7 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 ```
 
 `ground` answers how high the ground is at a place: `(p: Vec3) -> f32: 0`. Those three
-lines are a step of time. Put `crumble` from [`fracture`](../../fracture) in the middle where
+lines are a step of time. Put `crumble` from [`fracture`](../../physics/docs/fracture.md) in the middle where
 houses can fall. Where nobody can be hit, `walk` alone is enough and needs no physics.
 
 - **Say where, not how.** `wish` is a way and a speed, metres a second. At 1.4 somebody
@@ -31,7 +31,7 @@ houses can fall. Where nobody can be hit, `walk` alone is enough and needs no ph
   leg about every twelfth second, and now and then the head turns a little.
 - **Two legs or four.** `person(1.75)`, `dog(0.6)` and `horse(1.6)` are a `Build`, which is only
   lengths. A horse walks, trots, canters and gallops by how fast it goes, and the hooves come
-  down in the order they do in each; [`ride`](../../ride) is about sitting on one.
+  down in the order they do in each; [`ride`](../../character/docs/ride.md) is about sitting on one.
   Change them for a giant, a horse or something that never was; it finds its own pace.
 - **Who is pushed staggers, and who is hit hard falls**: its bones become bodies in
   `physics`, and when it has lain still for a while it gets up from how it lay. People do not fall as sacks: the
@@ -61,7 +61,7 @@ loop k in 0 until bone_count:
     scene = append(scene, copies(forms[k], data(bones(g.crowd, g.who, all, k)), wood))
 ```
 
-`bones` lie as `Copy` does in [`render`](../../render): one mesh for each of the 18 bones,
+`bones` lie as `Copy` does in [`render`](../../render/docs/render.md): one mesh for each of the 18 bones,
 one metre wide, high and deep, and everybody's in one list. `bone_at` says which is which.
 
 ## Ready moves
@@ -105,5 +105,5 @@ Skeletons are only for those who are drawn. One who has fallen is eleven bodies.
 ## What it does not do
 
 - Find the way, or keep out of each other's way: they only push.
-- Swim. Jumping, climbing and carrying are in [`hero`](../../hero), for who is steered.
+- Swim. Jumping, climbing and carrying are in [`hero`](../../character/docs/hero.md), for who is steered.
 - Stand on what moves. Over an edge higher than its knees it falls.

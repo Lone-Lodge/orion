@@ -164,7 +164,7 @@ def king(library):
 
 
 def headless(f, word, above):
-    """The head goes: one of the living faces of the orb `face` comes in its place. What is of `word` and higher than `above` is taken away."""
+    """The head goes: one of the living faces of the orb `people` comes in its place. What is of `word` and higher than `above` is taken away."""
     b = f.pieces[0].f; mine = np.array([word in n for n in b.names])[b.m]; high = b.v[b.t][..., 1].min(1) > above
     b.keeps(~(mine & high)); return f
 

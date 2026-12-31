@@ -8,7 +8,7 @@ opening its body.
 c = connect("127.0.0.1", 8080)
 _ = send(c, "GET / HTTP/1.0\r\n\r\n")   # answers the bytes sent, or -1
 reply = recv(c, 4096)
-close(c)
+close_socket(c)
 
 s = listen(8080)          # listening socket
 client = accept(s)        # blocks until someone connects
@@ -25,7 +25,7 @@ it.
 
 ## Watch out for
 
-Today a socket is closed by `close`. Pair it with `defer close(c)` so an early
+Today a socket is closed by `close_socket`. Pair it with `defer close_socket(c)` so an early
 return cannot leak it. The planned model makes the resource scope-owned - a
 handler owns the socket, closing happens on scope exit - see "Resurser och
 samtidighet" in `docs/SYNTAX-INVENTORY.md`.

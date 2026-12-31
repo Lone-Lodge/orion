@@ -60,4 +60,4 @@ All of it is in the scene's file at once, and Ctrl Z takes it back.
 | the tool | `mixer_tool` `is_mixed_by_scene` |
 
 A game with a loop of its own calls `mixer_turn(edit speakers, mixes_in(things))`, where `mixes_in` is in `engine`. Without scenes at all there is `set_mixer`
-and `set_moods` in [`sound`](../sound/README.md), which does the work.
+and `set_moods` in [`sound`](../sound/docs/sound.md), which does the work.

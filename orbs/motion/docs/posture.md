@@ -23,7 +23,7 @@ thing hero:
 | `move` `with` | in that move there is something of the other one |
 | `much` `arms` | how much of it, 0 to 1, and whether only the arms have it |
 
-[`adventure`](../../adventure/README.md) reads it from the scene. A game with figures of its own does this:
+[`adventure`](../../character/docs/adventure.md) reads it from the scene. A game with figures of its own does this:
 
 ```orion
 worn = worn_on(worn, MoveMoment{move: "walk", share: stride_share(f.build, pose, f.ahead)}, dt)   # in a step

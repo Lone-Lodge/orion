@@ -1,6 +1,6 @@
 # fireside
 
-People one comes close to: bodies in leather, wool and fur, with the living faces of [`face`](../../orbs/face). They sit at a fire, talk,
+People one comes close to: bodies in leather, wool and fur, with the living faces of [`face`](../../orbs/people). They sit at a fire, talk,
 look at each other and into it, and look up when somebody comes.
 
 ```orion

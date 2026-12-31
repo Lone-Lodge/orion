@@ -1,6 +1,6 @@
 # tinker
 
-What a hand does when it builds is heard, through [`sound`](../sound/README.md): a knock for each
+What a hand does when it builds is heard, through [`sound`](../sound/docs/sound.md): a knock for each
 piece, a soft thud when something is set down, a rumble while land rises, a stroke for the brush and air
 when one looks about.
 
@@ -39,7 +39,7 @@ stroking(edit t, "leafing", 1, some(at))          # told each turn, as long as i
 | the hand | `over` `chosen` `taken` `joined` `set` `done` `undone` `redone` `refused` |
 | as long as it goes on | `brush` `leafing` `land` `flow` `pull` `air` |
 
-They are written in [`hand.tune`](hand.tune), a text of [`tune`](../tune/README.md). A game changes a line, or
+They are written in [`hand.tune`](hand.tune), a text of [`tune`](../sound/docs/tune.md). A game changes a line, or
 adds a sound of its own to be used by its name:
 
 ```orion

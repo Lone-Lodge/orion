@@ -26,5 +26,5 @@ has the one who is bitten jerk aside, and one that is destroyed falls on its sid
 `tests/gameplay/pack` is a wolf that hunts a hind, with nothing but text.
 
 - `stag`, `hind` and `wolf` are what there is. `it.body.grazes` is how far down to the grass its head is, 0 to 1.
-- Within 17 metres a wolf has its fur and a stag its mane, strand by strand, from [`hair`](../../orbs/hair/README.md).
+- Within 17 metres a wolf has its fur and a stag its mane, strand by strand, from [`hair`](../../orbs/people/docs/hair.md).
 - `deer.flesh` and `wolf.flesh` are made by [`tools/wilds`](../../tools/wilds/README.md).

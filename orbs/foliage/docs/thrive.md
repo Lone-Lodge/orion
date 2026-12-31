@@ -5,7 +5,7 @@ each other: they meet here. A river makes the wall beside it damp, a house has a
 each have a taste.
 
 ```orion
-use craft
+use building
 use shape (SurfaceHit)
 use foliage
 
@@ -31,11 +31,11 @@ define far_off(all: list of Dab) -> f32:
 
 - **`Nook`** is what a place is like, in four numbers from 0 to 1: `damp`, `shade`, `foot` (in a corner, or at the foot of
   something) and `flat`. `nook_at` finds the last three itself, by looking towards the sun through a day and round about.
-  How damp it is the game says: `ground_at(land, at).damp` in [`terrain`](../../terrain) knows the rivers and lakes.
+  How damp it is the game says: `ground_at(land, at).damp` in [`terrain`](../../terrain/docs/terrain.md) knows the rivers and lakes.
 - **`Taste`** is what something likes, in the same words. `thrives(taste, nook)` is how well it does there. There are
   `moss_taste`, `ivy_taste`, `sun_taste` and `stone_taste` to begin from; mushrooms are `Taste{..moss_taste(), flat: 1}`.
 - **`come_up`** goes over all that lies between two corners, from above and from eight sides, and answers with a `Dab` for
-  each place where something thrives. That is what a brush lays too (`dabs` in [`craft`](../../craft)), so what is painted by
+  each place where something thrives. That is what a brush lays too (`dabs` in [`craft`](../../building/docs/craft.md)), so what is painted by
   hand and what comes by itself are drawn by the same lines of a game: a mark, a tuft, a stone.
 - **Rock sticks out where it is steep.** `stone_taste` likes only ground that is too steep for earth, and `stones_of` makes
   the places into beds of rock, half in the bank, that stand up to a wall of large rocks where it is steepest. Draw them
