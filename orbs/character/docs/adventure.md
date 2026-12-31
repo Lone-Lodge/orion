@@ -9,7 +9,7 @@ use gpu
 use math
 use physics
 use render
-use shape
+use math
 use window
 
 type Game: a: Adventure, render: Render, blocks: Copies, models: Mannes
@@ -64,7 +64,7 @@ a = new_adventure(things, at, figure_actions("Hopp", "Ta", "Kast") + [action("pa
 if wants(go_on(edit a, s), "pause"): ...
 ```
 
-- **With a menu** of [`ui`](../../ui), give `go_on` the screen that `rest_of` answers, and put
+- **With a menu** of [`ui`](../../ui/docs/ui.md), give `go_on` the screen that `rest_of` answers, and put
   `thumb_parts(a.steering, s)` in yours for the buttons of a telephone.
 - **It moves as real people did**, in recordings that come with [`mimic`](../../motion/docs/mimic.md), when it stands, walks, runs,
   stops and turns. `a.recorded = false` leaves that to the rules of `motion`. Name where the recordings come
@@ -83,7 +83,7 @@ if wants(go_on(edit a, s), "pause"): ...
 Nothing is hidden. `a.bodies`, `a.space` and `a.who` are the world of [`physics`](../../physics/docs/physics.md);
 `a.heroes.items[a.id.slot]` is the [`hero`](hero.md), where one says how fast it runs and how
 high it jumps; `a.crowd` takes more figures of [`motion`](../../motion/docs/motion.md), for whom a function last in
-`go_on` says how high the ground is; `a.steering` and `a.camera` are those of [`steer`](../../steer) and [`camera`](../../camera/docs/camera.md).
+`go_on` says how high the ground is; `a.steering` and `a.camera` are those of [`steer`](../../input/docs/steer.md) and [`camera`](../../camera/docs/camera.md).
 A game that needs another order of things makes the same calls itself: `go_on` is short, and
 a good place to begin from.
 

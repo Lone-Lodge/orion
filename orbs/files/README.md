@@ -1,0 +1,17 @@
+# files
+
+Files, folders and other programs.
+
+```orion
+loop name in list_dir("src"): print_line(name)
+write_file("notes.txt", "done")
+made = capture_stdout("git", ["rev-parse", "HEAD"])
+```
+
+| | |
+|---|---|
+| [`os`](docs/os.md) | files and folders, paths, and programs that are started |
+| [`file`](docs/file.md) | a large file a piece at a time |
+| [`watch`](docs/watch.md) | which file has changed |
+| [`compress`](docs/compress.md) | small and quick, for what one reads oneself |
+| [`ship`](docs/ship.md) | the packages a finished program is handed over in |

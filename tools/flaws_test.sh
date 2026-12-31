@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What flickers and trails at two stands of Orion Showcase, held against tools/flaws.txt: a change that makes the
-# picture clearly less steady is told here, and not by the one who plays. See orbs/flaws.
+# picture clearly less steady is told here, and not by the one who plays. See orbs/profiling.
 #
 #   bash tools/flaws_test.sh            # both
 #   bash tools/flaws_test.sh --write    # the numbers are to be these from now on

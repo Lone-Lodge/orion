@@ -43,6 +43,11 @@ A change that adds behaviour adds a test that fails without it. A gate nobody
 runs is worse than no gate: `tests/keywords` sat green for a month while the
 language moved out from under it, and nothing said a word.
 
+An orb is its folder, and nothing else decides what is in it: `Orb.toml` says name, version, a line on what it is,
+the `group` it is found in and its `layer`. The layers are 1 base, 2 what touches the computer, 3 the parts of a game,
+4 the engine, 5 the tools, and an orb uses only its own and those below. Nobody raises an orb's version by hand:
+`tools/cl.sh version` does it, by what has changed in what the orb offers.
+
 A program that shows what an orb is for lies in `orbs/<orb>/examples/<name>.or`: a title in its first
 comment, below it what to try, then the code. `orbit map <orb>` lists it, `orbit learn` shows it
 in a browser, where it can be changed and run, and `tools/learn_test.sh` runs it. Beside one with a

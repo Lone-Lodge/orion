@@ -1,0 +1,349 @@
+# ui_live - what is plainly written in a `.ui` file is seen while the game runs.
+#
+# Under `orbit run` the compiler (`orion_systems`) lets such a value, as `margin = 12` or `says = "Shop"`, be asked for by its
+# place in the file. All else in the file is code, and comes with the next version of the program.
+#
+# `file_followed` is the same for a whole file that a game reads while it runs, as `.rules`: there all of it is seen at once.
+#
+# And a tool writes in the file: `ui_values` is what a part has, `ui_write` changes one of them and gives the file as it was.
+#
+# Public: file_followed, plain_sort, as_size, ui_followed, ui_text_now, ui_size_now, ui_truth_now
+#   ui_values, ui_may_have, UiValue, ui_write, ui_put_back
+#   UiKind, ui_kinds, ui_can_have, ui_edges, ui_said, ui_but_plain
+
+external define file_stamp(path: text) -> int
+external define file_read(path: text) -> text
+external define file_write(path: text, said: text) -> int
+external define monotonic_ms() -> float
+
+# ----- What a file can say -----
+
+# A kind of part. `takes` is what only it can have, and `needs` what has to be said of it.
+public type UiKind: name: text, takes: list of text, needs: list of text, told: text, holds: truth
+
+# `told` is what it says to its event. What has a `!` after it has to be said.
+# no example: is a long list - proven by tools/ui_files_test.sh
+public define ui_kinds() -> list of UiKind:
+    kind = (name: text, takes: text, told: text) -> UiKind: UiKind{name: name, takes: words_of(replace(takes, "!", "")), needs: loop w in words_of(takes) where ends_with(w, "!"): collect replace(w, "!", ""), told: told, holds: false}
+    holder = (name: text, takes: text) -> UiKind: UiKind{name: name, takes: words_of(replace(takes, "!", "")), needs: loop w in words_of(takes) where ends_with(w, "!"): collect replace(w, "!", ""), told: "", holds: true}
+    [kind("title", "says!", ""), kind("words", "says!", ""), kind("hint", "action! says!", ""), kind("spelled", "says! speed", ""), kind("icon", "picture!", ""), kind("image", "picture! tall", ""),
+        kind("button", "says sends! main", ""), kind("toggle", "says on! sends!", "on"), kind("tick_box", "says on! sends!", "on"),
+        kind("slider", "says value! sends! low high step shows", "value"), kind("amount", "says value! sends! low high step", "value"), kind("stepper", "says value! sends! low high step", "value"),
+        kind("choice", "says options! pick! sends!", "pick"), kind("dropdown", "says options! pick! sends!", "pick"), kind("radio", "options! pick! sends!", "pick"), kind("tabs", "options! pick! sends!", "pick"),
+        kind("field", "says written! sends! most hint", "written"), kind("long_field", "says written! sends! most rows hint", "written"),
+        kind("date_field", "says written! sends!", "written"), kind("bar", "value! says", ""), kind("ring", "value! says", ""), kind("spinner", "", ""), kind("patch", "tall", ""), kind("divider", "", ""), kind("space", "", ""), kind("gap", "", ""), kind("parts", "from!", ""),
+        holder("panel", ""), holder("column", "tall gap"), holder("list", "tall row_tall"), holder("row", "gap"), holder("grid", "across gap"), holder("tiles", "least gap"), holder("side_by_side", "least gap"),
+        holder("card", "sends! on"), holder("slot", ""), holder("foldout", "says! open"), holder("pane", "says! back tall resizes"), holder("menu", "back dim"), holder("popup", "back!"), holder("region", "x y tall!")]
+
+# What every part can have.
+ui_common = "at over above stays margin hidden each tip tone colour small centred grow off arrives size wide takes"
+# And what only some can, which `ui` refuses for the others.
+# no example: asks for a kind - proven by tools/ui_files_test.sh
+public define ui_can_have(kind: UiKind) -> list of text:
+    # All hints look the same, wherever they come from.
+    if kind.name is "hint": return kind.takes + ["each", "hidden", "stays"]
+    pressed = if has(["button", "card", "slot"], kind.name) then ["also_sends", "drags", "drops", "key", "pad", "action", "hold", "rank", "badge", "left"] else []
+    looks = if has(["title", "words", "spelled"], kind.name) then ["bold"] else if kind.name is "panel" then ["align", "drops"] else if has(["column", "row"], kind.name) then ["align"] else []
+    kind.takes + words_of(if kind.told is "written" then replace(ui_common, "tip ", "") else ui_common) + pressed + looks
+
+public define ui_edges() -> list of text:
+    example ui_edges()[0] is "top_left"
+    words_of("top_left top top_right left centre right bottom_left bottom bottom_right")
+
+define words_of(said: text) -> list of text: loop w in split(trim(said), " ") where w is not "": collect w
+
+# A line without the comment after it.
+public define ui_said(line: text) -> text:
+    example ui_said("margin = 12  # wide") is "margin = 12  "
+    edit in_text = false
+    edit i = 0
+    loop while i < bytes_count(line):
+        one = part(line, i, i + 1)
+        if one is "\\": i += 1
+        else if one is "\"": in_text = not in_text
+        else if one is "#" and not in_text: return part(line, 0, i)
+        i += 1
+    line
+
+# What sort of value it is when it can be taken so, or "". `orion_systems` asks the same of it when the program is built.
+public define plain_sort(name: text, value: text) -> text:
+    example plain_sort("margin", "12") is "size"
+    example plain_sort("says", "\"You have \{n} left\"") is ""
+    example plain_sort("at", "top_left") is "edge"
+    sort = sort_of_name(name)
+    fits = choose sort:
+        "text" then bytes_count(value) > 2 and text_ends(value) is bytes_count(value)
+        "truth" then value is "true" or value is "false"
+        "edge" then has(ui_edges(), value)
+        "tone" then has(["quiet", "accent", "good", "bad", "warning"], value)
+        "colour" then is_plain_colour(value)
+        # None of these is asked to be 0, but for the two that may be.
+        "size" then is_plain_number(value) and (as_size(value) > 0 or name is "margin" or name is "gap")
+        _ then false
+    if fits then sort else ""
+
+# What sort of value is plainly written after this name, or "" when it is always code.
+define sort_of_name(name: text) -> text:
+    if has(["says", "hint", "tip", "badge", "shows"], name): return "text"
+    if has(["small", "centred", "bold", "grow", "off", "main"], name): return "truth"
+    if name is "at" or name is "align": return "edge"
+    if name is "tone" or name is "colour": return name
+    if has(["margin", "gap", "size", "wide", "tall", "row_tall", "speed", "least", "above"], name) then "size" else ""
+
+# Where the text that a value begins with is over, and 0 when it has none or there is code in it.
+define text_ends(value: text) -> number:
+    if not starts_with(value, "\""): return 0
+    edit i = 1
+    loop while i < bytes_count(value):
+        one = part(value, i, i + 1)
+        if one is "\"": return i + 1
+        if one is "\{": return 0
+        i += if one is "\\" then 2 else 1
+    0
+
+define is_plain_colour(value: text) -> truth:
+    numbers = if starts_with(value, "vec4(") and ends_with(value, ")") then split(part(value, 5, bytes_count(value) - 1), ",") else []
+    length(numbers) is 4 and all_are(numbers, (n: text) -> truth: is_plain_number(trim(n)))
+
+# A text as it stands between its quotes in a file, and back.
+define as_written(said: text) -> text: replace(replace(replace(replace(replace(said, "\r", ""), "\\", "\\\\"), "\"", "\\\""), "\{", "\\\{"), "\n", "\\n")
+
+define as_read(written: text) -> text:
+    edit out = ""
+    edit i = 0
+    loop while i < bytes_count(written):
+        one = part(written, i, i + 1)
+        if one is "\\":
+            i += 1
+            next = part(written, i, i + 1)
+            out = out + (if next is "n" then "\n" else next)
+        else: out = out + one
+        i += 1
+    out
+
+define all_are(xs: list of text, is_so: function(text) -> truth) -> truth: length(keep(xs, is_so)) is length(xs)
+
+define is_plain_number(said: text) -> truth:
+    pieces = split(said, ".")
+    length(pieces) < 3 and bytes_count(said) < 9 and all_are(pieces, (p: text) -> truth: is_whole(p))
+
+define is_whole(p: text) -> truth:
+    loop i in 0 until bytes_count(p):
+        if byte_at(p, i) < 48 or byte_at(p, i) > 57: return false
+    p is not ""
+
+# How large a plain number is.
+public define as_size(said: text) -> f32:
+    example as_size("1.5") is 1.5
+    parse_float(said)
+
+# `parts` as they are, when the file has been looked at. `source` is what the program was built from.
+# no example: reads a file - proven by tools/ui_files_test.sh
+public define ui_followed<seen>(path: text, source: text, parts: seen) -> seen:
+    now_ms = to_whole(monotonic_ms())
+    looked = "ui_live looked {path}"
+    if now_ms - slot_get(looked, 0) < 100: return parts
+    slot_set(looked, now_ms)
+    # The next version of the program has the lines where they are by then.
+    is_next = slot_get("ui_live built {path}", "") is not source
+    if is_next: slot_set("ui_live built {path}", source)
+    stamp = file_stamp(path)
+    if stamp is slot_get("ui_live stamp {path}", 0) and not is_next: return parts
+    slot_set("ui_live stamp {path}", stamp)
+    slot_set("ui_live {path}", changed_plainly(ui_live_lines_of(source), ui_live_lines_of(file_read(path))))
+    parts
+
+# The file with only the sort of each value that is plainly written. While this is the same, a program that runs needs no new version.
+public define ui_but_plain(source: text) -> text:
+    example ui_but_plain("    margin = 12  # some") is ui_but_plain("    margin = 20")
+    rows = loop line in ui_live_lines_of(source):
+        said = ui_said(line)
+        name = split(said, "=")[0]
+        sort = if name is said then "" else plain_sort(trim(name), trim(part(said, bytes_count(name) + 1, bytes_count(said))))
+        collect if sort is "" then said else "{name}= {sort}"
+    join(rows, "\n")
+
+define ui_live_lines_of(source: text) -> list of text: split(replace(source, "\r", ""), "\n")
+
+# ----- The parts of a file, line by line -----
+
+# One value of a part. `sort` is what is plainly written there, as `plain_sort` says it, and "" for code, which only the file can change.
+public type UiValue: name: text, value: text, sort: text
+
+# A part with what is said of it. `line` is where it stands, from 1, and `last` where the last that is said of it does.
+type UiHead: says: text, line: number, last: number, has: list of UiLine
+type UiLine: line: number, name: text, value: text
+
+define heads_in(lines: list of text) -> list of UiHead:
+    edit out: list of UiHead = []
+    loop i, line in lines:
+        said = ui_said(line)
+        bare = trim(said)
+        if bare is "": continue
+        name = trim(split(bare, "=")[0])
+        if name is not bare and is_name(name):
+            if length(out) is 0: continue
+            n = length(out) - 1
+            out[n].last = i + 1
+            out[n].has = append(out[n].has, UiLine{line: i + 1, name: name, value: trim(part(bare, index_of(bare, "=") + 1, bytes_count(bare)))})
+        else: out = append(out, UiHead{says: part(said, 0, index_of(said, bare)) + bare, line: i + 1, last: i + 1, has: []})
+    out
+
+define is_name(said: text) -> truth: said is not "" and not contains(said, " ") and not contains(said, "\"") and not contains(said, ":")
+
+# What is plainly another in the file by now, by the line it had. What is added or taken away waits for the next version, and when code
+# is changed all of it does.
+define changed_plainly(was: list of text, now_is: list of text) -> table of text:
+    edit out: table of text = {}
+    before = heads_in(was)
+    after = heads_in(now_is)
+    if not same_parts(before, after): return out
+    loop n, h in before:
+        loop f in h.has:
+            loop g in after[n].has where g.name is f.name and g.value is not f.value:
+                sort = plain_sort(f.name, f.value)
+                if sort is "" or plain_sort(g.name, g.value) is not sort: return {}
+                out["{f.line}"] = value_read(sort, g.value)
+    out
+
+define same_parts(a: list of UiHead, b: list of UiHead) -> truth: (loop h in a: collect h.says) is (loop h in b: collect h.says)
+
+define value_read(sort: text, value: text) -> text: if sort is "text" then as_read(part(value, 1, bytes_count(value) - 1)) else value
+
+# What stands in a file by now, looked at ten times a second at most. `folder` is "" in a program that is not followed, and then it is
+# what it was built with, `built`. So it is for a file that is gone or empty for the moment it is saved.
+public define file_followed(folder: text, name: text, built: text) -> text:
+    example file_followed("", "wolf.rules", "state wolf") is "state wolf"
+    if folder is "": return built
+    path = "{folder}/{name}"
+    now_ms = to_whole(monotonic_ms())
+    known = slot_get("ui_live file {path}", built)
+    if now_ms - slot_get("ui_live looked {path}", 0) < 100: return known
+    slot_set("ui_live looked {path}", now_ms)
+    stamp = file_stamp(path)
+    if stamp is 0 or stamp is slot_get("ui_live stamp {path}", 0): return known
+    said = replace(file_read(path), "\r", "")
+    if said is "": return known
+    slot_set("ui_live stamp {path}", stamp)
+    slot_set("ui_live file {path}", said)
+    said
+
+define ui_now(path: text, line: number) -> maybe text:
+    if not slot_has("ui_live {path}"): return none
+    known: table of text = slot_get("ui_live {path}")
+    if has(known, "{line}") then some(known["{line}"]) else none
+
+# no example: only in a program that is followed - proven by tools/ui_files_test.sh
+public define ui_text_now(path: text, line: number, was: text) -> text:
+    choose ui_now(path, line):
+        some(said) then said
+        none then was
+
+# no example: only in a program that is followed - proven by tools/ui_files_test.sh
+public define ui_size_now(path: text, line: number, was: f32) -> f32:
+    choose ui_now(path, line):
+        some(said) then as_size(said)
+        none then was
+
+# no example: only in a program that is followed - proven by tools/ui_files_test.sh
+public define ui_truth_now(path: text, line: number, was: truth) -> truth:
+    choose ui_now(path, line):
+        some(said) then said is "true"
+        none then was
+
+# ----- A tool that writes in the file -----
+
+# The part that stood at `line` when the program was built, where it is by now: lines are added above it while the program runs. A part of
+# its own, with line 0, when it is not to be found.
+define head_now(path: text, line: number, lines: list of text) -> UiHead:
+    heads = heads_in(lines)
+    built = heads_in(ui_live_lines_of(slot_get("ui_live built {path}", join(lines, "\n"))))
+    if same_parts(built, heads):
+        loop n, h in built where h.line is line: return heads[n]
+    UiHead{says: "", line: 0, last: 0, has: []}
+
+# What the part at a line of a `.ui` file has, in the order it is said. The line is that of the program that runs, as `ToldAt` in `ui` has it.
+# no example: reads a file - proven by tools/ui_files_test.sh
+public define ui_values(path: text, line: number) -> list of UiValue:
+    loop f in head_now(path, line, ui_live_lines_of(file_read(path))).has:
+        sort = plain_sort(f.name, f.value)
+        collect UiValue{name: f.name, value: value_read(sort, f.value), sort: sort}
+
+# What can plainly be said of a part of this kind, each with no value. Only what stands `outermost` in its file has a place on the screen.
+public define ui_may_have(kind: text, outermost: truth) -> list of UiValue:
+    example ui_may_have("gap", false)[0].name is "tip"
+    names = loop k in ui_kinds() where k.name is kind: collect ui_can_have(k)
+    if length(names) is 0: return []
+    loop name in names[0] where sort_of_name(name) is not "" and name is not "above" and (outermost or name is not "at" and name is not "margin"): collect UiValue{name: name, value: "", sort: sort_of_name(name)}
+
+# Writes one value in the file: over the one that is there, or as a new line. "" takes the line away. A text is given as it is read, without
+# its quotes. The answer is the whole file as it was, for `ui_put_back`, and "" when nothing is written: the value does not fit, is the same,
+# or it is code that stands there.
+# no example: writes a file - proven by tools/ui_files_test.sh
+public define ui_write(path: text, line: number, name: text, value: text) -> text:
+    before = file_read(path)
+    after = ui_live_written_in(before, head_now(path, line, ui_live_lines_of(before)), name, value)
+    if after is before: return ""
+    ui_put_back(path, after)
+    before
+
+# The whole file as this, seen at once.
+# no example: writes a file - proven by tools/ui_files_test.sh
+public define ui_put_back(path: text, whole: text):
+    _ = file_write(path, whole)
+    slot_set("ui_live looked {path}", 0)
+
+define ui_live_written_in(whole: text, h: UiHead, name: text, value: text) -> text:
+    ends = if contains(whole, "\r\n") then "\r\n" else "\n"
+    edit lines = ui_live_lines_of(whole)
+    if h.line is 0: return whole
+    words = split(replace(trim(h.says), ":", ""), " ")
+    kind = if words[0] is "template" then words[length(words) - 1] else words[0]
+    of_kind = keep(ui_kinds(), (k: UiKind) -> truth: k.name is kind)
+    new = if sort_of_name(name) is "text" and value is not "" then "\"{as_written(value)}\"" else value
+    if new is not "" and plain_sort(name, new) is "": return whole
+    if length(of_kind) > 0 and (not has(ui_can_have(of_kind[0]), name) or new is "" and has(of_kind[0].needs, name)): return whole
+    there = keep(h.has, (f: UiLine) -> truth: f.name is name)
+    if length(there) is 0:
+        if new is "" or (name is "at" or name is "margin") and starts_with(h.says, " "): return whole
+        deep = bytes_count(h.says) - bytes_count(trim(h.says))
+        lines = part(lines, 0, h.last) + ["{join(loop _i in 0 until deep + 4: collect " ", "")}{name} = {new}"] + part(lines, h.last, length(lines))
+        return join(lines, ends)
+    f = there[0]
+    if plain_sort(f.name, f.value) is "" or f.value is new: return whole
+    if new is "": lines = part(lines, 0, f.line - 1) + part(lines, f.line, length(lines))
+    else:
+        was = lines[f.line - 1]
+        from = index_of(was, "=") + 1
+        at = from + index_of(part(was, from, bytes_count(was)), f.value)
+        lines[f.line - 1] = "{part(was, 0, at)}{new}{part(was, at + bytes_count(f.value), bytes_count(was))}"
+    join(lines, ends)
+
+define test_what_is_plainly_changed():
+    was = ["panel shop:", "    margin = 12  # some", "    words:", "        says = \"Shop\"", "        off = shop.shut"]
+    edit now_is = was
+    now_is[1] = "    margin = 20"
+    now_is[3] = "        says = \"The # \\\"shop\\\"\"  # better"
+    both = changed_plainly(was, now_is)
+    require length(both) is 2 and both["2"] is "20" and both["4"] is "The # \"shop\""
+    # What is added waits, and the rest goes on by the lines it had.
+    require changed_plainly(was, part(now_is, 0, 2) + ["", "    tone = good"] + part(now_is, 2, 5)) is both
+    # Something of it is code, so all of it waits for the next version.
+    now_is[4] = "        off = not shop.shut"
+    require length(changed_plainly(was, now_is)) is 0
+    require length(changed_plainly(was, append(was, "    title:"))) is 0
+    require plain_sort("margin", "0") is "size" and plain_sort("tall", "0") is "" and plain_sort("margin", "-3") is "" and plain_sort("says", "\"\"") is ""
+
+define test_one_value_is_written():
+    whole = "# Seen by all.\npanel shop:\n    margin = 12  # some\n    words:\n        says = \"Shop\"\n        off = shop.shut\n"
+    heads = heads_in(ui_live_lines_of(whole))
+    require length(heads) is 2 and heads[1].line is 4 and heads[1].last is 6
+    write = (n: number, name: text, value: text) -> text: ui_live_written_in(whole, heads[n], name, value)
+    require write(0, "margin", "20") is replace(whole, "12", "20")
+    require write(0, "margin", "") is replace(whole, "    margin = 12  # some\n", "")
+    require write(0, "tone", "good") is replace(whole, "# some\n", "# some\n    tone = good\n")
+    said = write(1, "says", "\{5} \"a\" \\")
+    require said is not whole and changed_plainly(ui_live_lines_of(whole), ui_live_lines_of(said))["5"] is "\{5} \"a\" \\"
+    require ui_live_written_in(replace(whole, "\n", "\r\n"), heads[0], "margin", "20") is replace(replace(whole, "12", "20"), "\n", "\r\n")
+    # What does not fit there, what is code, and what it cannot be without.
+    loop pair in [["at", "top"], ["says", ""], ["off", "true"], ["size", "big"], ["key", "k"], ["gap", "4"]]: require write(1, pair[0], pair[1]) is whole

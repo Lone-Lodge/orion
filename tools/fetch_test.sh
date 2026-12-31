@@ -30,7 +30,7 @@ has() { [ -f "$work/in/orbs/$1/Orb.toml" ] || [ -f "$work/in/orbs/$1/lib.or" ]; 
 
 cd "$work"
 ORION_PACKAGES=/nowhere runs new hello windowless || fail "a first program needs something that is not installed"
-has json && fail "it fetched what it does not need"
+has data && fail "it fetched what it does not need"
 cd hello
 runs run || fail "a program that has its orbs does not run"
 grep -q 'Hello, world!' "$work/said" || fail "it said something else"
@@ -39,16 +39,16 @@ printf 'define main(): print_line(json_escape("a"))\n' > hello.or
 ORION_PACKAGES=/nowhere runs run && fail "it ran without an orb it lacks"
 grep -q 'no package `' "$work/said" || fail "it does not say what is missing"
 runs run || fail "a name of an orb that is not here did not fetch it"
-has json || fail "json is not in its place"
+has data || fail "data is not in its place"
 ORION_PACKAGES=/nowhere runs run || fail "it was fetched, and is asked for again"
 
 # A package that is not the one that belongs to this Orion.
-mv "$work/packages/json.tar.gz" "$work/packages/kept"; echo another > "$work/packages/json.tar.gz"
-rm -rf "$work/in/orbs/json"
+mv "$work/packages/data.tar.gz" "$work/packages/kept"; echo another > "$work/packages/data.tar.gz"
+rm -rf "$work/in/orbs/data"
 runs run && fail "a package that is another was used"
 grep -q 'is not the one that belongs' "$work/said" || fail "it does not say that the package is another"
-has json && fail "and it was put in its place"
-mv "$work/packages/kept" "$work/packages/json.tar.gz"
+has data && fail "and it was put in its place"
+mv "$work/packages/kept" "$work/packages/data.tar.gz"
 
 runs add physics || fail "orbit add"
 has physics || fail "orbit add did not fetch"

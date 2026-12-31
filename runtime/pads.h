@@ -3,7 +3,7 @@
  *
  * That file finds the devices and talks to them. Here is what is the same everywhere: how a
  * pad from Sony writes its reports, how the shakes a game asks for become one, and the
- * functions that orbs/grip declares. tests/pads/reports.c proves it without a pad.
+ * functions that orbs/input declares. tests/pads/reports.c proves it without a pad.
  *
  * The facts about the reports are those of Linux' hid-playstation, and how the triggers are told
  * to push back those of John Klein's TriggerEffectGenerator (MIT).
@@ -249,7 +249,7 @@ static __attribute__((unused)) int pad_free(void) {
     return -1;
 }
 
-/* What orbs/grip asks. A pad is told by its number from 1, and 0 is the one used last. */
+/* What orbs/input asks. A pad is told by its number from 1, and 0 is the one used last. */
 static int pad_named(i64 i) {
     if (i > 0) return i <= PADS && pads[i - 1].now.kind ? (int)i - 1 : -1;
     if (pads_last >= 0 && pads[pads_last].now.kind) return pads_last;

@@ -6,7 +6,7 @@ each have a taste.
 
 ```orion
 use building
-use shape (SurfaceHit)
+use math (SurfaceHit)
 use foliage
 
 # Ground to stand on, and nothing else.
