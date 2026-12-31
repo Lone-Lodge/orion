@@ -26,6 +26,7 @@ body_at(p, id).at
 | `p.met` `p.took` | who met, and the milliseconds it took the thread |
 
 1,728 boxes in a heap, on four cores with a picture that takes 16 ms of its own: `simulate` holds the picture up for 7.5 ms, and `step_physics` for 0.06.
+8,000 boxes take 30 to 40 ms a step there, more than there is between two pictures, so there the picture waits all the same.
 
 - **The answer is that of `simulate`**, to the last bit, one step later. The same calls give the same every time.
 - **It is waited for when it is late**, natively. A step that takes longer than there is between two of them holds up the picture for the rest of it.
