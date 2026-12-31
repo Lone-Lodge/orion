@@ -1,0 +1,66 @@
+# Darkwood
+
+An old wood with deer and wolves, a battle of 325 in a glade, and a town at dusk: the world the engine is tried on, with as much in the
+picture as the large games of today have.
+
+```sh
+orbit run                                        # in a window
+orbit run -- still 1280 720 build/seen_ film4    # a picture: film1 to film7, ride1 to ride4, warden1, warden2
+orbit package darkwood.or windows                # one .exe
+```
+
+**One rides as one wants**: W A S D and the mouse, Shift gallops, and 1 to 4 go to the wood, the deer, the battle and the town. The horse
+goes round trees by itself. It is evening when one comes down to the town.
+
+**X gets off the horse and on again**: it stands where it was left. 5 is on foot by the battle. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
+[`swordplay`](../../orbs/swordplay), and what his spells look like is `warden.effects`.
+
+| Key | Pad | |
+| --- | --- | --- |
+| Left button | X | strike. Four follow on each other, and whoever asks for the next just as the one before is done strikes harder each time |
+| Left button, held | X held, Y | a heavy one, held back as long as the button is down; no guard stands against it |
+| Right button | LB | guard; raised just as a blow comes it turns it back, and the next strike is an answer |
+| Space | A | leap aside, or up where nobody is near; a strike on the way up out of it is a sharp one |
+| X | left | up on the horse; a step of one's own, or X again, and he lets it be |
+| H | down | draw the sword, or put it away in the scabbard; it comes out by itself when somebody is near |
+| Q, held | LT | the ring of spells: rime, ember, thunder, tremor and ward. Time nearly stands, and letting go chooses |
+| R | RT | do the spell that is chosen |
+| V | right | drink out of a flask; there are three, and the saddlebag fills them |
+| Tab | R3 | keep an eye on one |
+| 1 | up | ride |
+| F | L3 | look at what lies there, and talk |
+| I, K, J | View | the bag, what the warden has learnt, and the journal; Q and E turn the page |
+
+The warden is a man in black plate with his helm shut. His mantle is strands of [`hair`](../../orbs/hair), and his voice is worked out by [`voice`](../../orbs/voice).
+
+**Whom one meets.** Every foe lifts its arm and flares up a quarter of a second before the blow falls: turn it back then, or go aside. Robbers wait at two
+fires by the path and meet light blows with their own blade, a brute gives way for heavy ones only, and wolves go round one, leap, and run when half of
+them have fallen. In the glade two hosts stand before each other; the battle comes in three waves, the king with the last, and when he falls it is won.
+
+**What there is to do.** Runa stands by the stairs in the square, and her son has not come down from the bell in the wood. Talk to her with F: the journal, the
+corner and the map tell where to go. It is written in [`darkwood.quests`](darkwood.quests) and [`darkwood.talks`](darkwood.talks), and ends in two ways. What the warden can learn
+is [`darkwood.talents`](darkwood.talents), and what he can carry [`darkwood.goods`](darkwood.goods).
+
+**Who falls carries something**: F searches the fallen, and picks the bitterroot that stands pale beside the road. In the bag one eats, drinks, sharpens the blade, and makes draughts and
+black oil out of what one has found; what works on one is seen at the left edge with its time. Halla at the first stall in the east of the square buys and sells, and on the board where the street comes
+into the square hang three contracts, the last of them the battle itself. What one told Runa has something come of it: one of two quests more.
+
+**The game goes on where one left it**, with the bag, the quests and those who had fallen. "New" in the menu begins another beside it.
+
+**What one hears.** Each place has an air of its own, and one goes softly over into the next: the sough of the firs and small birds in the wood, open wind
+on the look-out, wind and crows over the snow, and many voices in the market. They are boxes in [`start.scene`](scenes/start.scene), and so is the mix: F1 in the game shows both. What moves and
+what happens is in [`heard.or`](heard.or): the horse and its harness, wolves that howl far off, owls and crows, the battle, the smith, and a band in the inn. The music
+([`darkwood.tune`](darkwood.tune)) is calm, tells of danger, and rises when there are blows near.
+
+**6 shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
+
+The world is the kit [`wildwood`](../../kits/wildwood). It takes a strong card.
+
+The iron in `iron.ogg` is recorded, all CC0 and by way of the collection FSD50K, and `tools/calls.py` cuts it:
+
+| | recording | by |
+|---|---|---|
+| `anvil` | freesound.org/s/386105, freesound.org/s/386106, freesound.org/s/386100 | ldezem |
+| `swords` | freesound.org/s/326782, freesound.org/s/326795, freesound.org/s/326800, freesound.org/s/326838, freesound.org/s/326841, freesound.org/s/326848, freesound.org/s/326850, freesound.org/s/326851 | JohnBuhr |
+| `harness` | freesound.org/s/127555 | romulofs |
+| `bell` | freesound.org/s/219047 | JarredGibb |

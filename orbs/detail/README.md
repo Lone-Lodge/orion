@@ -15,7 +15,7 @@ choice on the processor.
 
 | | |
 |---|---|
-| cut | `in_pieces` `crown_in_pieces` `for_afar` |
+| cut | `in_pieces` `crown_in_pieces` `for_afar` `without_small` |
 | choose | `pieces_for` `is_fine_for` |
 | pass by many at once | `in_bundles` `bundles_of` |
 | what bends | `halved` |
