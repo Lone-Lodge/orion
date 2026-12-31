@@ -285,22 +285,29 @@ define colour_there(sheet: Image, on: Vec2) -> u32:
     if kind is 3: return r // n | g // n << 8 | b // n << 16 | glow // n << 24
     if kind is 1 then r // n | r // n << 8 | r // n << 16 else r // n | g // n << 8 | b // n << 16
 
-# The two pictures. A model of glTF's own kind has a third of how rough and metal it is: its red, how much it glows, goes into the alpha
-# of the colours, and its blue, how much it is metal, into that of the facings.
+# The two pictures. A model of glTF's own kind has a third of how rough and metal it is. Its blue, how much it is metal, goes into the
+# alpha of the facings. Its green, how rough it is, and its red, how much it glows, share that of the colours: see `rough_or_glows`.
 define sheet_of(g: Glb) -> Image:
     third = g.parts[0].look.rough_sheet
-    if third < 0 then g.images[0] else with_alpha(g.images[g.parts[0].look.sheet], g.images[third], 0)
+    if third < 0 then g.images[0] else with_alpha(g.images[g.parts[0].look.sheet], g.images[third], rough_or_glows)
 
 define facing_of(g: Glb) -> Image:
     third = g.parts[0].look.rough_sheet
-    if third < 0 then g.images[1] else with_alpha(g.images[g.parts[0].look.bump_sheet], g.images[third], 16)
+    if third < 0 then g.images[1] else with_alpha(g.images[g.parts[0].look.bump_sheet], g.images[third], (c: number) -> number: c >> 16 & 255)
 
-define with_alpha(m: Image, other: Image, shift: number) -> Image:
+# Up to here an alpha says how rough it is, and from here on how much it glows: nothing one sees does both.
+roughest = 200
+
+define rough_or_glows(c: number) -> number:
+    glow = c & 255
+    if glow > 24 then roughest + glow * (255 - roughest) // 255 else (c >> 8 & 255) * roughest // 255
+
+define with_alpha(m: Image, other: Image, of: function(number) -> number) -> Image:
     edit out = m.pixels
     loop parallel i in 0 until length(out):
         y = i // m.width
         from = y * other.height // m.height * other.width + (i - y * m.width) * other.width // m.width
-        out[i] = (to_whole(m.pixels[i]) & 16777215) | (to_whole(other.pixels[from]) >> shift & 255) << 24
+        out[i] = (to_whole(m.pixels[i]) & 16777215) | of(to_whole(other.pixels[from])) << 24
     Image{width: m.width, height: m.height, pixels: out}
 
 define half_of(m: Image) -> Image:
@@ -746,7 +753,9 @@ define stand_extra(corner: number, item: number, corners: list of PackedCorner, 
                 x = add4(x, scale4(row_at(moves, first_then + grip, next, part_then), rest))
                 y = add4(y, scale4(row_at(moves, first_then + grip + 1, next, part_then), rest))
                 z = add4(z, scale4(row_at(moves, first_then + grip + 2, next, part_then), rest))
-    laid_out(made, weld, who[me].feet, how, x, y, z, dye_at(who, me, to_whole(weld.dye & 7)), air)
+    s = laid_out(made, weld, who[me].feet, how, x, y, z, dye_at(who, me, to_whole(weld.dye & 7)), air)
+    # The first colour is that of skin.
+    if to_whole(weld.dye & 7) is 0 then Surface{..s, turned: Quat{..s.turned, w: 1}} else s
 
 # The same from some way off: one movement, and the two bones that hold it the most.
 define stand_far_extra(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air, welds: list of ExtraWeld, moves: list of Vec4, who: list of ExtraRow) -> Surface:
@@ -803,7 +812,7 @@ define laid_out(made: Corner, weld: ExtraWeld, feet: Vec4, how: Vec4, x: Vec4, y
 define round_up(v: Vec3, s: f32, c: f32) -> Vec3: vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s)
 
 # What of the picture is there, and in which colour: to the right of 1 hair, with holes, and of 2 and 3 as it is. To the right
-# of 3 it can also glow and gleam, see `gleams`.
+# of 3 it can also glow and gleam, see `made_of`.
 define laid_on(s: Surface, sheet: Picture) -> Vec4:
     kind = floor(s.on.x)
     laid = colour_at(sheet, s.on.x - kind, s.on.y)
@@ -816,12 +825,15 @@ define laid_on(s: Surface, sheet: Picture) -> Vec4:
         vec4(c.x, c.y, c.z, laid.z)
     else: vec4(seen.x, seen.y, seen.z, 1)
 
-# How strongly what is painted to the right of 3 glows, as much as the picture is filled there, and how much it gleams as
-# metal, as much as the picture of the facings is.
-define gleams(s: Surface, sheet: Picture, facing_sheet: Picture) -> Vec2:
+# What it is made of: how much it glows, how much it is metal and how rough it is, all three from 0 to 1, for what is painted to
+# the right of 3. All else is cloth, but skin and hair, which are smoother.
+define made_of(s: Surface, sheet: Picture, facing_sheet: Picture) -> Vec3:
     kind = floor(s.on.x)
-    if kind > 2.5: vec2(colour_at(sheet, s.on.x - kind, s.on.y).w, colour_at(facing_sheet, s.on.x - kind, s.on.y).w)
-    else: vec2(0, 0)
+    if kind > 2.5: told_by(colour_at(sheet, s.on.x - kind, s.on.y).w * 255 / roughest, colour_at(facing_sheet, s.on.x - kind, s.on.y).w)
+    else: vec3(0, 0, if s.turned.w > 0.5 then 0.52 else 0.86)
+
+define told_by(alpha: f32, metal: f32) -> Vec3:
+    vec3(clamp((alpha - 1) * roughest / (255 - roughest), 0, 1), metal, if alpha > 1 then 0.5 else alpha)
 
 define leaning(s: Surface, facing_sheet: Picture) -> Vec3:
     f = colour_at(facing_sheet, s.on.x - floor(s.on.x), s.on.y)
@@ -831,15 +843,15 @@ define leaning(s: Surface, facing_sheet: Picture) -> Vec3:
 
 define paint_extra(s: Surface, air: Air, sheet: Picture, facing_sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
     c = laid_on(s, sheet)
-    light = clothed(s, vec3(c.x, c.y, c.z), leaning(s, facing_sheet), gleams(s, sheet, facing_sheet), air, lamps, near_shade, far_shade, lamp_shade, open)
+    light = clothed(s, vec3(c.x, c.y, c.z), leaning(s, facing_sheet), made_of(s, sheet, facing_sheet), air, lamps, near_shade, far_shade, lamp_shade, open)
     vec4(light.x, light.y, light.z, if c.w < 0.45 then 0 else 1)
 
 define paint_whole_extra(s: Surface, air: Air, sheet: Picture, facing_sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
     c = laid_on(s, sheet)
-    clothed(s, vec3(c.x, c.y, c.z), leaning(s, facing_sheet), gleams(s, sheet, facing_sheet), air, lamps, near_shade, far_shade, lamp_shade, open)
+    clothed(s, vec3(c.x, c.y, c.z), leaning(s, facing_sheet), made_of(s, sheet, facing_sheet), air, lamps, near_shade, far_shade, lamp_shade, open)
 
 define paint_far_extra(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
-    clothed(s, s.paint, norm(s.facing), vec2(s.turned.w, 0), air, lamps, near_shade, far_shade, lamp_shade, open)
+    clothed(s, s.paint, norm(s.facing), told_by(s.turned.w * 255 / roughest, 0), air, lamps, near_shade, far_shade, lamp_shade, open)
 
 # How many times as strong as its colour what glows is.
 glows = 5.0
@@ -847,15 +859,28 @@ glows = 5.0
 # How far red, green and blue light go into skin, cloth and leather with a lamp behind them, in metres.
 thin_lets = Vec3{x: 0.016, y: 0.007, z: 0.003}
 
+# How much of the sun comes round through skin to where it does not shine, for red, green and blue.
+skin_lets = Vec3{x: 1.2, y: 0.4, z: 0.25}
+
 # Cloth is seen from behind too, where it is darker: the inside of a sleeve. Along an edge the corners may lean
 # a little away though it is the outside that is seen, and what is seen always leans towards the eye.
-define clothed(s: Surface, colour: Vec3, facing: Vec3, gleam: Vec2, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+define clothed(s: Surface, colour: Vec3, facing: Vec3, made: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
     to_eye = norm(sub(air.eye, s.place))
     behind = dot(norm(s.facing), to_eye) < -0.3
     way = if behind then scale(facing, -1) else facing
     leans = dot(way, to_eye)
-    k = Skin{colour: scale(colour, if behind then 0.5 else 1), facing: if leans < 0 then norm(sub(way, scale(to_eye, leans))) else way, rough: 0.82 - 0.5 * gleam.y, metal: gleam.y, glow: gleam.x * glows}
-    finished(add(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), shone_through(k, s, thin_lets, lamps, lamp_shade)), s.place, air)
+    faces = if leans < 0 then norm(sub(way, scale(to_eye, leans))) else way
+    k = Skin{colour: threads(scale(colour, if behind then 0.5 else 1), max(leans, 0), made), facing: faces, rough: clamp(made.z, 0.12, 1), metal: made.y, glow: made.x * glows}
+    is_skin = s.turned.w > 0.5 and floor(s.on.x) < 2.5
+    light = add(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), shone_through(k, s, thin_lets, lamps, lamp_shade))
+    finished(if is_skin then add(light, times(sun_round(k, air, 1), skin_lets)) else light, s.place, air)
+
+# Cloth has a nap of loose threads. One looks along them at its edges, and they catch the light there.
+define threads(colour: Vec3, leans: f32, made: Vec3) -> Vec3:
+    edge = 1 - leans
+    nap = edge * edge * edge * clamp((made.z - 0.62) * 4, 0, 1) * (1 - made.y) * 0.7
+    grey = (colour.x + colour.y + colour.z) / 3
+    add(scale(colour, 1 + nap), scale(vec3(1, 1, 1), nap * (grey * 0.5 + 0.005)))
 
 define deep_extra(s: Surface, told: MotionTold, sheet: Picture) -> Vec4:
     deep = write_deep(s, told)
@@ -877,9 +902,19 @@ define test_a_picture_is_halved():
 
 define test_a_third_picture_says_what_glows_and_is_metal():
     m = Image{width: 2, height: 2, pixels: [1, 2, 3, 4278190084]}
-    third = Image{width: 1, height: 1, pixels: [4278190080 | 90 << 16 | 40]}
-    require with_alpha(m, third, 0).pixels[3] >> 24 is 40 and with_alpha(m, third, 16).pixels[0] >> 24 is 90
-    require with_alpha(m, third, 0).pixels[3] & 16777215 is 4
+    third = Image{width: 1, height: 1, pixels: [4278190080 | 90 << 16 | 102 << 8]}
+    blue = (c: number) -> number: c >> 16 & 255
+    # Not glowing it is as rough as it is told, and glowing it only glows.
+    require with_alpha(m, third, rough_or_glows).pixels[3] >> 24 is 80 and with_alpha(m, third, blue).pixels[0] >> 24 is 90
+    require with_alpha(m, third, blue).pixels[3] & 16777215 is 4
+    require rough_or_glows(255 | 255 << 8) is 255 and rough_or_glows(255 << 8) is roughest
+    require abs(told_by(80 / roughest, 1).z - 0.4) < 0.001 and told_by(80 / roughest, 1).x is 0
+    require told_by(255 / roughest, 0).x > 0.99
+
+define test_only_cloth_has_a_nap():
+    grey = vec3(0.2, 0.2, 0.2)
+    require threads(grey, 0, vec3(0, 0, 0.9)).x > 0.3 and threads(grey, 1, vec3(0, 0, 0.9)).x is 0.2
+    require threads(grey, 0, vec3(0, 1, 0.9)).x is 0.2 and threads(grey, 0, vec3(0, 0, 0.4)).x is 0.2
 
 # How much is seen of each of five movements.
 define seen_of(e: Extra) -> list of f32: loop i in 0 until 5: collect (if e.does is i then e.share else 0) + (if e.was is i then 1 - e.share else 0)
