@@ -6,6 +6,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Games that are played with fingers** - `touch = true` under `steering` in `game.config`: a thumb stick and round buttons when a finger is used, and each prompt, as
+  `[talk] Talk` or `key_hint("E", "Talk")`, is itself what one presses, also while the other thumb steers. Off where nothing is said, and then a finger is a mouse. Bramblewick has it.
 - **One ring for everything in the editor** - Space over a thing has what is done with it, and over the ground all there is to take. Write while it is open, and it is a search in its middle: Space, "wall", Enter, and the
   wall is in the hand. F2, Ctrl F and Ctrl K open it too. W, E, R and Q choose between move, turn, size and all of them, Ctrl P plays and pauses, and the right button with W A S D flies. Only the scene, the values and the library stand there at first;
   what is in the hand brings its own tool. `toolbelt` has the search for every game.
@@ -1345,6 +1347,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **The first finger on a menu presses what it came down on** - the rows moved when the hints for keys went away.
 - **The editor goes on where it stopped** - a hand that moved and let go in the same picture, as where a picture takes long, or Escape in the middle of a pull stopped
   the program, and so did the figure's window in a pane with no room for it. `play_test` has one who builds in the 3D template without a thought.
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of
