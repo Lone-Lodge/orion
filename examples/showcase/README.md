@@ -40,7 +40,7 @@ the stand costs.
 | the other files in `scenes` | the rooms: everything in them, how it looks, and the floors one can walk on |
 | `moving.or` `yards.or` | what moves by itself, `plays`: physics, cloth and water |
 | `burning.or` `scenes/show.effects` | what burns, rains and shines, `shows` |
-| `people.or` `living.or` | who lives there, `lives` |
+| `figures.or` `living.or` | who lives there, `lives` |
 | `worlds.or` `sites.or` | lands, trees, towns and models, `makes` |
 | `sounding.or` `scenes/show.tune` | what is heard, `sings` |
 | `playing.or` `matches.or` | what is played, `games` |
@@ -60,4 +60,4 @@ A new room is a file beside the others with a thing for it in `scenes/start.scen
 door in `doors` in `visit.or`.
 
 The movements at 6.4 are from mocap.cs.cmu.edu, made with funding from NSF EIA-0196217. The face stands on work whose licences lie
-in [`face`](../../orbs/face) and follow with whoever shows it. The robot at 7.5 is by Tomás Laulhé (CC0).
+in [`face`](../../orbs/people) and follow with whoever shows it. The robot at 7.5 is by Tomás Laulhé (CC0).

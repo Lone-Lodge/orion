@@ -1,7 +1,7 @@
 # camera
 
 Where one looks from, in a game or a film. It gives an `Eye` for
-[`render`](../../render) and is only values and sums: it reads no keys and draws nothing, so
+[`render`](../../render/docs/render.md) and is only values and sums: it reads no keys and draws nothing, so
 it goes with any figure, any world and any way to steer.
 
 ```orion
@@ -15,7 +15,7 @@ draw_scene(edit r, view(s, eye, day(9)), scene)
 ```
 
 `clear` answers how far one gets from a place along a way before something is in the way:
-`(from: Vec3, way: Vec3, far: f32) -> f32`. With [`physics`](../../physics) that is a `ray`
+`(from: Vec3, way: Vec3, far: f32) -> f32`. With [`physics`](../../physics/docs/physics.md) that is a `ray`
 with some `wide`, and `(_a: Vec3, _b: Vec3, far: f32) -> f32: far` where nothing is.
 
 | | |

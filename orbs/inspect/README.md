@@ -5,7 +5,7 @@ thing in the picture and it is found in the tree, or the other way round. Change
 see it at once.
 
 ```orion
-play_open(title: "The cove", ..., sights: sights)       # instead of `play(title: "The cove", ...)`
+play_open(title: "The cove", ..., sights: sights)       # instead of `play_game(title: "The cove", ...)`
 
 define sights(g: Game, s: Screen) -> Sights:
     eye = eye_now(g)
