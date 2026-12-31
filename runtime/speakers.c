@@ -142,13 +142,28 @@ const char *spk_outputs(void) {
     return orion_text_from_c(names[__atomic_load_n(&names_at, __ATOMIC_ACQUIRE)]);
 }
 
+/* Whether the system plays in something else than `device` by now, as when headphones were plugged in. */
+static int has_moved(IMMDeviceEnumerator *all, IMMDevice *device) {
+    IMMDevice *usual = NULL;
+    LPWSTR was = NULL, is = NULL;
+    int moved = 0;
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(all, eRender, eConsole, &usual))) {
+        if (SUCCEEDED(IMMDevice_GetId(device, &was)) && SUCCEEDED(IMMDevice_GetId(usual, &is))) moved = wcscmp(was, is) != 0;
+        IMMDevice_Release(usual);
+    }
+    CoTaskMemFree(was);
+    CoTaskMemFree(is);
+    return moved;
+}
+
 static DWORD WINAPI run(LPVOID nothing) {
     (void)nothing;
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     char name[NAME_ROOM];
     unsigned wish = wish_now(name);
-    for (;; wish_is_old(wish) ? (void)0 : Sleep(1000)) { /* again when the headphones are pulled out */
+    for (int at_once = 0;; wish_is_old(wish) || at_once ? (void)0 : Sleep(1000)) { /* again when the headphones are pulled out */
         wish = wish_now(name);
+        at_once = 0;
         IMMDeviceEnumerator *all = NULL;
         IMMDevice *device = NULL;
         IAudioClient *client = NULL;
@@ -166,11 +181,15 @@ static DWORD WINAPI run(LPVOID nothing) {
             SUCCEEDED(IAudioClient_SetEventHandle(client, more)) && SUCCEEDED(IAudioClient_GetBufferSize(client, &room)) &&
             SUCCEEDED(IAudioClient_GetService(client, &SPK_RENDER, (void **)&render)) && SUCCEEDED(IAudioClient_Start(client))) {
             __atomic_store_n(&playing, 1, __ATOMIC_RELEASE);
-            for (;;) {
+            for (i64 asked = __orion_monotonic_ms();;) {
                 UINT32 waiting;
                 BYTE *out;
                 WaitForSingleObject(more, 200);
                 if (wish_is_old(wish)) break;
+                if (!name[0] && __orion_monotonic_ms() - asked > 1000) {
+                    asked = __orion_monotonic_ms();
+                    if (has_moved(all, device)) { at_once = 1; break; }
+                }
                 if (FAILED(IAudioClient_GetCurrentPadding(client, &waiting))) break;
                 if (waiting == room) continue;
                 if (FAILED(IAudioRenderClient_GetBuffer(render, room - waiting, &out))) break;

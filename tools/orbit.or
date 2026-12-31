@@ -6,6 +6,7 @@ use file (size_of)
 use orion_reach
 use save (saves_folder)
 use ship
+use release (Gives, release_rules)
 use net (accept_within, close_socket, connect_within, listen, readable_within, recv, send_raw, set_timeout, timed_out)
 use images
 use tls
@@ -611,6 +612,27 @@ define orb_of_use(line: text) -> text:
 define used_in(source: text) -> list of text:
     loop line in split(replace(source, "\r", ""), "\n") where orb_of_use(line) is not "": collect orb_of_use(line)
 
+# The names a line of `use` asks for, and none when it asks for all there is.
+define names_of_use(line: text) -> list of text:
+    example names_of_use("use ai (mind, walk_speed)  # who thinks (a little)") is ["mind", "walk_speed"]
+    said = split(line, "#")[0]
+    if not contains(said, "(") then [] else loop one in split(split(split(said, "(")[1], ")")[0], ","): collect trim(one)
+
+# Does that line give what a starter `wants`, as "ai (mind)"?
+define gives_it(line: text, wants: text) -> truth:
+    example gives_it("use ai", "ai (mind)") and gives_it("use ai (mind)", "ai (mind)") and not gives_it("use ai (walk_speed)", "ai (mind)")
+    line_names = names_of_use(line)
+    orb_of_use(line) is orb_of_use("use {wants}") and (length(line_names) is 0 or all(names_of_use("use {wants}"), (name: text) -> truth: has(line_names, name)))
+
+# `source` with that too: in the line it has for the orb, or in one of its own.
+define with_wanted(source: text, wants: text, says: text) -> text:
+    example with_wanted("use ai (walk_speed)  # goes\n", "ai (mind)", "") is "use ai (walk_speed, mind)  # goes\n"
+    lines = split(source, "\n")
+    orb = orb_of_use("use {wants}")
+    if not any(lines, (line: text) -> truth: orb_of_use(line) is orb): return with_use(source, wants, says)
+    more = join(names_of_use("use {wants}"), ", ")
+    join(loop line in lines: collect if orb_of_use(line) is orb and not gives_it(line, wants) then "{split(line, ")")[0]}, {more}){join(part(split(line, ")"), 1, length(split(line, ")"))), ")")}" else line, "\n")
+
 # `source` with a line of `use` after those it has, or else before the first line that is no comment.
 define with_use(source: text, name: text, says: text) -> text:
     example with_use("# a\nuse engine\nx = 1\n", "story", "") is "# a\nuse engine\nuse story\nx = 1\n"
@@ -745,6 +767,9 @@ define cmd_build():
 # `orbit check` - all that is wrong in the program, without making anything of it. Of the orbs that came with orbit only
 # what it uses is gone through, as in a build; with `--whole`, or when the file is an orb itself, all of them.
 define cmd_check():
+    if list_contains(args_after(2), "--release"):
+        cmd_release_check()
+        return
     path = resolve_path()
     if not ends_with(path, ".or"): die("orbit: `{path}` is not a .or file" + (if file_exists("Orbit.toml") then "" else ", and there is no Orbit.toml here"))
     if not file_exists(path): die("orbit: no such file `{path}`")
@@ -758,10 +783,31 @@ define cmd_check():
         slot_set("orbit:stays", "build/{cli_name(path)}_check")
         mkdir_all(slot_get("orbit:stays"))
     turn = if slot_has("orbit:stays") then file_turn("{slot_get("orbit:stays")}/turn") else 0
-    is_right = compiled(places.compiler, [path, "check", "--quiet"] + only_used() + its_tools() + places.dirs)
+    # `--open=folder`: an editor asks, about files as it has them (orbs/orion_driver).
+    open = loop word in args_after(2) where starts_with(word, "--open="): collect word
+    is_right = compiled(places.compiler, [path, "check", "--quiet"] + open + only_used() + its_tools() + places.dirs)
     if slot_has("orbit:stays"): _ = file_turn_over(turn)
     if not is_right: exit_with(1)
     print_line(c_bold(path) + " " + c_green("nothing wrong"))
+
+# `orbit check --release` - the rules a game must meet before it is sold on Steam, put on an Xbox, or passed on Steam
+# Deck, from the one list in the orb `release`. The docs page is made from the same list, so the two never drift.
+define cmd_release_check():
+    print_line(c_bold("Release readiness") + " - before a game is sold on Steam, put on an Xbox, or passed on Steam Deck.")
+    print_line("")
+    loop r in release_rules():
+        print_line("  [" + a_gives_tag(r.gives) + "] " + c_bold(r.title) + "  (" + r.where + ")")
+        print_line("        " + r.needs)
+        print_line("        -> " + r.fix)
+    print_line("")
+    print_line(c_green("engine") + " = every game on the engine gets it.  you = your game's own code.  store = on the store page.")
+    print_line("Sony's TRC is behind a developer agreement; only it is named here.")
+
+define a_gives_tag(gives: Gives) -> text:
+    choose gives:
+        by_engine then c_green("engine")
+        by_game then "you"
+        on_store then "store"
 
 # `orbit web file.or` - file.wasm, and orion_host.js beside it: the imports it
 # needs from the page. The page can call `main` and the file's public functions.
@@ -849,6 +895,7 @@ type LargeText: hash: number, size: number, path: text, bytes: text
 
 # The program with its large texts in files in `folder`, and only empty room for them. The page fetches them
 # when its first picture is there, and one that is used before it has come is waited for (runtime/orion_beside.c).
+# A program that is packaged for a computer reads them itself, and a player who gets a new version keeps those that are as they were.
 define with_large_beside(ll: text, folder: text) -> text:
     all = split(ll, "\n")
     edit large: table of LargeText = {}
@@ -1026,9 +1073,24 @@ define cmd_worst():
             said = read_file("{folder}/{file}")
             if starts_with(said, "{number}\n"):
                 told[file] = true
-                print_line(part(said, length(number) + 1, length(said)))
+                # What the program knows of its memory are addresses, and here is what says their lines.
+                halves = split(part(said, length(number) + 1, length(said)), "\n@memory ")
+                print_line(halves[0])
+                if length(halves) > 1: tell_left(split(halves[1], "\n"))
                 waited = 0
     if length(told) is 0: die("orbit worst: no program answered. Start one with `orbit run`, and ask while it runs")
+
+# `rows`: how many pictures, the program's file, and what orion_takes.c noted while they were drawn.
+define tell_left(rows: list of text):
+    if length(rows) < 3: return
+    loop line in left_said(takes_of(rows, stands_of(rows[1], rows)), max(to_whole(rows[0] as number), 1)): print_line(line)
+
+define stands_of(exe: text, rows: list of text) -> table of list of Stand:
+    edit seen: table of truth = {}
+    loop row in rows:
+        words = split(row, " ")
+        loop k in (if words[0] is "memory" then 5 else 3) until length(words): seen[words[k]] = true
+    stands_at(exe, map_keys(seen))
 
 define cmd_map():
     if first_param() is "": die("orbit map: a name, an orb, or words to look for")
@@ -1079,7 +1141,7 @@ define cmd_run():
     # What is measured is started as fast as it can be, and that is told by its arguments.
     if length(rest) is 0 and not timed and not recorded and not named: slot_set("orbit:hurry", 1)
     # Before it is built, so that what is changed meanwhile is seen as changed.
-    slot_set("orbit:stamps", code_stamps(path))
+    slot_set("orbit:stamps", code_stamps(path, true))
     exit_with(__os_orbit_run(path, fname, rest, not (timed or recorded or named)))
 
 # --- A game that follows its code ---
@@ -1097,8 +1159,9 @@ external define env_put(name: text, value: text) -> int
 define with_kits(dirs: [text]) -> [text]:
     dirs + (loop dir in dirs where ends_with(dir, "orbs") and is_dir(path_parent(dir) + "/kits"): collect path_parent(dir) + "/kits")
 
-# Every source file that the program may be made of, and when it was written.
-define code_stamps(path: text) -> text:
+# Every source file that the program may be made of, and when it was written. A program that runs in a window sees by itself what is `plainly`
+# written in its `.ui` files, so of those it is only the rest.
+define code_stamps(path: text, plainly = false) -> text:
     lines = if file_exists("Orbit.toml") then nb_lines(read_file("Orbit.toml")) else []
     dirs = if length(lines) > 0 then nb_orb_dirs(lines) else [default_orbs()]
     edit out = ""
@@ -1109,7 +1172,7 @@ define code_stamps(path: text) -> text:
         config = beside + "/game.config"
         out = "{sha256_hex(read_file(manifest))}:{if file_exists(config) then sha256_hex(read_file(config)) else ""}\n"
     loop dir in append(with_kits(dirs), beside):
-        loop file in scan_tree(dir) where ends_with(file, ".or") or ends_with(file, ".ui") or (contains(replace(file, "\\", "/"), "/ui/") and (ends_with(file, ".png") or ends_with(file, ".jpg"))): out = "{out}{modified_at(file)}:{file_size(file)} {file}\n"
+        loop file in scan_tree(dir) where ends_with(file, ".or") or ends_with(file, ".ui") or (contains(replace(file, "\\", "/"), "/ui/") and (ends_with(file, ".png") or ends_with(file, ".jpg"))): out = "{out}{if plainly and dir is beside and ends_with(file, ".ui") then sha256_hex(ui_but_plain(read_file(file))) else "{modified_at(file)}:{file_size(file)}"} {file}\n"
     # A sound, a picture or a typeface that the program has in it (`embed`), saved anew.
     if file_exists(manifest): loop file in all_below(beside) where any([".wav", ".ogg", ".png", ".jpg", ".ttf"], (e: text) -> truth: ends_with(lower(file), e)) and not contains(replace(file, "\\", "/"), "/ui/"): out = "{out}{modified_at(file)}:{file_size(file)} {file}\n"
     out
@@ -1504,7 +1567,7 @@ define follow_name(path: text) -> text:
 type Beside: path: text, folder: text, command: text, stamps: text, made: text, builds: number, build: number, stem: text, ready: list of text, wrong: text, wanted_ms: number, base: number
 
 define beside(path: text, folder: text, command: text, made: text) -> Beside:
-    Beside{path: path, folder: folder, command: command, stamps: if slot_has("orbit:stamps") then slot_get("orbit:stamps") else code_stamps(path), made: made, builds: 0, build: -1, stem: "", ready: [], wrong: "", wanted_ms: 0, base: -1}
+    Beside{path: path, folder: folder, command: command, stamps: if slot_has("orbit:stamps") then slot_get("orbit:stamps") else code_stamps(path, command is "__beside"), made: made, builds: 0, build: -1, stem: "", ready: [], wrong: "", wanted_ms: 0, base: -1}
 
 # What it has begun to link it ends, and nothing more.
 define give_up(edit b: Beside):
@@ -1548,7 +1611,7 @@ define look_at_code(edit b: Beside):
         if b.base >= 0: _ = command_result(b.base)
         b.base = start_command_to_file(program_path(), ["__base", stay_folder(b.folder)], "{b.folder}/base.said")
     # A save is often several writes, so the files are to stand still first.
-    fresh = code_stamps(b.path)
+    fresh = code_stamps(b.path, b.command is "__beside")
     if fresh is not b.stamps:
         b.stamps = fresh
         give_up(edit b)
@@ -1643,6 +1706,91 @@ define hand_over(folder: text, path: text, edit job: number):
     if code is not 0: eprint(said)
     _ = write_file("{folder}/packaged", if code is 0 then "ok {if length(made) > 0 then made[length(made) - 1] else "dist"}" else trim(plain(said)))
 
+# --- What a game can be given while it runs ---
+
+# In `starters` in an orb each folder is something that a game can be given: `starter.toml` tells what it is called in the editor, its sign, the orbs it
+# `uses`, each with the one feature it wants of a large one, as "ai (mind), effects", and the engine it `needs` when it is not for them all. The other files are what it begins with, and go beside the program.
+type Starter: name: text, says: text, sign: text, uses: list of text, folder: text
+
+define starters_in(folder: text) -> list of Starter:
+    if not is_dir("{folder}/starters"): return []
+    loop name in sorted(list_dirs("{folder}/starters")):
+        at = "{folder}/starters/{name}"
+        lines = nb_lines(read_file("{at}/starter.toml"))
+        says = nb_setting(lines, "says", "")
+        if says is not "": collect Starter{name: name, says: says, sign: nb_setting(lines, "sign", ""), uses: loop one in split(nb_setting(lines, "uses", ""), ",") where trim(one) is not "": collect trim(one), folder: at}
+
+# Those of every orb that is here or can be fetched.
+define starters_there() -> list of Starter:
+    edit out: list of Starter = []
+    loop root in [path_parent(default_orbs()), outlines()]:
+        loop dir in with_kits(["{root}/orbs"]) where is_dir(dir):
+            loop orb in sorted(list_dirs(dir)):
+                loop s in starters_in("{dir}/{orb}"): if not any(out, (o: Starter) -> truth: o.name is s.name): out = append(out, s)
+    out
+
+# What the files beside the program use, whichever of them says it.
+define uses_beside(path: text) -> list of text:
+    folder = if path_parent(path) is "" then "." else path_parent(path)
+    edit out: list of text = []
+    loop name in list_dir(folder) where ends_with(name, ".or"): out = out + keep(split(replace(read_file("{folder}/{name}"), "\r", ""), "\n"), (line: text) -> truth: orb_of_use(line) is not "")
+    out
+
+# Not those it has already, nor those for another engine.
+define starters_for(path: text) -> list of Starter:
+    used = uses_beside(path)
+    loop s in starters_there():
+        needs = nb_setting(nb_lines(read_file("{s.folder}/starter.toml")), "needs", "")
+        lacks = if length(s.uses) > 0 then any(s.uses, (wants: text) -> truth: not any(used, (line: text) -> truth: gives_it(line, wants))) else any(files_of(s), (name: text) -> truth: not file_exists(next_to(path, name)))
+        if (needs is "" or any(used, (line: text) -> truth: orb_of_use(line) is needs)) and lacks: collect s
+
+# Beside the program, and those in a folder, as `ui/words.ui`, too.
+define files_of(s: Starter) -> list of text:
+    edit out = loop name in list_dir(s.folder) where contains(name, ".") and name is not "starter.toml": collect name
+    loop folder in sorted(list_dirs(s.folder)) where folder is not "": out = out + loop name in list_dir("{s.folder}/{folder}"): collect "{folder}/{name}"
+    out
+
+define next_to(path: text, name: text) -> text: if path_parent(path) is "" then name else "{path_parent(path)}/{name}"
+
+define tell_starters(folder: text, path: text): _ = write_file("{folder}/starters", join(loop s in starters_for(path): collect "{s.name}\t{s.says}\t{s.sign}", "\n"))
+
+# `orbit __give <program> <starter>`: the lines of `use`, and the files that go with it. One that begins as another file of the same kind is left out:
+# then the game has its own. The program is written last, for that is what `orbit run` waits for.
+define cmd_give():
+    path = arg(2)
+    # Without a name it says which there are.
+    if arg(3) is "":
+        loop s in starters_for(path): print_line(s.name)
+        return
+    wanted = keep(starters_for(path), (s: Starter) -> truth: s.name is arg(3))
+    if length(wanted) is 0: die("there is nothing called `{arg(3)}` to give this game")
+    s = wanted[0]
+    if is_dir(outlines()): loop wants in s.uses: if not fetch_orbs(made_with(orb_of_use("use {wants}"))): exit_with(1)
+    folder = if path_parent(path) is "" then "." else path_parent(path)
+    has_kind = (name: text) -> truth: any(list_dir(folder), (other: text) -> truth: ends_with(other, part(name, index_of(name, "."), length(name))))
+    loop name in files_of(s) where not file_exists(next_to(path, name)) and (contains(name, "/") or not has_kind(name)):
+        if path_parent(next_to(path, name)) is not "": mkdir_all(path_parent(next_to(path, name)))
+        _ = copy_file("{s.folder}/{name}", next_to(path, name))
+    used = uses_beside(path)
+    edit source = read_file(path)
+    loop wants in s.uses where not any(used, (line: text) -> truth: gives_it(line, wants)): source = with_wanted(source, wants, split(orb_says(orb_of_use("use {wants}")), ":")[0])
+    write_or_stop(path, source)
+
+# The editor asks for one in the file `give`. The change of the program is then seen as any other, and `given` tells what went wrong.
+define hand_out(folder: text, path: text, edit job: number):
+    asks = "{folder}/give"
+    if job < 0:
+        if not is_file(asks): return
+        name = trim(read_file(asks))
+        _ = remove_file(asks)
+        _ = write_file("{folder}/given", "")
+        job = start_command_to_file(program_path(), ["__give", path, name], "{folder}/give.said")
+        if job < 0: _ = write_file("{folder}/given", "it could not be fetched")
+        return
+    if not finished_within(job, 0): return
+    if command_result(job) is not 0: _ = write_file("{folder}/given", trim(plain(read_file("{folder}/give.said"))))
+    job = -1
+
 # Without the colours of a terminal.
 define plain(said: text) -> text:
     edit out = ""
@@ -1673,13 +1821,19 @@ define run_and_follow(path: text, exe: text, args: list of text) -> number:
     edit seen_ms = 0.0
     edit read_ms = 0.0
     edit package_job = -1
+    edit give_job = -1
+    edit told_for = -1
     loop:
+        if told_for is not code.builds:
+            told_for = code.builds
+            tell_starters(folder, path)
         is_over = has_ended(folder, edit now_is, 100)
         if is_cold and not is_over and monotonic_ms() - begun > 500:
             is_cold = false
             code.base = start_command_to_file(program_path(), ["__warm", stay_folder(folder), path], "{folder}/warm.said")
         teach(folder, edit read_ms)
         hand_over(folder, path, edit package_job)
+        hand_out(folder, path, edit give_job)
         choose next:
             some(new) then
                 has_taken = file_exists("{folder}/took.{new.number}") or file_exists("{folder}/up.{new.number}")
@@ -2299,6 +2453,7 @@ define last_place(t: text, mark: text) -> number:
     if length(bits) < 2 then -1 else length(t) - length(bits[length(bits) - 1]) - length(mark)
 
 define way_file(place: text) -> text: split(place, ":")[0]
+
 define way_short(place: text) -> text:
     bits = split(place, ":")
     if length(bits) < 2 then place else "{bits[0]}:{bits[1]}"
@@ -2408,11 +2563,7 @@ define tell_looks(noted: text, measured: text):
     all = to_whole(counts[0] as number)
     waits = to_whole(counts[1] as number)
     if all is 0: return
-    edit seen: table of truth = {}
-    loop i in 2 until length(rows):
-        words = split(rows[i], " ")
-        loop k in (if words[0] is "memory" then 4 else 3) until length(words): seen[words[k]] = true
-    stands = stands_at(rows[0], map_keys(seen))
+    stands = stands_of(rows[0], part(rows, 2, length(rows)))
     if length(stands) is 0: return
     eprint("\nwhere the program was, looked at {all} times, one each ms" + (if waits > 0 then "; in {percent(waits, all)} of them it waited" else ""))
     rest = keep(part(rows, 2, length(rows)), (r: text) -> truth: not starts_with(r, "memory ") and not starts_with(r, "held "))
@@ -2449,44 +2600,62 @@ define tell_looks(noted: text, measured: text):
 
 # Which lines hold the memory, and which take and leave it in every picture.
 define tell_takes(rows: list of text, stands: table of list of Stand):
-    edit held: table of Took = {}
     edit pictures = 0
     edit early = 0
-    loop row in rows:
-        words = split(row, " ")
-        if words[0] is "held" and length(words) > 2:
-            pictures = to_whole(words[1] as number)
-            early = to_whole(words[2] as number)
-        if words[0] is not "memory" or length(words) < 5: continue
-        way = loop k in 4 until length(words):
-            loop s in get_or(stands, words[k], []): collect s
-        if length(way) is 0: continue
-        key = "{way[0].name}\t{way[0].at}\t{way_said(way)}"
-        if not has(held, key): held[key] = Took{name: way[0].name, at: way[0].at, from: way_said(way), now: 0, grew: 0, taken: 0}
-        held[key].now += to_whole(words[1] as number)
-        held[key].grew += to_whole(words[2] as number)
-        held[key].taken += to_whole(words[3] as number)
-    all = map_values(held)
+    loop row in rows where starts_with(row, "held "):
+        pictures = to_whole(split(row, " ")[1] as number)
+        early = to_whole(split(row, " ")[2] as number)
+    all = takes_of(rows, stands)
     edit now = 0
     loop t in all: now += t.now
+    edit held: table of Took = {}
+    loop t in all:
+        key = "{t.name}\t{t.at}\t{t.from}"
+        was = get_or(held, key, Took{..t, now: 0, grew: 0})
+        held[key] = Took{..t, now: was.now + t.now, grew: was.grew + t.grew}
     # One in half a megabyte is noted, so less than some of those says nothing.
-    holders = keep(sort_by(all, (a: Took, b: Took) -> truth: a.now > b.now), (t: Took) -> truth: t.now >= 2 * MB and t.now * 100 >= now)
+    holders = keep(sort_by(map_values(held), (a: Took, b: Took) -> truth: a.now > b.now), (t: Took) -> truth: t.now >= 2 * MB and t.now * 100 >= now)
     if length(holders) > 0:
         eprint("\nwhat holds the memory, {in_mb(now)} MB" + (if early > 0 then ", and what it grew since picture {early}" else ""))
         loop t in part(holders, 0, min(12, length(holders))):
             grew = if t.grew >= 2 * MB then "+" + in_mb(t.grew) else ""
             eprint("  {pad_left(in_mb(t.now), 9, " ")} MB {pad_left(grew, 9, " ")}  {pad_right(t.name, 30, " ")} {t.at}")
             if t.from is not "": eprint(c_dim("                          from {t.from}"))
-    if pictures < 30: return
-    takers = keep(sort_by(all, (a: Took, b: Took) -> truth: a.taken - a.now > b.taken - b.now), (t: Took) -> truth: t.taken - t.now >= pictures * 10000 and t.taken - t.now >= 8 * MB)
-    if length(takers) is 0: return
-    eprint("\nwhat is taken and given back, for each picture")
-    loop t in part(takers, 0, min(8, length(takers))):
-        eprint("  {pad_left(in_mb((t.taken - t.now) // pictures), 9, " ")} MB            {pad_right(t.name, 30, " ")} {t.at}")
-        if t.from is not "": eprint(c_dim("                          from {t.from}"))
+    if pictures >= 30: loop line in left_said(all, pictures): eprint(line)
 
-type Took: name: text, at: text, from: text, now: number, grew: number, taken: number
+# For each line, way there and how: what it holds and what it takes.
+define takes_of(rows: list of text, stands: table of list of Stand) -> list of Took:
+    edit held: table of Took = {}
+    loop row in rows:
+        words = split(row, " ")
+        if words[0] is not "memory" or length(words) < 6: continue
+        way = loop k in 5 until length(words):
+            loop s in get_or(stands, words[k], []): collect s
+        if length(way) is 0: continue
+        how = to_whole(words[4] as number)
+        key = "{how}\t{way[0].name}\t{way[0].at}\t{way_said(way)}"
+        if not has(held, key): held[key] = Took{name: way[0].name, at: way[0].at, from: way_said(way), how, now: 0, grew: 0, left: 0}
+        held[key].now += to_whole(words[1] as number)
+        held[key].grew += to_whole(words[2] as number)
+        held[key].left += to_whole(words[3] as number)
+    map_values(held)
+
+# What a picture takes and gives back. A copy is needless when the other who holds the value is only passing by, so those stand first.
+define left_said(all: list of Took, pictures: number) -> list of text:
+    edit out: list of text = []
+    titles = ["copied in every picture, since the value that is changed there lies under another name too", "taken and given back in every picture", "the same, by work aside"]
+    loop kind, title in titles:
+        mine = keep(sort_by(all, (a: Took, b: Took) -> truth: a.left > b.left), (t: Took) -> truth: (if t.how >= 2 then 2 else 1 - t.how) is kind and t.left >= pictures * 10000 and t.left >= 2 * MB)
+        if length(mine) is 0: continue
+        out = append(out, "\n{title}")
+        loop t in part(mine, 0, min(8, length(mine))):
+            out = append(out, "  {pad_left(in_mb(t.left // pictures), 9, " ")} MB            {pad_right(t.name, 30, " ")} {t.at}")
+            if t.from is not "": out = append(out, c_dim("                          from {t.from}"))
+    out
+
+type Took: name: text, at: text, from: text, how: number, now: number, grew: number, left: number
 MB = 1048576
+
 define in_mb(bytes: number) -> text:
     hundredths = bytes * 100 // MB
     "{hundredths // 100}.{pad_left("{hundredths % 100}", 2, "0")}"
@@ -2582,14 +2751,14 @@ define adapter_of(lldb: text) -> text:
     if ends_with(lldb, "lldb") or ends_with(lldb, "lldb.exe"):
         head = part(lldb, 0, index_of(lldb, "lldb"))
         tail = if ends_with(lldb, ".exe") then ".exe" else ""
-        if head is not "": 
+        if head is not "":
             loop name in ["lldb-dap", "lldb-vscode"]:
                 if file_exists("{head}{name}{tail}"): return "{head}{name}{tail}"
     if os_kind() is 0: return ""
     loop version in ["", "-20", "-19", "-18"]:
         found = trim(capture_stdout("sh", ["-c", "command -v lldb-dap{version} || command -v lldb-vscode{version}"]))
         if found is not "": return found
-    loop version in 22 to 14 by -1:
+    loop version in 22 to 14 by - 1:
         loop name in ["lldb-dap", "lldb-vscode"]:
             if file_exists("/usr/lib/llvm-{version}/bin/{name}"): return "/usr/lib/llvm-{version}/bin/{name}"
     ""
@@ -3073,6 +3242,32 @@ define shipped_as(path: text) -> text:
     slot_set("orbit:told as", part(sha256_hex("{made_of} {path} {slot_has("orbit:page packaged")} {target_os()}"), 0, 8))
     "--shipped={slot_get("orbit:told as")}"
 
+# A new game as the version handed out here keeps it, laid in the project's `saves` when none there is of the same types. `orbit test`
+# opens them all, so that a later version that forgot something falls there and not at somebody who plays. Only a program for this machine can be asked.
+define keep_a_save(p: Package, program: text):
+    if crossing() or for_android() or not p.is_project: return
+    fresh = "{cwd()}/{p.work}/new.save"
+    _ = remove_file(fresh)
+    if run_command_quiet(program, ["--keep-one", fresh]) is not 0 or not is_file(fresh): return
+    made = read_file(fresh)
+    olds = if is_dir("saves") then loop name in list_dir("saves") where ends_with(name, ".save"): collect name else []
+    types = types_in_save(made)
+    if any(olds, (name: text) -> truth: starts_with(read_file("saves/{name}"), types)): return
+    edit to = "saves/{p.version}.save"
+    edit nth = 1
+    loop while is_file(to):
+        nth += 1
+        to = "saves/{p.version} {nth}.save"
+    mkdir_all("saves")
+    write_or_stop(to, made)
+    print_line(c_bold(to) + c_dim(" is a new game as this version keeps it. Leave it there: `orbit test` sees to it that later versions open it"))
+
+# A saved game begins with a line of its own, how many bytes the types take, and the types.
+define types_in_save(bytes: text) -> text:
+    lines = split(part(bytes, 0, min(length(bytes), 40)), "\n")
+    if length(lines) < 3 or not is_number(lines[1]): return bytes
+    text_of(bytes_part(bytes, 0, length(lines[0]) + length(lines[1]) + 2 + to_whole(lines[1] as number)))
+
 # What the numbers of the program just compiled into `ll` stand for, kept by the maker. Those of the forty newest are.
 define keep_told(ll: text):
     if not slot_has("orbit:told as") or not file_exists("{ll}.places"): return
@@ -3153,14 +3348,17 @@ define has_mingw() -> truth: run_command_quiet("x86_64-w64-mingw32-gcc", ["--ver
 define package_program(p: Package):
     system = target_os()
     folder = "{p.out}/{p.name}{if crossing() then "-win" else ""}"
+    before = pieces_below(folder)
     _ = remove_tree(folder)
     built = "{p.work}/{p.name}{if system is 0 then ".exe" else ""}"
     if system is 0:
         write_or_stop(p.work + "/icon.res", windows_resource(p.icon, if crossing() then read_file(default_runtime() + "/orion.manifest") else "", windows_facts(p.name, p.title, p.version, p.publisher)))
         slot_set("orbit:res", p.work + "/icon.res")
     slot_set("orbit:package", built)
+    slot_set("orbit:large beside", 1)
     if cli_build(p.path) is "": exit_with(1)
     keep_places(p, built)
+    keep_a_save(p, built)
     app = "{folder}/{p.title}.app"
     contents = if system is 2 then app + "/Contents" else folder
     shipped = if system is 2 then "{contents}/MacOS/{p.name}" else "{folder}/{last_part(built)}"
@@ -3185,6 +3383,9 @@ define package_program(p: Package):
     if system is 0 and file_exists(loader) and opens_a_page(shipped):
         file_copy_or_die(loader, folder + "/WebView2Loader.dll")
     print_line(c_bold(if system is 2 then app else shipped) + " " + c_green("ok"))
+    if length(before) > 0:
+        now = pieces_below(folder)
+        print_line(c_dim("(whoever has the one that was here before fetches at most {megabytes(new_in(now, before))} of {megabytes(new_in(now, {}))} MB)"))
     zipped = pack_archive(p, folder)
     if zipped is "":
         print_line(c_dim("(no archive - tar not available; ship the folder)"))
@@ -3194,6 +3395,26 @@ define package_program(p: Package):
         mkdir_all("build")
         setup = build_setup(p.name, p.title, p.version, p.publisher, p.png, slot_get("orbit:res"), zipped, "", "")
         print_line(if setup is "" then c_dim("(no setup exe - the zip is still complete)") else c_bold(setup) + " " + c_green("ok"))
+
+# What all files in a folder hold, in pieces of a megabyte as Steam cuts them: a player who has a piece does not fetch it again.
+define pieces_below(folder: text) -> table of number:
+    edit out: table of number = {}
+    if not is_dir(folder): return out
+    loop f in files_in(folder, "", ""):
+        loop at in 0 until bytes_count(f.body) by 1048576:
+            end = min(bytes_count(f.body), at + 1048576)
+            out[sha256_hex(text_of(bytes_part(f.body, at, end)))] = end - at
+    out
+
+define new_in(now: table of number, before: table of number) -> number:
+    example new_in({"a": 5, "b": 3}, {"a": 5}) is 3
+    edit all = 0
+    loop piece, size in now where not has(before, piece): all += size
+    all
+
+define megabytes(bytes: number) -> text:
+    example megabytes(1572864) is "1.5"
+    "{bytes / 1048576:.1}"
 
 # The licences and thanks that have to go with the program at `path`: Orion's own, and what lies with each orb it is made of,
 # in the orb or its `assets`. A new orb with somebody's font or recordings in it only has to have their file there.
@@ -3562,7 +3783,9 @@ define nb_dep_dirs(lines: [text], base: text) -> [text]:
 # A package repo IS one orb: its files at its root, with a lib.or or an Orb.toml, plus its own Orbit.toml
 # when it has dependencies of its own. `orbit get` clones each dep into
 # orbs_pkg/<name>/ and pins the exact commit in Orbit.lock, so the next
-# `orbit get` - on any machine - checks out the same code. `orbit update
+# `orbit get` - on any machine - checks out the same code. Beside the commit
+# stands a fingerprint of all the files, and nothing is built while one of
+# them is another than it was (stop_if_swapped). `orbit update
 # [name]` refetches at the ref's newest commit and rewrites the lock.
 # Transitive git deps are fetched FLAT into the same orbs_pkg/ (first name
 # wins), which is also how they resolve at build time. No registry, no
@@ -3621,6 +3844,36 @@ define lock_commit(name: text) -> text:
             found = parts[1]
     found
 
+# Of all that lies in a package, whatever the order in the folder and the machine. Not `.git`, which differs
+# between two clones of the same.
+define fingerprint(dir: text) -> text: "sha256:{sha256_hex(join(files_printed(dir, ""), "\n"))}"
+
+define files_printed(dir: text, below: text) -> list of text:
+    edit out = loop name in sorted(list_dir(dir)) where name is not "" and is_file("{dir}/{name}"): "{below}{name} {sha256_hex(read_file("{dir}/{name}"))}"
+    loop name in sorted(list_dirs(dir)) where name is not "" and name is not ".git": out = out + files_printed("{dir}/{name}", "{below}{name}/")
+    out
+
+# What Orbit.lock says that the files of `name` are, or "" from before it said so.
+define lock_print(name: text) -> text:
+    loop row in lock_rows():
+        parts = split(row, " ")
+        if parts[0] is name and starts_with(last_of(parts), "sha256:"): return last_of(parts)
+    ""
+
+define last_of(parts: list of text) -> text: parts[length(parts) - 1]
+
+define is_swapped(name: text) -> truth:
+    held = lock_print(name)
+    held is not "" and fingerprint("orbs_pkg/{name}") is not held
+
+define swapped_said(name: text) -> text: "orbit: the files in orbs_pkg/{name} are not the ones that Orbit.lock holds, so somebody or something has changed them. To have the right ones back, remove that folder and say `orbit get`. If the change is yours, keep the orb in a folder of your own and name it with \"path:\" in Orbit.toml"
+
+# Every folder there may be used by its name alone, also one that Orbit.toml does not name.
+define stop_if_swapped():
+    loop name in packages_here():
+        if lock_print(name) is "": die("orbit: Orbit.lock does not say what is in orbs_pkg/{name}. Say `orbit get`, and it is held at what it is now")
+        if is_swapped(name): die(swapped_said(name))
+
 define pkg_head(dir: text) -> text:
     trim(capture_stdout("git", ["-C", dir, "rev-parse", "HEAD"]))
 
@@ -3644,7 +3897,8 @@ define pkg_fetch(name: text, url: text, ref: text) -> text:
     if is_dir(dir):
         return pkg_head(dir)
     # A link in a package would lead `embed` out of it, to any file there is. As a file it is only a path.
-    plain = ["clone", "--quiet", "-c", "core.symlinks=false"]
+    # And the ends of lines are as they were written, so that the fingerprint is the same on Windows.
+    plain = ["clone", "--quiet", "-c", "core.symlinks=false", "-c", "core.autocrlf=false", "-c", "core.eol=lf"]
     mkdir_all("orbs_pkg")
     locked = lock_commit(name)
     if locked is not "":
@@ -3741,7 +3995,7 @@ define got_all() -> truth:
         print_line("orbit: no git deps in Orbit.toml")
         return true
     edit seen = []
-    edit lock_out = ["# orbit lock - the exact commit of every fetched package."]
+    edit lock_out = ["# orbit lock - the exact commit of every fetched package, and a fingerprint of its files."]
     lock_out = append(lock_out, "# `orbit get` reproduces these; `orbit update [name]` moves them.")
     edit failures = 0
     edit idx = 0
@@ -3761,10 +4015,14 @@ define got_all() -> truth:
             if commit is "":
                 eprint(c_red("orbit: could not fetch `" + name + "` from " + url))
                 failures = failures + 1
+            else if is_swapped(name):
+                eprint(c_red(swapped_said(name)))
+                failures = failures + 1
+                lock_out = lock_out + keep(lock_rows(), (row: text) -> truth: starts_with(row, name + " "))
             else:
                 shown = if ref is "" then url else url + "@" + ref
                 print_line("  " + name + " @ " + short_commit(commit) + "  " + c_dim(shown))
-                lock_out = append(lock_out, name + " " + commit + " " + shown)
+                lock_out = append(lock_out, "{name} {commit} {shown} {fingerprint("orbs_pkg/{name}")}")
                 sub_toml = "orbs_pkg/" + name + "/Orbit.toml"
                 if file_exists(sub_toml):
                     more = nb_git_deps(nb_lines(read_file(sub_toml)))
@@ -3780,16 +4038,17 @@ define cmd_update():
     if not file_exists("Orbit.toml"):
         die("orbit: no Orbit.toml in this directory")
     rows = lock_rows()
+    # All of them before any is moved.
+    loop row in rows: check_package(split(row, " ")[0], "")
     locked = read_file("Orbit.lock")
     had = packages_here()
     edit moved: list of text = []
-    edit kept = ["# orbit lock - the exact commit of every fetched package."]
+    edit kept = ["# orbit lock - the exact commit of every fetched package, and a fingerprint of its files."]
     kept = append(kept, "# `orbit get` reproduces these; `orbit update [name]` moves them.")
     loop i in 0 until length(rows):
         parts = split(rows[i], " ")
         name = parts[0]
         if target is "" or name is target:
-            check_package(name, "")
             _ = remove_tree("{before_update}/{name}")
             mkdir_all(before_update)
             if is_dir("orbs_pkg/" + name) and move_path("orbs_pkg/" + name, "{before_update}/{name}") is 0: moved = append(moved, name)
@@ -3960,6 +4219,7 @@ define scan_orb_dirs(dir: text, depth: number, acc: [text]) -> [text]:
 
 define nb_orb_dirs(lines: [text]) -> [text]:
     direct = nb_dep_dirs(lines, "")
+    if any(direct, (dir: text) -> truth: starts_with(dir, "orbs_pkg/")): stop_if_swapped()
     direct_total = length(direct)
     edit all_orbs = []
     loop i in 0 until direct_total:
@@ -4307,6 +4567,7 @@ define cli_built(path: text) -> text:
     if not compiled(compiler, compile_args): return ""
     keep_told(ll)
     lay_beside(ll, path_parent(exe))
+    if slot_has("orbit:large beside") and not for_android(): write_or_stop(ll, with_large_beside(read_file(ll), path_parent(exe)))
     # The compiler always emits a Windows triple (effect ABI). Off Windows,
     # retarget the .ll before clang, else it won't link.
     retarget(ll)
@@ -4528,11 +4789,12 @@ define test_all(path: text, is_named: truth) -> truth:
         own = if is_orb or is_a_part(path) then [] else ot_own_files(path)
         parts = if is_orb then orb_files(path_parent(f), "") else [f] + own
         tries = if is_orb or is_a_part(path) or not begins_by_itself(read_file(path)) then "" else ot_quests_tried(path, join(loop p in parts: collect read_file(p), "\n"))
-        asked = ot_all_asked(parts, is_orb) + if tries is "" then [] else [Asked{said: "test_no_quest_gets_stuck", call: "test_no_quest_gets_stuck", takes: "", file: f, line: 1}]
+        olds = if is_orb or not begins_by_itself(read_file(path)) then "" else ot_saves_tried()
+        asked = ot_all_asked(parts, is_orb) + (if tries is "" then [] else [Asked{said: "test_no_quest_gets_stuck", call: "test_no_quest_gets_stuck", takes: "", file: f, line: 1}]) + if olds is "" then [] else [Asked{said: "test_saved_games_of_every_version_open", call: "test_saved_games_of_every_version_open", takes: "", file: f, line: 1}]
         if length(asked) is 0: continue
         # Beside the source it stands for: what is embedded is found from there.
         driver = ot_dirname(f) + (if length(own) > 0 or begins_by_itself(read_file(f)) then "__tests_all_" else "__tests_") + ot_target_tag(f) + ".or"
-        write_or_stop(driver, if is_orb then ot_orb_driver(asked) else ot_driver(f, own, asked) + tries)
+        write_or_stop(driver, if is_orb then ot_orb_driver(asked) else ot_driver(f, own, asked) + tries + olds)
         exe = cli_build(driver)
         remove_file(driver)
         wrong = if exe is "" then 1 else ot_run(exe, asked)
@@ -4696,6 +4958,14 @@ define ot_quests_tried(path: text, source: text) -> text:
     head = "\ndefine test_no_quest_gets_stuck():\n    quests = read_quests({as_one(quests)})\n    talks = read_talks({as_one(talks)})\n    require is_ok(quests) and is_ok(talks)\n"
     asks = "    choose quests:\n        error(_why) then _ = 0\n        ok(book) then:\n            choose talks:\n                error(_why) then _ = 0\n                ok(said) then:\n                    stuck = stuck_quests(book, \{{join(there, ", ")}}, said)\n"
     "{head}{asks}                    if length(stuck) > 0: print_line(\"\\n\{join(stuck, \"\\n\")}\")\n                    require length(stuck) is 0\n"
+
+# Each game in `saves`, where `orbit package` lays one of every version that keeps something new, is to open in this one.
+define ot_saves_tried() -> text:
+    if not is_dir("saves"): return ""
+    olds = sorted(loop name in list_dir("saves") where ends_with(name, ".save"): collect name)
+    if length(olds) is 0: return ""
+    asks = join(loop name in olds: collect "    if not_opened(e, \"saves/{name}\", engine.hands_since + kept_changes()): out = append(out, \"{name}\")\n", "")
+    "\ndefine test_saved_games_of_every_version_open():\n    e = orion_engine()\n    edit out: list of text = []\n{asks}    require length(out) is 0\n"
 
 # Whether a program with a `main` beside the file uses it: then it is a part of that one, and no game of its own.
 define is_a_part(path: text) -> truth:
@@ -4943,6 +5213,8 @@ public define main():
             cmd_version()
         else if command is "__merge":
             cmd_merge()
+        else if command is "__give":
+            cmd_give()
         else if command is "__files":
             bring_all()
         else if command is "__ready":

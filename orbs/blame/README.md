@@ -31,6 +31,10 @@ The numbers here are made up, to show each kind of line.
 | `memory` | MB a minute, when what the program keeps has only grown for four minutes |
 | `said` | errors and warnings of [`log`](../log/README.md) |
 
+After the list `orbit worst` says which lines take memory in every picture, the most first: those that **copy** a list or a table because
+the one that is changed lies under another name too, those that make something new, and those that do it in work aside. `orbit run --record`
+tells the same at the end, of the last pictures it drew. Nothing under 10 kB a picture is told.
+
 Errors come first, then memory, what flickers and stops, and then time. The card and the program work at the same time, so what the slower of them does
 comes before what the quicker does.
 

@@ -12,6 +12,7 @@ draw_scene(edit r, v, drawn_mount(m, look, v, hands, feet))
 
 - **`mount_goes` takes it `way` at `fast` metres a second**; the horse picks its gait. `ground` is how high it is at a place.
 - **`back_of` is the `Saddle` of [`ride`](../../orbs/character)**, for `gets_on`, `rides_on` and `gets_off`.
+- **`mount_stands` puts it somewhere else** without making it anew.
 - **The reins go to `hands` and the stirrups to `feet`**, and hang by themselves when nobody holds them.
 - `share` in `dress_mount` is how much of the hair there is: 0.35 is right for a phone.
 

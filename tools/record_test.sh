@@ -97,6 +97,31 @@ if grep -q "where the program was" "$work/holds.txt"; then
     says '^ +(5|6)[0-9]\.[0-9]+ MB +\+[34][0-9]\.[0-9]+  make_trail +holds.or:1$' holds.txt
     says '^ +0\.[1-9][0-9]? MB +howl +holds.or:3$' holds.txt
 fi
+# A copy in every picture is told apart from what is made, and what is made before the pictures is not in it.
+cat > "$work/copies.or" <<'OR'
+define marked(rows: list of number, at: number) -> number:
+    edit mine = rows
+    mine[at] = 7
+    length(mine)
+
+define made(n: number) -> number: length(loop i in 0 until n: collect i)
+
+define main() -> number:
+    rows = loop i in 0 until 20000: collect i * 300
+    edit said = made(9000000)
+    loop turn in 0 until 1000:
+        said += marked(rows, turn) + made(9000 + turn)
+        log_turn()
+    said + length(rows) - 38519500
+OR
+(cd "$work" && ../../dist/orbit.exe run --record copies.or > copies.txt 2>&1) || { echo "  record: FAIL a program that copies"; fail=1; }
+if grep -q "where the program was" "$work/copies.txt"; then
+    sed -n '/^copied in every/,/^$/p' "$work/copies.txt" > "$work/copied.txt"
+    says '^ +0\.[0-9]+ MB +marked +copies.or:2$' copied.txt
+    grep -q "made" "$work/copied.txt" && { echo "  record: FAIL what is made is called a copy"; fail=1; }
+    sed -n '/^taken and given/,/^$/p' "$work/copies.txt" > "$work/made.txt"
+    says '^ +0\.[0-9]+ MB +made +copies.or:6$' made.txt
+fi
 # What the helpers of a parallel loop do is seen too.
 if [ "$(getconf _NPROCESSORS_ONLN)" -gt 1 ]; then
     cat > "$work/cores.or" <<'OR'

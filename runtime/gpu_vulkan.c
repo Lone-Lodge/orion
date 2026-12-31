@@ -17,6 +17,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #ifdef __ANDROID__
 struct ANativeWindow;
@@ -45,6 +46,7 @@ typedef unsigned long Window, VisualID;
     X(vkCreateImageView) X(vkDestroyImageView) X(vkCreateSampler) X(vkDestroySampler) X(vkCreateShaderModule) X(vkDestroyShaderModule) \
     X(vkCreateRenderPass) X(vkDestroyRenderPass) X(vkCreateFramebuffer) X(vkDestroyFramebuffer) X(vkCreateDescriptorSetLayout) \
     X(vkDestroyDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout) X(vkCreateGraphicsPipelines) X(vkCreateComputePipelines) \
+    X(vkCreatePipelineCache) X(vkDestroyPipelineCache) X(vkGetPipelineCacheData) X(vkMergePipelineCaches) \
     X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
     X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatch) X(vkCmdDispatchBase) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
@@ -445,6 +447,8 @@ i64 gpu_took(void) {
 
 /* ---- Memory ---- */
 static VkDeviceMemory memory_for(VkMemoryRequirements need, VkMemoryPropertyFlags want, VkMemoryPropertyFlags would_like) {
+    VkResult last = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    /* When the card's own memory is used up, the computer's is slower and still there. */
     for (int turn = 0; turn < 2; turn++) {
         VkMemoryPropertyFlags flags = turn ? want : want | would_like;
         for (uint32_t i = 0; i < memories.memoryTypeCount; i++) {
@@ -453,10 +457,11 @@ static VkDeviceMemory memory_for(VkMemoryRequirements need, VkMemoryPropertyFlag
             VkDeviceMemory memory;
             VkResult r = pvkAllocateMemory(device, &info, NULL, &memory);
             if (r == VK_SUCCESS) return memory;
-            if (turn) must(r, "give more memory");
+            last = r;
+            if (r == VK_ERROR_DEVICE_LOST) break;
         }
     }
-    must(VK_ERROR_OUT_OF_DEVICE_MEMORY, "give more memory");
+    must(last, "give more memory");
     return VK_NULL_HANDLE;
 }
 
@@ -1134,6 +1139,131 @@ static void layout_make(thing *t, const char *shapes) {
     must(pvkCreatePipelineLayout(device, &info, NULL, &t->layout), "take a shader");
 }
 
+/* ---- What the driver has made is kept ----
+ * The same shader is never made twice on a computer: not when the game starts again or is built anew, and not by the finished game after
+ * the editor. All programs of a user share one file for each card, `ORION_SHADERS` says another folder, and with "" there is none.
+ * A driver that is new makes all anew, and so says the head of what it gave. */
+#define KEPT_MOST (64u << 20)
+typedef struct { char mark[8]; uint64_t size, sum; } kept_head;
+static VkPipelineCache made_before;
+static size_t kept_bytes;
+
+static uint64_t kept_sum(const unsigned char *at, size_t size) {
+    uint64_t sum = 1469598103934665603u;
+    for (size_t i = 0; i < size; i++) sum = (sum ^ at[i]) * 1099511628211u;
+    return sum;
+}
+
+/* The file, with `end` after its name, and its folder is made. */
+static int kept_path(char *out, size_t room, const char *end) {
+    const char *said = getenv("ORION_SHADERS");
+    char folder[900];
+    if (said) snprintf(folder, sizeof folder, "%s", said);
+    else {
+#ifdef _WIN32
+        const char *home = getenv("LOCALAPPDATA");
+        snprintf(folder, sizeof folder, "%s/Orion/shaders", home ? home : "");
+#else
+        const char *home = getenv("XDG_CACHE_HOME");
+        const int is_said = home && *home;
+        if (!is_said) home = getenv("HOME");
+        snprintf(folder, sizeof folder, "%s%s/orion/shaders", home ? home : "", is_said ? "" : "/.cache");
+#endif
+        if (!home || !*home) return 0;
+    }
+    if (!*folder) return 0;
+    for (char *p = folder + 1;; p++) {
+        char was = *p;
+        if (was && was != '/' && was != '\\') continue;
+        *p = 0;
+#ifdef _WIN32
+        CreateDirectoryA(folder, NULL);
+#else
+        mkdir(folder, 0755);
+#endif
+        if (!(*p = was)) break;
+    }
+    return snprintf(out, room, "%s/%04x-%04x%s", folder, card.vendorID, card.deviceID, end) < (int)room;
+}
+
+/* What the file holds, if it is whole and this driver's own, and `size` says how much. */
+static unsigned char *kept_read(size_t *size) {
+    char path[1000];
+    kept_head head;
+    unsigned char *all = NULL;
+    uint32_t says[4];
+    FILE *file = kept_path(path, sizeof path, ".made") ? fopen(path, "rb") : NULL;
+    *size = 0;
+    if (!file) return NULL;
+    int is_good = fread(&head, sizeof head, 1, file) == 1 && !memcmp(head.mark, "ORIMADE1", 8) && head.size >= 16 + VK_UUID_SIZE && head.size <= KEPT_MOST &&
+                  (all = malloc((size_t)head.size)) && fread(all, 1, (size_t)head.size, file) == head.size && kept_sum(all, (size_t)head.size) == head.sum;
+    fclose(file);
+    if (is_good) {
+        memcpy(says, all, sizeof says);
+        is_good = says[2] == card.vendorID && says[3] == card.deviceID && !memcmp(all + 16, card.pipelineCacheUUID, VK_UUID_SIZE);
+    }
+    if (!is_good) {
+        free(all);
+        return NULL;
+    }
+    *size = (size_t)head.size;
+    return all;
+}
+
+static VkPipelineCache kept_with(const void *bytes, size_t size) {
+    VkPipelineCacheCreateInfo info = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, size, bytes};
+    VkPipelineCache it = VK_NULL_HANDLE;
+    return pvkCreatePipelineCache(device, &info, NULL, &it) == VK_SUCCESS ? it : VK_NULL_HANDLE;
+}
+
+static size_t kept_much(VkPipelineCache it) {
+    size_t size = 0;
+    return it && pvkGetPipelineCacheData(device, it, &size, NULL) == VK_SUCCESS ? size : 0;
+}
+
+static void kept_open(void) {
+    size_t size;
+    unsigned char *bytes = kept_read(&size);
+    made_before = kept_with(bytes, size);
+    kept_bytes = kept_much(made_before);
+    free(bytes);
+}
+
+/* Written beside and then put in place, with what another program has kept there meanwhile. A file that has grown too large begins anew. */
+static void kept_write(void) {
+    size_t now = kept_much(made_before), size;
+    char path[1000], fresh[1000], end[40];
+    if (now <= kept_bytes) return;
+    kept_bytes = now;
+    unsigned char *bytes = kept_read(&size);
+    VkPipelineCache both = kept_with(bytes, size), from = made_before;
+    free(bytes);
+    if (both && pvkMergePipelineCaches(device, both, 1, &made_before) == VK_SUCCESS && kept_much(both) <= KEPT_MOST) from = both;
+    size = kept_much(from);
+#ifdef _WIN32
+    snprintf(end, sizeof end, ".%lu", (unsigned long)GetCurrentProcessId());
+#else
+    snprintf(end, sizeof end, ".%ld", (long)getpid());
+#endif
+    if (size && size <= KEPT_MOST && (bytes = malloc(size))) {
+        if (pvkGetPipelineCacheData(device, from, &size, bytes) == VK_SUCCESS && kept_path(path, sizeof path, ".made") && kept_path(fresh, sizeof fresh, end)) {
+            kept_head head = {{'O', 'R', 'I', 'M', 'A', 'D', 'E', '1'}, size, kept_sum(bytes, size)};
+            FILE *file = fopen(fresh, "wb");
+            if (file) {
+                int is_whole = fwrite(&head, sizeof head, 1, file) == 1 && fwrite(bytes, 1, size, file) == size;
+                is_whole = fclose(file) == 0 && is_whole;
+#ifdef _WIN32
+                if (!is_whole || !MoveFileExA(fresh, path, MOVEFILE_REPLACE_EXISTING)) remove(fresh);
+#else
+                if (!is_whole || rename(fresh, path)) remove(fresh);
+#endif
+            }
+        }
+        free(bytes);
+    }
+    if (both) pvkDestroyPipelineCache(device, both, NULL);
+}
+
 /* A pipeline is for one kind of picture: `kind` is as in `pipelines`. */
 static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
     VkPipelineShaderStageCreateInfo stages[] = {
@@ -1167,7 +1297,7 @@ static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
     }
     orion_measure_in("make a look ready", NULL);
     orion_measure_in(t->name, NULL);
-    VkResult said = pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    VkResult said = pvkCreateGraphicsPipelines(device, made_before, 1, &info, NULL, made);
     orion_measure_out();
     orion_measure_out();
     return said;
@@ -1178,7 +1308,7 @@ static VkResult work_made(const thing *t, VkPipeline *made) {
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, t->vertex, "main", NULL}, t->layout, VK_NULL_HANDLE, 0};
     orion_measure_in("make a look ready", NULL);
     orion_measure_in(t->name, NULL);
-    VkResult said = pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    VkResult said = pvkCreateComputePipelines(device, made_before, 1, &info, NULL, made);
     orion_measure_out();
     orion_measure_out();
     return said;
@@ -1191,7 +1321,7 @@ static VkResult work_made(const thing *t, VkPipeline *made) {
 struct making { thing of; int bright, begun, done, wanted, later, elsewhere; VkResult said; VkPipeline made; making *next; };
 #define MAKERS 8
 static making *making_first, *making_last;
-static int makers, making_ends, making_later, program_begins;
+static int makers, making_ends, making_later, program_begins, making_unkept, making_writes;
 #ifdef _WIN32
 static HANDLE maker[MAKERS];
 static SRWLOCK making_lock = SRWLOCK_INIT;
@@ -1238,6 +1368,7 @@ static void pipeline_make(making *it) {
     MAKING_LOCK();
     it->said = said;
     it->done = 1;
+    making_unkept = 1;
     MAKING_TELL();
 }
 
@@ -1256,7 +1387,20 @@ static void *maker_works(void *unused) {
                 break;
             } else if (!it && (!other->later || (!program_begins && !making_later))) it = other;
         if (!it) {
-            MAKING_WAIT();
+            /* When nothing more has come for a while, what was made is put on the disk. */
+            if (!making_unkept || making_writes) MAKING_WAIT();
+            else {
+                making_unkept = 0;
+                making_writes = 1;
+                MAKING_WAIT_MS(1500);
+                if (making_ends || making_unkept || making_first) making_unkept = 1;
+                else {
+                    MAKING_GIVE();
+                    kept_write();
+                    MAKING_LOCK();
+                }
+                making_writes = 0;
+            }
             continue;
         }
         making_leaves(it);
@@ -1307,6 +1451,7 @@ static void makers_end(void) {
 #endif
     }
     makers = 0;
+    if (device && made_before) kept_write();
 }
 
 static making *pipeline_begin(const thing *t, int bright, int later) {
@@ -1683,6 +1828,9 @@ i64 gpu_changes(i64 id, i64 more) { return changes_of(id, more); }
 /* ---- The window ---- */
 #include "gpu_upscale.h"
 
+static int has_window;
+static int surface_gone; /* the driver took it back: surface_follows asks for another */
+
 #ifdef __ANDROID__
 /* A telephone that lies down is "not at its best" for as long as it does. */
 #define TURNED_BY_SYSTEM 1
@@ -1697,7 +1845,8 @@ static VkResult surface_make(void) {
 
 /* The window is another one each time the app has been away. */
 static int surface_follows(void) {
-    if (surface_window == wnd_handle(1)) return 1;
+    if (surface_window == wnd_handle(1) && !surface_gone) return 1;
+    surface_gone = 0;
     pvkDeviceWaitIdle(device);
     if (swapchain) pvkDestroySwapchainKHR(device, swapchain, NULL);
     pvkDestroySurfaceKHR(instance, surface, NULL);
@@ -1709,6 +1858,38 @@ static int surface_follows(void) {
 }
 #else
 #define TURNED_BY_SYSTEM 0
+static PFN_vkGetInstanceProcAddr driver(void);
+
+static VkResult surface_make(void) {
+#ifdef _WIN32
+    PFN_vkCreateWin32SurfaceKHR open = (PFN_vkCreateWin32SurfaceKHR)driver()(instance, "vkCreateWin32SurfaceKHR");
+    VkWin32SurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, NULL, 0, (HINSTANCE)wnd_handle(0), (HWND)wnd_handle(1)};
+#else
+    PFN_vkCreateXlibSurfaceKHR open = (PFN_vkCreateXlibSurfaceKHR)driver()(instance, "vkCreateXlibSurfaceKHR");
+    VkXlibSurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR, NULL, 0, (Display *)wnd_handle(0), (Window)wnd_handle(1)};
+#endif
+    return open ? open(instance, &where, NULL, &surface) : VK_ERROR_EXTENSION_NOT_PRESENT;
+}
+
+/* The driver may take the window's surface back, as when the screens change or another program takes one of them for itself. Then a new one is
+ * asked for, and until there is one nothing is shown. */
+static int surface_follows(void) {
+    static double tried;
+    if (!surface_gone) return 1;
+    if (ms_now() - tried < 100) return 0;
+    tried = ms_now();
+    between_end();
+    pvkDeviceWaitIdle(device);
+    if (swapchain) pvkDestroySwapchainKHR(device, swapchain, NULL);
+    swapchain = VK_NULL_HANDLE;
+    swap_width = 0;
+    VkSurfaceKHR old = surface;
+    if (old) pvkDestroySurfaceKHR(instance, old, NULL);
+    surface = VK_NULL_HANDLE;
+    VkBool32 shows = VK_FALSE;
+    if (surface_make() == VK_SUCCESS && pvkGetPhysicalDeviceSurfaceSupportKHR(physical, family, surface, &shows) == VK_SUCCESS && shows) surface_gone = 0;
+    return !surface_gone;
+}
 #endif
 
 static PFN_vkGetInstanceProcAddr driver(void);
@@ -1746,6 +1927,17 @@ i64 gpu_memory(i64 all) {
     return (i64)(sum / 1000000);
 }
 
+/* How much memory the card has of its own, in millions of bytes, and 1 for one that shares the computer's. 0 for the software card, which only
+ * tests are drawn on. */
+i64 gpu_own_memory(void) {
+    VkDeviceSize most = 0;
+    if (!device || card.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) return 0;
+    if (card.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) return 1;
+    for (uint32_t i = 0; i < memories.memoryHeapCount; i++)
+        if (memories.memoryHeaps[i].flags & 1 && memories.memoryHeaps[i].size > most) most = memories.memoryHeaps[i].size;
+    return (i64)(most / 1000000);
+}
+
 /* In how many places at most a surface is read that is seen aslant: 1, 2, 4, 8 or 16. Answers whether the card has a choice. */
 i64 gpu_filtering(i64 most) {
     aslant_now = most >= 16 ? 4 : most >= 8 ? 3 : most >= 4 ? 2 : most >= 2 ? 1 : 0;
@@ -1755,6 +1947,17 @@ i64 gpu_filtering(i64 most) {
 /* In step with the screen, or at once: then there is less between a press and what is seen, and a picture may be torn. Every
  * card can do the first. For the other a picture that is torn comes sooner than one that waits for its turn. */
 static int out_of_step, swap_out_of_step;
+
+/* Whether the window has the screen to itself, or shares it with others that lie over it at once. Left to itself the driver guesses,
+ * and a window without a frame may then blink when one goes to another. */
+typedef struct { VkStructureType type; const void *next; int may; } alone_wish; /* VkSurfaceFullScreenExclusiveInfoEXT */
+static int alone_can, swap_alone;
+#define ALONE_LOST ((VkResult)-1000255000)
+#ifdef _WIN32
+extern int wnd_is_alone(void);
+#else
+static int wnd_is_alone(void) { return 0; }
+#endif
 static VkPresentModeKHR at_once(void) {
     VkPresentModeKHR modes[16];
     uint32_t n = 16;
@@ -1782,7 +1985,7 @@ i64 gpu_in_step(i64 on) {
 static int swapchain_make(void) {
     VkSurfaceCapabilitiesKHR can;
     VkResult seen = pvkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &can);
-    if (seen == VK_ERROR_SURFACE_LOST_KHR) return 0; /* the window has just been closed */
+    if (seen == VK_ERROR_SURFACE_LOST_KHR) return surface_gone = 1, 0; /* or the window has just been closed */
     must(seen, "look at the window");
     uint32_t w = can.currentExtent.width == UINT32_MAX ? (uint32_t)wnd_width() : can.currentExtent.width;
     uint32_t h = can.currentExtent.height == UINT32_MAX ? (uint32_t)wnd_height() : can.currentExtent.height;
@@ -1820,6 +2023,9 @@ static int swapchain_make(void) {
     info.compositeAlpha = can.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
     info.presentMode = out_of_step ? at_once() : VK_PRESENT_MODE_FIFO_KHR;
     swap_out_of_step = out_of_step;
+    swap_alone = wnd_is_alone();
+    alone_wish alone = {(VkStructureType)1000255000, NULL, swap_alone ? 1 : 2}; /* allowed, and not */
+    if (alone_can && !between_changes()) info.pNext = &alone;
     info.clipped = VK_TRUE;
     info.oldSwapchain = old;
     if (between_changes()) {
@@ -1828,7 +2034,11 @@ static int swapchain_make(void) {
         info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
         between_begin(&info);
     }
-    if (!between_on) must(pvkCreateSwapchainKHR(device, &info, NULL, &swapchain), "show pictures in the window");
+    if (!between_on) {
+        VkResult made = pvkCreateSwapchainKHR(device, &info, NULL, &swapchain);
+        if (made == VK_ERROR_SURFACE_LOST_KHR || made == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) return swapchain = old, surface_gone = 1, 0;
+        must(made, "show pictures in the window");
+    }
     if (old) pvkDestroySwapchainKHR(device, old, NULL);
     swap_count = 16;
     must(pvkGetSwapchainImagesKHR(device, swapchain, &swap_count, swap_images), "show pictures in the window");
@@ -1967,18 +2177,16 @@ static void show_picture(void) {
     if (clear_wanted) pass_begin(1);
     pass_end();
     /* A program may close its window in the middle of a picture. */
-    if (!surface || !wnd_handle(1) || is_let_be) {
+    if (!has_window || !wnd_handle(1) || is_let_be) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 0);
         return;
     }
-#ifdef __ANDROID__
     if (!surface_follows()) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
         return;
     }
-#endif
     /* The picture may have another size than the window has by now: it is stretched. */
-    if ((!swapchain || swap_width != wnd_width() || swap_height != wnd_height() || swap_out_of_step != out_of_step || between_changes()) && !swapchain_make()) {
+    if ((!swapchain || swap_width != wnd_width() || swap_height != wnd_height() || swap_out_of_step != out_of_step || swap_alone != wnd_is_alone() || between_changes()) && !swapchain_make()) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
         return;
     }
@@ -1986,8 +2194,9 @@ static void show_picture(void) {
     moment *m = &moments[moment_now];
     uint32_t which;
     VkResult r = WAIT(pvkAcquireNextImageKHR(device, swapchain, UINT64_MAX, m->ready, VK_NULL_HANDLE, &which));
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || r == ALONE_LOST) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
+        surface_gone = r == VK_ERROR_SURFACE_LOST_KHR;
         swap_width = 0;
         return;
     }
@@ -2008,7 +2217,8 @@ static void show_picture(void) {
     VkPresentInfoKHR show = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &swap_done[which], 1, &swapchain, &which, NULL};
     shown_as(&show);
     r = WAIT(pvkQueuePresentKHR(queue, &show));
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || (r == VK_SUBOPTIMAL_KHR && !TURNED_BY_SYSTEM)) swap_width = 0;
+    if (r == VK_ERROR_SURFACE_LOST_KHR) surface_gone = 1;
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || r == ALONE_LOST || (r == VK_SUBOPTIMAL_KHR && !TURNED_BY_SYSTEM)) swap_width = 0;
     else must(r, "show pictures in the window");
 }
 
@@ -2221,13 +2431,13 @@ static VkRenderPass deep_pass_make(int goes_on) {
 }
 
 /* The best card there is that can draw, count and reach the window. */
-/* Whether the card takes shaders with lines in them that are only for a tool to read. */
-static int noted_shaders(void) {
+/* Whether the card has something that not all have, as shaders with lines in them that are only for a tool to read. */
+static int card_has(const char *name) {
     static VkExtensionProperties has[512];
     uint32_t n = 512;
     pvkEnumerateDeviceExtensionProperties(physical, NULL, &n, has);
     for (uint32_t i = 0; i < n; i++)
-        if (!strcmp(has[i].extensionName, VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME)) return 1;
+        if (!strcmp(has[i].extensionName, name)) return 1;
     return 0;
 }
 
@@ -2267,7 +2477,15 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     pvkCreateInstance = (PFN_vkCreateInstance)find(NULL, "vkCreateInstance");
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "orion", 1, "orion", 1, helped ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1};
 #ifdef _WIN32
-    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
+    const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME, "VK_KHR_get_surface_capabilities2", VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
+    /* To say who has the screen, the driver asks for this one too. */
+    static VkExtensionProperties has[128];
+    uint32_t there = 128;
+    typedef VkResult(VKAPI_PTR * tells)(const char *, uint32_t *, VkExtensionProperties *);
+    tells tell = (tells)find(NULL, "vkEnumerateInstanceExtensionProperties");
+    if (tell && tell(NULL, &there, has) >= 0)
+        for (uint32_t i = 0; i < there; i++) alone_can |= !strcmp(has[i].extensionName, reach[2]);
+    if (!alone_can) reach[2] = reach[3];
 #elif defined(__ANDROID__)
     const char *reach[] = {VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_ANDROID_SURFACE_EXTENSION_NAME, VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
 #else
@@ -2275,7 +2493,7 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
 #endif
     const char *checks[] = {"VK_LAYER_KHRONOS_validation"};
     const char *check = getenv("ORION_GPU_CHECK");
-    VkInstanceCreateInfo info = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, check && *check == '1' ? 1 : 0, checks, with_window ? 3 : 1, with_window ? reach : reach + 2};
+    VkInstanceCreateInfo info = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, check && *check == '1' ? 1 : 0, checks, with_window ? 3 + alone_can : 1, with_window ? reach : reach + 2 + alone_can};
     const char *names = getenv("ORION_GPU_NAMES");
     naming = orion_names_on() && pvkCreateInstance(&info, NULL, &instance) == VK_SUCCESS;
     info.enabledExtensionCount--;
@@ -2291,19 +2509,13 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
         names_out = naming && names && *names == '1';
     }
     if (with_window) {
+        has_window = 1;
         VK_SURFACE(VK_FIND)
 #ifdef __ANDROID__
         surface_open = (PFN_vkCreateAndroidSurfaceKHR)find(instance, "vkCreateAndroidSurfaceKHR");
         if (!surface_open || surface_make() != VK_SUCCESS) return fail("the graphics driver cannot draw in this window");
 #else
-#ifdef _WIN32
-        PFN_vkCreateWin32SurfaceKHR open = (PFN_vkCreateWin32SurfaceKHR)find(instance, "vkCreateWin32SurfaceKHR");
-        VkWin32SurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, NULL, 0, (HINSTANCE)wnd_handle(0), (HWND)wnd_handle(1)};
-#else
-        PFN_vkCreateXlibSurfaceKHR open = (PFN_vkCreateXlibSurfaceKHR)find(instance, "vkCreateXlibSurfaceKHR");
-        VkXlibSurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR, NULL, 0, (Display *)wnd_handle(0), (Window)wnd_handle(1)};
-#endif
-        if (!open || open(instance, &where, NULL, &surface) != VK_SUCCESS) return fail("the graphics driver cannot draw in this window");
+        if (surface_make() != VK_SUCCESS) return fail("the graphics driver cannot draw in this window");
 #endif
     }
     if (!card_choose()) return fail("no graphics card here has Vulkan 1.1; a newer driver may help");
@@ -2321,9 +2533,11 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     features.textureCompressionASTC_LDR = able.textureCompressionASTC_LDR;
     features.textureCompressionETC2 = able.textureCompressionETC2;
     features.samplerAnisotropy = able.samplerAnisotropy;
-    const char *swap[2] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    const char *swap[3] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     uint32_t wanted = with_window ? 1 : 0;
-    if (naming && noted_shaders()) swap[wanted++] = VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME;
+    if (naming && card_has(VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME)) swap[wanted++] = VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME;
+    alone_can = alone_can && with_window && card_has("VK_EXT_full_screen_exclusive");
+    if (alone_can) swap[wanted++] = "VK_EXT_full_screen_exclusive";
     VkDeviceCreateInfo want = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, NULL, 0, 1, &line, 0, NULL, wanted, swap, &features};
     upscale_device(find, &want, &features);
     if (pvkCreateDevice(physical, &want, NULL, &device) != VK_SUCCESS) return fail("%s would not start", card.deviceName);
@@ -2332,6 +2546,7 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     VK_DEVICE(VK_FIND_ON)
     if (with_window) { VK_SWAP(VK_FIND_ON) }
     pvkGetDeviceQueue(device, family, 0, &queue);
+    kept_open();
     call_it(VK_OBJECT_TYPE_QUEUE, (uint64_t)(uintptr_t)queue, "drawing and counting");
     for (int i = 0; i < MOMENTS; i++) {
         VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, family};
@@ -2413,6 +2628,8 @@ i64 gpu_close(void) {
         if (i % 4 != FLAT) pvkDestroyRenderPass(device, smooth_pass_for[i / 12][i / 4 % 3][i % 4], NULL);
     }
     upscale_closed();
+    if (made_before) pvkDestroyPipelineCache(device, made_before, NULL);
+    made_before = VK_NULL_HANDLE;
     pvkDestroyDevice(device, NULL);
     if (surface) pvkDestroySurfaceKHR(instance, surface, NULL);
     pvkDestroyInstance(instance, NULL);

@@ -19,6 +19,8 @@ draw_scene(edit r, view, houses + crowd(men, [one], eye.from))
   a place, a moment and eight colours, and costs the processor the same whatever it does.
 - **Six finenesses**, made when the program starts: as made, a quarter and a sixteenth of the triangles, and from
   32 metres the whole outfit as one thing. `crowd(.., fine: 0.6)` goes over nearer by, for a telephone.
+- **Everybody in the same order in every picture.** By the place in the list it is known how each of them moved. Who is not to be seen for
+  a while stays there: `crowd(men, all, eye, there: seen)`, false for that one. Left out, all after it would blink.
 - **Held by somebody else**: `held_one(f, one, bones, eye)` draws one person whose bones you place yourself, one `Mat4` for each bone.
 - **Who minds something**: `bent_to(glb, e, "talk_1", "wait_4", heed)` turns the head to what a `Heed` says it sees, and puts its hands where they are to be, with
   fingers that close and a back that helps. It costs a hundredth of a millisecond or two a person: for those close by, drawn with `held_ones`.

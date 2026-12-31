@@ -47,7 +47,7 @@ $GO
     length(all[\"a\"].tags[\"q\"]) + length(map_keys(counts))"
 try "json" "" "" "use json
 $GO
-    choose json_tree(\"[1, 2]\"):
+    choose json_read(\"[1, 2]\"):
         ok(j) then length(json_items(j)) + n
         error(_) then 0"
 try "a file it may read" "files" "" "$GO n + length(read_file(\"x\"))"

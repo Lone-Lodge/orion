@@ -92,14 +92,21 @@ static unsigned char class_of[HEAP_SMALL / 16 + 1];
 static heap_block heap_shut = {BLOCK_FREE, 0, 0, 0, 0, 0, BLOCK_SIZE, 0, 0};
 /* Whose the blocks with small cells are. The program has one of these, and so has each
  * helper that does work aside (orion_aside.c): it makes values that only it reaches, so
- * neither has to wait for the other but when a whole block is taken or given back. */
+ * neither has to wait for the other but when a whole block is taken or given back.
+ * What is after `waiting` is for the parallel loops of whoever has the part. */
 typedef struct {
     heap_block *open[HEAP_CLASSES];   /* where cells are taken */
     unsigned int roomy[HEAP_CLASSES]; /* others with free cells */
     heap_head *waiting;               /* values to be taken apart */
+    thread_lock lock;
+    heap_head **lapsed;               /* from before the loop, and perhaps not held any more */
+    size_t lapsed_count, lapsed_room;
+    long long *records;               /* see record_for_loop */
+    size_t records_count, records_room;
 } heap_part;
-static heap_part heap_program;
+static heap_part heap_program = {.lock = THREAD_LOCK_NEW};
 static heap_head *heap_ended = NULL; /* see orion_ended */
+static void worker_gone(long long number); /* orion_aside.c */
 #if defined(__wasm__)
 #define HERE (&heap_program)
 #else
@@ -118,7 +125,8 @@ static void heap_out_of_memory(void) {
 }
 
 /* Blocks and counts are shared only while the turns of a parallel loop run on
- * several threads.
+ * several threads, and then only by those that are in that loop. Another may run at
+ * the same time, for a worker (orion_aside.c): it has another part of the heap.
  *
  * A value made in the loop is counted in one atomic step, or a plain one where
  * a single thread can reach it. A value from before the loop is often read by
@@ -126,9 +134,8 @@ static void heap_out_of_memory(void) {
  * each thread notes what it added and took away by itself, the counts are
  * settled when the thread is done, and such a value is given back after the
  * loop at the earliest. */
-static thread_lock heap_lock = THREAD_LOCK_NEW;
-static void heap_enter(void) { if (THREADS_LIVE) lock_take(&heap_lock); }
-static void heap_leave(void) { if (THREADS_LIVE) lock_give(&heap_lock); }
+static void heap_enter(void) { if (THREADS_LIVE) lock_take(&HERE->lock); }
+static void heap_leave(void) { if (THREADS_LIVE) lock_give(&HERE->lock); }
 
 /* Whole blocks are taken by one at a time, helpers and all. */
 #if defined(__wasm__)
@@ -140,13 +147,12 @@ static thread_lock blocks_lock = THREAD_LOCK_NEW;
 #define blocks_leave() if (several) lock_give(&blocks_lock)
 #endif
 
-#define HEAP_LAPSED 0xffff      /* `far` of a value that is in heap_lapsed */
-#define OWN_NOTES 256
-static unsigned short heap_loop = 0; /* the number of the loop that runs, or 0 */
-static unsigned short heap_loops = 0;
-static heap_head **heap_lapsed = NULL; /* from before it, and perhaps not held any more */
-static size_t lapsed_count = 0, lapsed_room = 0;
+#define HEAP_LAPSED 0xffff      /* `far` of a value that is in `lapsed` */
+#define OWN_NOTES 4096
+static ORION_TLS unsigned short heap_loop = 0; /* the number of the loop this thread is in, or 0 */
 static ORION_TLS struct { heap_head *cell; long long change; } own_notes[OWN_NOTES];
+static ORION_TLS unsigned short own_noted[OWN_NOTES]; /* the places that have been used */
+static ORION_TLS int own_noted_count = 0;
 
 static void note_settle(int at) {
     heap_head *cell = own_notes[at].cell;
@@ -157,23 +163,33 @@ static void note_settle(int at) {
     __atomic_add_fetch(&cell->count, (unsigned int)change, __ATOMIC_RELAXED);
     if (change > 0 || __atomic_exchange_n(&cell->far, HEAP_LAPSED, __ATOMIC_RELAXED) == HEAP_LAPSED) return;
     heap_enter();
-    if (lapsed_count == lapsed_room) {
-        lapsed_room = lapsed_room ? lapsed_room * 2 : 64;
-        heap_lapsed = (heap_head **)realloc(heap_lapsed, lapsed_room * sizeof *heap_lapsed);
-        if (!heap_lapsed) heap_out_of_memory();
+    heap_part *part = HERE;
+    if (part->lapsed_count == part->lapsed_room) {
+        part->lapsed_room = part->lapsed_room ? part->lapsed_room * 2 : 64;
+        part->lapsed = (heap_head **)realloc(part->lapsed, part->lapsed_room * sizeof *part->lapsed);
+        if (!part->lapsed) heap_out_of_memory();
     }
-    heap_lapsed[lapsed_count++] = cell;
+    part->lapsed[part->lapsed_count++] = cell;
     heap_leave();
 }
 
-static int note_place(const heap_head *cell) {
+/* Where the note of `cell` is: at one of two places, or -1. */
+static inline int note_place(const heap_head *cell) {
     return (int)(((uintptr_t)cell >> 4) * 2654435769u >> 16) & (OWN_NOTES - 1);
+}
+static inline int note_find(const heap_head *cell) {
+    int at = note_place(cell);
+    return own_notes[at].cell == cell ? at : own_notes[at ^ 1].cell == cell ? at ^ 1 : -1;
 }
 
 static void note_change(heap_head *cell, int change) {
-    int at = note_place(cell);
-    if (own_notes[at].cell != cell) {
-        note_settle(at);
+    int at = note_find(cell);
+    if (at < 0) {
+        /* One that has nothing to tell gives way first: what all threads hold for long is not settled over and over. */
+        at = note_place(cell);
+        if (own_notes[at].change) at ^= 1;
+        if (own_notes[at].cell) note_settle(at);
+        else if (own_noted_count < OWN_NOTES) own_noted[own_noted_count++] = (unsigned short)at;
         own_notes[at].cell = cell;
     }
     own_notes[at].change += change;
@@ -204,10 +220,14 @@ static inline unsigned int count_down(heap_head *h) { return THREADS_LIVE ? coun
 #define HAS_TAKES 1
 static heap_head *(*heap_asks)(size_t size, size_t room) = NULL;
 static void take_given(size_t block);
+static int take_looks;               /* they are noted now, and not only what becomes of those that were */
+static ORION_TLS int take_copies;    /* what is taken now is for a copy of a value that somebody else holds too */
 static void take_grew(size_t block, long long size);
 #define TOLD(of) do { if (heap_asks) of; } while (0)
+#define A_COPY(of) do { take_copies++; of; take_copies--; } while (0)
 #else
 #define TOLD(of) ((void)0)
+#define A_COPY(of) do { of; } while (0)
 #endif
 
 /* ---- What the system lends us ---- */
@@ -577,7 +597,9 @@ static void cell_give(heap_head *cell) {
  * own chain of waiting values, so that it seldom has to stand in line for the
  * lock. */
 static ORION_TLS heap_head *own_waiting = NULL;
-static ORION_TLS struct { heap_head *first; int count, took; } own_cells[HEAP_CLASSES];
+/* Of each part by itself: a cell goes back where it came from. */
+static ORION_TLS struct { heap_head *first; int count, took; } own_cells_of[LOOP_ASKERS][HEAP_CLASSES];
+#define own_cells (own_cells_of[loop_asker])
 
 static heap_head **own_next(heap_head *cell) { return (heap_head **)(cell + 1); }
 static int own_batch(int class) { int n = (int)(65536 / class_size[class]); return n > 256 ? 256 : n; }
@@ -596,6 +618,22 @@ static void own_push(int class, heap_head *cell) {
     own_cells[class].count++;
 }
 
+/* A whole block for this thread alone, when it takes many: then no other writes beside its values, and
+ * nobody stands in line for each of them. */
+static int own_block(int class) {
+    size_t size = class_size[class], end = BLOCK_SIZE / size * size;
+    heap_enter();
+    blocks_enter();
+    size_t b = blocks_take(1, 1);
+    if (b == heap_blocks) heap_out_of_memory();
+    heap_block mine = {BLOCK_SMALL, (unsigned char)class, 1, 0, (unsigned int)(end / size), 0, (unsigned int)end, 0, 0};
+    heap_info[b] = mine;
+    blocks_leave();
+    heap_leave();
+    for (size_t at = end; at > 0; at -= size) own_push(class, (heap_head *)(heap_base + (b << BLOCK_SHIFT) + at - size));
+    return 1;
+}
+
 /* Down to `keep` cells of this size. */
 static void own_shrink(int class, int keep) {
     heap_enter();
@@ -609,7 +647,7 @@ __attribute__((noinline)) static void own_free(heap_head *cell) {
     if (info->state == BLOCK_SMALL) {
         int class = info->class;
         own_push(class, cell);
-        if (own_cells[class].count > own_batch(class) * 2) own_shrink(class, own_batch(class));
+        if (own_cells[class].count > own_batch(class) * 2 + (int)(BLOCK_SIZE / class_size[class])) own_shrink(class, own_batch(class));
         return;
     }
 #endif
@@ -777,15 +815,14 @@ static inline void heap_tidy(heap_head **waiting, long long words) {
             at[0] = at[3] = 0;
             cell->holds = 0;
             at[2] = 0;
-            if (at[5]) {
-                long long note = at[5];
-                at[5] = 0;
-                value_drop(note, waiting);
-                if (*waiting != cell) continue;
-            }
         } else if (cell->kind == KIND_ENDS) {
             *waiting = waiting_after(cell);
             words--;
+            if (at[0] < 0) {
+                worker_gone(-at[0]);
+                cell_free(cell);
+                continue;
+            }
             heap_enter();
             *(heap_head **)(at + 2) = heap_ended;
             heap_ended = cell;
@@ -925,6 +962,7 @@ __attribute__((noinline)) static heap_head *own_take(size_t size, size_t room) {
     if (!own_cells[class].first) {
         /* A few at first, for what is not used is given back, and more for each time. */
         int all = own_batch(class), more = own_cells[class].took ? own_cells[class].took * 2 : 8;
+        if (own_cells[class].took == all && own_block(class)) return own_pop(class);
         own_cells[class].took = more = more < all ? more : all;
         heap_enter();
         while (more-- > 0) own_push(class, small_take(class));
@@ -938,8 +976,8 @@ static heap_head *heap_take(size_t size, size_t room) {
     if (!heap_ready) {
         if (!heap_base) heap_open();
 #if defined(HAS_TAKES)
-        heap_ready = !heap_asks;
-        heap_head *noted = heap_asks ? heap_asks(size, room) : NULL;
+        heap_ready = !take_looks;
+        heap_head *noted = take_looks ? heap_asks(size, room) : NULL;
         if (noted) return noted;
 #else
         heap_ready = 1;
@@ -954,8 +992,11 @@ static heap_head *heap_take(size_t size, size_t room) {
 #define OWN_KEPT 16384 /* bytes of each size */
 static void heap_thread_done(void) {
     if (own_waiting) heap_tidy(&own_waiting, 0x7fffffffffffffffLL);
-    for (int i = 0; i < OWN_NOTES; i++)
-        if (own_notes[i].cell) note_settle(i);
+    if (own_noted_count == OWN_NOTES)
+        for (int i = 0; i < OWN_NOTES; i++) own_noted[i] = (unsigned short)i;
+    for (int i = 0; i < own_noted_count; i++)
+        if (own_notes[own_noted[i]].cell) note_settle(own_noted[i]);
+    own_noted_count = 0;
     for (int c = 0; c < class_count; c++) {
         int keep = (int)(OWN_KEPT / class_size[c]) < own_batch(c) ? (int)(OWN_KEPT / class_size[c]) : own_batch(c);
         own_cells[c].took = 0;
@@ -963,21 +1004,23 @@ static void heap_thread_done(void) {
     }
 }
 
-static void heap_loop_begins(void) {
+/* Answers with the number of the loop: whoever takes turns in it has that in `heap_loop`. */
+static unsigned short heap_loop_begins(void) {
+    static unsigned int loops = 0;
     if (!heap_base) heap_open();
-    heap_loop = heap_loops = heap_loops + 1 < HEAP_LAPSED ? heap_loops + 1 : 1;
+    return (unsigned short)(__atomic_fetch_add(&loops, 1, __ATOMIC_RELAXED) % (HEAP_LAPSED - 1) + 1);
 }
 
 static void loop_records_done(void);
 
-/* Every thread is done, and there is only one again. */
+/* Every thread is done, and the one that asked is alone again. */
 static void heap_loop_ended(void) {
-    heap_loop = 0;
-    for (size_t i = 0; i < lapsed_count; i++) {
-        heap_lapsed[i]->far = 0;
-        if (heap_lapsed[i]->count == 0) value_done(heap_lapsed[i], &heap_waiting);
+    heap_part *part = HERE;
+    for (size_t i = 0; i < part->lapsed_count; i++) {
+        part->lapsed[i]->far = 0;
+        if (part->lapsed[i]->count == 0) value_done(part->lapsed[i], &part->waiting);
     }
-    lapsed_count = 0;
+    part->lapsed_count = 0;
     loop_records_done();
 }
 
@@ -1009,7 +1052,7 @@ static void *owned_new(long long size, long long kind) {
 }
 
 /* A value that stands for `what`, a number for something outside the heap, as a list on the graphics
- * card. When nobody holds it any longer `orion_ended` tells so. `on` is a value it cannot do without, or 0. */
+ * card, or one below 0 for a worker (orion_aside.c). When nobody holds it any longer `orion_ended` tells so, and the worker is told at once. `on` is a value it cannot do without, or 0. */
 void *orion_stand_for(long long what, long long on) {
     long long *it = (long long *)orion_new(24, KIND_ENDS);
     it[0] = what;
@@ -1249,22 +1292,22 @@ void orion_keep_last_at_known(void *list, long long at, long long word) {
 
 /* While several threads run, another may be reading the list as it is. What is
  * read then is kept until they are done. */
-static long long *loop_records = NULL;
-static size_t loop_records_count = 0, loop_records_room = 0;
 static long long record_for_loop(long long word) {
     orion_hold(word);
     heap_enter();
-    if (loop_records_count == loop_records_room) {
-        loop_records_room = loop_records_room ? loop_records_room * 2 : 64;
-        loop_records = (long long *)realloc(loop_records, loop_records_room * sizeof *loop_records);
-        if (!loop_records) heap_out_of_memory();
+    heap_part *part = HERE;
+    if (part->records_count == part->records_room) {
+        part->records_room = part->records_room ? part->records_room * 2 : 64;
+        part->records = (long long *)realloc(part->records, part->records_room * sizeof *part->records);
+        if (!part->records) heap_out_of_memory();
     }
-    loop_records[loop_records_count++] = word;
+    part->records[part->records_count++] = word;
     heap_leave();
     return word;
 }
 static void loop_records_done(void) {
-    while (loop_records_count) orion_drop(loop_records[--loop_records_count]);
+    heap_part *part = HERE;
+    while (part->records_count) orion_drop(part->records[--part->records_count]);
 }
 
 /* The list with a word for each item, where it lies. */
@@ -1507,7 +1550,10 @@ void *orion_list_sorted(const void *from, long long kind) {
 /* A copy with room to grow. */
 void *orion_list_wider(const void *from) {
     const long long *old = (const long long *)from;
-    return list_copy(old, old[1] < 1 ? 4 : (old[1] + 1) * 2, list_shape(old), 0);
+    void *copy;
+    if (old[1] < 1) return list_copy(old, 4, list_shape(old), 0);
+    A_COPY(copy = list_copy(old, (old[1] + 1) * 2, list_shape(old), 0));
+    return copy;
 }
 
 /* The same where an item of `shape` comes next: what is empty takes it on. */
@@ -1695,17 +1741,23 @@ static void table_keep(long long *table, long long at, long long word, int count
 
 void *orion_table_copy(const void *from) {
     const long long *old = (const long long *)from;
-    long long *table = (long long *)orion_table_new(old[2]);
+    long long *table;
+    A_COPY(table = (long long *)orion_table_new(old[2]));
     memcpy(table_entries(table), table_entries(old), (size_t)old[2] * 16);
     table[2] = old[2];
-    table[5] = old[5];
     table[7] = old[7];
-    orion_hold(table[5]);
     if (((const heap_head *)from)[-1].holds)
         for (long long i = 0; i < old[2] * 2; i++)
             if (table_holds(old, i)) table_keep(table, i, table_entries(table)[i], 1);
     if (old[3]) table_index(table);
     return table;
+}
+
+/* All of a list, for a name that is written to while another has the same. */
+void *orion_list_own(const void *from, long long lo, long long hi) {
+    void *copy;
+    A_COPY(copy = orion_list_slice(from, lo, hi));
+    return copy;
 }
 
 /* ---- A value that is changed where it lies ----
@@ -1720,7 +1772,7 @@ static long long value_copy(long long word) {
     void *value = (void *)(uintptr_t)word;
     heap_head *cell = value_at(word);
     if (cell && cell->kind == KIND_TABLE) return (long long)(uintptr_t)orion_table_copy(value);
-    return (long long)(uintptr_t)orion_list_slice(value, 0, ((long long *)value)[1]);
+    return (long long)(uintptr_t)orion_list_own(value, 0, ((long long *)value)[1]);
 }
 
 /* A name lets go of `word`, which the function called next takes over. */
@@ -1758,8 +1810,8 @@ long long orion_own_held_known(long long word) { return has_holders(value_known(
  * may write in it as in one that it made. */
 static void take_over(heap_head *cell) {
     if (!cell || !from_before(cell) || __atomic_load_n(&cell->count, __ATOMIC_ACQUIRE) != 1) return;
-    int at = note_place(cell);
-    if (own_notes[at].cell == cell) {
+    int at = note_find(cell);
+    if (at >= 0) {
         if (own_notes[at].change) return;
         own_notes[at].cell = NULL;
     }
@@ -1970,13 +2022,6 @@ long long orion_table_find(void *map, const char *key) {
     return -1;
 }
 
-/* What was noted about a table no longer holds once it is written to. */
-static void table_forget(long long *table) {
-    long long note = table[5];
-    table[5] = 0;
-    if (note) orion_drop(note);
-}
-
 static void table_replace(long long *table, long long at, long long word, int counted) {
     long long *slot = table_entries(table) + at * 2 + 1, was = table_holds(table, at * 2 + 1) ? *slot : 0;
     table_keep(table, at * 2 + 1, word, counted);
@@ -2024,7 +2069,6 @@ void orion_table_put_number(void *map, long long key, long long word, long long 
 
 void orion_table_put(void *map, const char *key, long long word, long long counted) {
     long long *table = (long long *)map, number;
-    table_forget(table);
     if (!table[2]) table[7] = 0;
     if (table[7]) {
         if (text_is_number_key(key, &number)) {
@@ -2071,7 +2115,6 @@ long long orion_table_find_number(const void *map, long long key) {
 
 void orion_table_put_number(void *map, long long key, long long word, long long counted) {
     long long *table = (long long *)map;
-    table_forget(table);
     if (!table[2]) table[7] = 1;
     if (!table[7]) {
         long long there = orion_table_find_number(table, key);
@@ -2131,12 +2174,10 @@ static void table_remove_at(long long *table, long long at) {
 }
 
 void orion_table_remove(void *map, const char *key) {
-    table_forget((long long *)map);
     table_remove_at((long long *)map, orion_table_find(map, key));
 }
 
 void orion_table_remove_number(void *map, long long key) {
-    table_forget((long long *)map);
     table_remove_at((long long *)map, orion_table_find_number(map, key));
 }
 

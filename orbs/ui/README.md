@@ -52,6 +52,7 @@ A part is a line with what it is, and a name if it needs one. What it has stands
 |---|---|
 | `title` `words` | `says`, a text or anything that can be one |
 | `spelled` | `says` letter by letter, `speed` |
+| `hint` | what one can do now: `action` and `says`; `stays` |
 | `icon` | `picture`, the name of an icon |
 | `image` | `picture = "shield.png"`, a .png or .jpg that lies in `ui`. With `wide` or `tall` the other follows, with neither it is as large as the file |
 | `button` | `says` `sends`, `main = true` for the one that matters most |
@@ -134,6 +135,17 @@ panel goal:
 
 **Sounds** come by themselves in a game of the engine: pointing, pressing, sliding, opening and shutting, from the orb [`buttons`](../buttons/README.md).
 What a game does in its own way it says with `hear_in_ui("press")`, and `heard_in_ui()` is what there is to be heard since the last time.
+
+**What one can do now** is a `hint`, and all of them look the same in every game. They stand outermost, in whichever file knows of it, and come
+together in one row at the bottom of the screen. Say with `hidden` when it cannot be done. A hint goes away when it has been there for 12
+seconds, and comes back when it can be done anew; one that `stays` is there all the while. While a page takes the keys there are none.
+
+```
+hint:
+    action = "mounts"
+    says = "Get off"
+    hidden = afoot.goes
+```
 
 **What one presses** is said by the name of the action, and not by a key: `[jump]` in the text of `words` is the key that jumps, drawn as
 it looks on the keyboard, the mouse or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways,
@@ -305,7 +317,7 @@ makes only the rows that are seen, so ten thousand cost as much as ten. `show_ro
 and written in; `did.value` either way.
 
 **Maps and the like**: `pointed(image(...), map)` says where it was pressed in `did.place` and `did.on` when the press began, with `turns: true` the wheel in `did.value` too, and
-`layers(wide, tall, [...])` puts marks over it with `stands(x, y, part)`.
+`layers(wide, tall, [...])` puts marks over it with `stands(x, y, part)`. An `image` with a `corner` of half its width is round.
 
 **A rectangle over the game**: `screen([...], sweeps: true)`, and `swept(ui)` tells from where to
 where, in pixels, and when it is `done`. A press without dragging is one with no size.
@@ -412,5 +424,9 @@ So let what changes all the time, a clock or a bar, stand in a panel of its own 
 `watch_parts(true)` keeps every part with its box, and `parts_seen()` answers with them. `try_part` shows one with other text, letters or
 room without a word being changed in the program, and `put_parts_back()` ends that. [`devtools`](../devtools/README.md), F12 in
 every program, is made of these.
+
+A program under `orbit run` knows where each part of a `.ui` file is said. After `watch_told(true)`, `told_parts()` is the view of the last
+picture, and `told_part_at(parts, x, y)` the innermost part under a point, with its box and in `told` its file, line and kind. `edge_at` is the
+edge a thing is let go at. What it has and how it is written there is in [`ui_live`](../ui_live/README.md).
 
 `tools/screen_test.sh` looks at what it draws, natively and in a page.

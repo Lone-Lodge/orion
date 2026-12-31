@@ -47,6 +47,8 @@ static int key_of(LPARAM l) {
     return 0;
 }
 
+#define WM_SCREENS (WM_APP + 41)
+static void screens_changed(void);
 static int kept_now;
 static void pads_begin(void);
 
@@ -78,6 +80,8 @@ static void look_by(LPARAM l) {
 /* A game may load for seconds before its first picture. Until then its name stands in the
  * window, so that nobody takes it for one that never began. */
 static int begun;
+static int alone; /* has the screen to itself */
+static int fills_now(void);
 static void paint_name(HWND w) {
     PAINTSTRUCT paint;
     RECT all;
@@ -279,6 +283,9 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
         if (GetWindowLongPtrW(w, GWL_STYLE) & WS_CAPTION) SetWindowPos(w, NULL, to->left, to->top, to->right - to->left, to->bottom - to->top, SWP_NOZORDER | SWP_NOACTIVATE);
         return 0;
     }
+    /* A screen was pulled out, came back after sleep or has another size. */
+    case WM_DISPLAYCHANGE: PostMessageW(w, WM_SCREENS, 0, 0); break;
+    case WM_SCREENS: screens_changed(); return 0;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
         if (!(l & (1 << 30))) event_add(EV_KEY_DOWN, key_of(l), 0, 0);
         /* Alt+F4 and the like are for the system. */
@@ -317,6 +324,9 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
         buttons = 0;
         event_add(EV_BLUR, 0, 0, 0);
         return 0;
+    case WM_ACTIVATEAPP:
+        if (!wp && w == window && alone && fills_now()) ShowWindow(window, SW_MINIMIZE);
+        break;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT:
         if (begun) break;
@@ -552,6 +562,25 @@ i64 wnd_to_screen(i64 i) {
     return 0;
 }
 
+/* One that fills its screen fills the one it has now, and one that stands where no screen is any more comes in on the nearest. It is asked
+ * after Windows has moved what it moves by itself. */
+static void screens_changed(void) {
+    if (!window || IsIconic(window)) return;
+    MONITORINFO on = {.cbSize = sizeof on};
+    RECT now;
+    GetWindowRect(window, &now);
+    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &on)) return;
+    if (fills_now()) {
+        RECT r = on.rcMonitor;
+        if (!EqualRect(&r, &now)) SetWindowPos(window, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    } else if (!IsZoomed(window)) {
+        /* The title has to be within reach. */
+        POINT title = {(now.left + now.right) / 2, now.top + 8};
+        one_screen to = {.whole = on.rcMonitor, .free = on.rcWork};
+        if (!MonitorFromPoint(title, MONITOR_DEFAULTTONULL)) stand_on(&to, min(now.right - now.left, to.free.right - to.free.left), min(now.bottom - now.top, to.free.bottom - to.free.top));
+    }
+}
+
 /* The inside gets this size, in pixels. One that fills the screen stays as it is. */
 i64 wnd_size(i64 wide, i64 high) {
     if (!window || wide < 1 || high < 1 || fills_now() || (wide == width && high == height)) return 0;
@@ -563,11 +592,15 @@ i64 wnd_size(i64 wide, i64 high) {
     return 0;
 }
 
-/* The frame is taken away and the window laid over all of the screen it stands on. */
+/* The frame is taken away and the window laid over all of the screen it stands on: 1. With 2 it also has the screen to itself, which
+ * `gpu_vulkan.c` tells the driver, and is laid down when another program is taken up. */
+int wnd_is_alone(void) { return alone; }
+i64 wnd_ways(void) { return 3; }
 i64 wnd_fill(i64 on) {
     static WINDOWPLACEMENT before;
     static i64 stood_on;
     if (!window) return 0;
+    alone = on == 2;
     LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
     int fills = fills_now();
     if (fills == (on != 0)) return 0;

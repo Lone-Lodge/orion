@@ -164,5 +164,10 @@ case "$(uname -s)" in
         fi ;;
 esac
 
+# ----- The release readiness list, from the orb `release` (no project needed) -----
+does bare "Release readiness" check --release
+does bare "Crash reports are kept" check --release
+does bare "Sony's TRC" check --release
+
 [ "$bad" = 0 ] && { echo "orbit_test: ok ($tried asked)"; rm -rf "$work"; }
 exit $bad

@@ -1,0 +1,179 @@
+# --- Physics on a thread of its own ---
+#
+#   edit p = physics_thread(vec3(0, -9.81, 0))
+#   id = put_body(edit p, body(ball(0.5), vec3(0, 10, 0)))
+#   step_physics(edit p, 1 / 60)          once a step of the game, in place of `simulate`: begins the step and does not wait for it
+#   body_at(p, id).at
+#
+# The bodies lie with a worker of `aside`, and the game has where they were after the step before. So the picture is drawn while
+# the next step is worked out, on all cores that are free. The same calls give the same answer every time, as with `simulate`.
+use aside
+use math
+use world
+
+# What the worker has.
+public type PhysicsWorld: who: World, bodies: Column<Body>, space: Space
+
+# Where a body was after a step.
+public type BodyPlace: at: Vec3, turned: Quat, speed: Vec3
+
+type PhysicsNews: puts(Id, Body), changes(Id, function(edit Body)), does(function(edit PhysicsWorld))
+# `who` lives when the step begins.
+type StepAsked: seconds: f32, finer: number, who: World, news: list of PhysicsNews
+type StepCame: slots: list of u32, places: list of BodyPlace, met: list of BodiesMet, took: f32
+type PhysicsKept: world: PhysicsWorld, told: list of BodyPlace
+
+# `met` is who met in the steps that came with the last `step_physics`, and `took` how many milliseconds they took the worker.
+public type PhysicsThread: works: Worker<PhysicsKept>, who: World, before: list of BodyPlace, now: list of BodyPlace, news: list of PhysicsNews, waits: list of StepAsked, coming: list of Job<StepCame>, met: list of BodiesMet, took: f32
+
+# Bodies with a thread of their own. Copies of it have the same bodies: to go back in time, use `simulate`.
+# no example: has a thread of its own - proven by test_a_thread_of_its_own_gives_the_same
+public define physics_thread(gravity: Vec3) -> PhysicsThread:
+    world = PhysicsWorld{who: new_world(), bodies: new_column(), space: new_space(gravity)}
+    PhysicsThread{works: worker(PhysicsKept{world: world, told: []}), who: new_world(), before: [], now: [], news: [], waits: [], coming: [], met: [], took: 0}
+
+# It is there from the next step on.
+# no example: changes what it is given - proven by test_a_thread_of_its_own_gives_the_same
+public define put_body(edit p: PhysicsThread, b: Body) -> Id:
+    id = create(edit p.who)
+    slot = to_whole(id.slot)
+    loop _gap in length(p.now) to slot:
+        p.now = append(p.now, place_of(b))
+        p.before = append(p.before, place_of(b))
+    p.now[slot] = place_of(b)
+    p.before[slot] = place_of(b)
+    p.news = append(p.news, PhysicsNews.puts(id, b))
+    id
+
+# no example: changes what it is given - proven by test_what_is_changed_comes_with_the_next_step
+public define remove_body(edit p: PhysicsThread, id: Id): _ = remove(edit p.who, id)
+
+# Before the next step `change` is done to the body, if it is there still.
+# no example: changes what it is given - proven by test_what_is_changed_comes_with_the_next_step
+public define change_body(edit p: PhysicsThread, id: Id, change: function(edit Body)): p.news = append(p.news, PhysicsNews.changes(id, change))
+
+# The same for all there is: joints, shapes of many corners, gravity.
+# no example: changes what it is given - proven by test_what_is_changed_comes_with_the_next_step
+public define change_physics(edit p: PhysicsThread, change: function(edit PhysicsWorld)): p.news = append(p.news, PhysicsNews.does(change))
+
+# Asks the worker, who answers when it has done the steps it was asked for before: a ray, or who is near.
+# no example: when it is done depends on the machine - proven by test_what_is_changed_comes_with_the_next_step
+public define ask_physics<A, T>(p: PhysicsThread, question: function(PhysicsWorld, A) -> T, given: A) -> Job<T>:
+    ask_worker(p.works, (edit kept: PhysicsKept, a: A) -> T: question(kept.world, a), given)
+
+# So many steps may lie waiting in a page whose worker is late. What is above it does not happen.
+most_waiting = 8
+
+# Begins a step of `seconds`, and takes in the one before. That is waited for if it is not done, which is only when a step takes
+# longer than there is between two of them. A page cannot wait: there the bodies come when they are done, and go the same way.
+# `finer` is how many small steps it is done in: 2 is steadier for what is stacked high or goes fast, and costs the worker twice as much.
+# no example: changes what it is given - proven by test_a_thread_of_its_own_gives_the_same
+public define step_physics(edit p: PhysicsThread, seconds: f32, finer: number = 1):
+    require finer > 0
+    p.met = []
+    p.took = 0
+    if can_wait(): loop job in p.coming: wait_until_done(job)
+    edit coming: list of Job<StepCame> = []
+    loop job in p.coming:
+        choose brought(job):
+            some(came) then take_in(edit p, came)
+            none then coming = append(coming, job)
+    if length(p.waits) < most_waiting:
+        p.waits = append(p.waits, StepAsked{seconds: seconds, finer: finer, who: p.who, news: p.news})
+        p.news = []
+    if length(coming) < 2 and length(p.waits) > 0:
+        coming = append(coming, ask_worker(p.works, steps_done, p.waits))
+        p.waits = []
+    p.coming = coming
+
+define take_in(edit p: PhysicsThread, came: StepCame):
+    p.before = p.now
+    loop i, slot in came.slots: p.now[to_whole(slot)] = came.places[i]
+    p.met = p.met + came.met
+    p.took += came.took
+
+# Where a body is, or was before it was removed. `part` is how far the picture is on the way from the step before (0) to the last one that has come (1).
+# no example: needs a thread - proven by test_a_thread_of_its_own_gives_the_same
+public define body_at(p: PhysicsThread, id: Id, part: f32 = 1) -> BodyPlace:
+    now = p.now[to_whole(id.slot)]
+    if part >= 1: return now
+    was = p.before[to_whole(id.slot)]
+    BodyPlace{at: mix(was.at, now.at, part), turned: quat_mix(was.turned, now.turned, part), speed: now.speed}
+
+define place_of(b: Body) -> BodyPlace: BodyPlace{at: b.at, turned: b.turned, speed: b.speed}
+
+# --- What the worker does ---
+
+define steps_done(edit kept: PhysicsKept, asked: list of StepAsked) -> StepCame:
+    begun = monotonic_ms()
+    edit met: list of BodiesMet = []
+    loop a in asked:
+        kept.world.who = a.who
+        loop n in a.news:
+            choose n:
+                puts(id, b) then: if exists(a.who, id): put(edit kept.world.bodies, a.who, id, b)
+                changes(id, change) then: if has_part(kept.world.bodies, a.who, id): change(edit kept.world.bodies.items[to_whole(id.slot)])
+                does(change) then change(edit kept.world)
+        loop turn in 0 until a.finer:
+            simulate(edit kept.world.bodies, edit kept.world.space, a.who, a.seconds / a.finer)
+            # Who touches all through a step of the game is told once, and who began in it is told too.
+            loop m in meetings(kept.world.space): if turn is a.finer - 1 or m.began: met = append(met, m)
+    edit slots: list of u32 = []
+    edit places: list of BodyPlace = []
+    edit told = kept.told
+    loop slot in length(told) until length(kept.world.bodies.items): told = append(told, nowhere_told())
+    loop slot, b in kept.world.bodies.items:
+        here = place_of(b)
+        if here is not told[slot]:
+            told[slot] = here
+            slots = append(slots, slot as u32)
+            places = append(places, here)
+    kept.told = told
+    StepCame{slots: slots, places: places, met: met, took: monotonic_ms() - begun}
+
+# No body is so far away.
+define nowhere_told() -> BodyPlace: BodyPlace{at: vec3(1000000000000000000.0, 0, 0), turned: quat_none(), speed: vec3(0, 0, 0)}
+
+# --- Tests ---
+
+define a_heap(n: number) -> list of Body: [fixed(box(vec3(60, 1, 60)), vec3(0, -0.5, 0))] + (loop i in 0 until n: collect body(if i % 3 is 0 then ball(0.5) else box(vec3(1, 1, 1)), vec3(i % 4 * 1.1 + i // 16 % 2 * 0.3, 0.6 + i // 16 * 1.2, i // 4 % 4 * 1.1)))
+
+# The answer is that of `simulate`, a step later, whatever the program does meanwhile.
+define test_a_thread_of_its_own_gives_the_same():
+    if not can_wait(): return
+    loop finer in [1, 2]:
+        edit p = physics_thread(vec3(0, -9.81, 0))
+        edit w = PhysicsWorld{who: new_world(), bodies: new_column(), space: new_space(vec3(0, -9.81, 0))}
+        ids = loop b in a_heap(200): collect put_body(edit p, b)
+        loop b in a_heap(200):
+            id = create(edit w.who)
+            put(edit w.bodies, w.who, id, b)
+        edit row = loop _i in 0 until 4000: collect 0
+        loop step in 0 until 90:
+            step_physics(edit p, 1 / 60, finer: finer)
+            if step is 40: _ = body_at(p, ids[3], 0.5)
+            if step > 0:
+                loop slot, b in w.bodies.items: require body_at(p, ids[slot]) is place_of(b)
+            loop parallel i in 0 until 4000: row[i] = row[i] + i
+            loop _turn in 0 until finer: simulate(edit w.bodies, edit w.space, w.who, 1 / 60 / finer)
+        require row[7] is 630 and w.bodies.items[1].at.y < 2
+
+define test_what_is_changed_comes_with_the_next_step():
+    if not can_wait(): return
+    edit p = physics_thread(vec3(0, 0, 0))
+    _ = put_body(edit p, body(ball(0.5), vec3(9, 0, 0)))
+    id = put_body(edit p, body(ball(0.5), vec3(0, 0, 0)))
+    change_body(edit p, id, (edit b: Body): b.speed = vec3(6, 0, 0))
+    loop _i in 0 until 2: step_physics(edit p, 0.5)
+    require abs(body_at(p, id).at.x - 3) < 0.2 and abs(body_at(p, id, 0.5).at.x - 1.5) < 0.1
+    change_physics(edit p, (edit w: PhysicsWorld): w.space.gravity = vec3(0, -10, 0))
+    # Two on their way when it goes, and its place goes to another.
+    remove_body(edit p, id)
+    other = put_body(edit p, body(ball(0.5), vec3(0, 50, 0)))
+    require other.slot is id.slot and body_at(p, other).at.y is 50
+    found = ask_physics(p, (w: PhysicsWorld, from: Vec3) -> maybe Struck: ray(w.bodies, w.space, w.who, from, vec3(1, 0, 0), 20), vec3(7, 0, 0))
+    choose wait_for(found):
+        some(hit) then require hit.id.slot is 0
+        none then require false
+    loop _i in 0 until 3: step_physics(edit p, 0.1)
+    require body_at(p, other).at.y < 50 and body_at(p, other).at.x is 0

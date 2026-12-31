@@ -47,6 +47,10 @@ After `no` it ends, and the whole is compiled: a type was changed, a new orb is 
 takes numbers with fractions that it did not take before. A pass that keeps something about a
 function must do so in a slot while `made_by` tells whose it is, so that it can be let go of.
 
+`--open=folder` has the files that an editor has open, as they are there: `list` says a number and a path on each
+line, and the text is in the file with that number. `has` gets the paths of all that the program is made of. For
+`check` a function that only stands on another line than before is not made again (`src:moved`).
+
 ## Watch out for
 
 Declaration order does not matter: `ast_program_to_ir` collects all signatures

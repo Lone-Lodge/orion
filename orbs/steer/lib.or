@@ -3,6 +3,7 @@
 #   new_steering  Steering  Action  action
 #   steered  Steer  wants
 #   thumb_parts, to draw what the fingers press, and thumb_spot, where a button is
+#   Rest  tell_rests, for the time an action has left before it can be done again, on its round button
 #   key_for  give_key  keys_chosen  shares_key, to let the player choose
 #   Mode  mode  Mouse  all_actions  go_to_mode  press_anew, for what is done on foot, in a car, when building
 #
@@ -22,8 +23,9 @@ use window
 
 # Something one can do: its `name` in the program, the keys and buttons for it as `window`
 # names them, and what its round button says when there are only fingers. Nothing `shown`
-# is no button. `mode` is the only mode it is heard in, "" for all of them.
-public type Action: name: text, keys: list of text, shown: text, mode: text = ""
+# is no button. `mode` is the only mode it is heard in, "" for all of them. With fingers one that `aims` is pulled from its button the way it
+# is to go and done when the finger is let go of, and where one is `large` it lies under the thumb with the others in a bow round it.
+public type Action: name: text, keys: list of text, shown: text, mode: text = "", aims: truth = false, large: truth = false
 
 # The mouse: `free` to point with, or `locked`, hidden and turning the view.
 public type Mouse: free, locked
@@ -36,7 +38,10 @@ public type Mode: name: text, mouse: Mouse, actions: list of Action
 #   look    how much to turn the view since the last picture, in radians: x to the right, y up
 #   fast    shift is held, or a stick or a thumb is pushed as far as it goes
 #   down    the names of the actions whose key, button or finger is down
-public type Steer: go: Vec2, look: Vec2, fast: truth, down: list of text
+#   pulls   the action whose round button a finger is pulled from now, or ""
+#   pull    which way and how far it is, or was when it was let go of: x to the right and y ahead, at most 1 long. Nothing for a press, and with keys
+#   calls_off   the finger is on the cross, and nothing is done if it is let go of there
+public type Steer: go: Vec2, look: Vec2, fast: truth, down: list of text, pulls: text = "", pull: Vec2 = vec2(0, 0), calls_off: truth = false
 
 # A finger that is down: `does` is the stick, the view, or the number of an action from 0.
 type Finger: key: text, does: number, from: Vec2, at: Vec2
@@ -49,20 +54,22 @@ type Finger: key: text, does: number, from: Vec2, at: Vec2
 #   thumbs       a finger on the left goes, and the thumb stick is drawn. False where nobody goes
 #                anywhere: a finger is then for the view, or for the game's own
 #   ways         the keys for "ahead", "back", "left", "right" and "fast"
-#   stays        "fast" is pressed once and goes on until one stands still or presses it again, for who cannot hold a key down
+#   stays        "fast" is pressed once and goes on until one stands still or presses it again, for who cannot hold a key down,
+#                and so do the actions named in `long`, those that are done for as long as their key is down
 #   mode         the one it is in: `go_to_mode` changes it
 #   aside        it is no part of the game, as a camera that flies in a tool, and texts and buttons go on showing the game's keys
+#   hides        nothing of what fingers press is drawn or felt, as while a menu or a talk has the screen
 #   touch        it is played with fingers as well. Else a finger is only a mouse, and no stick and no buttons are drawn
 # and `by` is what was used last: "keys", "pad" or "fingers". It says which hints to show.
-public type Steering: actions: list of Action, ways: list of Action, mouse_turns: f32, stick_turns: f32, up_is_down: truth, needs_press: truth, thumbs: truth, by: text, left: Vec2, right: Vec2, fingers: list of Finger, mouse: Vec2, drags: truth, mode: text = "", waits: list of text = [], stays: truth = false, runs: truth = false, aside: truth = false, touch: truth = true
+public type Steering: actions: list of Action, ways: list of Action, mouse_turns: f32, stick_turns: f32, up_is_down: truth, needs_press: truth, thumbs: truth, by: text, left: Vec2, right: Vec2, fingers: list of Finger, mouse: Vec2, drags: truth, mode: text = "", waits: list of text = [], stays: truth = false, runs: truth = false, aside: truth = false, touch: truth = true, hides: truth = false, pull: Vec2 = vec2(0, 0), long: list of text = [], goes_on: list of text = [], were: list of text = []
 
 the_stick = -1
 the_view = -2
 nothing_at_all = -3
 
-public define action(name: text, keys: list of text, shown: text = "") -> Action:
+public define action(name: text, keys: list of text, shown: text = "", aims = false, large = false) -> Action:
     example action("jump", ["space"]).shown is ""
-    Action{name: name, keys: keys, shown: shown}
+    Action{name: name, keys: keys, shown: shown, aims: aims, large: large}
 
 # A mode of the game: `mode("building", free, [action("place", ["mouse_left"])])`.
 public define mode(name: text, mouse: Mouse, actions: list of Action) -> Mode:
@@ -103,7 +110,7 @@ define keys_heard(t: Steering, a: Action) -> list of text:
 define meets(t: Steering, name: text, a: Action) -> truth: any(t.actions + t.ways, (b: Action) -> truth: b.name is name and (a.mode is "" or b.mode is "" or a.mode is b.mode))
 
 # The buttons of a pad, as `window` names them. All others are keys or the mouse.
-pad_names = ["south", "east", "west", "north", "l1", "r1", "l2", "r2", "back", "start", "l3", "r3", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "stick_up", "stick_down", "stick_left", "stick_right", "touch_pad"]
+public pad_names = ["south", "east", "west", "north", "l1", "r1", "l2", "r2", "back", "start", "l3", "r3", "dpad_up", "dpad_down", "dpad_left", "dpad_right", "stick_up", "stick_down", "stick_left", "stick_right", "touch_pad"]
 
 # What an action is done with now: the first of its keys, or with `pad` the first of its buttons, "" for none.
 public define key_for(t: Steering, name: text, pad = false) -> text:
@@ -158,11 +165,26 @@ define has_key_beside(t: Steering, name: text, key: text, but: list of text) -> 
     loop a in t.actions + t.ways where has(a.keys, key) and not has(but, a.name) and not has(out, a.name) and meets(t, name, a): out = append(out, a.name)
     out
 
-# What else the first key of an action does at the same time.
-public define shares_key(t: Steering, name: text) -> list of text:
+# What else the first key of an action does at the same time, or with `pad` its first button.
+public define shares_key(t: Steering, name: text, pad: truth = false) -> list of text:
     example shares_key(new_steering([action("jump", ["w"]), action("map", ["m"])]), "jump") is ["ahead"]
-    key = key_for(t, name)
+    key = key_for(t, name, pad: pad)
     if key is "" then [] else has_key_beside(t, name, key, [name])
+
+# What is wrong with the keys, a line for each that does two things at once in the same mode, or is one of `taken`, that others have. For a game to try itself with.
+public define key_clashes(actions: list of Action, modes: list of Mode, taken: list of text = []) -> list of text:
+    example key_clashes([action("jump", ["space"]), action("roll", ["space"])], []) is ["`space` is both jump and roll"]
+    example key_clashes([], [mode("ride", locked, [action("whoa", ["space"])]), mode("foot", locked, [action("jump", ["space"])])]) is []
+    t = new_steering(all_actions(actions, modes))
+    all_of = t.actions + t.ways
+    edit out: list of text = []
+    loop i, a in all_of:
+        its = if a.mode is "" then "" else " in {a.mode}"
+        loop k in a.keys:
+            if has(taken, k): out = append(out, "`{k}` is {a.name}{its}, and is taken")
+            loop b in part(all_of, i + 1, length(all_of)) where b.name is not a.name and has(b.keys, k) and (a.mode is "" or b.mode is "" or a.mode is b.mode):
+                out = append(out, "`{k}` is both {a.name}{its} and {b.name}{if b.mode is "" then "" else " in {b.mode}"}")
+    out
 
 define put_key(edit t: Steering, names: list of text, out_of: text, into: text):
     t.actions = loop a in t.actions: collect if has(names, a.name) then rekeyed(a, out_of, into) else a
@@ -192,9 +214,14 @@ define usual_ways() -> list of Action:
 define goes(t: Steering, s: Screen, way: text) -> truth:
     any(t.ways, (a: Action) -> truth: a.name is way and any(a.keys, (k: text) -> truth: held(s, k)))
 
+# An action called as one of the ways is that way, with its keys. One without any is a way the game does not have, such as "fast" where nobody runs.
 public define new_steering(actions: list of Action) -> Steering:
     example new_steering([]).by is "keys"
-    Steering{actions: actions, ways: usual_ways(), mouse_turns: 0.0045, stick_turns: 2.8, up_is_down: false, needs_press: true, thumbs: true, by: "keys", left: vec2(0, 0), right: vec2(0, 0), fingers: [], mouse: vec2(0, 0), drags: false}
+    example length(new_steering([action("fast", []), action("dash", ["shift"])]).ways) is 4
+    usual = usual_ways()
+    said = keep(actions, (a: Action) -> truth: any(usual, (w: Action) -> truth: w.name is a.name))
+    ways = keep(usual, (w: Action) -> truth: not any(said, (a: Action) -> truth: a.name is w.name)) + keep(said, (a: Action) -> truth: length(a.keys) > 0)
+    Steering{actions: keep(actions, (a: Action) -> truth: not any(usual, (w: Action) -> truth: w.name is a.name)), ways: ways, mouse_turns: 0.0045, stick_turns: 2.8, up_is_down: false, needs_press: true, thumbs: true, by: "keys", left: vec2(0, 0), right: vec2(0, 0), fingers: [], mouse: vec2(0, 0), drags: false}
 
 # Is that action wanted now? It is as long as its key is down.
 public define wants(st: Steer, name: text) -> truth:
@@ -204,6 +231,9 @@ public define wants(st: Steer, name: text) -> truth:
 # How far the thumb goes from where it was put down, in the designer's pixels.
 thumb_goes = 52.0
 button_wide = 72.0
+large_wide = 112.0
+# A pull that is shorter than this is a press: the game chooses the way.
+pull_begins = 0.22
 
 # How much of `mouse_turns` a locked mouse has: it turns the view all the while, and is moved much farther than one drags.
 locked_turns = 0.5
@@ -217,15 +247,37 @@ define at_most_one(v: Vec2) -> Vec2:
 
 # Where the round button of an action is, in pixels: in a bow around the lower right corner,
 # the first one nearest to the thumb.
-define button_at(k: number, s: Screen) -> Vec2:
-    spots = [vec2(76, 84), vec2(168, 64), vec2(72, 180), vec2(166, 158), vec2(258, 76), vec2(76, 274)]
+define button_at(t: Steering, k: number, s: Screen) -> Vec2:
+    # A large one has the rest in a bow round it, all as far from the thumb that lies on it.
+    first = buttons_of(t)
+    spots = if length(first) > 0 and t.actions[first[0]].large then [vec2(88, 88), vec2(206, 58), vec2(182, 160), vec2(82, 212), vec2(290, 92), vec2(278, 182)]
+    else [vec2(76, 84), vec2(168, 64), vec2(72, 180), vec2(166, 158), vec2(258, 76), vec2(76, 274)]
     p = spots[min(k, length(spots) - 1)]
     vec2(s.width - p.x * s.scale, s.height - p.y * s.scale)
 
 # The actions that have a button, by their places in `actions`.
 define buttons_of(t: Steering) -> list of number:
+    if t.hides: return []
     loop i, a in t.actions where a.shown is not "" and is_heard(t, a):
         collect i
+
+define wide_of(a: Action) -> f32: if a.large then large_wide else button_wide
+
+# Where a finger is let go of when nothing was to be done after all: over the bow, and clear of the corner where a game has its menu.
+define cross_at(s: Screen) -> Vec2: vec2(s.width - 196 * s.scale, s.height - 268 * s.scale)
+define is_on_cross(p: Vec2, s: Screen) -> truth: distance2(p, cross_at(s)) < 46 * s.scale
+
+# How long an action has left before it can be done again, of how long, in seconds. The round button shows it.
+public type Rest: name: text, left: f32, of: f32
+
+# Tells it for all that rest now. Said again in each step, and none is `tell_rests([])`.
+# no example: keeps what it is told - proven by test_a_button_shows_how_long_it_rests
+public define tell_rests(all: list of Rest): slot_set("steer:rests", all)
+
+define rest_told(name: text) -> Rest:
+    none_yet: list of Rest = []
+    loop r in slot_get("steer:rests", none_yet) where r.name is name: return r
+    Rest{name: name, left: 0, of: 1}
 
 # What somebody wants, out of what was done since the last picture. Ask once for each.
 # no example: changes what it is given - proven by test_keys_go_and_do
@@ -250,6 +302,7 @@ public define steered(edit t: Steering, given: Screen) -> Steer:
         if e.what is "key_down":
             # One that a finger presses on a `key_button` of `ui` leaves the hand as it is.
             if not has(tapped_keys(), e.key): t.by = if is_on_pad(e.key) then "pad" else "keys"
+            t.pull = vec2(0, 0)
             quick = append(quick, e.key)
         if e.what is "mouse_down": quick = append(quick, e.key)
         if e.what is "blur":
@@ -263,7 +316,9 @@ public define steered(edit t: Steering, given: Screen) -> Steer:
             # The first finger is the mouse too, and when `ui` has taken that press it is not ours.
             taken = length(t.fingers) is 0 and e.key is "1" and not any(s.events, (m: Event) -> truth: m.what is "mouse_down")
             does = if taken then nothing_at_all else finger_does(t, at, s)
-            if does >= 0: quick = append(quick, "finger {does}")
+            if does >= 0:
+                t.pull = vec2(0, 0)
+                if not t.actions[does].aims: quick = append(quick, "finger {does}")
             t.fingers = append(t.fingers, Finger{key: e.key, does: does, from: at, at: at})
         if e.what is "finger_move":
             loop i in 0 until length(t.fingers):
@@ -275,6 +330,11 @@ public define steered(edit t: Steering, given: Screen) -> Steer:
         if e.what is "finger_up":
             touched = true
             gone = e.key
+            # One that aims is done now, unless it was called off.
+            loop f in t.fingers where f.key is gone and f.does >= 0 and t.actions[f.does].aims:
+                at_last = Finger{..f, at: vec2(e.x, e.y)}
+                t.pull = pull_of(at_last, s)
+                if not is_on_cross(at_last.at, s): quick = append(quick, "finger {f.does}")
             t.fingers = keep(t.fingers, (f: Finger) -> truth: f.key is not gone)
 
     # The mouse, but not the one that a finger is.
@@ -306,9 +366,24 @@ public define steered(edit t: Steering, given: Screen) -> Steer:
         else if pushed < 0.1 and not goes(t, s, "fast"): t.runs = false
     fast = (if t.stays then t.runs else goes(t, s, "fast")) or t.by is not "keys" and pushed > 0.94
 
-    down = loop i, a in t.actions where any(keys_heard(t, a), (k: text) -> truth: is_down(s, quick, k, t)) or has(quick, "finger {i}") or any(t.fingers, (f: Finger) -> truth: f.does is i):
+    down = loop i, a in t.actions where any(keys_heard(t, a), (k: text) -> truth: is_down(s, quick, k, t)) or has(quick, "finger {i}") or not a.aims and any(t.fingers, (f: Finger) -> truth: f.does is i):
         collect a.name
-    Steer{go: at_most_one(go), look: look, fast: fast, down: down}
+    edit pulls = ""
+    edit off = false
+    loop f in t.fingers where f.does >= 0:
+        t.pull = pull_of(f, s)
+        off = t.actions[f.does].aims and is_on_cross(f.at, s)
+        pulls = t.actions[f.does].name
+    Steer{go: at_most_one(go), look: look, fast: fast, down: if t.stays then with_long(edit t, down) else down, pulls: pulls, pull: t.pull, calls_off: off}
+
+# What is down, where each of `long` changes when it is pressed and not when it is let go.
+define with_long(edit t: Steering, down: list of text) -> list of text:
+    loop name in t.long where has(down, name) and not has(t.were, name):
+        t.goes_on = if has(t.goes_on, name) then keep(t.goes_on, (n: text) -> truth: n is not name) else append(t.goes_on, name)
+    t.were = down
+    # In another mode it is over.
+    t.goes_on = keep(t.goes_on, (n: text) -> truth: any(t.actions, (a: Action) -> truth: a.name is n and is_heard(t, a)))
+    keep(down, (n: text) -> truth: not has(t.long, n)) + t.goes_on
 
 # The texts and buttons of `ui` show the keys as they are now: `[jump]` in a text, and `[go]` for all four ways.
 define tell_ui(t: Steering):
@@ -339,10 +414,15 @@ define pushed_by(f: Finger, s: Screen) -> Vec2:
     off = scale2(sub2(f.at, f.from), 1 / (thumb_goes * max(s.scale, 0.1)))
     at_most_one(vec2(off.x, 0 - off.y))
 
+define pull_of(f: Finger, s: Screen) -> Vec2:
+    pull = pushed_by(f, s)
+    if magnitude2(pull) < pull_begins then vec2(0, 0) else pull
+
 # What a finger is for is settled where it is put down.
 define finger_does(t: Steering, at: Vec2, s: Screen) -> number:
     loop k, i in buttons_of(t):
-        if distance2(at, button_at(k, s)) < button_wide * 0.62 * s.scale: return i
+        if distance2(at, button_at(t, k, s)) < wide_of(t.actions[i]) * 0.62 * s.scale: return i
+    if t.hides: return nothing_at_all
     others = any(t.fingers, (f: Finger) -> truth: f.does is the_stick)
     if t.thumbs and at.x < s.width * 0.45 and not others then the_stick else the_view
 
@@ -350,7 +430,7 @@ define finger_does(t: Steering, at: Vec2, s: Screen) -> number:
 # somebody uses their fingers, unless `always`.
 # no example: needs a type for its words - proven by test_buttons_are_drawn_for_fingers
 public define thumb_parts given wish (t: Steering, s: Screen, always = false) -> list of Part<wish>:
-    if not t.touch or t.by is not "fingers" and not always: return []
+    if not t.touch or t.hides or t.by is not "fingers" and not always: return []
     edit out: list of Part<wish> = []
     size = max(s.scale, 0.1)
     stick = keep(t.fingers, (f: Finger) -> truth: f.does is the_stick)
@@ -361,9 +441,19 @@ public define thumb_parts given wish (t: Steering, s: Screen, always = false) ->
         out = append(out, over(from.x, from.y + 60 * size, sized(ring(0), 120)))
         out = append(out, over(at.x, at.y + 28 * size, sized(ring(1), 56)))
     loop k, i in buttons_of(t):
-        p = button_at(k, s)
-        pressed_now = any(t.fingers, (f: Finger) -> truth: f.does is i)
-        out = append(out, over(p.x, p.y + button_wide * size / 2, sized(ring(if pressed_now then 1 else 0, t.actions[i].shown), button_wide)))
+        p = button_at(t, k, s)
+        a = t.actions[i]
+        wide = wide_of(a)
+        mine = keep(t.fingers, (f: Finger) -> truth: f.does is i)
+        rests = rest_told(a.name)
+        # While it rests the ring fills again, and a long rest is told in seconds.
+        full = if rests.left > 0 then 1 - rests.left / max(rests.of, 0.01) else if length(mine) > 0 then 1 else 0
+        out = append(out, over(p.x, p.y + wide * size / 2, sized(ring(full, if rests.left > 1 then "{ceil(rests.left)}" else a.shown), wide)))
+        if a.aims and length(mine) > 0 and magnitude2(pull_of(mine[0], s)) > 0:
+            to = add2(p, times2(pushed_by(mine[0], s), thumb_goes * size))
+            off = cross_at(s)
+            out = append(out, over(to.x, to.y + 20 * size, sized(ring(1), 40)))
+            out = append(out, over(off.x, off.y + 32 * size, sized(ring(if is_on_cross(mine[0].at, s) then 1 else 0, "X"), 64)))
     out
 
 # Where the round button of an action is on the screen while somebody uses their fingers, to put
@@ -372,7 +462,7 @@ public define thumb_spot(t: Steering, s: Screen, name: text) -> maybe Vec2:
     example thumb_spot(new_steering([]), Screen{width: 800, height: 400, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}, "jump") is none
     if not t.touch or t.by is not "fingers": return none
     loop k, i in buttons_of(t):
-        if t.actions[i].name is name: return some(button_at(k, s))
+        if t.actions[i].name is name: return some(button_at(t, k, s))
     none
 
 define times2(v: Vec2, by: f32) -> Vec2: vec2(v.x * by, 0 - v.y * by)
@@ -433,6 +523,19 @@ define test_who_cannot_hold_a_key_runs_all_the_same():
     require not steered(edit t, s).fast
     require not steered(edit t, told(s, "key_down", "w", 0, 0)).fast
 
+define test_who_cannot_hold_a_key_aims_all_the_same():
+    edit t = Steering{..new_steering([action("aim", ["e"]), action("jump", ["space"])]), stays: true, long: ["aim"]}
+    edit s = told(blank(), "key_down", "e", 0, 0)
+    require wants(steered(edit t, s), "aim")
+    s = told(s, "key_up", "e", 0, 0)
+    require wants(steered(edit t, s), "aim")
+    # A jump is no longer than its key is down.
+    s = told(s, "key_down", "space", 0, 0)
+    require wants(steered(edit t, s), "jump")
+    s = told(s, "key_up", "space", 0, 0)
+    require not wants(steered(edit t, s), "jump") and wants(steered(edit t, s), "aim")
+    require not wants(steered(edit t, told(s, "key_down", "e", 0, 0)), "aim")
+
 define test_sticks_go_and_look():
     edit t = new_steering([])
     a = steered(edit t, told(blank(), "stick", "left", 0, 0.5))
@@ -471,6 +574,41 @@ define test_two_thumbs_and_a_button():
     require not wants(steered(edit t, s), "jump")
     s = told(s, "finger_up", "1", 100, 274)
     require near2(steered(edit t, s).go, vec2(0, 0))
+
+define test_a_finger_pulls_and_lets_go():
+    edit t = new_steering([action("strike", ["f"], "Strike", large: true), action("kick", ["e"], "Kick", aims: true)])
+    from = button_at(t, 1, blank())
+    # It is held, and nothing is done yet.
+    a = steered(edit t, told(blank(), "finger_down", "2", from.x, from.y))
+    require not wants(a, "kick") and a.pulls is "kick" and near2(a.pull, vec2(0, 0))
+    b = steered(edit t, told(blank(), "finger_move", "2", from.x, from.y - 26))
+    require not wants(b, "kick") and near2(b.pull, vec2(0, 0.5)) and not b.calls_off
+    c = steered(edit t, told(blank(), "finger_up", "2", from.x, from.y - 26))
+    require wants(c, "kick") and near2(c.pull, vec2(0, 0.5)) and c.pulls is ""
+    # The way is there until something else is done.
+    require near2(steered(edit t, blank()).pull, vec2(0, 0.5))
+    require near2(steered(edit t, told(blank(), "key_down", "e", 0, 0)).pull, vec2(0, 0))
+
+define test_an_aimed_one_is_called_off():
+    edit t = new_steering([action("strike", ["f"], "Strike", large: true), action("kick", ["e"], "Kick", aims: true)])
+    from = button_at(t, 1, blank())
+    cross = cross_at(blank())
+    _ = steered(edit t, told(blank(), "finger_down", "2", from.x, from.y))
+    require steered(edit t, told(blank(), "finger_move", "2", cross.x, cross.y)).calls_off
+    require not wants(steered(edit t, told(blank(), "finger_up", "2", cross.x, cross.y)), "kick")
+
+define test_a_button_shows_how_long_it_rests():
+    tell_rests([Rest{name: "kick", left: 2.4, of: 3}])
+    require rest_told("kick").left > 2 and rest_told("strike").left is 0
+    tell_rests([])
+    require rest_told("kick").left is 0
+
+define test_what_is_hidden_is_not_pressed():
+    edit t = Steering{..new_steering([action("strike", ["f"], "Strike", large: true)]), hides: true}
+    at = button_at(Steering{..t, hides: false}, 0, blank())
+    require not wants(steered(edit t, told(blank(), "finger_down", "2", at.x, at.y)), "strike")
+    none_there: list of Part<No_wish> = thumb_parts(t, blank(), always: true)
+    require length(none_there) is 0
 
 define test_a_game_that_is_not_for_fingers():
     edit t = Steering{..new_steering([action("jump", ["space"], "Jump")]), touch: false}

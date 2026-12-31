@@ -93,6 +93,10 @@ takes every text of 256 KB or more that is written in the program, mostly an `em
 `beside/`. They are fetched when the first picture is there, and the program waits for one that it uses
 sooner (`runtime/orion_beside.c`). Such a page must come from a server, with that folder beside it.
 
+A program for a computer always has them beside it, and reads each when it is first used (`orion_beside` in
+`runtime/orion_rt.c`). A file is called after what is in it, so whoever has it does not fetch it again with the next version.
+`orbit package` tells how much that version is to fetch at most, counted in pieces of a megabyte as Steam does.
+
 ## Adding a platform, in order
 
 1. Toolchain row (seam 1) in orbit + test runner + bootstrap scripts.

@@ -57,6 +57,16 @@ define otir_here() -> text:
 public define otir_where(line: number, col: number) -> text:
     if line <= 0 and slot_has("here"):
         return otir_where(slot_get_number("here") // 4096, slot_get_number("here") % 4096)
+    was = slots_draft_remembers(1)
+    out = where_found(line, col)
+    _ = slots_draft_remembers(was)
+    out
+
+# The `count` lines from `from` on, of a function that stands at `line` in its file since something above it was written
+# or taken away. An editor's check need not make it again for that.
+public type Moved: from: number, count: number, line: number
+
+define where_found(line: number, col: number) -> text:
     # Every read that can stop the program asks, and mostly from the file the
     # last one stood in.
     if slot_has(otir_k1("where", "path")) and line >= slot_get_number(otir_k1("where", "from")) and line < slot_get_number(otir_k1("where", "to")):
@@ -75,6 +85,12 @@ public define otir_where(line: number, col: number) -> text:
     if best_path is "":
         "line {line}:{col}"
     else:
+        if slot_has("src:moved"):
+            moved: list of Moved = slot_get("src:moved")
+            loop one in moved:
+                if line >= one.from and line < one.from + one.count: return "{best_path}:{line - one.from + one.line}:{col}"
+            # What was made before something moved is asked for one line at a time.
+            if any(moved, (one): one.from >= best_at and one.from < next_at): return "{best_path}:{line - best_at}:{col}"
         slot_set(otir_k1("where", "path"), best_path)
         slot_set(otir_k1("where", "from"), best_at)
         slot_set(otir_k1("where", "to"), next_at)
@@ -556,6 +572,28 @@ define parse_int(text: text) -> number:
 # Lower a binding's value; a SIZED integer annotation coerces it - wrap to
 # width and carry the type - so `x: u8 = 200` then `x + 100` wraps (44,
 # not 300) instead of drifting off as plain i64.
+# A number out of an untyped table is one when the name it gets says so. Such a table
+# holds whole numbers only (`refuse_untold_real`).
+define number_told(given: ConvResult, said: text) -> ConvResult:
+    if given.id < 0 or not is_number_ir(said) or is_number_ir(get_value_type(given.function, given.id)) or not is_dynamic_read(given.function, given.id, get_value_type(given.function, given.id) is not "dyn"):
+        return given
+    was = given.function.instructions[given.id]
+    # `read_as_wanted` takes these.
+    if was.op is "slot_get" or was.op is "list_at": return given
+    kind = if is_real_ir(said) or is_sized_int_name(said) then "i64" else said
+    # Read as a number at once: an address in a page has 32 bits, and a number 64.
+    edit read = given.function
+    if was.op is "map_get": read.instructions[given.id] = Inst{..was, type_text: kind}
+    whole = if was.op is "map_get" then PushResult{function: read, id: given.id} else through_slot(read, given.id, kind)
+    told = if is_real_ir(said) then as_real(whole.function, whole.id, said) else whole
+    ConvResult{..given, function: told.function, id: told.id}
+
+# The value read back as `said`, by way of a slot of that type.
+define through_slot(fn_value: IRFn, id: number, said: text) -> PushResult:
+    slot = ir_fn_push(fn_value, ir_declared_alloca(said))
+    kept = ir_fn_push(slot.function, ir_store(slot.id, id))
+    ir_fn_push(kept.function, ir_load(slot.id, said))
+
 define let_value_to_ir(fn_in: IRFn, scope_in: Scope, stmt: table, value_node: table) -> ConvResult:
     # `hero: Hero = __tried()`: a value that is made up, for a test that takes something (`orbit test`).
     if get(value_node, "kind") is "Call" and get(value_node, "callee") is "__tried":
@@ -563,7 +601,8 @@ define let_value_to_ir(fn_in: IRFn, scope_in: Scope, stmt: table, value_node: ta
         if refuse_no_data(scope_in, t, stmt): return ConvResult{function: fn_in, scope: scope_in, id: 0 - 1}
         return taken_to_ir(fn_in, scope_in, t, stmt)
     before = told_so_far()
-    base = ast_value_to_ir(fn_in, scope_in, value_node)
+    given = ast_value_to_ir(fn_in, scope_in, value_node)
+    base = if has(stmt, "decl_type") then number_told(given, ast_type_to_ir_with_scope(get_map(stmt, "decl_type"), given.scope)) else given
     if not has(stmt, "decl_type"):
         if told_so_far() is before: return base
         # What went wrong here is said once, and not of every use of the name.
@@ -758,7 +797,7 @@ define told_to_debugger(fn_value: IRFn, scope: Scope, stmt: table, room: text) -
     ours = if slot_has("debug:begun:{f.name}") then "" else "arg"
     slot_set("debug:begun:{f.name}", 1)
     edit seen: table of truth = {}
-    loop i in length(scope.names) - 1 to 0 by -1:
+    loop i in length(scope.names) - 1 to 0 by - 1:
         name = scope.names[i]
         id = scope.ids[i]
         # The innermost of a name is the one it stands for, and what the compiler named is nobody's.
@@ -1029,11 +1068,9 @@ define block_to_ir(fn_value: IRFn, scope: Scope, node: table, room: text) -> Con
                         refuse_other_signature(current_fn, er.id, ann_type, name, stmt)
                         refines = (ann_type is not cur_type or is_unreliable_ptr(current_fn, er.id)) and is_ptr_ir_type(ann_type) and is_ptr_ir_type(cur_type)
                         if refines:
-                            pr_ann_a = ir_fn_push(current_fn, ir_declared_alloca(ann_type))
-                            pr_ann_s = ir_fn_push(pr_ann_a.function, ir_store(pr_ann_a.id, er.id))
-                            pr_ann_l = ir_fn_push(pr_ann_s.function, ir_load(pr_ann_a.id, ann_type))
-                            current_fn = pr_ann_l.function
-                            bind_id = pr_ann_l.id
+                            said = through_slot(current_fn, er.id, ann_type)
+                            current_fn = said.function
+                            bind_id = said.id
                         # `p: number = x` holds 64 bits also when `x` is an `f32`.
                         if ann_type is not cur_type and is_real_ir(ann_type) and is_number_ir(cur_type):
                             wide = as_real(current_fn, er.id, ann_type)
@@ -1670,7 +1707,7 @@ define grown_item_to_ir(given: ConvResult, key_id: number, args: [table], node: 
     if not is_list_type(item_type):
         plain = set(args[2], "args", [get_list(args[2], "args")[0], set(at, "name", given_name)])
         return ast_call_to_ir(item.function, within, set(node, "args", [args[0], at, set(plain, "callee", "push")]))
-    alone = ir_fn_push(item.function, ir_own("own_item", item.id, item_type))
+    alone = ir_fn_push(item.function, ir_own_at("own_item", item.id, item_type, dfv_line(node), dfv_col(node)))
     within = scope_bind_inplace(within, "__grown", alone.id)
     push = set(set(args[2], "callee", "__push_inplace"), "args", [set(at, "name", "__grown"), set(at, "name", given_name)])
     grown = ast_expr_to_ir(alone.function, within, push)
@@ -2182,18 +2219,47 @@ define instance_named(base: text, types: text) -> text:
         number = number + 1
     "{base}${number}"
 
+# What stands in one line for the whole program. In a draft it waits in one of its own until the draft is taken:
+# all the others would read how long the line is.
+define waits_in_draft(one: table) -> truth:
+    if slots_drafting() is 0: return false
+    n = slot_get_number("waits") + 1
+    slot_set("waits", n)
+    slot_set("waits:{n}", one)
+    true
+
+define stands_in_line() -> truth:
+    found = slot_int_or_zero("waits")
+    slot_set("waits", 0)
+    loop n in 1 to found:
+        one: table = slot_get("waits:{n}")
+        if has(one, "inst"): instance_waits(get(one, "inst"))
+        else: handed_waits(one)
+    true
+
+define handed_waits(one: table):
+    if waits_in_draft(one): return
+    n = slot_int_or_zero(otir_k1("handed", "count"))
+    slot_set(otir_k1("handed", "{n}"), one)
+    slot_set(otir_k1("handed", "count"), n + 1)
+
+# `name` is to be lowered too.
+define instance_waits(name: text):
+    if waits_in_draft({"inst": name}): return
+    n = slot_int_or_zero(otir_k1("inst", "count"))
+    slot_set(otir_k1("inst", "count"), n + 1)
+    slot_set(otir_k1("inst", "{n}"), name)
+
 # The function made from `source` for these types; it stands in line with the
 # instances until its body is lowered.
 define made_fn(what: text, types: [text], source: text, node: table) -> text:
     known = otir_k2("made", what, text_join_with(types, ">"))
     if slot_has(known):
         return slot_get(known)
-    n = slot_int_or_zero(otir_k1("inst", "count"))
     name = instance_named("made__{what}", text_join_with(types, ">"))
-    slot_set(otir_k1("inst", "count"), n + 1)
     slot_set(known, name)
     slot_set(otir_k1("instknown", name), known)
-    slot_set(otir_k1("inst", "{n}"), name)
+    instance_waits(name)
     slot_set(otir_k1("instcallee", name), name)
     slot_set(otir_k1("instat", name), otir_where(dfv_line(node), dfv_col(node)))
     slot_set(otir_k1("instgiven", name), "`{friendly_type(types[0])}`")
@@ -2317,10 +2383,26 @@ define packed_width(t: text) -> number:
     if t is "i32": return 0 - 4
     if t is "i64" or t is "u64" or t is "f64" then 8 else 0
 
+# What an item holds, a letter for each number in it, where it holds nothing else: such a list is written as it lies. `r` is an
+# `f32`, and a digit so many bytes of a word. A record has a `:` first. "" for what must be written one by one.
+define flat_widths(scope: Scope, t: text) -> text:
+    if t is "f32": return "r"
+    width = packed_width(t)
+    if width is not 0: return "{if width < 0 then 0 - width else width}"
+    if t is "text" or is_list_type(t) or is_map_type(t) or is_enum_type(t) or enum_variant_csv(scope, strip_struct_prefix(t)) is not "": return ""
+    edit out = ":"
+    loop one in part_types(scope, t):
+        held = flat_widths(scope, one)
+        if held is "": return ""
+        out = out + (if starts_text(held, ":") then part(held, 1, length(held)) else held)
+    if length(out) > 1 and length(out) < 34 then out else ""
+
 define packed_source(scope: Scope, t: text) -> text:
     head = "define put(a) -> number:\n"
     if is_list_type(t):
-        return "{head}    _ = __call(\"config_put\", length(a), 4)\n    loop one in a:\n        _ = __put(one)\n    0\n"
+        flat = flat_widths(scope, extract_list_elem(t))
+        at_once = if flat is "" then "" else "    if __call(\"config_put_list\", a, \"{flat}\") is 1: return 0\n"
+        return "{head}{at_once}    _ = __call(\"config_put\", length(a), 4)\n    loop one in a:\n        _ = __put(one)\n    0\n"
     if is_map_type(t):
         return "{head}    _ = __call(\"config_put\", length(a), 4)\n    loop k in map_keys(a):\n        _ = __put(k)\n        _ = __put(a[k])\n    0\n"
     name = if is_enum_type(t) then text_after(t, 5) else strip_struct_prefix(t)
@@ -3324,6 +3406,12 @@ define otir_k3(kind: text, a: text, b: text, c: text) -> text:
     ep = slot_int_or_zero("otir:ep")
     "otir:{kind}:{ep}:{a}:{b}:{c}"
 
+# The numbers from here on are one function's own, so that nobody asks how many others took.
+define own_tyvar_numbers(is_instance: truth, i: number):
+    first = ((slot_int_or_zero("otir:ep") * 2 + (if is_instance then 1 else 0)) * 10000000 + i) * 100000
+    slot_set("otir:tvlast", first)
+    slot_set("otir:tvgen", first)
+
 # Register a declaration's generic type variables under a fresh generation
 # stamp so their names lower to opaque i64 slots (or to the type that the
 # instance `inst` was made for) while THIS decl's field / payload / signature types are
@@ -3548,6 +3636,9 @@ define kept_at_top(value: table, made: text) -> table:
 
 # The orbs that have a value `name` at the top of a file.
 define const_owners(name: text) -> [text]: slot_get(otir_k1("constin", name))
+
+# What a value is called where its orb is said before it, `physics.gravity`. It is kept by both names.
+define said_with_orb(name: text, orb: text) -> text: "{orb}.{name}"
 
 define const_names(seen: [table]) -> [text]: loop one in seen: collect get(one, "name") as text
 
@@ -4059,8 +4150,9 @@ define apart_in(node: table, hidden: [text]) -> table:
         from = get(get_map(node, "object"), "name")
         named = apart_given("type", get(node, "field"), from)
         called = if named is "" then apart_given("fn", get(node, "field"), from) else named
-        if called is not "": return {"kind": "Ident", "name": called, "line": dfv_line(node), "col": dfv_col(node)}
-        return {"kind": "Error", "why": "`{from}` has no type or function `{get(node, "field")}` for others to use", "line": dfv_line(node), "col": dfv_col(node)}
+        value = if called is "" and has(apart_owners("const", get(node, "field")), from) then said_with_orb(get(node, "field"), from) else called
+        if value is not "": return {"kind": "Ident", "name": value, "line": dfv_line(node), "col": dfv_col(node)}
+        return {"kind": "Error", "why": "`{from}` has no type, value or function `{get(node, "field")}` for others to use", "line": dfv_line(node), "col": dfv_col(node)}
     if kind is "Lambda":
         out = set(out, "param_types", apart_types(get_list(node, "param_types"), []))
         if has(node, "ret"): out = set(out, "ret", apart_in_type(get_map(node, "ret"), []))
@@ -4229,21 +4321,21 @@ define apart_pass(program: table) -> table:
             if get(target, "kind") is not "Named" or has(target, "args"): slot_set(otir_k1("apartany", ""), 1)
     if not slot_has(otir_k1("apartany", "")) and not slot_has("psr:says_orb"):
         return program
-    orb = ""
-    edit out = part(decls, 0, 0)
-    loop i, d in decls:
-        if get(d, "kind") is "OrbMark": orb = get(d, "name")
-        slot_set("apart:orb", orb)
-        slot_set("apart:at", otir_k1("{i}", ""))
-        slot_set("apart:tyvars", if has(d, "generics") then get_text_list(d, "generics") else part([""], 0, 0))
-        made = apart_decl(d, orb)
-        out = append(out, made)
-        if get(d, "kind") is "TypeAlias" and has(d, "asks"): out = append(out, asking_function(d, get(made, "name")))
-        if get(d, "kind") is "Data":
-            loop f in default_functions(made):
-                slot_set(otir_k1("defaultat", get(f, "name")), otir_mangle(orb, get(f, "name")))
-                out = append(out, f)
-    set(program, "decls", out)
+    orbs = orbs_of(decls)
+    set(program, "decls", laid_out(at_once("apart", length(decls), (i: number): apart_made(decls[i], i, orbs[i]))))
+
+define apart_made(d: table, at: number, orb: text) -> [table]:
+    slot_set("apart:orb", orb)
+    slot_set("apart:at", otir_k1("{at}", ""))
+    slot_set("apart:tyvars", if has(d, "generics") then get_text_list(d, "generics") else part([""], 0, 0))
+    made = apart_decl(d, orb)
+    edit out = [made]
+    if get(d, "kind") is "TypeAlias" and has(d, "asks"): out = append(out, asking_function(d, get(made, "name")))
+    if get(d, "kind") is "Data":
+        loop f in default_functions(made):
+            slot_set(otir_k1("defaultat", get(f, "name")), otir_mangle(orb, get(f, "name")))
+            out = append(out, f)
+    out
 
 # The name a call binds to, resolved AS THE CALLING ORB SEES IT:
 #   1. its own declarations (private or pub) - always win, so a local helper
@@ -4271,6 +4363,8 @@ define otir_resolve(name: text) -> text:
     n_def = slot_int_or_zero(otir_k1("defn", name))
     if n_def is 0:
         return name
+    # What a file keeps has one owner, and who reads it has been looked at.
+    if held_name(name) is not "": return slot_get(otir_k2("pub", slot_get(otir_k1("defo", name) + ":0") as text, name))
     # EXPLICIT BEATS IMPLICIT. A name you asked for by hand (`use option
     # (unwrap)`) outranks one that merely came along with a bare `use`, so
     # picking a side costs one line and does not force you to enumerate
@@ -4364,10 +4458,11 @@ define table_to_ir(fn_value: IRFn, scope: Scope, table_node: table, callee: text
     made
 
 # The kinds that the operands of an operation must have, by its fields `value`,
-# `lhs` and `rhs`: a Number, a Text, a List or a table (Map); `-` is not asked.
+# `lhs` and `rhs`: a Number, a Text, a List, a list of Bytes or a table (Map); `-` is not asked.
 define operand_kinds(op: text) -> text:
     if op is "text_byte_at": return "TN"
-    if op is "list_push" or op is "list_push_mut" or op is "list_len" or op is "bytes_to_text" or op is "bytes_piece": return "L"
+    if op is "list_push" or op is "list_push_mut" or op is "list_len": return "L"
+    if op is "bytes_to_text" or op is "bytes_piece": return "B"
     if op is "list_at": return "LN"
     if op is "list_set_val" or op is "list_slice" or op is "bytes_slice": return "LNN"
     if op is "map_set_val": return "M"
@@ -4375,7 +4470,7 @@ define operand_kinds(op: text) -> text:
     if op is "par_madd": return "LLN"
     if op is "bytes_from_text" or op is "text_hash" or op is "file_read" or op is "text_len" or op is "slot_get" or op is "slot_set" or op is "slot_has" or op is "slot_get_int" or op is "slot_get_real": return "T"
     if op is "file_write" or op is "text_contains": return "TT"
-    if op is "bytes_zeros" or op is "sitofp" or op is "fmath1" or op is "argv" or op is "sleep_ms": return "N"
+    if op is "byte_text" or op is "bytes_zeros" or op is "sitofp" or op is "fmath1" or op is "argv" or op is "sleep_ms": return "N"
     if op is "fmath2": return "NN"
     ""
 
@@ -4416,9 +4511,9 @@ define refuse_operand(fn_value: IRFn, id: number, kind: number, callee: text, no
         return
     if t is "void" or t is "ptr" or is_fn_type(t) or is_dynamic_read(fn_value, id, true) or (t is "i64" and not is_sure_number(fn_value, id)):
         return
-    fits = if kind is 78 then not is_ptr_ir_type(t) and (callee is "as number" or not is_said_word(t)) else if kind is 84 then t is "text" else if kind is 76 then is_list_type(t) else is_map_type(t)
+    fits = if kind is 78 then not is_ptr_ir_type(t) and (callee is "as number" or not is_said_word(t)) else if kind is 84 then t is "text" else if kind is 76 then is_list_type(t) else if kind is 66 then is_list_type(t) and not is_ptr_ir_type(extract_list_elem(t)) else is_map_type(t)
     if not fits:
-        wants = if kind is 78 then "a number" else if kind is 84 then "a text" else if kind is 76 then "a list" else "a table"
+        wants = if kind is 78 then "a number" else if kind is 84 then "a text" else if kind is 76 then "a list" else if kind is 66 then "a list of numbers" else "a table"
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{callee}` needs {wants} here, and this is a `{friendly_type(t)}`")
 
 define refuse_no_table(made: ConvResult, callee: text, node: table):
@@ -4803,7 +4898,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         given_type = get_value_type(given.function, given.id)
         if not is_list_type(given_type) and not is_map_type(given_type):
             return given
-        pr = ir_fn_push(given.function, ir_own("own_given", given.id, given_type))
+        pr = ir_fn_push(given.function, ir_own_at("own_given", given.id, given_type, dfv_line(node), dfv_col(node)))
         return ConvResult{function: pr.function, scope: given.scope, id: pr.id}
     if callee is "__move":
         moved = part_move_to_ir(fn_value, scope, args[0])
@@ -5014,6 +5109,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             if type_kind(sc_tgt_type) is not "table" and is_signed_fn(get_value_type(sc_val.function, sc_val.id)): refuse_function_here(args[2])
             if type_kind(sc_tgt_type) is "table":
                 sc_mv = fit_elem(sc_val, sc_tgt.id, extract_map_val(sc_tgt_type), node)
+                if extract_map_val(sc_tgt_type) is "dyn": _ = refuse_untold_real(sc_mv.function, sc_mv.id, node)
             pr_ms = ir_fn_push(sc_mv.function, ir_map_set_val(sc_tgt.id, sc_key.id, sc_mv.id, sc_tgt_type))
             result = ConvResult{function: pr_ms.function, scope: sc_mv.scope, id: pr_ms.id}
         if sc_is_list:
@@ -5066,7 +5162,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # `x = append(x, v)`: only when the program runs is it known if somebody else
         # has the list too.
         if has(node, "self") and is_list_type(get_value_type(val_r.function, list_r.id)):
-            alone = ir_fn_push(val_r.function, ir_own("own_item", list_r.id, get_value_type(val_r.function, list_r.id)))
+            alone = ir_fn_push(val_r.function, ir_own_at("own_item", list_r.id, get_value_type(val_r.function, list_r.id), dfv_line(node), dfv_col(node)))
             grown = ir_fn_push(alone.function, Inst{..ir_list_push_mut(alone.id, val_r.id), type_text: "list:{push_val_type}"})
             return ConvResult{function: grown.function, scope: val_r.scope, id: grown.id}
         push_base = ir_list_push(list_r.id, val_r.id)
@@ -5105,15 +5201,15 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this value is written to later, and nothing here says if it is a list or a table; say so where it gets its name: `edit x: list of number = ...`")
         # An answer nobody else has is no copy's worth.
         if (is_list_type(own_type) or is_map_type(own_type)) and is_answer(result.function, result.id):
-            pr = ir_fn_push(result.function, ir_own("own_held", result.id, own_type))
+            pr = ir_fn_push(result.function, ir_own_at("own_held", result.id, own_type, dfv_line(node), dfv_col(node)))
             result = ConvResult{function: pr.function, scope: result.scope, id: pr.id}
         else if is_list_type(own_type):
             own_lo = ir_fn_push(result.function, ir_iconst(0))
             own_hi = ir_fn_push(own_lo.function, ir_list_len(result.id))
-            pr = ir_fn_push(own_hi.function, ir_list_slice(result.id, own_lo.id, own_hi.id, own_type))
+            pr = ir_fn_push(own_hi.function, Inst{..ir_list_slice(result.id, own_lo.id, own_hi.id, own_type), name: "own {dfv_line(node)}:{dfv_col(node)}"})
             result = ConvResult{function: pr.function, scope: result.scope, id: pr.id}
         else if is_map_type(own_type):
-            pr = ir_fn_push(result.function, ir_call("orion_map_copy", [result.id], own_type))
+            pr = ir_fn_push(result.function, ir_call_at("orion_map_copy", [result.id], own_type, dfv_line(node), dfv_col(node)))
             result = ConvResult{function: pr.function, scope: result.scope, id: pr.id}
     if is_map_remove:
         # In-place swap-remove keyed by text or int (family picked at
@@ -6692,7 +6788,7 @@ define part_move_to_ir(fn_value: IRFn, scope: Scope, field: table) -> ConvResult
     moved = ir_fn_push(read.function, ir_field_move(inst.value, inst.lhs, inst.type_text))
     if not is_list_type(inst.type_text) and not is_map_type(inst.type_text):
         return ConvResult{function: moved.function, scope: read.scope, id: moved.id}
-    owned = ir_fn_push(moved.function, ir_own("own_held", moved.id, inst.type_text))
+    owned = ir_fn_push(moved.function, ir_own_at("own_held", moved.id, inst.type_text, dfv_line(field), dfv_col(field)))
     ConvResult{function: owned.function, scope: read.scope, id: owned.id}
 
 # `__back(p, xs)`: `p` with that name's value in the field it is for.
@@ -6789,6 +6885,12 @@ define ast_field_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         result = ConvResult{function: pr_load.function, scope: obj_r.scope, id: pr_load.id}
     result
 
+# A table of mixed things does not say what its numbers are, so one with a fraction would be read as a whole number.
+define refuse_untold_real(fn_value: IRFn, id: number, node: table) -> truth:
+    is_refused = id >= 0 and is_real_ir(get_value_type(fn_value, id))
+    if is_refused: compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - this table holds mixed things, and a number with a fraction read out of it could be taken for a whole one; make it a `type`, where each field says what it is")
+    is_refused
+
 define ast_map_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     pairs = get_list(node, "pairs")
     n_pairs = length(pairs)
@@ -6840,6 +6942,9 @@ define ast_map_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResul
                 said_other = untold(other_type)
                 is_one = is_ptr_ir_type(map_val_type) and is_ptr_ir_type(other_type) and has_parts(map_val_type) and declared_name(map_val_type) is declared_name(other_type) and not types_clash(said_first, true, said_other, true)
                 map_val_type = if is_one then met_type(map_val_type, joined(said_first, said_other)) else "dyn"
+    if map_val_type is "dyn":
+        loop i in 0 until n_pairs:
+            if refuse_untold_real(current_fn, pair_ids[i * 2 + 1], node): break
     pr = ir_fn_push(current_fn, ir_map_lit(pair_ids, map_val_type))
     ConvResult{function: pr.function, scope: current_scope, id: pr.id}
 
@@ -7005,9 +7110,7 @@ define note_handed(fn_value: IRFn, value_id: number, callee_g: text, spoken: tex
     if inst.op is "param" and callee_g is not fn_value.name:
         slot_set(otir_k2("passed", fn_value.name, "{inst.value}"), {"to": callee_g, "at": index})
     if inst.op is "make_closure":
-        n = slot_int_or_zero(otir_k1("handed", "count"))
-        slot_set(otir_k1("handed", "{n}"), {"fn": inst.name, "env": inst.lhs, "to": callee_g, "at": index, "spoken": spoken, "where": otir_where(dfv_line(node), dfv_col(node))})
-        slot_set(otir_k1("handed", "count"), n + 1)
+        handed_waits({"fn": inst.name, "env": inst.lhs, "to": callee_g, "at": index, "spoken": spoken, "where": otir_where(dfv_line(node), dfv_col(node))})
         refuse_other_count(inst.name, inst.lhs, callee_g, spoken, index, node)
 
 # Told where it is handed over, before what it is handed to is gone through and is said to be wrong.
@@ -7110,7 +7213,9 @@ define came_from(given: table) -> text:
         path = path_of_line(dfv_line(found))
         line = split_bytes(otir_where(dfv_line(found), 0), 58)
         place = if path is here then "on line {line[length(line) - 2]}" else "at {path}:{line[length(line) - 2]}"
-        said = said + (if step is 0 then "; `{get(found, "name")}` is {if get(node, "kind") is "Call" then "declared" else "given"} {place}" else ", from `{get(found, "name")}` {place}")
+        kept = if get(node, "kind") is "Call" then held_name(get(node, "callee")) else ""
+        called = if kept is "" then get(found, "name") else kept
+        said = said + (if step is 0 then "; `{called}` is {if get(node, "kind") is "Call" then "declared" else "given"} {place}" else ", from `{called}` {place}")
         if not has(found, "value"): return said
         node = bare_value(get_map(found, "value"))
     said
@@ -7165,6 +7270,7 @@ define bound_in(node: table, name: text) -> table:
 # What an argument is called in an error: by its name where it was written with one. What a `.ui` file says goes to `part_told`,
 # which its writer never sees.
 define argument_said(arg: table, index: number, spoken: text) -> text:
+    if held_name(spoken) is not "": return "what `{held_name(spoken)}` is given"
     if get(arg, "kind") is not "NamedArg" then "argument {index + 1} to `{spoken}`" else if spoken is "part_told" then "`{get(arg, "name")}`" else "`{get(arg, "name")}` of `{spoken}`"
 
 define is_of_a_type_variable(callee: text, index: number) -> truth:
@@ -7203,6 +7309,9 @@ define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text,
         compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - {argument_said(at, index, spoken)} is a `{friendly_type(got)}`, and a parameter without a type is a `number`; write its type, `: {friendly_type(got)}`")
     if want is "map" and value_id >= 0:
         refuse_operand(fn_value, value_id, 77, spoken, node)
+        if is_real_ir(extract_map_val(got)):
+            at = argument_at(node, index, callee_g)
+            compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - {argument_said(at, index, spoken)} holds numbers with a fraction and the parameter is a `table` that does not say what it holds; write `table of number` there")
     if value_id >= 0:
         note_handed(fn_value, value_id, callee_g, spoken, index, node)
     # The `number` boundary, the same rule arithmetic applies: a whole argument
@@ -7218,13 +7327,13 @@ define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text,
     # A function that is made for each kind of number it is given is still given numbers.
     if follows_its_number(callee_g, index) and (is_said_word(got) or type_kind(got) is not "" and not is_number_ir(got)) and not is_dynamic_read(fn_value, value_id, true):
         at = argument_at(node, index, callee_g)
-        compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - {argument_said(at, index, spoken)} is a `{friendly_type(got)}` but the parameter is declared `number`{argument_from(at, node)}")
+        compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - {argument_said(at, index, spoken)} is a `{friendly_type(got)}` but {if held_name(spoken) is "" then "the parameter" else "it"} is declared `number`{argument_from(at, node)}")
     # What a type variable got from the arguments together is told where the answer gets its type.
     if value_clashes(fn_value, value_id, want, param_type_known(callee_g, index)) and not is_of_a_type_variable(callee_g, index):
         arg_node = argument_at(node, index, callee_g)
         line = if has(arg_node, "line") then get_int(arg_node, "line") else (if has(node, "line") then get_int(node, "line") else 0)
         col = if has(arg_node, "col") then get_int(arg_node, "col") else 0
-        compile_error("orion: ERROR at {otir_where(line, col)} - {argument_said(arg_node, index, spoken)} is a `{friendly_beside(got, want)}` but the parameter is declared `{friendly_beside(want, got)}`{if index is 0 and type_kind(got) is "list" and has(words_for_lists, spoken) then "; for a list it is `{words_for_lists[spoken]}`" else if index is 0 and type_kind(got) is "table" and spoken is "find" then "; of a table it is `lookup(t, key)`" else ""}{argument_from(arg_node, node)}")
+        compile_error("orion: ERROR at {otir_where(line, col)} - {argument_said(arg_node, index, spoken)} is a `{friendly_beside(got, want)}` but {if held_name(spoken) is "" then "the parameter" else "it"} is declared `{friendly_beside(want, got)}`{if index is 0 and type_kind(got) is "list" and has(words_for_lists, spoken) then "; for a list it is `{words_for_lists[spoken]}`" else if index is 0 and type_kind(got) is "table" and spoken is "find" then "; of a table it is `lookup(t, key)`" else ""}{argument_from(arg_node, node)}")
     # NB an i64-arg -> ptr-param check was TRIED here and REVERTED:
     # erasure means a real list value can carry the type "i64" (a
     # list that lost its element type through a dynamic getter or
@@ -7318,7 +7427,7 @@ define refuse_wrong_call(fn_value: IRFn, ids: list of number, takes: list of tex
         same_kind = want is not "i64" and contains(want, "i64") and type_kind(got) is type_kind(want)
         if want is not "" and not same_kind and value_clashes(fn_value, ids[i], want, true):
             at = argument_at(node, i)
-            compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - argument {i + 1} to `{spoken}` is a `{friendly_beside(got, want)}` but the parameter is declared `{friendly_beside(want, got)}`{argument_from(at, node)}")
+            compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - argument {i + 1} to `{spoken}` is a `{friendly_beside(got, want)}` but {if held_name(spoken) is "" then "the parameter" else "it"} is declared `{friendly_beside(want, got)}`{argument_from(at, node)}")
 
 # Call through a function value, giving each argument the register its
 # signature says.
@@ -7447,12 +7556,10 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
     if length(key) > 400:
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{friendly_fn_name(callee)}` calls itself with a new type each time, and there is no end to them")
         return callee
-    n = slot_int_or_zero(otir_k1("inst", "count"))
-    slot_set(otir_k1("inst", "count"), n + 1)
     inst = instance_named(callee, key + known_fns)
     slot_set(known, inst)
     slot_set(otir_k1("instknown", inst), known)
-    slot_set(otir_k1("inst", "{n}"), inst)
+    instance_waits(inst)
     slot_set(otir_k1("instcallee", inst), callee)
     if slot_has(otir_k1("gen", callee)):
         slot_set(otir_k1("gen", inst), slot_get(otir_k1("gen", callee)))
@@ -7552,12 +7659,10 @@ define within_instance(name: text, within: text, scope: Scope) -> text:
     known = otir_k2("instof", base, " in " + within)
     if slot_has(known):
         return slot_get(known)
-    n = slot_int_or_zero(otir_k1("inst", "count"))
-    slot_set(otir_k1("inst", "count"), n + 1)
     inst = instance_named(base, within)
     slot_set(known, inst)
     slot_set(otir_k1("instknown", inst), known)
-    slot_set(otir_k1("inst", "{n}"), inst)
+    instance_waits(inst)
     slot_set(otir_k1("instcallee", inst), base)
     loop kind in ["instat", "instgiven"]:
         slot_set(otir_k1(kind, inst), slot_get(otir_k1(kind, within)))
@@ -8024,24 +8129,9 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if not any_match:
         line = if has(node, "line") then get_int(node, "line") else 0
         col = if has(node, "col") then get_int(node, "col") else 0
-        # A parser `Error` node means the token was not the start of anything the
-        # language has. Say WHICH token: "unhandled AST node kind `Error`" named
-        # a compiler internal, so `x |> f` and `|x| x + 1` (neither is Orion
-        # syntax) both reported the same thing, at line 0:0.
-        found = if has(node, "found") then get(node, "found") else ""
-        # A parser Error may carry its own explanation (`why`); that is more
-        # specific than the generic "not valid here" and wins.
-        why = if has(node, "why") then get(node, "why") else ""
-        if kind is "Error": told_in_words(otir_where(line, col))
-        if kind is "Error" and why is not "":
-            compile_error("orion: ERROR at {otir_where(line, col)} - {why}")
-        if kind is "Error" and why is "":
-            # The hint has to fit the token. Naming the pipe and the lambda for
-            # every unexpected byte (a stray `:`, say) is noise that sends the
-            # reader looking in the wrong place.
-            hint = if found is "|" then " (Orion has one lambda form, `function(x): body`, and no pipe operator)" else (if found is ":" then " (an arm of `choose` is `pattern then value`; `:` opens a block after `if`, `loop` and `define`)" else "")
-            what = if found is "\n" then "the line ends where a value was expected" else "`{found}` is not valid here, an expression was expected"
-            compile_error("orion: ERROR at {otir_where(line, col)} - {what}{hint}")
+        if kind is "Error":
+            told_in_words(otir_where(line, col))
+            compile_error("orion: ERROR at {otir_where(line, col)} - {why_not_read(node)}")
         if kind is not "Error":
             compile_error("orion: ERROR at {otir_where(line, col)} - unhandled AST node kind `{kind}` (emit iconst 0 as fallback)")
         # Of any type, so that nothing is said of what it is used for.
@@ -9732,7 +9822,10 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
     edit out = node
     if kind is "Ident":
         idx = subst_find(names, get(node, "name"))
-        if idx >= 0:
+        if idx >= 0 and has(exprs[idx], "file"): out = node
+        else if idx >= 0 and has(exprs[idx], "keeps"):
+            out = held_read(exprs[idx], node)
+        else if idx >= 0:
             out = if get(exprs[idx], "kind") is "Own" then set(node, "name", get(exprs[idx], "name")) else exprs[idx]
             if has(node, "either") and get(exprs[idx], "kind") is not "Own":
                 out = set(out, "or_choice", {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": get(node, "either")}, "method": get(node, "name"), "args": part([{}], 0, 0), "line": dfv_line(node), "col": dfv_col(node)})
@@ -9786,6 +9879,7 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
                 out = edits_late_call(node, out, get(exprs[0], "orb"))
             else:
                 out = edits_call(out, get(exprs[0], "orb"))
+    if kind is "Edit" and is_held_name(get(node, "name"), names, exprs): return held_edited(node, names, exprs)
     if kind is "Edit" and has(node, "item"):
         out = set(out, "item", subst_expr(get(node, "item"), names, exprs))
     if kind is "Edit" and has(node, "way"):
@@ -9803,6 +9897,8 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         out = set(out, "args", subst_list(get_list(node, "args"), names, exprs))
         if edits_walked(names) and any_edit(get_list(node, "args")): out = edits_method(node, names, exprs)
     if kind is "Field":
+        beside = held_beside(node, names, exprs)
+        if length(beside) > 0: return held_read(beside, node)
         out = set(out, "object", subst_expr(get(node, "object"), names, exprs))
     if kind is "Index":
         out = set(out, "object", subst_expr(get(node, "object"), names, exprs))
@@ -9892,6 +9988,7 @@ define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
         if at >= 0 and has(exprs[at], "fixed"):
             name = get(s, "name")
             compile_error("orion: ERROR at {otir_where(dfv_line(s), dfv_col(s))} - `{name}` belongs to the caller, who would not see this; take it as `edit {name}` and call with `edit`, or change a copy, `edit mine = {name}`")
+    if (kind is "LetOrAssign" or kind is "MutLet") and is_held_name(get(s, "name"), names, exprs): return held_given(s, names, exprs)
     if kind is "LetOrAssign" or kind is "MutLet":
         out = set(out, "name", subst_name(get(s, "name"), names, exprs))
         value = if kind is "LetOrAssign" and edits_walked(names) then edits_written_back(get_map(s, "value"), get(s, "name")) else get_map(s, "value")
@@ -9899,6 +9996,8 @@ define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
         # `f = max_of` is handed to nothing, so nothing tells which type it is for.
         waits = get(value, "kind") is "Ident" and not has(s, "decl_type") and is_open_fn(get(value, "name"))
         out = set(out, "value", if waits then value else subst_expr(value, names, exprs))
+        # What a file keeps comes out whole: nothing is taken out of it where it lies.
+        if has(out, "moved") and get(get_map(out, "value"), "kind") is "Call": out = map_remove(map_remove(out, "moved"), "part")
         if kind is "LetOrAssign" and edits_walked(names) and slot_get_number("edits:calls") > calls:
             refuse_lost_edit(value, get(s, "name"))
         if has(s, "names") and edits_walked(names) and slot_get_number("edits:calls") > calls:
@@ -9950,6 +10049,402 @@ define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
         out = set(out, "scrutinee", subst_expr(get(s, "scrutinee"), names, exprs))
         out = set(out, "arms", subst_arms(get(s, "arms"), names, exprs))
     out
+
+# ---- what a file remembers -------------------------------------------
+#
+#     edit hits: number = 0             define __held_hits_0() -> number:
+#                                           if not slot_has(k): __keep_hits_0(0)
+#                                           slot_get(k)
+#     define hit(): hits += 1           define hit(): __keep_hits_0(__held_hits_0() + 1)
+#
+# Its own file changes it; the other files of the game read it, as they read `NAME = value`,
+# and change it when they say whose it is, `town.hits = 0`.
+# It lies in a slot by the names of the file and itself, so it is there still when the code
+# changes under a program that runs.
+
+# What `value` is sure to be, when it is a text, a number, a truth or a record written out.
+define held_seen(value: table) -> text:
+    kind = get(value, "kind")
+    if has(value, "truth"): return "truth"
+    if kind is "Int" or kind is "Float": return "number"
+    if kind is "Str": return "text"
+    if kind is "StructCons": return get(value, "name")
+    if kind is "Unary" and get(value, "op") is "not": return "truth"
+    if kind is "Unary" and get(value, "op") is "-": return held_seen(get_map(value, "operand"))
+    if kind is "Cast": return get_or(get_map(value, "type"), "name", "")
+    if kind is not "Binary" or not has(["+", "-", "*", "/", "//", "%"], get(value, "op") as text): return ""
+    left = held_seen(get_map(value, "left"))
+    if left is "" then held_seen(get_map(value, "right")) else left
+
+# What a kept value is: as it says, or as is sure from what it starts as.
+define held_said(d: table, decls: [table]) -> table:
+    if has(d, "type"): return get_map(d, "type")
+    value = get_map(d, "value")
+    if get(value, "kind") is "Cast" and get_or(get_map(value, "type"), "name", "Result") is not "Result": return get_map(value, "type")
+    if get(value, "kind") is "Call":
+        # What it is said to answer, when all by that name say the same.
+        edit says: list of table = []
+        loop one in decls where get(one, "kind") is "Fn" and get(one, "name") is get(value, "callee") and length(get_list(one, "generics")) is 0:
+            if length(says) is 0 or type_src_text(says[0]) is not type_src_text(get_map(one, "ret")): says = append(says, get_map(one, "ret"))
+        if length(says) is 1 and get_or(says[0], "name", "") is not "__nothing": return says[0]
+    if get(value, "kind") is "ListLit" and length(get_list(value, "items")) > 0:
+        edit each = ""
+        loop item in get_list(value, "items"):
+            is_part = get(item, "kind") is "Float" or (get(item, "kind") is "Unary" and get(get_map(item, "operand"), "kind") is "Float")
+            its = if is_part then "f64" else held_seen(item)
+            if its is "" or (each is not "" and each is not its and not (has(["number", "f64"], each) and has(["number", "f64"], its))):
+                each = ""
+                break
+            if each is not "f64": each = its
+        if each is not "": return {"kind": "List", "elem": {"kind": "Named", "name": each}}
+    named = held_seen(value)
+    if named is "": compile_error("orion: ERROR at {otir_where(dfv_line(d), dfv_col(d))} - say what `{get(d, "name")}` is, since it is kept: `edit {get(d, "name")}: T = ..`")
+    {"kind": "Named", "name": named}
+
+# The two functions that `d`, the `edit name = value` at the top of `orb`, stands for, and the value by its name.
+define held_made(d: table, orb: text, number: number, decls: [table]) -> [table]:
+    name = get(d, "name") as text
+    line = dfv_line(d)
+    col = dfv_col(d)
+    said = held_said(d, decls)
+    if get_or(said, "name", "?") is "": return [set(d, "kind", "Const")]
+    key = {"kind": "Str", "value": "held:{orb}:{name}:{type_src_text(said)}", "line": line, "col": col}
+    get_it = "__held_{name}_{number}"
+    put_it = "__keep_{name}_{number}"
+    first = {"kind": "Call", "callee": put_it, "args": [get_map(d, "value")], "line": line, "col": col}
+    there = {"kind": "Unary", "op": "not", "operand": {"kind": "Call", "callee": "slot_has", "args": [key], "line": line, "col": col}, "line": line, "col": col}
+    read = slot_read_typed({"kind": "Call", "callee": "slot_get", "args": [key], "line": line, "col": col}, said)
+    reads = {"kind": "Block", "stmts": [
+        {"kind": "IfBlock", "cond": there, "then": {"kind": "Block", "stmts": [{"kind": "ExprStmt", "expr": first}]}, "else": {"kind": "Block", "stmts": []}, "line": line, "col": col},
+        {"kind": "MutLet", "name": "__was", "value": read, "decl_type": said, "line": line, "col": col},
+        {"kind": "ExprStmt", "expr": {"kind": "Ident", "name": "__was", "line": line, "col": col}}
+    ]}
+    take_it = "__take_{name}_{number}"
+    empty = {"kind": "ExprStmt", "expr": {"kind": "Call", "callee": "slot_set", "args": [key, {"kind": "Str", "value": "", "line": line, "col": col}], "line": line, "col": col}}
+    all_read = get_list(reads, "stmts")
+    takes = {"kind": "Block", "stmts": [all_read[0], all_read[1], empty, all_read[2]]}
+    writes = {"kind": "Block", "stmts": [{"kind": "ExprStmt", "expr": {"kind": "Call", "callee": "slot_set", "args": [key, {"kind": "Ident", "name": name, "line": line, "col": col}], "line": line, "col": col}}]}
+    one: table = {"kind": "Fn", "generics": [], "ret": {"kind": "Named", "name": "__nothing"}, "uses": "", "defers": 0, "edits": 0, "pub": 1, "line": line, "col": col}
+    edit call: table = {"kind": "Call", "callee": get_it, "args": [], "keeps": put_it, "line": line, "col": col}
+    if not has(["number", "f64", "f32", "truth", "text"], type_src_text(said)): call = set(call, "takes", take_it)
+    slot_set(otir_k2("heldas", orb, name), call)
+    [
+        set(set(set(set(one, "name", get_it), "params", []), "ret", said), "body", reads),
+        set(set(set(one, "name", put_it), "params", [{"name": name, "type": said, "edit": 0}]), "body", writes),
+        set(set(set(set(one, "name", take_it), "params", []), "ret", said), "body", takes),
+        {"kind": "Const", "name": name, "value": set(map_remove(map_remove(call, "keeps"), "takes"), "held", 1), "line": line, "col": col}
+    ]
+
+# `decls` with every `edit name = value` at the top made into functions, and the functions
+# of its file reading and changing it through them.
+define with_held(decls: [table]) -> [table]:
+    edit out: [table] = []
+    edit orb = ""
+    edit number = 0
+    loop d in decls:
+        if get(d, "kind") is "OrbMark": orb = get(d, "name")
+        if get(d, "kind") is "Held":
+            slot_set(otir_k1("heldany", ""), 1)
+            before: [text] = held_of(orb)
+            if has(before, get(d, "name") as text): compile_error("orion: ERROR at {otir_where(dfv_line(d), dfv_col(d))} - `{get(d, "name")}` is kept twice in this file")
+            made = held_made(d, orb, number, decls)
+            if length(made) > 1:
+                slot_set(otir_k1("heldof", orb), append(before, get(d, "name") as text))
+                if length(before) is 0:
+                    files: [text] = if slot_has(otir_k1("heldfiles", "")) then slot_get(otir_k1("heldfiles", "")) else []
+                    slot_set(otir_k1("heldfiles", ""), append(files, orb))
+            out = out + made
+            number += 1
+        else: out = append(out, d)
+    if not slot_has(otir_k1("heldany", "")): return decls
+    # Which functions say what they answer, for `held_apart`.
+    edit fns: table of number = {}
+    if slot_has(otir_k1("heldfns", "")): fns = slot_get(otir_k1("heldfns", ""))
+    loop d in out where get(d, "kind") is "Fn" and length(get_list(d, "generics")) is 0 and get_or(get_map(d, "ret"), "name", "") is not "__nothing": fns[get(d, "name") as text] = 1
+    slot_set(otir_k1("heldfns", ""), fns)
+    orb = ""
+    loop i, d in out:
+        if get(d, "kind") is "OrbMark": orb = get(d, "name")
+        if get(d, "kind") is "Fn" and not starts_with(get(d, "name"), "__"): out[i] = held_in(d, orb)
+    out
+
+define held_of(orb: text) -> [text]: if slot_has(otir_k1("heldof", orb)) then slot_get(otir_k1("heldof", orb)) else []
+
+define held_in(d: table, orb: text) -> table:
+    params = loop p in get_list(d, "params"): collect get_or(p, "name", "") as text
+    edit names: [text] = []
+    edit exprs: [table] = []
+    loop name in held_of(orb) where not has(params, name):
+        names = append(names, name)
+        exprs = append(exprs, held_as(orb, name))
+    files: [text] = if slot_has(otir_k1("heldfiles", "")) then slot_get(otir_k1("heldfiles", "")) else []
+    loop file in files where file is not orb and file is not "" and (orb is "" or is_own_file(orb)) and is_own_file(file) and not has(params, file):
+        if held_binds(get_map(d, "body"), file): continue
+        names = append(names, file)
+        exprs = append(exprs, {"kind": "File", "file": file})
+    if length(names) is 0: return d
+    edit places: table of number = {}
+    loop i, name in names: places[name] = i
+    if length(table_names_within(d, places)) is 0: return d
+    set(d, "body", subst_block(get_map(d, "body"), names, exprs))
+
+define held_as(orb: text, name: text) -> table: if slot_has(otir_k2("heldas", orb, name)) then slot_get(otir_k2("heldas", orb, name)) else {}
+
+# Does a function have a value of its own called `name`? `name.x = 3` gives it none.
+define held_binds(body: table, name: text) -> truth:
+    edit place: table of number = {}
+    place[name] = 0
+    if length(table_names_within(body, place)) is 0: return false
+    loop one in table_nodes_within(body, "kind", "MutLet") + table_nodes_within(body, "kind", "LetOrAssign"):
+        if get(one, "name") is name and not is_held_part(one): return true
+    length(loop_names_within(body, name)) > 0
+
+define loop_names_within(node: table, name: text) -> [text]:
+    kind = get_or(node, "kind", "")
+    if kind is "" or own_is_leaf(node): return []
+    edit out: [text] = []
+    if (kind is "ForRange" or kind is "ForIn") and get(node, "var") is name: out = append(out, name)
+    loop kid in own_kids(node, "read", "read"): out = out + loop_names_within(kid.n, name)
+    out
+
+# `town.hits = 3`, as the parser says it: `town = \{..town, hits: 3\}`.
+define is_held_part(s: table) -> truth:
+    value = get_map(s, "value")
+    get(s, "kind") is "LetOrAssign" and get(value, "kind") is "StructCons" and has(value, "spread") and get(get_map(value, "spread"), "kind") is "Ident" and get(get_map(value, "spread"), "name") is get(s, "name") and length(get_list(value, "fields")) is 1
+
+define is_held_name(name: text, names: [text], exprs: [table]) -> truth:
+    at = subst_find(names, name)
+    at >= 0 and (has(exprs[at], "keeps") or has(exprs[at], "file"))
+
+# `town.hits`, where `town` is a file that keeps `hits`.
+define held_beside(node: table, names: [text], exprs: [table]) -> table:
+    from = get_map(node, "object")
+    if get(from, "kind") is not "Ident": return {}
+    at = subst_find(names, get(from, "name"))
+    if at < 0 or not has(exprs[at], "file"): return {}
+    held_as(get(from, "name"), get(node, "field"))
+
+# `hits` for the functions that read and write it, "" for any other.
+define held_name(made: text) -> text:
+    if not starts_with(made, "__keep_") and not starts_with(made, "__held_") and not starts_with(made, "__take_"): return ""
+    parts = split(made, "_")
+    part(made, 7, length(made) - length(parts[length(parts) - 1]) - 1)
+
+define held_read(held: table, at: table) -> table: set(set(held, "line", dfv_line(at)), "col", dfv_col(at))
+
+define held_put(held: table, value: table, at: table) -> table:
+    {"kind": "ExprStmt", "expr": {"kind": "Call", "callee": get(held, "keeps"), "args": [value], "line": dfv_line(at), "col": dfv_col(at)}, "line": dfv_line(at), "col": dfv_col(at)}
+
+# `hits = 3`, `hits += 1`, `hero.at = v` and `xs[i] = v` all come here.
+define held_given(s: table, names: [text], exprs: [table]) -> table:
+    name = get(s, "name") as text
+    if has(exprs[subst_find(names, name)], "file"):
+        one = get_list(get_map(s, "value"), "fields")[0]
+        held = held_as(name, get(one, "name"))
+        if length(held) is 0:
+            compile_error("orion: ERROR at {otir_where(dfv_line(one), dfv_col(one))} - the file `{name}` keeps no `{get(one, "name")}`; it would be `edit {get(one, "name")} = ..` at the top of it")
+            return {"kind": "ExprStmt", "expr": {"kind": "Int", "value": "0"}}
+        whole = set(map_remove(map_remove(map_remove(s, "part"), "moved"), "way"), "name", get(one, "name"))
+        return held_changed(whole, held, subst_expr(get_map(one, "value"), names, exprs))
+    if get(s, "kind") is "MutLet" or has(s, "decl_type"):
+        compile_error("orion: ERROR at {otir_where(dfv_line(s), dfv_col(s))} - `{name}` is kept at the top of this file; write `{name} = ..` to change it, or call this one something else")
+    held_changed(s, exprs[subst_find(names, name)], subst_expr(get_map(s, "value"), names, exprs))
+
+# `xs[i] = v`, `xs = append(xs, v)` and `hero.at = v` where the value lies: it is taken out of its slot, so
+# that nobody else holds it and nothing is copied, and put back. What calls a function is worked out
+# before that, for the function may read what is kept.
+define held_changed(s: table, held: table, value: table) -> table:
+    if not has(held, "takes"): return held_put(held, value, s)
+    what = HeldWhat{own: "__mine_{get(s, "name")}", read: get(held, "callee") as text}
+    apart = held_apart(value, what, [])
+    if not apart.is_calm or not apart.reads: return held_put(held, value, s)
+    line = dfv_line(s)
+    col = dfv_col(s)
+    change = set(set(s, "name", what.own), "value", apart.node)
+    stmts = apart.first + [held_out(held, what.own, s), change, held_put(held, {"kind": "Ident", "name": what.own, "line": line, "col": col}, s)]
+    {"kind": "ExprStmt", "expr": {"kind": "Block", "edits": 1, "stmts": stmts, "line": line, "col": col}, "line": line, "col": col}
+
+# `edit own = ` what is kept, which its slot no longer has.
+define held_out(held: table, own: text, at: table) -> table:
+    taken = {"kind": "Call", "callee": get(held, "takes"), "args": [], "line": dfv_line(at), "col": dfv_col(at)}
+    {"kind": "MutLet", "name": own, "value": taken, "line": dfv_line(at), "col": dfv_col(at)}
+
+# What is kept, as it stands in a tree: the call of `read`, the name `root`, or `root.field` when `root` is a file.
+type HeldWhat: own: text, read: text = "", root: text = "", field: text = ""
+
+define is_held_here(node: table, what: HeldWhat) -> truth:
+    kind = get(node, "kind")
+    if kind is "Call": return what.read is not "" and get(node, "callee") is what.read
+    if what.root is "": return false
+    if what.field is "": return kind is "Ident" and get(node, "name") is what.root
+    kind is "Field" and get(node, "field") is what.field and get(get_map(node, "object"), "kind") is "Ident" and get(get_map(node, "object"), "name") is what.root
+
+# `first` are the lines before, `reads` whether what is kept is in it, and `is_calm` whether nothing else can run in it.
+type HeldApart: node: table, first: list of table = [], reads: truth = false, is_calm: truth = true
+
+define held_is_calm_call(callee: text) -> truth: has(["append", "set", "__set_inplace", "__push_inplace", "length", "get", "get_or", "has", "at", "map_remove", "part"], callee)
+
+# Does nothing in here call a function?
+define held_is_calm(node: table) -> truth:
+    kind = get_or(node, "kind", "")
+    if kind is "" or own_is_leaf(node) or kind is "Lambda": return true
+    if kind is "MethodCall" or kind is "Perform" or kind is "Question" or (kind is "Call" and not held_is_calm_call(get(node, "callee"))): return false
+    loop kid in own_kids(node, "read", "read"):
+        if not held_is_calm(kid.n): return false
+    true
+
+# Is the type of this known without asking where it goes?
+define held_says(node: table) -> truth:
+    kind = get_or(node, "kind", "")
+    if kind is "Str" or kind is "Cast": return true
+    if kind is "Call":
+        fns: table of number = slot_get(otir_k1("heldfns", ""))
+        return has(fns, get(node, "callee") as text) or has(["to_text", "to_whole", "to_real", "length", "text_of"], get(node, "callee") as text)
+    if kind is "Binary": return has(["and", "or", "==", "!=", "<", ">", "<=", ">="], get(node, "op") as text) or held_says(get_map(node, "left")) or held_says(get_map(node, "right"))
+    if kind is "Question": return held_says(get_map(node, "inner"))
+    if kind is "ExprStmt": return held_says(get_map(node, "expr"))
+    if kind is "Block":
+        stmts = get_list(node, "stmts")
+        return length(stmts) > 0 and held_says(stmts[length(stmts) - 1])
+    if kind is "If": return held_says(get_map(node, "then")) or held_says(get_map(node, "else"))
+    if kind is "Match":
+        loop arm in get_list(node, "arms"): if held_says(get_map(arm, "body")): return true
+    false
+
+# `node` with what is kept by the name `what.own`.
+define held_apart(node: table, what: HeldWhat, first: [table]) -> HeldApart:
+    kind = get_or(node, "kind", "")
+    if is_held_here(node, what): return HeldApart{node: {"kind": "Ident", "name": what.own, "line": dfv_line(node), "col": dfv_col(node)}, first: first, reads: true}
+    if kind is "Ident" or kind is "Int" or kind is "Str" or kind is "Float" or kind is "Lambda": return HeldApart{node: node, first: first}
+    waits = kind is "Binary" and (get(node, "op") is "and" or get(node, "op") is "or")
+    is_other = not has(["Call", "Binary", "Unary", "Field", "Index", "StructCons", "ListLit", "MapLit"], kind)
+    if waits or is_other or (kind is "Call" and not held_is_calm_call(get(node, "callee"))):
+        if held_is_calm(node): return HeldApart{node: node, first: first}
+        # Only what says its type itself can have a line of its own.
+        if not held_says(node): return HeldApart{node: node, is_calm: false}
+        name = "{what.own}_{dfv_line(node)}_{dfv_col(node)}"
+        let_it = {"kind": "MutLet", "name": name, "value": node, "line": dfv_line(node), "col": dfv_col(node)}
+        return HeldApart{node: {"kind": "Ident", "name": name, "line": dfv_line(node), "col": dfv_col(node)}, first: append(first, let_it)}
+    edit out = HeldApart{node: node, first: first}
+    loop key in own_reads(node):
+        its = held_apart(get_map(node, key), what, out.first)
+        out = HeldApart{node: set(out.node, key, its.node), first: its.first, reads: out.reads or its.reads, is_calm: out.is_calm and its.is_calm}
+    many = if kind is "Call" then "args" else if kind is "ListLit" then "items" else if kind is "MapLit" then "pairs" else if kind is "StructCons" then "fields" else ""
+    if many is "": return out
+    is_bare = many is "args" or many is "items"
+    edit parts = get_list(node, many)
+    loop i, one in parts:
+        its = held_apart(if is_bare then one else get_map(one, "value"), what, out.first)
+        parts[i] = if is_bare then its.node else set(one, "value", its.node)
+        out = HeldApart{node: out.node, first: its.first, reads: out.reads or its.reads, is_calm: out.is_calm and its.is_calm}
+    out.node = set(out.node, many, parts)
+    out
+
+# `kept.xs = append(kept.xs, v)` and `kept.xs[i].x = v` are several lines: the parser has taken each part out under a name
+# of its own (`__part_..`), and the last line puts it all back. Those lines from `at` with what is kept taken out of its
+# slot meanwhile, or [] for any other. The last of them is the one that writes the name.
+define held_run(stmts: [table], at: number, names: [text], exprs: [table]) -> [table]:
+    none_of = part(stmts, 0, 0)
+    if get(stmts[at], "kind") is not "MutLet" or not starts_with(get(stmts[at], "name"), "__part_"): return none_of
+    root = held_root(stmts[at])
+    if root is "" or not is_held_name(root, names, exprs): return none_of
+    last = held_run_end(stmts, at, root)
+    if last < 0: return none_of
+    kept = exprs[subst_find(names, root)]
+    is_file = has(kept, "file")
+    put = get_map(stmts[last], "value")
+    if is_file and get(put, "kind") is not "StructCons": return none_of
+    field = if is_file then get(get_list(put, "fields")[0], "name") as text else ""
+    held = if is_file then held_as(root, field) else kept
+    if not has(held, "takes"): return none_of
+    own = "__mine_{if is_file then field else root}"
+    what = HeldWhat{own: own, root: root, field: field}
+    edit first: [table] = []
+    edit lines: [table] = []
+    loop i in at to last:
+        s = stmts[i]
+        # What a file keeps is written by itself, not the whole file.
+        value = if is_file and i is last then get_map(get_list(get_map(s, "value"), "fields")[0], "value") else get_map(s, "value")
+        apart = held_apart(value, what, first)
+        if not apart.is_calm: return none_of
+        first = apart.first
+        lines = append(lines, set(if i is last then set(s, "name", own) else s, "value", apart.node))
+    # `town.xs` is all there is to take: the part is what is kept.
+    ends = length(lines) - 1
+    edit mine = own
+    if is_file and is_held_here(get_map(stmts[at], "value"), what):
+        mine = get(stmts[at], "name") as text
+        lines = part(lines, 1, ends)
+    edit out: [table] = []
+    loop s in first: out = append(out, subst_stmt(s, names, exprs))
+    out = append(out, held_out(held, mine, stmts[at]))
+    loop s in lines: out = append(out, subst_stmt(s, names, exprs))
+    append(out, held_put(held, {"kind": "Ident", "name": mine, "line": dfv_line(stmts[at]), "col": dfv_col(stmts[at])}, stmts[at]))
+
+# `kept` for `edit __part_1 = kept.xs[i]`.
+define held_root(s: table) -> text:
+    edit from = get_map(s, "value")
+    loop while get(from, "kind") is "Field" or get(from, "kind") is "Index": from = get_map(from, "object")
+    if get(from, "kind") is "Ident" then get(from, "name") as text else ""
+
+define held_run_end(stmts: [table], at: number, root: text) -> number:
+    loop i in at + 1 until length(stmts):
+        if get(stmts[i], "kind") is "LetOrAssign" and get(stmts[i], "name") is root: return i
+        if get(stmts[i], "kind") is not "MutLet" and get(stmts[i], "kind") is not "LetOrAssign": break
+    0 - 1
+
+# `town.cart.load` as `cart.load`, also where it is put back.
+define held_rooted(node: table, file: text, name: text) -> table:
+    kind = get(node, "kind")
+    if kind is "StructCons":
+        fields = loop f in get_list(node, "fields"): collect set(f, "value", held_rooted(get_map(f, "value"), file, name))
+        return set(set(node, "fields", fields), "spread", held_rooted(get_map(node, "spread"), file, name))
+    if kind is not "Field": return node
+    from = get_map(node, "object")
+    if get(from, "kind") is "Ident" and get(from, "name") is file: return {"kind": "Ident", "name": name, "line": dfv_line(node), "col": dfv_col(node)}
+    set(node, "object", held_rooted(from, file, name))
+
+# `f(edit hits)`, `f(edit hero.at)` and `f(edit xs[i])`: what is kept goes by a name of the function's own meanwhile.
+define held_edited(node: table, names: [text], exprs: [table]) -> table:
+    name = get(node, "name") as text
+    held = exprs[subst_find(names, name)]
+    if has(held, "file"):
+        # `edit town.hits` is what `edit hits` is in the file itself. Further in it goes by the places.
+        if not has(node, "part"):
+            edit way = get_map(node, "way")
+            loop key in ["early", "before", "after"]:
+                steps = loop step in get_list(way, key): collect subst_stmt(step, names, exprs)
+                way = set(way, key, steps)
+            return set(node, "way", way)
+        edit part = get_map(node, "part")
+        edit root = part
+        loop while get(get_map(root, "object"), "kind") is "Field": root = get_map(root, "object")
+        beside = held_beside(root, names, exprs)
+        if length(beside) is 0:
+            return {"kind": "Error", "why": "the file `{name}` keeps no `{get(root, "field")}`; it would be `edit {get(root, "field")} = ..` at the top of it", "line": dfv_line(root), "col": dfv_col(root)}
+        its = get(root, "field") as text
+        edit inside: table = {"kind": "Edit", "name": its, "line": dfv_line(node), "col": dfv_col(node)}
+        if get(get_map(part, "object"), "kind") is "Field":
+            part = held_rooted(part, name, its)
+            back = held_rooted(get_map(get_list(get_map(node, "back"), "fields")[0], "value"), name, its)
+            inside = set(set(set(set(inside, "part", part), "back", back), "taken", get_map(node, "taken")), "field", get(get_list(back, "fields")[0], "name"))
+        return held_edited(inside, [its], [beside])
+    own = "__mine_{name}"
+    edit out = set(node, "name", own)
+    as_own = [{"kind": "Own", "name": own}]
+    loop key in ["part", "back"]: if has(out, key): out = set(out, key, subst_expr(get_map(out, key), [name], as_own))
+    if has(out, "way"):
+        edit way = get_map(out, "way")
+        loop key in ["early", "before", "after"]:
+            steps = loop step in get_list(way, key): collect subst_stmt(step, [name], as_own)
+            way = set(way, key, steps)
+        out = set(out, "way", way)
+    # What else is kept may stand in the places.
+    out = subst_expr(out, names, exprs)
+    line = dfv_line(node)
+    col = dfv_col(node)
+    mine = {"kind": "Ident", "name": own, "line": line, "col": col}
+    set(set(out, "take_held", {"kind": "MutLet", "name": own, "value": held_read(held, node), "line": line, "col": col}), "put_held", held_put(held, mine, node))
 
 # ---- `edit` parameters -----------------------------------------------
 #
@@ -10125,6 +10620,9 @@ define edits_call(node: table, orb: text) -> table:
                     compile_error("orion: ERROR at {where} - `{get(value, "name")}` is edited twice in one call")
             given = append(given, if named then get(arg, "name") else if i < length(params) then get(params[i], "name") else "")
             value = edits_beside(value, targets)
+            if has(value, "take_held"):
+                before = append(before, get_map(value, "take_held"))
+                after = defer_concat([get_map(value, "put_held")], after)
             targets = append(targets, value)
             edit read = {"kind": "Ident", "name": get(value, "name"), "lend": 1, "line": dfv_line(value), "col": dfv_col(value)}
             if has(value, "part"):
@@ -10548,6 +11046,8 @@ define edits_fn(d: table, orb: text) -> table:
     answers = edits_answers(d)
     type_name = edits_type(orb, get(d, "name"))
     slot_set("edits:in", "{orb}.{get(d, "name")}")
+    slot_set("edits:calls", 0)
+    slot_set("edits:late", 0)
     loop p in get_list(d, "params"): slot_set(otir_k2("edits:bound", slot_get("edits:in"), get(p, "name")), 1)
     edits_bound(get_map(d, "body"), slot_get("edits:in"))
     edit names = [EDITS]
@@ -10622,18 +11122,8 @@ define edits_pass(decls: [table]) -> [table]:
                 if length(get_list(d, "generics")) is 0: slot_set(otir_k1("edits:value", get(d, "name")), 1)
     if not any:
         return decls
-    orb = ""
-    edit out: [table] = []
-    loop d in decls:
-        if get(d, "kind") is "OrbMark":
-            orb = get(d, "name")
-        if get(d, "kind") is "Fn":
-            loop record in edits_data(d, orb):
-                out = append(out, record)
-            out = append(out, edits_fn(d, orb))
-        else:
-            out = append(out, d)
-    out
+    orbs = orbs_of(decls)
+    laid_out(at_once("edits", length(decls), (i: number): if get(decls[i], "kind") is "Fn" then append(edits_data(decls[i], orbs[i]), edits_fn(decls[i], orbs[i])) else [decls[i]]))
 
 # Rewrite every statement in a Block.
 define subst_block(block: table, names: [text], exprs: [table]) -> table:
@@ -10644,7 +11134,14 @@ define subst_block(block: table, names: [text], exprs: [table]) -> table:
     edit with = exprs
     stmts = get_list(block, "stmts")
     edit out = part(stmts, 0, 0)
-    loop s in stmts:
+    edit past = 0
+    loop i, s in stmts:
+        if i < past: continue
+        run = held_run(stmts, i, seen, with)
+        if length(run) > 0:
+            out = out + run
+            past = held_run_end(stmts, i, held_root(s)) + 1
+            continue
         done = subst_stmt(s, seen, with)
         name = if get(s, "kind") is "MutLet" then get(s, "name") else ""
         own = subst_inner_name(name)
@@ -11858,19 +12355,16 @@ define upp_in_values(node: table, fn_name: text, is_value: truth) -> table:
 #     edit part = p.at.xs        part_0 = __move(p.at); part = __move(part_0.xs)
 #     p.at.xs = part             part_0 = __back(part_0, part); p = __back(p, part_0)
 define part_pass(program: table) -> table:
-    edit out: [table] = []
-    loop d in get_list(program, "decls"):
-        if get(d, "kind") is "Fn" and (has(d, "edit_fn") or (has(d, "edits") and get_int(d, "edits") is 1)):
-            edit body = part_in(get_map(d, "body"))
-            if has(d, "edit_fn"):
-                edit stmts = get_list(body, "stmts")
-                loop i in 0 until length(edits_of(d)):
-                    stmts = set(stmts, i, set(stmts[i], "value", part_call("__own_given", [get_map(stmts[i], "value")], stmts[i])))
-                body = set(body, "stmts", stmts)
-            out = append(out, set(d, "body", body))
-        else:
-            out = append(out, d)
-    set(program, "decls", out)
+    set(program, "decls", each_at_once("parts", get_list(program, "decls"), (d: table): if get(d, "kind") is "Fn" and (has(d, "edit_fn") or (has(d, "edits") and get_int(d, "edits") is 1)) then parts_written(d) else d))
+
+define parts_written(d: table) -> table:
+    edit body = part_in(get_map(d, "body"))
+    if has(d, "edit_fn"):
+        edit stmts = get_list(body, "stmts")
+        loop i in 0 until length(edits_of(d)):
+            stmts = set(stmts, i, set(stmts[i], "value", part_call("__own_given", [get_map(stmts[i], "value")], stmts[i])))
+        body = set(body, "stmts", stmts)
+    set(d, "body", body)
 
 define part_call(callee: text, args: [table], at: table) -> table:
     {"kind": "Call", "callee": callee, "args": args, "line": dfv_line(at), "col": dfv_col(at)}
@@ -12811,7 +13305,8 @@ define loose_fn(d: table, own: text):
     loop name in own_param_names(d):
         slot_set("{own}={name}", 1)
     loose_walk(get_map(d, "body"), own)
-    loose_answered(get_map(d, "body"), own)
+    # `hist = 3` where `hits` was meant, at the end of a function that does not say it answers, is no answer.
+    if get_or(get_map(d, "ret"), "name", "") is not "__nothing": loose_answered(get_map(d, "body"), own)
     loop i in 0 until slot_int_or_zero(own):
         at: table = slot_get("{own}#{i}")
         if has(at, "line"):
@@ -13010,6 +13505,8 @@ define par_scan(node: table, far: [text], near: [text], mine: [text], places: [t
             at[name] = place
             par_reads(body, name, place, own_places, [])
         return []
+    if kind is "Call" and length(places) > 0 and starts_with(get(node, "callee"), "__keep_"):
+        par_refuse(node, "the turns of a parallel loop run at the same time, and `{held_name(get(node, "callee"))}` is shared by them: write to a list with a place for every turn, and gather after the loop")
     edit out: [text] = []
     edit born = own_join(mine, own_binds(node))
     if kind is "ForIn" and has(node, "index_var"):
@@ -13036,32 +13533,29 @@ define own_pass(program: table) -> table:
         if get(d, "kind") is "Fn" or get(d, "kind") is "ExternFn":
             slot_set(num_k_note("ownfn", get_or(d, "name", ""), ""), d)
     slot_set("own:asking", "")
+    orbs = orbs_of(decls)
+    set(program, "decls", at_once("own", length(decls), (i: number): own_made(decls[i], orbs[i])))
+
+define own_made(d: table, orb: text) -> table:
+    if get(d, "kind") is not "Fn": return d
     own_note("written", [])
     own_note("live", [])
     own_note("turn", [])
-    edit out: [table] = []
-    edit orb = ""
-    loop d in decls:
-        if get(d, "kind") is "OrbMark": orb = get(d, "name")
-        errs_before = compile_errors()
-        if get(d, "kind") is "Fn":
-            if slot_has(otir_k1("anypar", "")) and par_in(get_map(d, "body")):
-                _ = par_scan(get_map(d, "body"), [], [], own_param_names(d), [])
-            own_find_unkept(get_map(d, "body"))
-            if get_or(get_map(d, "ret"), "name", "") is "__nothing" or has(d, "read_off"):
-                own_unkept(get_map(d, "body"))
-            if compile_errors() > errs_before: note_wrong_fn(if has(d, "orb") then get(d, "orb") else orb, get(d, "name"), compile_errors() - errs_before)
-        if get(d, "kind") is "Fn" and own_calls_writer(get_map(d, "body")):
-            slot_set("own:in", get_or(d, "name", ""))
-            # An `edit` parameter is a name of the function's own from its first line.
-            edit names: [text] = []
-            loop name in own_param_names(d):
-                if not upp_contains_name(edits_of(d), name):
-                    names = append(names, name)
-            out = append(out, set(d, "body", own_scope(get_map(d, "body"), names)))
-        else:
-            out = append(out, d)
-    set(program, "decls", out)
+    errs_before = compile_errors()
+    if slot_has(otir_k1("anypar", "")) and par_in(get_map(d, "body")):
+        _ = par_scan(get_map(d, "body"), [], [], own_param_names(d), [])
+    own_find_unkept(get_map(d, "body"))
+    if get_or(get_map(d, "ret"), "name", "") is "__nothing" or has(d, "read_off"):
+        own_unkept(get_map(d, "body"))
+    if compile_errors() > errs_before: note_wrong_fn(if has(d, "orb") then get(d, "orb") else orb, get(d, "name"), compile_errors() - errs_before)
+    if not own_calls_writer(get_map(d, "body")): return d
+    slot_set("own:in", get_or(d, "name", ""))
+    # An `edit` parameter is a name of the function's own from its first line.
+    edit names: [text] = []
+    loop name in own_param_names(d):
+        if not upp_contains_name(edits_of(d), name):
+            names = append(names, name)
+    set(d, "body", own_scope(get_map(d, "body"), names))
 
 # ---- `number` picks its representation ----
 #
@@ -14317,20 +14811,38 @@ define num_learnt(key: text):
     slot_set("num:changed", 1)
     if slot_has("again:learnt"): slot_set("again:learnt", append(slot_get("again:learnt"), key))
     parts = split_bytes(key, 58)
-    asked = "num:asked:{parts[1]}:{num_whose(parts, 3)}"
-    if slot_has(asked):
-        # What a name of its own is seen with is noted where it is given, before it is read.
-        kind = parts[2]
-        # One seen with something else before and with a number now is read anew.
-        is_early = kind is "other" or (kind is "maybe" and not slot_has(num_k_known("other", parts[3], parts[4]))) or ((kind is "v" or kind is "e" or kind is "typed") and parts[4] is not "" and parts[4] is slot_get("num:new", "") and parts[3] is slot_get("num:asking name", ""))
-        own = if is_early then slot_get("num:asking name", "") else ""
-        # What a function has made for itself is its own affair: who calls it sees only what
-        # it is handed and what it answers.
-        is_inner = (kind is "v" or kind is "e") and parts[3] is not "" and parts[3] is not "num" and parts[4] is not "" and
-            slot_has(num_k_known("isfn", "", parts[3])) and not slot_has(num_k_known("own", parts[3], parts[4]))
-        loop i in 1 to slot_get_number(asked):
-            name = slot_get("{asked}:{i}")
-            if name is not own and (not is_inner or name is parts[3]): slot_set("num:again:{name}", 1)
+    # What a name of its own is seen with is noted where it is given, before it is read.
+    kind = parts[2]
+    # One seen with something else before and with a number now is read anew.
+    is_early = kind is "other" or (kind is "maybe" and not slot_has(num_k_known("other", parts[3], parts[4]))) or ((kind is "v" or kind is "e" or kind is "typed") and parts[4] is not "" and parts[4] is slot_get("num:new", "") and parts[3] is slot_get("num:asking name", ""))
+    # What a function has made for itself is its own affair: who calls it sees only what
+    # it is handed and what it answers.
+    is_inner = (kind is "v" or kind is "e") and parts[3] is not "" and parts[3] is not "num" and parts[4] is not "" and
+        slot_has(num_k_known("isfn", "", parts[3])) and not slot_has(num_k_known("own", parts[3], parts[4]))
+    num_log({"asked": "num:asked:{parts[1]}:{num_whose(parts, 3)}", "but": if is_early then slot_get("num:asking name", "") else "", "only": if is_inner then parts[3] else ""})
+
+# Who asked and what was learnt, in order, while one function is gone through. It is told the others when that
+# is done, so that many can be gone through at once.
+define num_log(one: table):
+    n = slot_int_or_zero("num:log") + 1
+    slot_set("num:log", n)
+    slot_set("num:log:{n}", one)
+
+define num_log_told() -> truth:
+    loop n in 1 to slot_get_number("num:log"):
+        one: table = slot_get("num:log:{n}")
+        asked = get(one, "asked")
+        last = slot_int_or_zero(asked)
+        if has(one, "who"):
+            # Each under a number of its own: a list was copied for every one put in.
+            slot_set(asked, last + 1)
+            slot_set("{asked}:{last + 1}", get(one, "who"))
+        else:
+            loop i in 1 to last:
+                name: text = slot_get("{asked}:{i}")
+                if name is not get(one, "but") and (get(one, "only") is "" or name is get(one, "only")): slot_set("num:again:{name}", 1)
+    slot_set("num:log", 0)
+    true
 
 # The function that is gone through asks about something of `owner`, a function, a type or
 # a field.
@@ -14343,17 +14855,16 @@ define num_ask(owner: text):
     # for every one that was put in.
     turn = slot_get_number("num:turn")
     asked_at = "num:asked at:{owner}"
-    if slot_int_or_zero(asked_at) is turn: return
+    was = slots_draft_remembers(1)
+    is_asked = slot_int_or_zero(asked_at) is turn
+    _ = slots_draft_remembers(was)
+    if is_asked: return
     slot_set(asked_at, turn)
     first = num_whose(split_bytes(owner, 58), 0)
     once = "{asking}::{first}"
     if not slot_has(once):
         slot_set(once, 1)
-        key = "num:asked:{slot_int_or_zero("num:runs")}:{first}"
-        # Each under a number of its own: a list was copied for every one put in.
-        at = slot_int_or_zero(key) + 1
-        slot_set(key, at)
-        slot_set("{key}:{at}", slot_get("num:asking name"))
+        num_log({"asked": "num:asked:{slot_int_or_zero("num:runs")}:{first}", "who": slot_get("num:asking name")})
 
 # An operator on the bits of whole numbers, which answers a whole one.
 define num_is_bit_op(op: text) -> truth: op is "|" or op is "&" or op is "^" or op is "<<" or op is ">>"
@@ -16750,12 +17261,16 @@ define owner_pass(decls: [table]) -> [table]:
         loop f in (if get(d, "kind") is "Data" then get_list(d, "fields") else []):
             owners[get(f, "name")] = if has(owners, get(f, "name")) then "" else get(d, "name")
     loop name in map_keys(owners): num_tell(num_k_note("oneowner", "", name), owners[name])
-    edit out: [table] = []
-    loop d in decls:
-        made_by(get_or(d, "name", ""))
-        out = append(out, if get(d, "kind") is "Fn" then owner_fn(d) else d)
+    slot_set("owner:filling", 0)
+    out = each_at_once("owners", decls, (d: table): by_its_maker(d, owner_fn))
     made_by("")
     out
+
+# What `work` makes of a function, noted under its name.
+define by_its_maker(d: table, work: (table) -> table) -> table:
+    if get(d, "kind") is not "Fn": return d
+    made_by(get_or(d, "name", ""))
+    work(d)
 
 # ---- A small sum that follows its numbers ----
 # `min(a, b)` is whole for two whole numbers and has a fraction when one of them
@@ -16871,25 +17386,21 @@ define follow_numbers(decls: [table]) -> [table]:
     loop d in decls:
         if get(d, "kind") is "Fn": count[get(d, "name")] = get_or(count, get(d, "name"), 0) + 1
     edit out = decls
+    edit alone: table of truth = {}
+    edit orb = ""
+    loop d in decls:
+        if get(d, "kind") is "OrbMark": orb = get_or(d, "name", "")
+        # A page calls its functions with one kind of number.
+        if get(d, "kind") is "Fn" and count[get(d, "name")] is 1 and not slot_has("web:export:{otir_mangle(orb, get(d, "name"))}"): alone[get(d, "name")] = true
     # One may call another, so a few rounds.
     loop _round in 0 until 3:
-        edit next: [table] = []
-        edit orb = ""
-        loop d in out:
-            if get(d, "kind") is "OrbMark": orb = get_or(d, "name", "")
-            # A page calls its functions with one kind of number.
-            on_page = get(d, "kind") is "Fn" and slot_has("web:export:{otir_mangle(orb, get(d, "name"))}")
-            alone = get(d, "kind") is "Fn" and count[get(d, "name")] is 1
-            next = append(next, if alone and not on_page then followed(d) else d)
-        out = next
+        out = each_at_once("follow", out, (d: table): if has(alone, get_or(d, "name", "")) and get(d, "kind") is "Fn" then followed(d) else d)
     edit found: [table] = []
     loop d in out:
         if get(d, "kind") is "Fn" and slot_has(num_k_note("follow", "", get(d, "name"))): found = append(found, d)
     if slot_has("drv:stays"): slot_set("again:found", found)
-    edit done: [table] = []
-    loop d in out:
-        done = append(done, if get(d, "kind") is "Fn" and length(found) > 0 then handed_on(d, found) else d)
-    done
+    if length(found) is 0: return out
+    each_at_once("handed on", out, (d: table): if get(d, "kind") is "Fn" then handed_on(d, found) else d)
 
 # ---- A parameter without a type ----
 # `define half(x): x / 2` takes a number, so whether it has a fraction is asked as for
@@ -16947,9 +17458,7 @@ define num_pass(program: table) -> table:
     each_way = edits_pass(get_list(program, "decls"))
     loop d in each_way:
         if get(d, "kind") is "Fn" and has(d, "generics") and length(get_list(d, "generics")) > 0: note_declared("opens", get(d, "name"), d)
-    loop d in each_way:
-        made_by(get_or(d, "name", ""))
-        decls = append(decls, num_own_names(d))
+    decls = each_at_once("own names", each_way, (d: table): by_its_maker(d, num_own_names))
     made_by("")
     if slot_has("edits:handed"):
         edit whole: [table] = []
@@ -16969,39 +17478,15 @@ define num_pass(program: table) -> table:
     edit all = true
     loop:
         slot_set("num:changed", 0)
-        edit gone = 0
-        loop d in decls:
-            again = "num:again:{get_or(d, "name", "")}"
-            if get(d, "kind") is "Fn" and not all and slot_int_or_zero(again) is 0: continue
-            # An orb may have the name of a function.
-            if get(d, "kind") is "Fn": slot_set(again, 0)
-            if slot_has("drv:reals"): slot_set("num:now", "{rounds} {get_or(d, "name", "")}")
-            if rounds is 0 or not all:
-                slot_set("num:asking", "num:asks:{slot_int_or_zero("num:runs")}:{get_or(d, "name", "")}")
-                slot_set("num:asking name", get_or(d, "name", ""))
-                slot_set("num:asked last", "")
-                slot_set("num:turn", slot_int_or_zero("num:turn") + 1)
-            # Without fractions all that is left to learn is what a handed
-            # function is called with (`fttype`, `fttv`).
-            if get(d, "kind") is "Fn" and (not num_none() or slot_has(num_k_known("takesfn", get(d, "name"), ""))):
-                made_by(get_or(d, "name", ""))
-                num_scan_fn(d)
-                gone += 1
-                made_by("")
-            # One enum, one answer for its `number` payloads. A `choose` arm
-            # that hands back a bare payload gets no conversion on the way
-            # out, so an enum whose payloads disagreed answered with one of
-            # them read as the other. Agreeing costs a whole payload nothing
-            # but width; disagreeing cost a right answer.
-            if get(d, "kind") is "Enum":
-                num_settle_enum(d)
-            if get(d, "kind") is "Data":
-                num_settle_data(d)
+        slot_set("num:log", 0)
+        now = rounds
+        whole = all
+        went = at_once_by("round {now}", length(decls), 1, 1024, (i: number): num_scanned(decls[i], now * length(decls) + i + 1, now, whole), num_log_told)
         slot_set("num:asking", "")
         slot_set("num:asking name", "")
         made_by("")
         rounds = rounds + 1
-        if slot_has("drv:reals"): print_line("round {rounds}: {gone} functions")
+        if slot_has("drv:reals"): print_line("round {rounds}: {length(loop is_gone in went where is_gone: collect is_gone)} functions")
         # The lattice has two points and marks only ever go one way, so this
         # settles. The bound is a guard against a shape nobody thought of, not
         # a real limit.
@@ -17010,21 +17495,47 @@ define num_pass(program: table) -> table:
             break
         all = quiet
     num_settle_fnsigs(decls)
-    edit out = []
-    loop d in decls:
-        if get(d, "kind") is "Fn":
-            made_by(get_or(d, "name", ""))
-            out = append(out, num_rewrite_fn(d))
-            made_by("")
-        else:
-            if get(d, "kind") is "Data":
-                out = append(out, num_rewrite_data(d))
-            else:
-                if get(d, "kind") is "Enum":
-                    out = append(out, num_rewrite_enum(d))
-                else:
-                    out = append(out, d)
-    set(program, "decls", out)
+    set(program, "decls", each_at_once("rewrite", decls, num_rewrite))
+
+# One step of a round. True for a function that was gone through.
+define num_scanned(d: table, turn: number, round: number, all: truth) -> truth:
+    name = get_or(d, "name", "")
+    is_fn = get(d, "kind") is "Fn"
+    again = "num:again:{name}"
+    if is_fn and not all and slot_int_or_zero(again) is 0: return false
+    # An orb may have the name of a function.
+    if is_fn: slot_set(again, 0)
+    slot_set("num:new", "")
+    slot_set("num:log", 0)
+    if slot_has("drv:reals"): slot_set("num:now", "{round} {name}")
+    if round is 0 or not all:
+        slot_set("num:asking", "num:asks:{slot_int_or_zero("num:runs")}:{name}")
+        slot_set("num:asking name", name)
+        slot_set("num:asked last", "")
+        slot_set("num:turn", turn)
+    # Without fractions all that is left to learn is what a handed
+    # function is called with (`fttype`, `fttv`).
+    scans = is_fn and (not num_none() or slot_has(num_k_known("takesfn", get(d, "name"), "")))
+    if scans:
+        made_by(name)
+        num_scan_fn(d)
+        made_by("")
+    # One enum, one answer for its `number` payloads. A `choose` arm
+    # that hands back a bare payload gets no conversion on the way
+    # out, so an enum whose payloads disagreed answered with one of
+    # them read as the other. Agreeing costs a whole payload nothing
+    # but width; disagreeing cost a right answer.
+    if get(d, "kind") is "Enum": num_settle_enum(d)
+    if get(d, "kind") is "Data": num_settle_data(d)
+    scans
+
+define num_rewrite(d: table) -> table:
+    kind = get(d, "kind")
+    if kind is "Data": return num_rewrite_data(d)
+    if kind is "Enum": return num_rewrite_enum(d)
+    out = by_its_maker(d, num_rewrite_fn)
+    made_by("")
+    out
 
 define capability_names() -> [text]: ["console", "files", "net", "clock", "random"]
 
@@ -17183,17 +17694,66 @@ define now_made_by(name: text) -> number:
 define made_by_again(who: number):
     if slot_has("drv:stays"): _ = slots_written_by(who)
 
-define maker_of(name: text) -> number:
-    key = "again:maker:{name}"
-    if not slot_has(key):
-        n = slot_int_or_zero("again:makers") + 1
-        slot_set("again:makers", n)
-        slot_set(key, n)
-    slot_get_number(key)
+external define slots_maker(name: text) -> int
+define maker_of(name: text) -> number: slots_maker(name)
+
+define each_at_once(what: text, ds: [table], work: (table) -> table) -> [table]: at_once(what, length(ds), (i: number): work(ds[i]))
+
+# The orb each of them stands in.
+define orbs_of(ds: [table]) -> [text]:
+    edit orb = ""
+    edit out: [text] = []
+    loop d in ds:
+        if get(d, "kind") is "OrbMark": orb = get_or(d, "name", "")
+        out = append(out, orb)
+    out
+
+define laid_out(lists: list of [table]) -> [table]:
+    edit out: [table] = []
+    loop some in lists:
+        loop one in some: out = append(out, one)
+    out
+
+# Those of `all` that `node` says the names of: a game has thousands. `places` is where in `all` each name stands, and
+# `last` the last of them.
+define consts_said_in(node: table, all: [table], places: table of list of number, last: table of number) -> [table]:
+    edit said: list of number = []
+    loop name, _at in table_names_within(node, last): said = said + places[name]
+    loop at in sorted(said): collect all[at]
+
+# All functions with the values that each may read by name put in.
+define with_consts_seen(decls: [table], all: [table]) -> [table]:
+    # From each orb's mark on; what stands before the first is the program's.
+    edit marks: [text] = [""]
+    edit whose: [number] = []
+    loop d in decls:
+        if get(d, "kind") is "OrbMark": marks = append(marks, get(d, "name"))
+        whose = append(whose, length(marks) - 1)
+    seen = at_once("values seen", length(marks), (i: number): consts_seen_by(marks[i], all))
+    values: list of [table] = loop some in seen: collect const_values(some)
+    places: list of table of number = loop some in seen: collect where_named(const_names(some))
+    at_once("values", length(decls), (i: number): if get(decls[i], "kind") is "Fn" then with_consts(decls[i], places[whose[i]], values[whose[i]]) else decls[i])
+
+# Where in `names` each stands. The last of two with one name is the one that is seen.
+define where_named(names: [text]) -> table of number:
+    edit out: table of number = {}
+    loop i, name in names: out[name] = i
+    out
+
+# The names among those in `places` that stand anywhere in `node`, as what is called, read or said. An orb sees
+# thousands of values and a function reads a few.
+external define table_names_within(node: table, places: table of number) -> table of number
+external define table_nodes_within(node: table, name: text, kind: text) -> list of table
 
 # `d` with the values that its orb reads by name put in, but for the names it has of its own.
-define with_consts(d: table, names: [text], exprs: [table]) -> table:
-    if length(names) is 0: return d
+define with_consts(d: table, places: table of number, values: [table]) -> table:
+    found = table_names_within(d, places)
+    if length(found) is 0: return d
+    edit names: [text] = []
+    edit exprs: [table] = []
+    loop name, at in found:
+        names = append(names, name)
+        exprs = append(exprs, values[at])
     # Only substitute names the fn does NOT bind itself: a local `e` shadows the
     # num orb's const `e`, it is not overwritten by it. See note_bound.
     slot_set("const:hidden", part([""], 0, 0))
@@ -17382,16 +17942,26 @@ define instance_made(inst: text, scope: Scope) -> IRFn:
         compile_error("orion: ERROR at {slot_get(otir_k1("instat", inst))} - this call hands `{friendly_fn_name(inst)}` {slot_get(otir_k1("instgiven", inst))}, and the function cannot take them (see the error above)")
     out
 
+define next_instance(i: number, scope: Scope, errs_before: number) -> [IRFn]:
+    slot_set("waits", 0)
+    own_tyvar_numbers(true, i)
+    if compile_errors() > errs_before: return ir_module_new().functions
+    [instance_made(slot_get(otir_k1("inst", "{i}")), scope)]
+
 # The functions made for the types they are called with, from number `first` on.
 # Instances ask for further instances, so the list grows while it is walked.
 define instances_made(before: IRModule, first: number, scope: Scope, errs_before: number) -> IRModule:
     edit functions = before.functions
+    if slot_int_or_zero("drv:refs") is 1: return before
     edit i = first
     loop:
-        if i >= slot_int_or_zero(otir_k1("inst", "count")) or compile_errors() > errs_before or slot_int_or_zero("drv:refs") is 1:
-            break
-        functions = append(functions, instance_made(slot_get(otir_k1("inst", "{i}")), scope))
-        i = i + 1
+        from = i
+        n = slot_int_or_zero(otir_k1("inst", "count")) - from
+        if n <= 0 or compile_errors() > errs_before: break
+        made = at_once_by("instances", n, 1, n, (k: number): next_instance(from + k, scope, errs_before), stands_in_line)
+        loop some in made:
+            loop one in some: functions = append(functions, one)
+        i += n
     IRModule{functions: functions}
 
 # What can only be told when all is lowered.
@@ -17458,7 +18028,7 @@ public define ast_program_to_ir(program: table) -> IRModule:
     tell_last_errors(compile_errors() is before)
     out
 
-define program_to_ir(program: table) -> IRModule:
+define program_to_ir(given: table) -> IRModule:
     # New EPOCH for the private-name registry. A host can compile many programs
     # in one process (the test runner does 118 in a row), and compiler slots
     # outlive a single compile - so without this, one program's private `double`
@@ -17466,6 +18036,7 @@ define program_to_ir(program: table) -> IRModule:
     # closure binding, and the call would resolve to a symbol from a file that
     # is no longer being compiled.
     slot_set("otir:ep", slot_int_or_zero("otir:ep") + 1)
+    program = set(given, "decls", with_held(get_list(given, "decls")))
 
     # ---- Pass -2: the import graph + every orb's exports ----
     # Recorded BEFORE anything resolves a name, because resolution asks two
@@ -17577,6 +18148,9 @@ define program_to_ir(program: table) -> IRModule:
         if get(d, "kind") is "Fn": slot_set(otir_k1("topfn", get(d, "name")), d)
     edit cn_kept: [table] = []
     edit all_consts: [table] = []
+    # Where in `all_consts` each name stands, and the last of them.
+    edit cn_places: table of list of number = {}
+    edit cn_last: table of number = {}
     edit cn_orb = ""
     loop cni in 0 until cn_total:
         cnd = cn_src[cni]
@@ -17586,11 +18160,20 @@ define program_to_ir(program: table) -> IRModule:
             # `AREA = WIDE * HIGH`: what stands above is known here.
             edit cn_value = get_map(cnd, "value")
             if not own_is_leaf(cn_value) or get(cn_value, "kind") is "Ident":
-                above = consts_seen_by(cn_orb, all_consts)
+                above = consts_seen_by(cn_orb, consts_said_in(cn_value, all_consts, cn_places, cn_last))
                 cn_value = subst_expr(cn_value, loop one in above: get(one, "name"), loop one in above: get_map(one, "value"))
-            cn_made = kept_at_top(cn_value, "__top_{cni}")
+            cn_made = if has(cn_value, "held") then {} else kept_at_top(cn_value, "__top_{cni}")
             cn_kept = append(cn_kept, cn_made)
             all_consts = append(all_consts, {"name": get(cnd, "name"), "value": if has(cn_made, "name") then {"kind": "Call", "callee": "__top_{cni}", "args": [], "line": dfv_line(cn_value), "col": dfv_col(cn_value)} else cn_value, "orb": cn_orb})
+            cn_name = get(cnd, "name") as text
+            none_yet: list of number = []
+            cn_places[cn_name] = append(get_or(cn_places, cn_name, none_yet), length(all_consts) - 1)
+            cn_last[cn_name] = length(all_consts) - 1
+            if cn_orb is not "":
+                said = said_with_orb(cn_name, cn_orb)
+                all_consts = append(all_consts, {"name": said, "value": get_map(all_consts[length(all_consts) - 1], "value"), "orb": cn_orb, "seen": 1})
+                cn_places[said] = [length(all_consts) - 1]
+                cn_last[said] = length(all_consts) - 1
             cn_key = otir_k1("constin", get(cnd, "name"))
             edit owners: [text] = if slot_has(cn_key) then slot_get(cn_key) else []
             # The last one would be what all of the orb reads, also above it.
@@ -17606,34 +18189,21 @@ define program_to_ir(program: table) -> IRModule:
         # What no function or choice shares its name with, in one orb alone, is seen by all.
         loop i, one in all_consts:
             name = get(one, "name")
-            if get(one, "orb") is not "" and length(const_owners(name)) is 1 and length(apart_owners("choice", name)) + length(apart_owners("fn", name)) is 0: all_consts[i] = set(one, "seen", 1)
+            if get(one, "orb") is not "" and not has(one, "seen") and length(const_owners(name)) is 1 and length(apart_owners("choice", name)) + length(apart_owners("fn", name)) is 0: all_consts[i] = set(one, "seen", 1)
         if slot_has("drv:stays"): slot_set("again:consts", all_consts)
-        edit cn_seen = consts_seen_by("", all_consts)
-        edit cn_names = const_names(cn_seen)
-        edit cn_values = const_values(cn_seen)
+        cn_put = with_consts_seen(cn_src, all_consts)
         edit cn_next = 0
-        loop cnj in 0 until cn_total:
-            edit cnd2 = cn_src[cnj]
-            cnk = get(cnd2, "kind")
-            if cnk is "OrbMark":
-                cn_seen = consts_seen_by(get(cnd2, "name"), all_consts)
-                cn_names = const_names(cn_seen)
-                cn_values = const_values(cn_seen)
-            if cnk is "Const":
+        loop cnd2 in cn_put:
+            if get(cnd2, "kind") is "Const":
                 if has(cn_kept[cn_next], "name"): cn_out = append(cn_out, cn_kept[cn_next])
                 cn_next += 1
-            else:
-                # (`or cnk is "System"` used to be here. The parser emits no
-                # System decl - the keyword is gone - so the test could only
-                # ever answer false.)
-                if cnk is "Fn": cnd2 = with_consts(cnd2, cn_names, cn_values)
-                cn_out = append(cn_out, cnd2)
+            else: cn_out = append(cn_out, cnd2)
         program_const = set(apart, "decls", cn_out)
 
     # Pass -1.6: `number` picks its representation. Runs AFTER const inlining
     # so a const `pi = 3.14159` read is a Float by the time the analysis looks
     # at it, and BEFORE everything else, because every later pass reads types.
-    program_const = set(program_const, "decls", loop d in get_list(program_const, "decls"): collect with_its_words(d))
+    program_const = set(program_const, "decls", each_at_once("its words", get_list(program_const, "decls"), with_its_words))
     program_const = num_pass(program_const)
     loop d in get_list(program_const, "decls"):
         if get(d, "kind") is "Fn" and get_or(d, "name", "") is "main" and has(d, "ret") and get_or(get(d, "ret"), "name", "") is "float":
@@ -17653,14 +18223,7 @@ define program_to_ir(program: table) -> IRModule:
     # in-place push_mut wherever x is a mut local proven uniquely owned, killing
     # the quadratic copy. Runs BEFORE lambda lift so a capturing lambda is still
     # a Lambda node (which blocks promotion). See upp_promote_fn.
-    upp_decls = get_list(program_const, "decls")
-    edit upp_out = part(upp_decls, 0, 0)
-    loop upi in 0 until length(upp_decls):
-        edit upd = upp_decls[upi]
-        if get(upd, "kind") is "Fn":
-            upd = set(upd, "body", upp_promote_fn(get_map(upd, "body"), get(upd, "name")))
-        upp_out = append(upp_out, upd)
-    program_const = set(program_const, "decls", upp_out)
+    program_const = set(program_const, "decls", each_at_once("grown in place", get_list(program_const, "decls"), (d: table): if get(d, "kind") is "Fn" then set(d, "body", upp_promote_fn(get_map(d, "body"), get(d, "name"))) else d))
 
     # Pass 0: lambda lift. For each `name = |params| body` LetOrAssign at
     # top of a fn body, hoist as synthesized __lambda_N global fn. We
@@ -17705,13 +18268,13 @@ define program_to_ir(program: table) -> IRModule:
         # inherit their orb from decl order like the other passes do. Stamp the
         # origin on them (and on rewritten parents, whose rebuild would drop it)
         # so a lambda inside an orb still resolves that orb's private helpers.
-        edit orb_lam = ""
+        lam_orbs = orbs_of(raw_decls)
+        nothing_lifted: [table] = []
+        lam_out = at_once("lambdas", raw_total, (i: number): if get(raw_decls[i], "kind") is "Fn" then lambdas_out(raw_decls[i], lam_orbs[i]) else nothing_lifted)
         loop d_idx in 0 until raw_total:
             decl = raw_decls[d_idx]
-            if get(decl, "kind") is "OrbMark":
-                orb_lam = get_or(decl, "name", "")
             if get(decl, "kind") is "Fn":
-                loop i, one in lambdas_out(decl, orb_lam):
+                loop i, one in lam_out[d_idx]:
                     if i is 0: working_decls = append(working_decls, one)
                     else: synth_decls = append(synth_decls, one)
             if get(decl, "kind") is not "Fn":
@@ -17722,6 +18285,8 @@ define program_to_ir(program: table) -> IRModule:
         decls = working_decls
     decls = without_asking(decls)
     total = length(decls)
+    edit lambdas_last = 0
+    loop while lambdas_last < total and is_lambda_name(get_or(decls[total - 1 - lambdas_last], "name", "")): lambdas_last += 1
     # Pass 1a: collect Data decls and Enum decls first. Pass 1b uses them so
     # fn ret types like `-> Inst` correctly become "struct:Inst" not "i64",
     # and `EnumName.Variant` expressions resolve to variant indices.
@@ -17864,52 +18429,17 @@ define program_to_ir(program: table) -> IRModule:
     errs_before = compile_errors()
     edit functions = ir_module_new().functions
     edit has_main = 0
-    edit orb_2 = ""
-    loop index in 0 until total:
-        decl = decls[index]
-        kind = get(decl, "kind")
-        if kind is "OrbMark":
-            orb_2 = get_or(decl, "name", "")
-        if kind is "Retired":
-            rt_word = get(decl, "word")
-            rt_line = get_int(decl, "line")
-            rt_col = get_int(decl, "col")
-            rt_name = if has(decl, "name") then get_or(decl, "name", "") else "name"
-            if rt_word is "fn":
-                compile_error("orion: ERROR at {otir_where(rt_line, rt_col)} - `fn` no longer declares a function; write `define {rt_name}(...)`")
-            else:
-                compile_error("orion: ERROR at {otir_where(rt_line, rt_col)} - `{rt_word}` was retired; `type` declares every type now (`type Name: field: T` for a product, `type Name:` + indented variants for a sum)")
-        if kind is "Stray":
-            _ = strays_told([decl])
-        if kind is "Unsupported":
-            us_word = get(decl, "word")
-            us_line = get_int(decl, "line")
-            us_col = get_int(decl, "col")
-            compile_error("orion: ERROR at {otir_where(us_line, us_col)} - `{us_word}` is reserved but not implemented; there is no lowering for it (use plain functions over `type` values, and pass behaviour as functions)")
-        if kind is "Fn":
-            orb_of_2 = if has(decl, "orb") then get(decl, "orb") else orb_2
-            # Set per FUNCTION, not per marker: a lifted lambda is lowered from
-            # the end of the list but must still resolve names as its own orb.
-            slot_set("otir:curorb", orb_of_2)
-            errs_here = compile_errors()
-            fn_ir = lowered_fn(set(decl, "name", otir_mangle(orb_of_2, get_or(decl, "name", ""))), sig_scope)
-            if compile_errors() > errs_here:
-                note_wrong_fn(orb_of_2, if has(decl, "from") then get(decl, "from") else get_or(decl, "name", ""), compile_errors() - errs_here)
-            functions = append(functions, fn_ir)
-            if fn_ir.name is "main":
-                has_main = 1
-        # Two orbs may ask for the same function of C.
-        if kind is "ExternFn" and not slot_has(otir_k1("extdone", get(decl, "name"))):
-            slot_set(otir_k1("extdone", get(decl, "name")), 1)
-            ext_ret2 = ast_type_to_ir_with_scope(get(decl, "ret"), sig_scope)
-            edit ext_fn = ir_fn_new(get_or(decl, "name", ""), ext_ret2)
-            ext_params = get_list(decl, "params")
-            n_ext_params = length(ext_params)
-            loop epi in 0 until n_ext_params:
-                ep = ext_params[epi]
-                ep_type = ast_type_to_ir_with_scope(get(ep, "type"), sig_scope)
-                ext_fn = ir_fn_add_param(ext_fn, get(ep, "name"), ep_type)
-            functions = append(functions, ext_fn)
+    orbs = orbs_of(decls)
+    known_scope = sig_scope
+    # Lambdas stand last, and what one has with it is known when the function around it is lowered.
+    first_lambda = total - lambdas_last
+    lowered = at_once_by("lower", first_lambda, 1, first_lambda, (i: number): lowered_decl(decls[i], i, orbs[i], known_scope), stands_in_line)
+    lambdas = at_once_by("lower lambdas", lambdas_last, 1, lambdas_last, (i: number): lowered_decl(decls[first_lambda + i], first_lambda + i, orbs[first_lambda + i], known_scope), stands_in_line)
+    loop some in [lowered, lambdas]:
+        loop many in some:
+            loop one in many:
+                functions = append(functions, one)
+                if one.name is "main" and length(one.instructions) > 0: has_main = 1
     edit module = instances_made(IRModule{functions: functions}, 0, sig_scope, errs_before)
     if has_main is 0:
         edit stub = ir_fn_new("main", "i64")
@@ -17922,6 +18452,54 @@ define program_to_ir(program: table) -> IRModule:
         slot_set("again:module", module)
         slot_set("again:insts", slot_int_or_zero(otir_k1("inst", "count")))
     looked_through(module, sig_scope, errs_before)
+
+define is_lambda_name(name: text) -> truth: starts_text(name, "__lambda_") or starts_text(name, "__nlambda_")
+
+# What is lowered of one thing at the top of a file: a function, one of C's, or nothing.
+define lowered_decl(decl: table, i: number, orb_2: text, sig_scope: Scope) -> [IRFn]:
+    edit functions = ir_module_new().functions
+    slot_set("waits", 0)
+    own_tyvar_numbers(false, i)
+    kind = get(decl, "kind")
+    if kind is "Retired":
+        rt_word = get(decl, "word")
+        rt_line = get_int(decl, "line")
+        rt_col = get_int(decl, "col")
+        rt_name = if has(decl, "name") then get_or(decl, "name", "") else "name"
+        if rt_word is "fn":
+            compile_error("orion: ERROR at {otir_where(rt_line, rt_col)} - `fn` no longer declares a function; write `define {rt_name}(...)`")
+        else:
+            compile_error("orion: ERROR at {otir_where(rt_line, rt_col)} - `{rt_word}` was retired; `type` declares every type now (`type Name: field: T` for a product, `type Name:` + indented variants for a sum)")
+    if kind is "Stray":
+        _ = strays_told([decl])
+    if kind is "Unsupported":
+        us_word = get(decl, "word")
+        us_line = get_int(decl, "line")
+        us_col = get_int(decl, "col")
+        compile_error("orion: ERROR at {otir_where(us_line, us_col)} - `{us_word}` is reserved but not implemented; there is no lowering for it (use plain functions over `type` values, and pass behaviour as functions)")
+    if kind is "Fn":
+        orb_of_2 = if has(decl, "orb") then get(decl, "orb") else orb_2
+        # Set per FUNCTION, not per marker: a lifted lambda is lowered from
+        # the end of the list but must still resolve names as its own orb.
+        slot_set("otir:curorb", orb_of_2)
+        errs_here = compile_errors()
+        fn_ir = lowered_fn(set(decl, "name", otir_mangle(orb_of_2, get_or(decl, "name", ""))), sig_scope)
+        if compile_errors() > errs_here:
+            note_wrong_fn(orb_of_2, if has(decl, "from") then get(decl, "from") else get_or(decl, "name", ""), compile_errors() - errs_here)
+        functions = append(functions, fn_ir)
+    # Two orbs may ask for the same function of C.
+    if kind is "ExternFn" and not slot_has(otir_k1("extdone", get(decl, "name"))):
+        slot_set(otir_k1("extdone", get(decl, "name")), 1)
+        ext_ret2 = ast_type_to_ir_with_scope(get(decl, "ret"), sig_scope)
+        edit ext_fn = ir_fn_new(get_or(decl, "name", ""), ext_ret2)
+        ext_params = get_list(decl, "params")
+        n_ext_params = length(ext_params)
+        loop epi in 0 until n_ext_params:
+            ep = ext_params[epi]
+            ep_type = ast_type_to_ir_with_scope(get(ep, "type"), sig_scope)
+            ext_fn = ir_fn_add_param(ext_fn, get(ep, "name"), ep_type)
+        functions = append(functions, ext_fn)
+    functions
 
 # ---- a first program with something wrong in it ----
 # `orbit check` stays also when functions are wrong in the first program, and then they go again
@@ -18064,7 +18642,7 @@ public define const_changed(d: table, orb: text):
     edit out: [table] = []
     edit found = false
     loop one in all:
-        if get(one, "name") is name and get(one, "orb") is orb:
+        if (get(one, "name") is name or get(one, "name") is said_with_orb(name, orb)) and get(one, "orb") is orb:
             found = true
             slot_set("apart:orb", orb)
             slot_set("apart:at", otir_k1("again{slot_int_or_zero("again:turns")}", name))
@@ -18095,7 +18673,8 @@ public define strays_told(decls: [table]) -> truth:
 # The program with these functions as they are now: `given` is what the parser made of their
 # text, after the mark of the orb they are in. No functions when there were errors, or when it
 # cannot be told this way.
-public define ast_changed_to_ir(given: [table]) -> IRModule:
+public define ast_changed_to_ir(changed: [table]) -> IRModule:
+    given = with_held(changed)
     nothing = ir_module_new()
     errs_before = compile_errors()
     if length(given) is 0: return looked_through(slot_get("again:module"), slot_get("again:scope"), errs_before)
@@ -18103,13 +18682,19 @@ public define ast_changed_to_ir(given: [table]) -> IRModule:
     slot_set("again:turns", turn)
     slot_set("again:on", 1)
     edit orb = ""
-    edit seen = consts_seen_by("", slot_get("again:consts"))
+    all_consts: [table] = slot_get("again:consts")
+    edit places: table of list of number = {}
+    edit last: table of number = {}
+    none_yet: list of number = []
+    loop i, one in all_consts:
+        name = get(one, "name") as text
+        places[name] = append(get_or(places, name, none_yet), i)
+        last[name] = i
     edit decls: [table] = []
     edit news: table = {}
     loop i, d in given:
         if get(d, "kind") is "OrbMark":
             orb = get(d, "name")
-            seen = consts_seen_by(orb, slot_get("again:consts"))
             continue
         if get(d, "kind") is not "Fn":
             not_again("something other than a function was changed")
@@ -18139,7 +18724,8 @@ public define ast_changed_to_ir(given: [table]) -> IRModule:
         slot_set("apart:tyvars", if has(d, "generics") then get_text_list(d, "generics") else part([""], 0, 0))
         apart = if is_told_apart() then apart_decl(d, orb) else d
         slot_set(otir_k1("topfn", get(apart, "name")), apart)
-        edit one = with_consts(apart, const_names(seen), const_values(seen))
+        seen = consts_seen_by(orb, consts_said_in(apart, all_consts, places, last))
+        edit one = with_consts(apart, where_named(const_names(seen)), const_values(seen))
         if length(edits_of(one)) > 0:
             named = set(one, "edit_type", edits_type(orb, get(one, "name")))
             slot_set(edits_key(orb, get(one, "name")), named)
@@ -18200,6 +18786,7 @@ define again_numbers(given: [table], news: table) -> [table]:
                 made_by(get(d, "name"))
                 num_scan_fn(d)
                 made_by("")
+                _ = num_log_told()
         rounds += 1
         if slot_get_number("num:changed") is 0 or rounds > 99: break
     learnt: [text] = slot_get("again:learnt")

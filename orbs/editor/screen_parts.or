@@ -1,0 +1,282 @@
+# screen_parts - a text, a button or a panel of the game's own screen is taken hold of as the things in the scene are: a press
+# chooses it, the Values panel has what it says and how it looks, and pulled it goes to another edge of the screen.
+#
+# Only what a `.ui` file says, in a program that is followed. What is written there is seen at once, and is one change to undo.
+
+use inspect
+use math
+use os (read_file)
+use palette
+use ui
+use ui_live
+use window
+
+# The part that is chosen, by its place in the file, and those it lies in, the nearest first. `box` is where it is seen, in pixels.
+type ChosenPart: file: text, line: number, kind: text, holders: list of ToldAt, box: Vec4
+
+# One write in a file: the whole of it before. `at_undo` is how many changes of the scene there were then, so that the newest of both is taken back first.
+type PartWrite: file: text, line: number, name: text, before: text, after: text, at_undo: number
+
+# What the hand and the panel have of the game's screen. `from` is where the press was that may become a pull.
+public type ScreenParts: seen: list of SeenPart, chosen: maybe ChosenPart, from: maybe Vec2, goes: truth, done: list of PartWrite, undone: list of PartWrite
+
+type PartWish: writes(text), picks(text), colours(text), adds(text, text), takes_line(text), leaves_it
+
+define no_parts() -> ScreenParts:
+    ScreenParts{seen: [], chosen: none, from: none, goes: false, done: [], undone: []}
+
+# What only holds others is not pressed, for then nothing behind it could be. A panel is seen, and one that fills the screen is a ground.
+define is_to_press(p: SeenPart, s: Screen) -> truth:
+    if length(p.told) is 0 or p.wide > s.width * 0.8 and p.tall > s.height * 0.8: return false
+    has(["panel", "card", "slot", "pane"], p.told[0].kind) or not any(ui_kinds(), (k: UiKind) -> truth: k.name is p.told[0].kind and k.holds)
+
+# The one under a point, and out from it to the first that is something by itself.
+define part_under(parts: list of SeenPart, s: Screen, at: Vec2) -> maybe ChosenPart:
+    choose told_part_at(parts, at.x, at.y):
+        none then none
+        some(found) then:
+            edit i = place_in(parts, found)
+            loop while i >= 0 and not is_to_press(parts[i], s): i = parts[i].inside
+            if i < 0 then none else some(chosen_part(parts, i))
+
+define place_in(parts: list of SeenPart, found: SeenPart) -> number:
+    loop i, p in parts where p.view is found.view and p.way is found.way: return i
+    -1
+
+define chosen_part(parts: list of SeenPart, i: number) -> ChosenPart:
+    p = parts[i]
+    edit holders: list of ToldAt = []
+    edit out = p.inside
+    loop while out >= 0:
+        holders = holders + parts[out].told
+        out = parts[out].inside
+    ChosenPart{file: p.told[0].file, line: p.told[0].line, kind: p.told[0].kind, holders: holders, box: vec4(p.x, p.y, p.x + p.wide, p.y + p.tall)}
+
+# Of several that one line says, as in `each`, the one nearest to where it was.
+define follow_part(c: ChosenPart, parts: list of SeenPart) -> ChosenPart:
+    edit out = c
+    edit least: f32 = 1000000
+    loop i, p in parts where length(p.told) > 0 and p.told[0].file is c.file and p.told[0].line is c.line:
+        far = abs(p.x - c.box.x) + abs(p.y - c.box.y)
+        if far < least:
+            least = far
+            out = chosen_part(parts, i)
+    out
+
+define write_part(edit ps: ScreenParts, undos: number, file: text, line: number, name: text, value: text) -> truth:
+    before = ui_write(file, line, name, value)
+    if before is "": return false
+    after = read_file(file)
+    ps.undone = []
+    n = length(ps.done)
+    # A word that is written letter by letter is one change.
+    if n > 0 and ps.done[n - 1].file is file and ps.done[n - 1].line is line and ps.done[n - 1].name is name and ps.done[n - 1].after is before and ps.done[n - 1].at_undo is undos: ps.done[n - 1].after = after
+    else: ps.done = append(ps.done, PartWrite{file: file, line: line, name: name, before: before, after: after, at_undo: undos})
+    true
+
+# Is the newest change one of these, with so many in the scene?
+define is_part_newest(ps: ScreenParts, undos: number) -> truth: length(ps.done) > 0 and ps.done[length(ps.done) - 1].at_undo >= undos
+
+# So many of them go along to the next version of the program.
+define last_writes(all: list of PartWrite) -> list of PartWrite: part(all, max(0, length(all) - 20), length(all))
+
+define undo_part(edit ps: ScreenParts):
+    one = ps.done[length(ps.done) - 1]
+    ui_put_back(one.file, one.before)
+    ps.done = part(ps.done, 0, length(ps.done) - 1)
+    ps.undone = append(ps.undone, one)
+
+define redo_part(edit ps: ScreenParts):
+    one = ps.undone[length(ps.undone) - 1]
+    ui_put_back(one.file, one.after)
+    ps.undone = part(ps.undone, 0, length(ps.undone) - 1)
+    ps.done = append(ps.done, one)
+
+# A picture of it. The mouse that presses or pulls a part is nobody else's. `chose` is told when another one is chosen.
+define parts_turn(edit ps: ScreenParts, s: Screen, unit: f32, undos: number) -> (Screen, truth):
+    fresh = told_parts()
+    if length(fresh) > 0: ps.seen = fresh
+    at = vec2(s.mouse_x, s.mouse_y)
+    edit chose = false
+    edit is_mine = ps.from is not none
+    choose ps.chosen:
+        some(c) then ps.chosen = some(follow_part(c, ps.seen))
+        none then _ = 0
+    if pressed(s, "mouse_left"):
+        found = part_under(ps.seen, s, at)
+        ps.chosen = found
+        ps.goes = false
+        ps.from = if found is none then none else some(at)
+        chose = found is not none
+        is_mine = chose
+    choose ps.from:
+        none then _ = 0
+        some(from) then:
+            if held(s, "mouse_left") and distance2(from, at) > 8 * unit: ps.goes = true
+            if not held(s, "mouse_left"):
+                if ps.goes: moves_to(edit ps, undos, edge_at(at.x, at.y, s.width, s.height))
+                ps.from = none
+                ps.goes = false
+    if ps.chosen is not none and pressed(s, "escape"):
+        ps.chosen = none
+        return (Screen{..s, events: keep(s.events, (e: Event) -> truth: e.key is not "escape")}, false)
+    if not is_mine: return (s, chose)
+    (Screen{..s, events: keep(s.events, (e: Event) -> truth: not starts_with(e.what, "mouse") and not starts_with(e.what, "finger")), down: keep(s.down, (key: text) -> truth: key is not "mouse_left")}, chose)
+
+# Only the outermost in its file has a place on the screen, so with a word goes the panel it stands in.
+define moves_to(edit ps: ScreenParts, undos: number, edge: text):
+    choose ps.chosen:
+        none then _ = 0
+        some(c) then:
+            loop t in [ToldAt{file: c.file, line: c.line, kind: c.kind}] + c.holders:
+                if any(ui_values(t.file, t.line), (v: UiValue) -> truth: v.name is "at") or any(ui_may_have(t.kind, length(c.holders) is 0 or t is c.holders[length(c.holders) - 1]), (v: UiValue) -> truth: v.name is "at"):
+                    if write_part(edit ps, undos, t.file, t.line, "at", edge): return
+
+# --- What is seen of it ---
+
+define place_among(names: list of text, one: text) -> number:
+    example place_among(["a", "b"], "b") is 1
+    loop i, n in names where n is one: return i
+    -1
+
+define as_name(word: text) -> text:
+    example as_name("top_left") is "Top left"
+    if word is "" then "" else "{upper(part(word, 0, 1))}{replace(part(word, 1, length(word)), "_", " ")}"
+
+# Marks round the chosen one, as round a thing, and where it would come to while it is pulled.
+define part_marks given wish (ps: ScreenParts, s: Screen, unit: f32) -> list of Part<wish>:
+    choose ps.chosen:
+        none then []
+        some(c) then:
+            round = marks_round(c.box, unit, 6, white_tint)
+            if not ps.goes: round
+            else:
+                i = place_among(ui_edges(), edge_at(s.mouse_x, s.mouse_y, s.width, s.height))
+                wide = c.box.z - c.box.x
+                tall = c.box.w - c.box.y
+                x = 14 * unit + (s.width - 28 * unit - wide) * (i % 3) / 2
+                y = 14 * unit + (s.height - 28 * unit - tall) * floor(i / 3) / 2
+                round + marks_round(vec4(x, y, x + wide, y + tall), unit, 0, accent_tint)
+
+define marks_round given wish (box: Vec4, unit: f32, off: f32, colour: Vec4) -> list of Part<wish>:
+    wide = (box.z - box.x) / unit + off * 2
+    tall = (box.w - box.y) / unit + off * 2
+    long = min(14, min(wide, tall) / 3)
+    at_corner = (x: f32, y: f32, across: f32, down: f32) -> list of Vec2: [vec2(x + across * long, y), vec2(x, y), vec2(x, y + down * long)]
+    corners = [at_corner(1, 1, 1, 1), at_corner(wide - 1, 1, -1, 1), at_corner(1, tall - 1, 1, -1), at_corner(wide - 1, tall - 1, -1, -1)]
+    loop c in corners: collect over((box.x + box.z) / 2, box.w + off * unit, tinted(trace(wide, tall, c), colour))
+
+white_tint = Vec4{x: 0.97, y: 0.97, z: 0.97, w: 1}
+accent_tint = Vec4{x: 0.45, y: 0.72, z: 1, w: 1}
+
+tone_names = ["quiet", "accent", "good", "bad", "warning"]
+
+# What it says and how it looks, a row for each. What is code is only shown: that is changed in the file.
+define part_shown(c: ChosenPart, wide: f32) -> list of Part<PartWish>:
+    has_now = ui_values(c.file, c.line)
+    more = keep(ui_may_have(c.kind, length(c.holders) is 0), (m: UiValue) -> truth: not any(has_now, (v: UiValue) -> truth: v.name is m.name))
+    name = cut_after(sized(words(as_name(c.kind)), 19), 1)
+    where = cut_after(small(toned(words("{c.file}, line {c.line}"), quiet_tint)), 1)
+    head = row([icon("=star", 16), gap(8), grow(column([name, where], gap: 0), least: 40)], gap: 2)
+    rows = loop v in has_now: collect part_row(v, wide - 14)
+    adds = loop m in more: collect Part{..quiet(card([grow(words(as_name(m.name)))], adds(m.name, begins_as(m)))), pad: 5}
+    foot = if length(adds) is 0 then [] else [divider(), opens_menu(Part{..quiet(card([grow(row([toned(icon("add", 14), quiet_tint), grow(words("Add"))], gap: 4))], leaves_it)), pad: 0}, adds, wide: 180)]
+    [head] + rows + foot
+
+define part_row(v: UiValue, wide: f32) -> Part<PartWish>:
+    named = 74
+    name = column([cut_after(toned(words(as_name(v.name)), quiet_tint), 1)], wide: named)
+    room = wide - named - 26
+    away = if v.sort is "" or v.name is "says" then gap(22) else tip(Part{..quiet(card([toned(icon("revert", 14), quiet_tint)], takes_line(v.name))), pad: 4}, "As it is by itself")
+    names = if v.sort is "edge" then ui_edges() else tone_names
+    does = choose v.sort:
+        "" then cut_after(toned(words(v.value), quiet_tint), 1)
+        "truth" then toggle("", v.value is "true", picks(v.name))
+        "edge" then dropdown("", loop n in names: collect as_name(n), place_among(names, v.value), picks(v.name))
+        "tone" then dropdown("", loop n in names: collect as_name(n), place_among(names, v.value), picks(v.name))
+        "colour" then colour_field("", colour_in(v.value), colours(v.name))
+        _ then field("", v.value, writes(v.name), most: 200)
+    row([name, column([does], wide: room), gap(4), away], gap: 0)
+
+# A colour as a file of the screen has it: `vec4(1, 0.8, 0.4, 1)`.
+define colour_in(written: text) -> Vec4:
+    example colour_in("vec4(1, 0.5, 0, 1)") is vec4(1, 0.5, 0, 1)
+    n = loop one in split(replace(replace(written, "vec4(", ""), ")", ""), ","): collect as_size(trim(one))
+    if length(n) is 4 then vec4(n[0], n[1], n[2], n[3]) else vec4(1, 1, 1, 1)
+
+define colour_said(c: Vec4) -> text:
+    example colour_said(vec4(1, 0.5, 0, 1)) is "vec4(1, 0.5, 0, 1)"
+    short = (v: f32) -> text: "{to_whole(round(v * 1000)) / 1000}"
+    "vec4({short(c.x)}, {short(c.y)}, {short(c.z)}, {short(c.w)})"
+
+# What a value is when it is added, so that it is seen that it came.
+define begins_as(v: UiValue) -> text:
+    choose v.sort:
+        "text" then "Text"
+        "truth" then "true"
+        "edge" then "centre"
+        "tone" then "accent"
+        "colour" then "vec4(1, 0.8, 0.4, 1)"
+        _ then if v.name is "size" then "24" else if v.name is "wide" or v.name is "tall" then "240" else "12"
+
+define part_did(edit ps: ScreenParts, undos: number, d: Did<PartWish>):
+    choose ps.chosen:
+        none then _ = 0
+        some(c) then:
+            choose d.what:
+                writes(name) then _ = write_part(edit ps, undos, c.file, c.line, name, d.written)
+                picks(name) then:
+                    sorts = loop v in ui_values(c.file, c.line) where v.name is name: collect v.sort
+                    sort = if length(sorts) > 0 then sorts[0] else ""
+                    value = if sort is "truth" then (if d.on then "true" else "false") else if sort is "edge" then ui_edges()[d.pick] else tone_names[d.pick]
+                    _ = write_part(edit ps, undos, c.file, c.line, name, value)
+                colours(name) then:
+                    loop v in ui_values(c.file, c.line) where v.name is name: _ = write_part(edit ps, undos, c.file, c.line, name, colour_said(colour_from(d.written, colour_in(v.value))))
+                adds(name, value) then _ = write_part(edit ps, undos, c.file, c.line, name, value)
+                takes_line(name) then _ = write_part(edit ps, undos, c.file, c.line, name, "")
+                leaves_it then _ = 0
+
+define part_tall(c: ChosenPart, row_high: f32) -> f32: 60 + (length(ui_values(c.file, c.line)) + 1) * (row_high + 6) + 12
+
+# --- Tests ---
+
+type PartTestWish: goes
+
+define part_test_screen(x: number, y: number, events: list of Event, down: list of text) -> Screen: Screen{width: 800, height: 600, scale: 1, time: 0, step: 0.016, events: events, down: down, mouse_x: x, mouse_y: y}
+
+# A panel with a row in it that has two words, as a file says it, and a view of somebody else.
+define part_test_seen() -> list of SeenPart:
+    edit ui = new_ui()
+    two: list of Part<PartTestWish> = [part_told("words", "", says: "One", wide: 90, told_in: "ui/none.ui", told_line: 4), words("not told")]
+    in_row: list of Part<PartTestWish> = [part_told("row", "", inside: two, told_in: "ui/none.ui", told_line: 3)]
+    watch_told(true)
+    _ = ask(edit ui, part_test_screen(0, 0, [], []), screen([part_told("panel", "", inside: in_row, at: [Edge.top_left], told_in: "ui/none.ui", told_line: 1)]))
+    watch_told(false)
+    told_parts()
+
+define test_a_part_of_the_screen_is_chosen_by_a_press():
+    edit ps = no_parts()
+    ps.seen = part_test_seen()
+    line_of = (now: ScreenParts) -> number:
+        choose now.chosen:
+            some(c) then c.line
+            none then 0
+    middle = (says: text) -> Vec2:
+        edit out = vec2(0, 0)
+        loop p in ps.seen where p.says is says: out = vec2(p.x + p.wide / 2, p.y + p.tall / 2)
+        out
+    press = (at: Vec2) -> Screen: part_test_screen(at.x, at.y, [Event{what: "mouse_down", key: "mouse_left", x: at.x, y: at.y}], ["mouse_left"])
+    (left, chose) = parts_turn(edit ps, press(middle("One")), 1, 0)
+    require chose and line_of(ps) is 4 and not pressed(left, "mouse_left")
+    # The row is not seen, so it is the panel that it lies in.
+    _ = parts_turn(edit ps, press(middle("not told")), 1, 0)
+    require line_of(ps) is 1
+    # Beside it all the press is for the scene.
+    (free, chose_none) = parts_turn(edit ps, press(vec2(700, 500)), 1, 0)
+    require not chose_none and line_of(ps) is 0 and pressed(free, "mouse_left")
+
+define test_the_newest_change_is_taken_back_first():
+    edit ps = no_parts()
+    require not is_part_newest(ps, 0)
+    ps.done = [PartWrite{file: "ui/none.ui", line: 1, name: "says", before: "a", after: "b", at_undo: 2}]
+    require is_part_newest(ps, 2) and not is_part_newest(ps, 3)

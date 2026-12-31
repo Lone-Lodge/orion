@@ -120,4 +120,21 @@ printf 'dash = "git:--upload-pack=x"\n' >> Orbit.toml
 cp Orbit.toml.kept Orbit.toml; printf 'compiler = "git:%s"\n' "$(np "$BPKG")" >> Orbit.toml
 "$ORBIT" get 2>&1 | grep -qF "which is a setting" || fail "a package in place of the compiler"
 
+cp Orbit.toml.kept Orbit.toml
+
+# Code that is swapped after it was fetched is not built, whichever file it is, and `get` does not take it for good.
+grep -q '^cpkg .* sha256:' Orbit.lock || fail "no fingerprint in Orbit.lock"
+stopped() { "$ORBIT" run src/main.or main > said.txt 2>&1 && return 1; grep -qF "orbs_pkg/$1 are not the ones" said.txt; }
+cp orbs_pkg/cpkg/lib.or kept.or; sed 's/15/16/g' kept.or > orbs_pkg/cpkg/lib.or
+stopped cpkg || { cat said.txt; fail "swapped code was built"; }
+"$ORBIT" get > said.txt 2>&1 && fail "orbit get took swapped code for good"
+cmp -s Orbit.lock Orbit.lock.kept || fail "orbit get wrote swapped code into the lock"
+cp kept.or orbs_pkg/cpkg/lib.or; mkdir orbs_pkg/cpkg/more; echo x > orbs_pkg/cpkg/more/new.txt
+stopped cpkg || fail "a file that came later was not seen"
+rm -r orbs_pkg/cpkg; mkdir orbs_pkg/other; cp kept.or orbs_pkg/other/lib.or
+"$ORBIT" get > said.txt 2>&1 || { cat said.txt; fail "what is right was not fetched again"; }
+"$ORBIT" run src/main.or main > said.txt 2>&1; grep -qF "does not say what is in orbs_pkg/other" said.txt || fail "a package that nobody fetched"
+rm -r orbs_pkg/other
+"$ORBIT" run src/main.or main >/dev/null 2>&1; [ $? = 42 ] || fail "it does not run with the right files back"
+
 echo "  packages: get/lock/transitive/update all hold (41 -> 41 -> 42)"

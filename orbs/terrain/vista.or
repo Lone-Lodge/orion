@@ -17,7 +17,7 @@
 use gpu
 use math
 use render
-use water (Ring, WaterRings, Sea, SeaNow, ShoreSpot, Swell, Veil, Wash, foam_seen, from_below, new_rings, new_sea, new_veil, rings_at, rings_told, rolled_over, threads, veiled_by, wash_at)
+use water (Fall, FallView, Ring, WaterRings, Sea, SeaNow, ShoreSpot, Swell, Veil, Wash, a_fall, draw_falls, falls_along, foam_seen, from_below, new_fall_view, new_rings, new_sea, new_veil, rings_at, rings_told, rolled_over, threads, veiled_by, wash_at)
 use shader
 use shape
 
@@ -55,7 +55,7 @@ public type LandStyle: ground: text, water: text, leaves: text, trees: list of M
 
 type Looks: near: maybe Look, ground: Look, water: Look, mirrors: list of Look, far: Look, tree: Look, grove: Look, shift: Work, glide: Work
 
-public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of WildPlant>, herbs_begun: Begun<list of WildPlant>, ground_sent: Sent<Field>, woods_sent: Sent<Wood>, herbs_sent: Sent<Wood>, spots: Given, net: Model, coarse_net: Model, shore_net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, gliding: Gliding, sea: Sea, rings: WaterRings, turn: number, left: number, bare: f32, veil: Veil
+public type Vista: home: Home, eye: Vec3, over: f32, ground: Roam<Field>, woods: Roam<Wood>, herbs: Roam<Wood>, ground_begun: Begun<Rows>, woods_begun: Begun<list of WildPlant>, herbs_begun: Begun<list of WildPlant>, ground_sent: Sent<Field>, woods_sent: Sent<Wood>, herbs_sent: Sent<Wood>, spots: Given, net: Model, coarse_net: Model, shore_net: Model, growth: Growth, groves: Groves, tufts: Copies, looks: Looks, gliding: Gliding, sea: Sea, rings: WaterRings, turn: number, left: number, bare: f32, veil: Veil, falls: list of Fall, falls_from: list of number, fall_view: FallView
 
 # Squares of ground that somebody has changed, on their way from how they were to how they are: they glide there instead of
 # taking a step each time new ones are made. What is made waits in `held` until all that was changed is there, so that no
@@ -130,7 +130,7 @@ public define new_vista(far: f32 = 12000, room: number = 700, fine: f32 = 2, gro
             tree: own_form(shader_of(stand_tree), own.leaves),
             grove: own_form(shader_of(stand_grove), own.leaves), shift: work(shader_of(shift_over)), glide: work(shader_of(glide_over))},
         gliding: Gliding{held: [], since: 0, ways: [], goal: keep_room(spots, way_count * corner_count), on_card: [], at: 0},
-        sea: new_sea(vec3(0, 0, 0), 0), rings: new_rings(), turn: 0, left: 1, bare: 0, veil: new_veil()}
+        sea: new_sea(vec3(0, 0, 0), 0), rings: new_rings(), turn: 0, left: 1, bare: 0, veil: new_veil(), falls: [], falls_from: [], fall_view: new_fall_view()}
 
 # How it looks when nobody has said otherwise, to change some of.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -157,6 +157,15 @@ define left_out(trees: list of Mesh) -> list of Sprout: loop i, m in trees where
 # A triangle that covers nothing.
 define unseen_mesh() -> Mesh:
     Mesh{corners: loop _i in 0 until 3: collect Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: trunk_mark}, faces: [Face{a: 0, b: 1, c: 2}]}
+
+define test_a_river_over_a_cliff_falls():
+    # A high piece of land with a steep side, and a river drawn out over its edge.
+    high = Line{..draw_land(1, "lift", [vec3(-30, 0, -10), vec3(0, 0, -10), vec3(0, 0, 10), vec3(-30, 0, 10), vec3(-30, 0, 0), vec3(0, 0, 0)]), high: 14, wide: 22}
+    dry = with_lines(new_terrain(11, Nature{..usual_nature(), high: 0, sea: -40}), [high])
+    require length(land_falls(dry)) is 0
+    all = land_falls(with_lines(dry, [high, Line{..draw_land(2, "river", [vec3(-20, 0, 0), vec3(0, 0, 0), vec3(40, 0, 0)]), wide: 5}]))
+    require length(all) > 0 and any(all, (f: Fall) -> truth: drop_of(f) > 5)
+    loop f in all: require f.foot.y < f.lip.y and f.foot.x > f.lip.x
 
 define test_what_is_left_out_is_not_seen():
     all = plain_style()
@@ -561,6 +570,11 @@ public define see(edit v: Vista, home: Home, eye: Vec3, going: Vec3, ms: f32, la
         some(h) then h
         none then high_at(land(square_at(v.ground, home, eye, 0)), vec3(home.east + eye.x, 0, home.south + eye.z))
     v.over = max(eye.y - ground, 0)
+    here = land(square_at(v.ground, home, eye, 0))
+    rivers = loop c in here.courses where c.does is LandDeed.river: collect c.stamp
+    if rivers is not v.falls_from:
+        v.falls = land_falls(here)
+        v.falls_from = rivers
     low_eye = vec3(eye.x, v.over, eye.z)
     flat_eye = vec3(eye.x, 0, eye.z)
     roam_to(edit v.ground, home, low_eye, going)
@@ -970,6 +984,24 @@ public define waters(v: Vista, time: f32 = -1) -> list of Copies:
 define is_shore_near(v: Vista, s: ShownSquare) -> truth:
     s.it.turned.w is 1 and v.ground.things[to_whole(s.it.turned.x)].shore and distance(vec3(s.ball.x, 0, s.ball.z), vec3(v.eye.x, 0, v.eye.z)) < shore_near
 
+# Where the rivers of a land fall: over every edge and down every slope too steep for water to stay on.
+public define land_falls(t: Terrain) -> list of Fall:
+    # no example: takes a page to write out - proven by test_a_river_over_a_cliff_falls
+    edit out: list of Fall = []
+    loop c in t.courses where c.does is LandDeed.river and length(c.line) > 0:
+        last = c.line[length(c.line) - 1]
+        places = append(loop s in c.line: collect vec3(s.from.x, s.level, s.from.y), vec3(last.to.x, last.next_level, last.to.y))
+        halves = append(loop s in c.line: collect s.half, last.next_half)
+        out = out + falls_along(places, halves, clamp(0.25 + last.next_half * 0.12, 0, 1))
+    out
+
+# The falls near the eye, for the end of the list, after `waters`. `ice` is from 0 to 1, and `wind` carries their mist.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define falling_waters(v: Vista, seen: View, ice: f32 = 0, wind: Vec3 = vec3(0, 0, 0)) -> list of Copies:
+    if length(v.falls) is 0: return []
+    from = vec3(v.home.east, 0, v.home.south)
+    draw_falls(v.fall_view, loop f in v.falls: collect Fall{..f, lip: sub(f.lip, from), foot: sub(f.foot, from), ice: ice}, seen, wind)
+
 # The same copies, seen as far away as the ground is and behind the right hills. `render`
 # itself draws nothing beyond 900 metres. Give a `far_look` if they are not to be painted as
 # other things are.
@@ -1307,6 +1339,12 @@ define steep_of(facing: Vec3) -> f32: softly(0.5, 0.8, sqrt(facing.x * facing.x 
 define beach_wash(x: f32, z: f32, deep: f32, steep: f32, level: f32, away: f32, sea: SeaNow, air: Air) -> Wash:
     wash_at(x, z, deep, air.time, beach_tall(level, sea) * (1 - softly(160, 280, away)) * (1 - steep))
 
+# Whether the water goes down a cliff there: then it has no surface, but falls, and `falling_waters` draws it. Ask it before any `if`.
+# no example: runs on the card - proven by tools/screen_test.sh
+public define goes_over(s: Surface) -> truth:
+    over = cross(vec3(change_across(s.own.x), change_across(s.own.y), change_across(s.own.z)), vec3(change_down(s.own.x), change_down(s.own.y), change_down(s.own.z)))
+    abs(over.y) < 0.75 * magnitude(over)
+
 # Water that one sees down through, for a `LandStyle` of your own that lays something on it: `s.on.x` is how deep it is.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define country_lake(s: Surface, air: Air, near_shade: Picture, far_shade: Picture, depths: Picture, mirrors: Picture, blocks: Picture, behind: Picture, sea: SeaNow, rings: list of Ring, mist_picture: Picture) -> Vec4:
@@ -1314,7 +1352,7 @@ public define country_lake(s: Surface, air: Air, near_shade: Picture, far_shade:
     deep = s.on.x
     # How much deeper it is one pixel on: asked before any `if`, as a card wants it.
     falls = abs(change_across(deep)) + abs(change_down(deep))
-    if deep < -0.8: return vec4(0, 0, 0, 0)
+    if goes_over(s) or deep < -0.8: return vec4(0, 0, 0, 0)
     away = distance(p, air.eye)
     # Into the water that is painted on the ground. Only one of the two is worked out where the other cannot be seen, and
     # each stands here once: a card has no calls, so what is asked for twice makes the whole look larger and slower.

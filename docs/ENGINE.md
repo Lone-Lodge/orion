@@ -93,7 +93,7 @@ title fallen:
 - **How a thing looks** are components too: `edit paint`, `edit coat`, `edit light`, `edit words`, `edit hidden`, and `under` is what it stands under.
 - **What a model from Blender does** is `edit moves`, the name of a movement in its file, and `send(edit world, PlayMove{to: wolf, move: "Attack"})` has it do one once. Recordings in the folder `moves`, `.bvh` or `.glb`, are for every body on two legs: `moves = "sword/Slash"`, and one made by hand in Animate is `moves/name.move`. Several at once: `moves = "dance + wave on left arm at 0.5"`.
 - **From where it is seen** is a singleton: a system with `edit view: View` sets `view.eye`. Without one it is the thing that has `looks_at`.
-- **Who steers** has `player = 1` in the scene, and gets `hands`: `hands.go`, `holds(hands, "run")`, `presses(hands, "jump")`.
+- **Who steers** has `player = 1` in the scene, and gets `hands`: `hands.go`, `holds(hands, "run")`, `presses(hands, "jump")`. While a part of the screen `takes = all` they are still, and `hands.page` has the sticks, the wheel and the mouse for a page one moves about in, such as a map.
   What one can do is said once: `actions = [action("jump", ["space", "south"], "Jump")]`.
 - **What the mouse is for** follows from what is there. `mouse = locked` hides it and lets it turn the view, `mouse = free` is to point
   with. A part in `ui` that says `takes = mouse` has it free for as long as it is there, and with `takes = all` the keys do not go to the
@@ -180,7 +180,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `actions = [...]` | what one can do, and with which keys |
 | `mouse = locked` | the mouse turns the view; without it, it is `free` to point with |
 | `modes = [...]` | what one does for a while, each with actions and a mouse of its own |
-| `kept_as = "Coins"` | the game is kept by that name when one leaves it, and goes on the next time |
+| `kept_as = "Coins"` | the game and the player's settings are kept by that name when one leaves it, and go on the next time. Leave it when the game gets a new title |
 | `menu_words = swedish()` `menu_look = night()` | the words and the look of the menu. Escape opens it, Start on a pad, and for whoever plays with fingers a small button |
 | `steps_a_second = 60` | how often the systems run |
 | `materials()` | what the things of the scene can be made of |
@@ -260,6 +260,7 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 | `ui/` | what is on the screen, as `.ui`. `ui/coins.ui` goes with `coins.or`: without `use coins` neither is there |
 | `models/` | `model = "lantern"` in a scene looks like `models/lantern.glb`. A `.gltf` or an `.obj` that is put there is made into one, and with Blender on the computer a `.blend`, `.fbx`, `.stl` or `.ply` |
 | `sounds/` | `.wav` and `.ogg`, when the game has its own. An `.mp3`, `.flac` or `.m4a` is made into an `.ogg` with Blender |
+| `marks/` | names the game begins with, as `.png` and `.tune`, in the order that `opening` in `game.config` says |
 | `game.config` | the window, the sound and other settings the game begins with. `first = "menu"` shows the menu while the world is made. `touch = true` under `steering` is for a game that is played with fingers as well: a thumb stick and round buttons come, and a prompt such as `[talk] Talk` is itself what one presses |
 | `Orbit.toml` | the name and version, which Orion it is for, what goes along, how a phone holds it, and under `[allow]` what the orbs of others may reach |
 

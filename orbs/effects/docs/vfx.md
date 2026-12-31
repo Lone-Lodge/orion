@@ -74,6 +74,7 @@ define frame(it: State, s: Screen) -> State:
 | for a program | `new_vfx` `stir` `lights` `clear_air` `busy_of` |
 | effects as text | `learn_effect` `effect_names` `effects_made` `add_form` `points_on` `add_model` |
 | one in another way | `vary_effect(edit fx, "camp", "fire", Tuning{high: 0.6, parts: {"smoke": 0.3}})`: larger, higher, longer, calmer, brighter, faster, in a wind of its own, and more or less of a part |
+| what a volume meets | `flare_up` |
 | once | `set_off`, and in short `burst` `dust_cloud` `sparks` `water_splash` |
 | for every picture | `keep_up`, and in short `fire` `smoke` `spray` `gust` `blown` |
 | the world around it | `around` `vfx_stands` `on_ground` |
@@ -87,7 +88,7 @@ words, and `learn_effect` changes them as any other.
 
 ## The words
 
-An effect has parts, blows and lamps. Each `part` is one kind of mote.
+An effect has parts, blows, lamps and volumes. Each `part` is one kind of mote.
 
 | where and when | | unless said |
 |---|---|---|
@@ -120,6 +121,7 @@ An effect has parts, blows and lamps. Each `part` is one kind of mote.
 | `shines` | the colour a `puff` glows with | fire |
 | `bends` | how many metres a `haze` or `ripple` moves what is seen through it | |
 | `long` `spin` `soft` | seconds of its way a `streak` shows, turns, and how soft it meets walls | |
+| `stands` | for a `model`: it shoots up out of the ground and stands there, as ice does, and does not tumble | no |
 | `flickers` `varies` `front` | 0 to 1, colours that differ, and metres nearer when it is decided what is in front | 0 |
 
 `pulls`, `sizes`, `fades`, `glows` and `colours` take one to four values that are spread over the
@@ -137,7 +139,40 @@ A `blow` does something to the air: `go` and `along` push it, `heat` `smoke` `we
 blows it apart and `clears` makes a hole in the mist, `wide` metres of it from `after` for as long as it
 `lasts`. With `jet = true` it goes as far as the `way` takes it. A `lamp` has `at`, `reach`, `colour`,
 `after` and `lasts`, and with `go`, `along` and `falls` it flies as a stone would that was thrown when the effect
-began: beside a part that does the same and `follows` 0, as in `firework`.
+began: beside a part that does the same and `follows` 0, as in `firework`. `ahead` puts a lamp or a part so many times the `way` in front of
+where the effect is.
+
+## Volumes
+
+A `volume` is fire, frost or dust with a depth of its own: one body, and each pixel looks into it a step at a time, so that one sees down between
+its folds. It suits what goes on just before the eye. A `puff` is cheaper far away.
+
+```
+effect shield:
+    volume wall:
+        fills = dome
+        wide = 1.15
+        flows = 1.6
+        colours = [(1, 0.8, 0.45), (1, 0.45, 0.1), (0.85, 0.14, 0.02), (0.3, 0.03, 0.01)]
+        glows = [4.5, 1.2, 0.4, 0.05]
+```
+
+| | | unless said |
+|---|---|---|
+| `fills` | a `stream` that begins at a point, opens along the `way` and ends where that does, a `dome` that is held up towards the `way`, or a `ball` | `ball` |
+| `wide` `thick` | how far out it goes, and how much of that the wall of a dome is | 1, 0.08 |
+| `flows` `folds` `whirl` | metres a second, how many folds there are across it, and how much they are bent | 3, 3, 0.7 |
+| `colours` `glows` | one to four, from what is hottest to what is nearly out | fire |
+| `covers` `lit` | how much it hides, and how much of the light of the world it shows: 1 for frost, dust and mist, that are cold | 0.5, 0 |
+| `after` `lasts` | with `set_off`: when it begins, and how long it is fed | 0, 0.5 |
+
+It never pops. A stream shoots out, and lets go of its beginning when nobody keeps it up any more; the others grow in and burn out. `much` says how hard
+it burns, so that a shield can be held at 0.4 and flare to 1.5.
+
+It burns hottest where something solid stands in it or behind it, by itself. `flare_up(edit fx, at, hard)` tells it of a blow: a hot spot there, that a dome
+flows away from, and a ring that goes out over it.
+
+Light that reaches skin and thin parts is said with a `lamp` beside it, as for all else. What it does in there is `shone_through` in `render`.
 
 ## For a small game or a slow card
 

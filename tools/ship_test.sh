@@ -61,6 +61,22 @@ if [ $tag = macos ]; then
     codesign --verify "dist/boat/Bo & the boat.app" || fail "the app is not signed"
 fi
 
+# What is large lies beside the program, so that a new version of the code is a small one to fetch, and `orbit package` says how small.
+mkdir "$WORK/large" && cd "$WORK/large"
+head -c 3000000 /dev/urandom > large.bin
+for word in one two; do
+    printf 'define main():\n    print_line("%s {bytes_count(embed "large.bin")}")\n' $word > heavy.or
+    "$ORBIT" package heavy.or > said.txt 2>&1 || { cat said.txt; fail "a program with a large file is not packaged"; }
+done
+heavy="$(ls dist/heavy/heavy dist/heavy/heavy.exe dist/heavy/*.app/Contents/MacOS/heavy 2> /dev/null | head -1)"
+[ "$("$heavy" | tr -d '\r')" = "two 3000000" ] || fail "a program does not read its large file"
+grep -q "fetches at most [01]\.[0-9] of [2-9]\.[0-9] MB" said.txt || { cat said.txt; fail "a new line of code is not a small update"; }
+if [ $tag != macos ]; then
+    rm -r dist/heavy/beside
+    ! "$heavy" > gone.txt 2>&1 && grep -q "belongs beside this program and is not there" gone.txt || fail "it does not say that its large file is gone"
+fi
+cd "$WORK"
+
 # Windows, from here or from elsewhere.
 if grep -q "not for Windows" said.txt; then
     echo "  SKIP the Windows program: no mingw-w64 and lld"
