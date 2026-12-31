@@ -112,9 +112,9 @@ thing hour:
     air = (up: (0.07, 0.09, 0.19), side: (0.09, 0.12, 0.23), sun: (0.14, 0.2, 0.36), sun_at: (0.45, 0.9))
 ```
 
-A thing goes by itself with `goes = (over: 6, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (9, 0, 0))])`, which *Draw its way* in the ring round it writes, see [`travel`](../travel/README.md).
+A thing goes by itself with `goes = (over: 6, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (9, 0, 0))])`, which *Draw its way* in the ring round it writes, see [`travel`](../camera/docs/travel.md).
 
-The game's own pictures are the files that `pictures()` names, `.png` and `.aseprite`, see [`aseprite`](../aseprite/README.md).
+The game's own pictures are the files that `pictures()` names, `.png` and `.aseprite`, see [`aseprite`](../images/docs/aseprite.md).
 
 Fire, smoke and rain are `effect = (name: "fire")` in the scene, see [`particles`](../particles/README.md). A game that keeps a
 sheet of its own gives it to `with_pictures` first, `keep_sheet(with_pictures(sheet))`, and has these and the files of `pictures()` too. *Physics shapes* in the ring shows what the game meets with: a kit or a game tells it in

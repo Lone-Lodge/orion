@@ -55,5 +55,5 @@ gives the leaf as it stands then, for a game that has them open. What `is_of_roo
 - `is_pane` and `is_slate` say which finished parts are windows and roof, for a look of their own.
 - `castle_panes` gives the panes of all that is built, dark glass by themselves: a game puts the sky in them by day and a light behind them by night.
 - `castle_met` answers what a look meets, without going through each stone. `grow_vine` in
-  [`vine`](../../orbs/vine) takes it, and ivy climbs the walls and leaves the windows free.
+  [`vine`](../../orbs/foliage) takes it, and ivy climbs the walls and leaves the windows free.
 - `tips_of` says where the roofs of the towers end, for flags.

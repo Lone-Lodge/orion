@@ -77,8 +77,8 @@ said="$(tr -d '\r' < card | sed -n 's/^drawn.or://p' | sort | tr '\n' ' ')"
 [ "$said" = "4:16~ 4:4~ 5:4~ 7:25 " ] || fail "in a shader: $said"
 
 # The copy that `orbit test` builds is the orb itself.
-said="$(echo "/a/../orbs/sea/__tests_sea.or:3:4=" | bash "$ROOT/tools/covers.sh" --names)"
-[ "$said" = "orbs/sea/lib.or:3:4=" ] || fail "a test beside the orb is not counted for it: $said"
+said="$(echo "/a/../orbs/water/__tests_sea.or:3:4=" | bash "$ROOT/tools/covers.sh" --names)"
+[ "$said" = "orbs/water/sea.or:3:4=" ] || fail "a test beside the orb is not counted for it: $said"
 
 # The page, with the tests that stand in it, and what makes its file.
 for name in covers_view covers; do

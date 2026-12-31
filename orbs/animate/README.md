@@ -14,7 +14,7 @@ then on. A game with [`adventure`](../adventure/README.md) has the tool by itsel
 - **Mix in** puts something of another move in this one, in the arms alone or in all but the legs.
 - What is pulled is one change to undo, with **Ctrl Z**. **As it was** takes away all that was put right about a part in a move.
 
-It is written as `posture` on the thing in the scene, which [`posture`](../posture/README.md) describes, so an AI can write it as well.
+It is written as `posture` on the thing in the scene, which [`posture`](../motion/docs/posture.md) describes, so an AI can write it as well.
 
 ## The window
 
@@ -35,7 +35,7 @@ figure, to look at moves with.
   has an end on both sides, for how steep it is there; with Ctrl only one of them is pulled. "To the next star" it goes softly, straight, or is still until then.
 - **Says here** has the game told something at that moment, as "hit" when a sword strikes: `system struck(it: MoveSays)` hears `it.from` and `it.says`.
 - It lies in `moves/my move.move`, as text an AI can write too, and whoever has two legs can do it: it is in the ring round them, and `moves = "my move"` or
-  `PlayMove` has them do it. See [`movebook`](../movebook/README.md).
+  `PlayMove` has them do it. See [`movebook`](../motion/docs/movebook.md).
 
 ## Several at once
 

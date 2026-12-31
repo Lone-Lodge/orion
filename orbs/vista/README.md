@@ -25,11 +25,11 @@ draw_scene(edit render, view, scenery(v) + houses + waters(v))
   cobbles: `cobble_at` gives each its own shape and colour, the edge is ragged, and what grows there comes in between the
   outermost. It costs no pieces, and only the pixels that show a road.
 - **Waves roll in to the shore**, rise as it gets shallow, break, wash up and draw back, with foam, and the sand is dark and shiny after them. All of it is reckoned from place and time (`wash_at` in
-  [`sea`](../sea)), so a program knows it too. `let_blow(edit v.sea, wind, rolls)` makes them higher (`beach_tall`), and lakes and rivers high up only lap.
+  [`sea`](../water/docs/sea.md)), so a program knows it too. `let_blow(edit v.sea, wind, rolls)` makes them higher (`beach_tall`), and lakes and rivers high up only lap.
   Where they come in close to the eye the net of the water is half a metre wide (`shore_faces`), so that `waters` may give one more list.
-  Who is in the water leaves rings and a wake: tell `Vista.rings` with `stirs` and `wades` of [`sea`](../sea), and give `waters` the time.
+  Who is in the water leaves rings and a wake: tell `Vista.rings` with `stirs` and `wades` of [`sea`](../water/docs/sea.md), and give `waters` the time.
   `washed_to` says how high the water stands now, with the wave that is there.
-  `is_washed` says whether a wave stands over a place now: with `wash_where` in [`tracks`](../tracks) the waves take the prints in the sand, as in Bramblewick.
+  `is_washed` says whether a wave stands over a place now: with `wash_where` in [`tracks`](../foliage/docs/tracks.md) the waves take the prints in the sand, as in Bramblewick.
   Against what is steep or stands in the water (rocks, cliffs, piers) no wave rolls up: the surface rises and sinks there, and foam comes and goes.
 - **With the eye under the surface** `waters` brings the colour of the water, light that plays on the bottom and the sky in a window overhead. Give clouds before it in the list.
 - **Too steep for grass is rock**, split along flat sides.
@@ -51,10 +51,10 @@ sent again.
 |---|---|
 | the country | `new_vista` `see` `scenery` `waters` `changed_in` `is_settled` `is_ground_new` |
 | to stand on | `height_in` `water_in` |
-| waves | `v.sea`, a `Sea` of [`sea`](../sea) that the game rolls: put it in before `scenery` in each picture. Still water until then |
+| waves | `v.sea`, a `Sea` of [`sea`](../water/docs/sea.md) that the game rolls: put it in before `scenery` in each picture. Still water until then |
 | roads in the ground | `cobble_at` |
 | things of a game | `new_stock` `put_things` `take_things` `seen_far` `far_look` |
-| a look of its own | `Style`, the last thing `new_vista` takes: pixels for ground, water and leaves, and the trees. `plain_style` is what it changes, `shedding` makes its trees drop their leaves as `Vista.bare` goes to 1 (`sheds` tells the pixels which are leaves), `leaving_out` leaves some of the trees to somebody else, as [`woodland`](../woodland), and `country_skin` `is_country_water` `country_water` `country_lake` are what those pixels begin with |
+| a look of its own | `LandStyle`, the last thing `new_vista` takes: pixels for ground, water and leaves, and the trees. `plain_style` is what it changes, `shedding` makes its trees drop their leaves as `Vista.bare` goes to 1 (`sheds` tells the pixels which are leaves), `leaving_out` leaves some of the trees to somebody else, as [`woodland`](../foliage/docs/woodland.md), and `country_skin` `is_country_water` `country_water` `country_lake` are what those pixels begin with |
 
 ## Numbers
 
