@@ -169,6 +169,7 @@ async function openPage(file, first, counts) {
     GPUBufferUsage: flags, GPUTextureUsage: flags, GPUShaderStage: flags, GPUMapMode: flags,
   };
   inside.Worker = workersOf(page);
+  inside.File = File;
   inside.Blob = class extends Blob { constructor(parts, kind) { super(parts, kind); this.parts = parts; } };
   inside.URL = Object.assign(class extends URL {}, { createObjectURL: (blob) => blob.parts.join(''), revokeObjectURL: nothing });
   inside.globalThis = inside;
