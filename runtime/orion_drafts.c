@@ -126,7 +126,7 @@ static long long draft_write(slot_draft *draft, const char *key, long long word,
 }
 
 /* Is it worth it? Not where turns run one after another anyway. */
-long long slots_draft_helps(void) { return !aside_here && !draft_now && threads_there(); }
+long long slots_draft_helps(void) { return !aside_here && !draft_now && helpers_there() > 0; }
 
 long long slots_draft_begins(void) {
     slot_draft *draft = (slot_draft *)calloc(1, sizeof *draft);
