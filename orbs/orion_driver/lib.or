@@ -112,20 +112,70 @@ define drv_without_first(src: text) -> text:
     lines = drv_split(src)
     join([""] + part(lines, 1, length(lines)), "\n")
 
-# What a program is given of an orb: the files that begin `with` this, without that line.
-define drv_brings(name: text, wanted: text, roots: [text]) -> text:
+# What a program is given of an orb: the files that begin `with` this, without that line. With `words` only the features
+# that have one of them: `use ai (walk_speed)` gives what finds the way, and not what thinks.
+define drv_brings(name: text, wanted: text, words: [text], roots: [text]) -> text:
     path = drv_resolve_path(name, roots)
     if path is "": return ""
     edit out = part([""], 0, 0)
     package = package_of(path)
     allowed = if package is "" then out else allowed_in(file_read("{project_of(path)}Orbit.toml"), package)
     loop file in drv_orb_files(drv_dirname(path), wanted):
+        src = file_read(file)
+        if length(words) > 0 and not drv_has_word(src, words): continue
         # It becomes a part of the program, which may do anything, so what an orb may reach does not hold it.
         if package is not "" and not drv_list_has(allowed, "native"):
             compile_error("orion: ERROR at {file}:1:0 - `{package}` puts lines of its own into the program, so nobody can tell what it reaches. {drv_allow_it(package, allowed + ["native"])}")
             return ""
-        loop line in drv_split(file_read(file)) where line is not "with {wanted}": out = out + [line, "\n"]
+        loop line in drv_split(src) where line is not "with {wanted}": out = out + [line, "\n"]
     orion_text_join(out)
+
+define drv_has_word(src: text, words: [text]) -> truth: any(drv_split(src), (line: text) -> truth: drv_list_has(words, drv_feature_word(line)))
+
+# What a line gives a game to say: a component, an event or a singleton. "" for all else.
+define drv_feature_word(line: text) -> text:
+    if length(keep(["component ", "event ", "singleton "], (w: text) -> truth: drv_starts(line, w))) is 0: return ""
+    said = drv_top_name(line)
+    if drv_starts(said, "component ") then part(said, 10, length(said)) else said
+
+# The words of the features that an orb brings, wherever it lies.
+define drv_feature_words(orb: text, roots: [text]) -> table of truth:
+    kept = "drv:feature words:{slot_get_number("drv:cnum")}:{orb}"
+    if slot_has(kept): return slot_get(kept)
+    edit out: table of truth = {}
+    path = drv_resolve_path(orb, roots)
+    if path is not "":
+        loop file in drv_orb_sources(drv_dirname(path)) where drv_with(file.src) is "engine":
+            loop line in drv_split(file.src): if drv_feature_word(line) is not "": out[drv_feature_word(line)] = true
+    slot_set(kept, out)
+    out
+
+# The words in the list of a `use`, none when it has no list.
+define drv_words_in(line: text) -> [text]:
+    code = split(line, "#")[0]
+    if not contains(code, "("): return part([""], 0, 0)
+    loop word in split(split(split(code, "(")[1], ")")[0], ","): collect trim(word)
+
+# Which features these sources ask an orb for by a word of theirs. None is all of them: nobody chose.
+define drv_words_of(orb: text, sources: list of text, roots: [text]) -> [text]:
+    edit words = part([""], 0, 0)
+    loop src in sources:
+        loop line in drv_split(src) where drv_use_name(line) is orb and contains(line, "("):
+            loop word in drv_words_in(line) where has(drv_feature_words(orb, roots), word): words = append(words, word)
+    words
+
+# A source without those words, which are for the driver alone: `use character (walks)` hides no name of `character`.
+define drv_unworded(src: text, roots: [text]) -> text:
+    join((loop line in drv_split(src): drv_line_unworded(line, roots)), "\n")
+
+define drv_line_unworded(line: text, roots: [text]) -> text:
+    orb = drv_use_name(line)
+    if orb is "" or not contains(line, "("): return line
+    words = drv_words_in(line)
+    left = loop word in words where not has(drv_feature_words(orb, roots), word): collect word
+    if length(left) is length(words): return line
+    head = trim(split(line, "(")[0])
+    if length(left) is 0 then head else "{head} ({join(left, ", ")})"
 
 define drv_list_has(items: [text], needle: text) -> truth:
     n = length(items)
@@ -855,25 +905,26 @@ define drv_begun(files: list of Source, entry_path: text, roots: [text]) -> text
     # First what the orbs that are features of their own bring (`with engine`), then how it all begins: of those that say
     # it, the one that no other stands on.
     edit brought: list of Source = []
-    # A feature that uses another feature has it whole.
-    edit i = 0
-    loop while i < length(uses):
-        brings = drv_brings(uses[i], "engine", roots)
-        if brings is not "": brought = append(brought, Source{name: uses[i], path: "", src: brings})
-        loop name in drv_uses_of(brings): if not drv_list_has(uses, name): uses = append(uses, name)
-        i += 1
+    # A feature that uses another feature has that too, and what one of them asks for may be more than those before it did.
+    edit grew = true
+    loop while grew:
+        before = loop b in brought: collect b.src
+        said = before + loop f in files: collect f.src
+        loop src in before: loop name in drv_uses_of(src): if not drv_list_has(uses, name): uses = append(uses, name)
+        brought = keep((loop name in uses: collect Source{name: name, path: "", src: drv_brings(name, "engine", drv_words_of(name, said, roots), roots)}), (b: Source) -> truth: b.src is not "")
+        grew = (loop b in brought: collect b.src) is not before
     edit taken: table of truth = {}
     loop name, _ in mine: taken[name] = true
     # What one of them offers with `public` is for the others.
     loop b in brought: loop line in drv_split(b.src) where not drv_starts(line, "public "): taken[drv_top_name(line)] = true
-    given = orion_text_join(loop b in brought: collect drv_says_whose(b, taken, brought))
+    given = orion_text_join(loop b in brought: collect drv_says_whose(b, taken, brought, roots))
     edit begins = ""
     edit stood_on = part([""], 0, 0)
     loop name in uses:
-        start = drv_brings(name, "no main", roots)
+        start = drv_brings(name, "no main", part([""], 0, 0), roots)
         if start is not "": stood_on = stood_on + loop used in drv_uses_of(start) where used is not name: collect used
     loop name in uses:
-        if begins is "" and not drv_list_has(stood_on, name): begins = drv_says_whose(Source{name: name, path: "", src: drv_brings(name, "no main", roots)}, taken, brought)
+        if begins is "" and not drv_list_has(stood_on, name): begins = drv_says_whose(Source{name: name, path: "", src: drv_brings(name, "no main", part([""], 0, 0), roots)}, taken, brought, roots)
     if begins is "": return src
     first = if given is "" then src else drv_filled(src, given, mine, drv_dirname(entry_path))
     loop line in drv_split(given): mine[drv_top_name(line)] = true
@@ -882,20 +933,36 @@ define drv_begun(files: list of Source, entry_path: text, roots: [text]) -> text
 # What an orb puts into a program was written where the program's own names were not known. `goes_with(..)` in it means the
 # one that its orb has, or one it uses, also in a game that calls something of its own the same: there it is `__character.goes_with(..)`,
 # which is the orb also where a value is called `character`.
-define drv_says_whose(brought: Source, taken: table of truth, all: list of Source) -> text:
+define drv_says_whose(brought: Source, taken: table of truth, all: list of Source, roots: [text]) -> text:
     if brought.src is "": return ""
     edit own: table of truth = {}
     loop line in drv_split(brought.src): own[drv_top_name(line)] = true
-    near = append(drv_uses_of(brought.src), brought.name)
-    # What a feature that it uses brings is meant as it stands: `Block` of `flat`, and not the one that `physics` offers.
-    loop b in all where drv_list_has(near, b.name): loop line in drv_split(b.src): own[drv_top_name(line)] = true
+    uses = drv_uses_of(brought.src)
+    near = append(uses, brought.name)
+    # What its orb offers is that one's, and then what a feature that it uses brings is meant as it stands: `Block` of `flat`,
+    # and not the one that `physics` offers.
+    edit besides: table of truth = {}
+    loop b in all where drv_list_has(near, b.name): loop line in drv_split(b.src): besides[drv_top_name(line)] = true
+    offered = drv_offered(brought.name, roots)
     edit whose: table of text = {}
     loop name, _ in taken:
         if name is "" or has(own, name): continue
-        is_type = byte_at(name, 0) >= 65 and byte_at(name, 0) <= 90
-        loop orb in split(slot_get("{if is_type then "expty" else "expby"}:{name}", ""), " ") where orb is not "" and drv_list_has(near, orb): whose[name] = orb
+        if has(offered, name): whose[name] = brought.name
+        else if not has(besides, name): loop orb in uses where has(drv_offered(orb, roots), name): whose[name] = orb
     if length(whose) is 0: return brought.src
     join((loop line in drv_split(brought.src): if drv_use_name(line) is not "" then line else drv_line_says(line, whose)), "\n") + "\n"
+
+# What an orb has `public` before, wherever it lies.
+define drv_offered(orb: text, roots: [text]) -> table of truth:
+    kept = "drv:offered:{slot_get_number("drv:cnum")}:{orb}"
+    if slot_has(kept): return slot_get(kept)
+    edit out: table of truth = {}
+    path = drv_resolve_path(orb, roots)
+    if path is not "":
+        loop file in drv_orb_sources(drv_dirname(path)) where drv_with(file.src) is "":
+            loop line in drv_split(file.src) where drv_starts(line, "public "): out[drv_top_name(line)] = true
+    slot_set(kept, out)
+    out
 
 # The line with the orb said before each of these names where it is called, or is a type.
 define drv_line_says(line: text, whose: table of text) -> text:
@@ -1025,6 +1092,9 @@ define drv_top_name(line: text) -> text:
 define drv_plain(entry_path: text, roots: [text]):
     edit files = drv_own_sources(entry_path, "", [])
     files[length(files) - 1].src = drv_begun(files, entry_path, roots)
+    loop i in 0 until length(files) where contains(files[i].src, "use "): 
+        files[i].src = drv_unworded(files[i].src, roots)
+        slot_set("drv:unworded:{files[i].path}", orion_persist_text(drv_unworded(drv_text(files[i].path), roots)))
     slot_set("drv:is_plain", if any(files, (f: Source) -> truth: has_systems(f.src)) then 1 else 0)
     slot_set("drv:features", [""] + loop f in files where any(files, (g: Source) -> truth: has_systems(g.src)) and f.name is not "": collect f.name)
     if not any(files, (f: Source) -> truth: has_systems(f.src)): return
@@ -1086,7 +1156,8 @@ define drv_text(path: text) -> text:
 
 define drv_read(path: text) -> text:
     src = drv_text(path)
-    if slot_get_number("drv:is_plain") is 1 then slot_get("drv:plain:{path}", src) else src
+    if slot_get_number("drv:is_plain") is 1 then slot_get("drv:plain:{path}", src)
+    else if contains(src, "use ") then slot_get("drv:unworded:{path}", src) else src
 
 # Which files see each other without a `use`.
 define drv_see_features():

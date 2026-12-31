@@ -37,8 +37,19 @@ mv orbs/pond/seen.or seen.kept; printf 'with engine\ntype Kept: size: number\n' 
 mkdir orbs/hill; sed 's/pond/hill/' orbs/pond/Orb.toml > orbs/hill/Orb.toml; printf 'with engine\nuse pond\nuse shore\ncomponent deep: number\ndefine tell() -> number: Kept{size: 3}.size\n' > orbs/hill/high.or; printf "public define hilly() -> number: 1\n" > orbs/hill/lib.or
 printf 'use pond\nuse shore\nuse hill\n' > both.or
 build both.or || fail "a type that another feature puts into the program is taken for one an orb offers"
+# But what its own orb offers is that one's, also when another feature that it uses has a function of the same name.
+printf 'with engine\ndefine kept_now(a: text) -> text: a\ndefine shown() -> text: kept_now("a")\n' > orbs/pond/kept.or; printf 'public define hilly() -> number: 1\npublic define kept_now(a: number, b: number) -> number: a + b\n' > orbs/hill/lib.or
+printf 'with engine\nuse pond\nuse shore\ncomponent deep: number\ndefine tell() -> number: kept_now(1, 2)\n' > orbs/hill/high.or
+build both.or || fail "what an orb offers itself is taken for what another feature puts into the program"
 rm -r orbs/hill orbs/pond/kept.or orbs/shore/kept.or; mv seen.kept orbs/pond/seen.or
 build orbs/pond/fish.or && build orbs/pond/water.or || fail "an orb cannot be read by one of its files"
+# A word of one feature in the list gives that feature and no other, and hides no name of the orb. Without one all of them come.
+mkdir orbs/hill; sed 's/pond/hill/' orbs/pond/Orb.toml > orbs/hill/Orb.toml; printf 'public define hilly() -> number: 1\n' > orbs/hill/lib.or
+printf 'with engine\ncomponent steep: number\ndefine told_steep() -> number: 1\n' > orbs/hill/a.or; printf 'with engine\ncomponent flat_top: number\ndefine told_top() -> number: is_nowhere()\n' > orbs/hill/b.or
+printf 'use pond\nuse shore\nuse hill (steep)\ndefine seen() -> number: hilly() + told_steep()\n' > one.or
+build one.or || fail "a feature that nobody asked for is put into the program"
+sed 's/ (steep)//' one.or > every.or; build every.or && fail "without a list a feature is left out"
+rm -r orbs/hill
 # A choice of a type that the list after `use` leaves out does not stand before a function of that name.
 printf 'public type Bait: still(number, number), gone\n' > orbs/pond/bait.or
 printf 'public define still(a: number, b: number) -> number: a + b\n' > orbs/shore/calm.or

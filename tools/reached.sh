@@ -19,7 +19,7 @@ one() {
         cp -R "$dir" "$out"; mkdir -p "$out/build"; file="$out/${1##*/}"
         for part in name title game.config; do echo "# $part" > "$out/build/orbit.$part"; done
     fi
-    "$ROOT/dist/orion.exe" "$file" "$out.ll" "$ROOT/orbs" "$ROOT/kits" $lib > "$out.log" 2>&1 || said "$1" "$out.log"
+    "$ROOT/dist/orion.exe" "$file" "$out.ll" "$ROOT/orbs" $lib > "$out.log" 2>&1 || said "$1" "$out.log"
     rm -rf "$out" "$out.ll"
 }
 export -f one said

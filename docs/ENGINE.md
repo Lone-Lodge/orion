@@ -224,6 +224,8 @@ An orb or a kit can bring components and systems of its own, in a file in its fo
 | [`arches`](../kits/arches) | how that looks: light stone, moss, old arches and the Orion figure. `stands` is a part of it |
 | [`lampwood`](../kits/lampwood) | or a wood at night, with `lamp` |
 
+`use ai` brings all that `ai` has. `use ai (walk_speed)` brings only the part with that component, the way to go and not the minds, and hides no name of the orb: a game pays for what it asks for.
+
 With these orbs the ring of the editor has the states, minds, goods and talks of the game for the thing one points at, and F3 shows what the nearest figure is, wants and has
 just been through (F4: the next). An orb of your own puts what it has there with a `define state_deeds(g: Game) -> list of PlayDeed` as `gameplay` does. A finished game has neither.
 
