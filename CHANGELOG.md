@@ -1189,6 +1189,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   making anything coarser, and `in_pieces` gives up on what hardly gets coarser, as loose stones, which took seconds.
 - **Pixels given up for nothing come back** - a picture that is late with the fewest pixels tries, now and then, whether finer ones cost anything. Before, one made
   coarse while a land was laid out could stay so.
+- **A game's tests in half the time** - `orbit test` leaves out what a game does not use of the orbs, as `orbit run` does, and is built to be made fast and not to run fast:
+  407 s is 189 s for Bramblewick, with the same tests.
 - **The grass of `terrace` costs less** - its blades are lit as those of a lawn and not as stone, and none lies there twice. It is most of what stands in the 3D template.
 - **Fuller pieces in `detail`** - no group of pieces ends in a nearly empty one, and the last few become one: a vase far away is 1 piece where it was 11.
 - **A fixed size is not dearer than the automatic one** - `fine: 1` or less asks for light in one pixel of four too; `fine: 2` still asks in all. A model in pieces may be a whole pixel off, before 0.6.
@@ -1343,6 +1345,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of
   its own is changed where the scene says it, as `spins` or `own.spins`, and not beside it, where nobody read it.
 - **The keys in the texts are the game's** - the free flight in the editor and in photo mode told of its own, and `[jump]` was left as it is written.
+- **A list of constants never stops a program** - `f([3])` could end in "the program reached for memory that is not its own" in a program made with `-O1`, as `orbit run` makes a
+  large game. Only a list on the heap is asked what it holds.
 - **Craggy stones are cheaper from afar** - one bad step no longer spoils the coarser models of a `fine_model`: as fair to the eye, the rocks of Bramblewick are
   1.6 million triangles in a picture and were 2.8.
 - **Stone from close by looks like stone** - the grain one sees there is small pits, and no longer dark spots as on a hide.
