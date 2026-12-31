@@ -385,7 +385,7 @@ define usage():
     eprint("  measured [name]             " + c_dim("what a program with the orb `palette` measured in its last runs on this computer"))
     eprint("  map <name>                  " + c_dim("what a name is, who uses it and what it uses; an orb: what it offers; other words: a search"))
     eprint("  new <name> [3d | 2d | windowless]  " + c_dim("begin a game: an empty one, one with ground and somebody to steer, or a program without a window"))
-    eprint("  test                        " + c_dim("run the project's tests"))
+    eprint("  test                        " + c_dim("all that is to hold here: what holds is counted, what falls is shown"))
     eprint("  add <orb>                   " + c_dim("add an orb to the program: one of Orion's by its name, or anybody's by its git address, with `@v1.2` for one version. It asks what somebody else's may reach; `--allow net,files` answers ahead"))
     eprint("  orbs [words]                " + c_dim("the orbs there are, with + on those the program uses"))
     eprint("  remove <orb>                " + c_dim("take it out again"))
@@ -723,11 +723,11 @@ define resolve_path() -> text:
         if word is not "" and not starts_with(word, "--"): return word
     main_file()
 
-# The program of the project one stands in: src/main.or, or the file called what the project is.
+# The program of the project one stands in: src/main.or, or the file called what the project is, or main.or.
 define main_file() -> text:
     if file_exists("src/main.or") or not file_exists("Orbit.toml"): return "src/main.or"
     own = nb_setting(nb_lines(read_file("Orbit.toml")), "name", "") + ".or"
-    if file_exists(own) then own else "src/main.or"
+    if file_exists(own) then own else if file_exists("main.or") then "main.or" else "src/main.or"
 
 define cmd_build():
     live_if_said()
@@ -1125,6 +1125,14 @@ define stay_folder(live: text) -> text: live + "_stay"
 
 define stay_room(folder: text) -> text: split(read_file("{folder}/now") + "\n", "\n")[0]
 
+# For tests: nothing is said when it goes well, and what is wrong is told of the file as one knows it.
+define compiled_quietly(compiler: text, args: list of text) -> truth:
+    said = args[1] + ".said"
+    is_good = run_into(said, compiler, args, 600000) is 0
+    if not is_good: print_line(ot_own_names(trim(replace(read_file(said), "\r", ""))))
+    _ = remove_file(said)
+    is_good
+
 # `args` are the source, what is to be written, and the rest. Outside of `orbit run` it only compiles.
 define compiled(compiler: text, args: list of text) -> truth:
     # What the compiler writes is the same for every system, so the second one that is packaged has it already.
@@ -1132,6 +1140,7 @@ define compiled(compiler: text, args: list of text) -> truth:
         kept = path_parent(packaged_to()) + "/program.ir"
         if is_file(kept): return copy_file(kept, args[1]) is 0
         return run_command(compiler, args) is 0 and copy_file(args[1], kept) is 0
+    if slot_has("orbit:tests"): return compiled_quietly(compiler, args)
     if not slot_has("orbit:stays"): return run_command(compiler, args) is 0
     folder: text = slot_get("orbit:stays")
     made_by = sha256_hex(join([compiler, "{size_of(compiler)} {modified_at(compiler)}", args[0]] + part(args, 2, length(args)), "\n"))
@@ -2680,6 +2689,14 @@ define learn_made(root: text, site: text):
     if run_command("bash", ["{root}/tools/learn.sh", "page"]) is not 0: die("orbit: the documentation could not be made")
     write_or_stop(noted, made_from)
 
+define own_pages() -> list of text:
+    lines = nb_lines(read_file("Orbit.toml"))
+    edit files: list of map_file = []
+    loop file in all_below("."):
+        path = part(replace(file, "\\", "/"), 2, length(file))
+        if ends_with(path, ".or") and not contains("/{path}", "/__") or ends_with(path, "/README.md"): files = append(files, map_file{path: path, source: read_file(file)})
+    map_own_pages(files, nb_setting(lines, "title", nb_setting(lines, "name", "Your program")), read_file("README.md"))
+
 define learn_call(site: text, at: text, call: number):
     edit got = ""
     loop:
@@ -2696,6 +2713,10 @@ define learn_call(site: text, at: text, call: number):
     said = part(percent_decode(split(asks[1], "?")[0]), 1, length(asks[1]))
     name = if said is "" then "index.html" else said
     path = "{site}/{name}"
+    # The program one stands in has pages of its own, first of all and made of the code as it is now.
+    if name is "learn.json" and file_exists("Orbit.toml") and not is_dir("orbs/core"):
+        page_answer(call, "200 OK", mime_of(path), "[{join(own_pages(), ",\n")},\n{part(read_file(path), 1, file_size(path))}")
+        return
     if is_under(name) and is_file(path) then page_answer(call, "200 OK", mime_of(path), read_file(path)) else page_answer(call, "404 Not Found", "text/plain", "")
 
 # Whoever starts a command with `--while=file` writes that file now and then, for as long as it is wanted.
@@ -3442,11 +3463,7 @@ define cmd_test():
     slot_set("orbit:tests", 1)
     # As `orbit run`: what is only there while a program is worked on is there to be tested.
     slot_set("orbit:live", 1)
-    path = resolve_path()
-    asked = first_param()
-    failures = __os_orbit_test_keeping(path, asked is "--keep", asked is not "" and asked is not "--keep")
-    if failures > 0:
-        exit_with(1)
+    if not test_all(resolve_path(), first_param() is not ""): exit_with(1)
 
 # ---------- fmt ----------
 #
@@ -4502,72 +4519,174 @@ define __os_orbit_run(path: text, _fname: text, args: [text], is_following: trut
     stay_over(stays)
     code
 
-# `orbit test` discovers every `define test_*` in the entry file AND in
-# each path-orb (tests live with the code they test), and runs
-# them all, fail-fast per target: a generated build/__tests_<tag>.or
-# carries the target's source with any `main` renamed aside and a main
-# calling each test appended. A project with no test functions anywhere
-# falls back to the old behavior (the program itself is the test).
-# `orbit test games/pong/pong.or` tests that file and those beside it.
-# Zero-arg tests only - a test that needs input is a program, not a test.
+# `orbit test` runs what the project says of itself: each `define test_*`, and each `example` under a function. They stand
+# with the code they are of, in any file, and nothing lists them.
 #
-# `orbit test --keep` leaves each generated driver on disk. The wasm
-# gate compiles ONE of them as its second platform, and it used to read
-# whatever stale copy an older run had left behind - a green light for a
-# file nobody wrote that day.
-define __os_orbit_test_keeping(path: text, keep: truth, is_named: truth) -> number:
+#     define test_pay(h: Hero, price: number):       a hundred heroes and prices are made up for it,
+#         require pay(h, price).gold >= 0            and the simplest that it falls for is told
+#
+# The files of a program are tested as one, and each orb of the project by itself. `orbit test points.or` is that file alone.
+# All that hold are only counted. One that falls ends its program, which then begins again at the next.
+
+# One thing to ask: `call` is what to run, and `takes` what a test wants made up.
+type Asked: said: text, call: text, takes: text, file: text, line: number
+
+define test_all(path: text, is_named: truth) -> truth:
     slot_set("orbit:live", 1)
-    edit targets = [path]
-    # A file named in another folder is tested by itself, and not with every orb here.
-    orb_files_there = if is_named and ot_dirname(path) is not "" then [] else ot_orb_libs()
-    targets = targets + orb_files_there
-    # A program without `main` is one with its files: the tests of them all run in it.
-    is_whole = file_exists(path) and begins_by_itself(read_file(path)) and not is_a_part(path)
-    own = ot_own_files(path)
-    if not is_whole: targets = targets + own
-    edit total = 0
-    edit failed = 0
-    loop i in 0 until length(targets):
-        f = targets[i]
-        if file_exists(f):
-            # An orb is tested as the one thing it is, whatever files it lies in.
-            src = if list_contains(orb_files_there, f) then orb_source(path_parent(f)) else read_file(f)
-            is_all = is_whole and f is path
-            tested = if is_all then join([src] + loop o in own: collect read_file(o), "\n") else src
-            tries = if is_all then ot_quests_tried(path, tested) else ""
-            names = ot_test_names(tested) + ot_test_names(tries)
-            # An orb's own are asked by `tools/example_check.sh`.
-            claims = if list_contains(orb_files_there, f) then [] else ot_examples(tested)
-            if length(names) + length(claims) > 0:
-                total = total + length(names) + length(claims)
-                mkdir_all("build")
-                # The driver lives BESIDE the source it copies: `embed`
-                # paths are relative to the file they are written in, so
-                # the copy must sit where the original sits. Deleted
-                # after the run either way.
-                driver = ot_dirname(f) + (if is_all then "__tests_all_" else "__tests_") + ot_target_tag(f) + ".or"
-                theirs = if is_all then (loop o in own where length(ot_examples(read_file(o))) > 0: collect o) else []
-                asked = if length(claims) is 0 then "" else ot_asked(ot_examples(src)) + join(loop o in theirs: collect "    test_examples_of_{ot_file_stem(o)}()\n", "")
-                there = join(loop o in theirs: collect ot_asked_there(o, read_file(o)), "")
-                is_orb = list_contains(orb_files_there, f)
-                write_or_stop(driver, if is_orb then ot_asks_orb(names, tested) else ot_driver(if is_all then ot_with_files(src, own) else src, names, nb_lines(tested), asked, length(claims)) + there + tries)
-                print_line(c_dim(f))
-                # The orbs that a game uses have been tested where they are made.
-                slot_set("orbit:whole", if is_all or (not is_orb and file_exists(ot_dirname(f) + "Orbit.toml")) then 0 else 1)
-                exe = cli_build(driver)
-                if exe is "" or run_command(exe, []) is not 0:
-                    failed = failed + 1
-                if not keep:
-                    remove_file(driver)
-    if total is 0 and is_whole:
-        print_line("no tests yet: write `define test_it():` with a `require` in any file of the game")
-        return 0
-    if total is 0:
-        exe2 = cli_build(path)
-        if exe2 is "":
-            return 1
-        return run_command(exe2, [])
-    failed
+    if not file_exists(path) and (is_named or length(ot_orb_libs()) is 0): die("orbit test: there is no `{path}`")
+    begun = monotonic_ms()
+    # A file in another folder, or a part of a program, is tested by itself.
+    alone = is_named and (ot_dirname(path) is not "" or is_a_part(path))
+    edit held = 0
+    edit fell = 0
+    loop f in [path] + (if alone then [] else ot_orb_libs()) where file_exists(f):
+        is_orb = f is not path
+        own = if is_orb or is_a_part(path) then [] else ot_own_files(path)
+        parts = if is_orb then orb_files(path_parent(f), "") else [f] + own
+        tries = if is_orb or is_a_part(path) or not begins_by_itself(read_file(path)) then "" else ot_quests_tried(path, join(loop p in parts: collect read_file(p), "\n"))
+        asked = ot_all_asked(parts, is_orb) + if tries is "" then [] else [Asked{said: "test_no_quest_gets_stuck", call: "test_no_quest_gets_stuck", takes: "", file: f, line: 1}]
+        if length(asked) is 0: continue
+        # Beside the source it stands for: what is embedded is found from there.
+        driver = ot_dirname(f) + (if length(own) > 0 or begins_by_itself(read_file(f)) then "__tests_all_" else "__tests_") + ot_target_tag(f) + ".or"
+        write_or_stop(driver, if is_orb then ot_orb_driver(asked) else ot_driver(f, own, asked) + tries)
+        # The orbs of a whole game have been tested where they are made.
+        slot_set("orbit:whole", if is_orb or length(own) > 0 then 0 else 1)
+        exe = cli_build(driver)
+        remove_file(driver)
+        wrong = if exe is "" then 1 else ot_run(exe, asked)
+        # A file without a project has no folder for what is built.
+        if exe is not "" and not file_exists("Orbit.toml"): remove_file(exe)
+        fell += wrong
+        if exe is not "": held += length(asked) - wrong
+    if held + fell is 0: print_line("no tests yet: write `define test_it():` with a `require`, or an `example` under a function")
+    else: print_line(c_dim("{held} held") + (if fell is 0 then "" else ", " + c_red("{fell} fell")) + c_dim(", {(monotonic_ms() - begun) / 1000:.1} s"))
+    fell is 0
+
+# Runs them all, and tells of each that falls. How many did?
+define ot_run(exe: text, asked: list of Asked) -> number:
+    edit fell = 0
+    edit from = 0
+    loop while from < length(asked):
+        out = ot_ran(exe, from, "", 60000)
+        at = ot_fell_at(out)
+        if at < 0:
+            if ot_said_code(out) is 0: break
+            print_line("{c_red("fell")}  after the last test\n{ot_moved_in(ot_plain(out))}")
+            return fell + 1
+        what = asked[at]
+        from = at + 1
+        # An example says what is so in a program that has just begun, and not after all the tests.
+        if starts_with(what.said, "example ") and ot_fell_at(ot_ran(exe, at, "0", 60000)) < 0: continue
+        fell += 1
+        way = ot_way(out)
+        told = if way is "" then out else ot_ran(exe, at, ot_simplest(exe, at, way, ot_place(out)), 1000)
+        given = ot_after_mark(told, "@@with ")
+        print_line("{c_red("fell")}  {c_bold("{what.file}:{what.line}")}  {what.said}{if given is "" then "" else "\n      with {given}"}\n{ot_moved_in(if starts_with(what.said, "example ") then ot_without_place(ot_plain(told)) else ot_plain(told))}")
+    fell
+
+# `quiet` is how long it may say nothing, in milliseconds.
+define ot_ran(exe: text, from: number, way: text, quiet: number) -> text:
+    _ = env_put("ORION_TEST", "{from}")
+    _ = env_put("ORION_TRIES", way)
+    log = "{exe}.said"
+    code = run_into(log, exe, [], quiet)
+    said = replace(read_file(log), "\r", "") + (if code is -2 then "\norion: it gave no answer, and was stopped" else "")
+    _ = remove_file(log)
+    "{said}\n@@ended {code}"
+
+define ot_last_line(log: text) -> text:
+    lines = split(trim(replace(read_file(log), "\r", "")), "\n")
+    lines[length(lines) - 1]
+
+# What it says is written in the file `log`. It is stopped, with -2, when it has said nothing more for `quiet` milliseconds.
+define run_into(log: text, exe: text, args: [text], quiet: number) -> number:
+    job = start_command_to_file(exe, args, log)
+    if job < 0: return -1
+    edit size = 0
+    edit since = monotonic_ms()
+    loop while not finished_within(job, min(quiet, 1000)):
+        if file_size(log) is not size:
+            size = file_size(log)
+            since = monotonic_ms()
+        else if monotonic_ms() - since >= (if starts_with(ot_last_line(log), "@@drew ") then min(quiet, 10000) else quiet):
+            _ = stop_command(job)
+            return -2
+    command_result(job)
+
+# What stands after the last mark of this sort, up to the end of its line.
+define ot_after_mark(out: text, mark: text) -> text:
+    pieces = split(out, mark)
+    if length(pieces) < 2 then "" else split(pieces[length(pieces) - 1], "\n")[0]
+
+define ot_said_code(out: text) -> number: to_whole(ot_after_mark(out, "@@ended ") as number)
+
+# The number of the test that was begun and has not held, or -1.
+define ot_fell_at(out: text) -> number:
+    last = split(out, "@@test ")
+    if length(last) < 2 or contains(last[length(last) - 1], "\n@@held\n") then -1 else to_whole(split(last[length(last) - 1], "\n")[0] as number)
+
+# What was drawn for a value that was made up, `3,0,17`.
+define ot_way(out: text) -> text:
+    tail = split(out, "@@test ")
+    ot_after_mark(tail[length(tail) - 1], "@@drew ")
+
+# Where it fell, so that what is simpler has to fall there too.
+define ot_place(out: text) -> text:
+    lines = loop line in split(out, "\n") where starts_with(line, "orion: "): collect line
+    if length(lines) is 0 then "" else (if contains(lines[0], " at ") then split(lines[0], " at ")[1] else lines[0])
+
+# What the test itself said, without the marks, and with the names the files have.
+define ot_plain(out: text) -> text:
+    tail = split(out, "@@test ")
+    said = tail[length(tail) - 1]
+    rows = loop i, line in split(said, "\n") where (i > 0 or length(tail) is 1) and trim(line) is not "" and not any(["@@held", "@@drew ", "@@with ", "@@ended "], (mark: text) -> truth: contains(line, mark)): collect line
+    ot_own_names(join(rows, "\n"))
+
+# An `example` is written by itself in the program that asks it, and its place there says nothing.
+define ot_without_place(said: text) -> text: join(loop line in split(said, "\n") where not starts_with(line, "orion: require failed at "): collect line, "\n")
+
+define ot_own_names(said: text) -> text: replace(replace(said, "__tests_all_", ""), "__tests_", "")
+
+define ot_moved_in(said: text) -> text: "      {replace(said, "\n", "\n      ")}"
+
+# The simplest row of numbers that the test still falls for: shorter first, then each as small as it can be. Not longer than
+# three seconds, for each try is a program that is started.
+define ot_simplest(exe: text, at: number, way: text, place: text) -> text:
+    till = monotonic_ms() + 3000
+    falls = (row: list of number) -> truth:
+        out = ot_ran(exe, at, ot_row(row), 1000)
+        ot_fell_at(out) is at and ot_place(out) is place
+    edit row = loop n in split(way, ","): collect to_whole(n as number)
+    # What is left out is 0.
+    edit size = length(row)
+    loop while size > 0:
+        if length(row) >= size and falls(part(row, 0, length(row) - size)): row = part(row, 0, length(row) - size)
+        else: size = size // 2
+    loop:
+        before = row
+        loop i in 0 until length(row):
+            # What is odd stays odd: that says whether a number is above zero.
+            edit step = row[i]
+            loop while step > 0:
+                if monotonic_ms() > till: return ot_row(row)
+                edit less = row
+                less[i] = max(row[i] - step, 0)
+                if row[i] >= step and falls(less): row = less
+                else: step = if step > 3 then step // 4 * 2 else step - 1
+        # A list or a text with one less in it: its number, and what was drawn for that one.
+        loop i in 0 until length(row):
+            loop gone in 1 to 3:
+                loop j in i + 1 until min(length(row), i + 14):
+                    if monotonic_ms() > till: return ot_row(row)
+                    if i < length(row) and row[i] > 0 and row[i] < 32 and j + gone <= length(row):
+                        edit less = part(row, 0, j) + part(row, j + gone, length(row))
+                        less[i] = row[i] - 1
+                        if falls(less): row = less
+        if row is before: break
+    ot_row(row)
+
+# Never "", which is to try nothing.
+define ot_row(row: list of number) -> text: if length(row) is 0 then "0" else join(loop n in row: collect "{n}", ",")
 
 # A game with quests or talks has one test more that nobody writes: that none of them can get stuck, whatever is done first. What a talk or a quest
 # gives, and the rest of the game speaks of too, may come from there as well. One that calls `stuck_quests` itself says how it is.
@@ -4658,111 +4777,111 @@ define ot_after(s: text, n: number) -> text:
     bs = bytes_of(s)
     text_of(bytes_part(bs, n, length(bs)))
 
-# The test name on a definition line, or "" when the line is not a
-# zero-arg test function. (`fn` is the lambda/type keyword, not a
-# definition - only `define test_*` is a test.)
+# All that the files ask, in their order: the tests of a file, or of a whole orb, and then its examples.
+define ot_all_asked(files: [text], is_orb: truth) -> list of Asked:
+    sources = loop f in files: collect read_file(f)
+    # A remark that says "proven by test_x" calls nothing.
+    code = join(loop src in sources: collect join(loop line in nb_lines(src) where not starts_with(trim(line), "#"): collect line, "\n"), "\n")
+    edit out: list of Asked = []
+    edit examples: list of Asked = []
+    loop i, f in files:
+        loop at, line in nb_lines(sources[i]):
+            said = trim(line)
+            if starts_with(line, " ") and starts_with(said, "example ") and not starts_with(said, "example ="):
+                examples = append(examples, Asked{said: said, call: "require {ot_after(said, 8)}", takes: "", file: f, line: at + 1})
+            name = ot_line_name(line)
+            if name is "": continue
+            takes = ot_takes(line)
+            # One that others call is a helper of theirs.
+            if takes is not "" and (ot_is_named_twice(code, name) or contains(takes, "edit ")): continue
+            # A test that answers with a truth has to answer `true`.
+            ahead = if contains(line, "-> truth") then "require " else if contains(line, "->") then "_ = " else ""
+            out = append(out, Asked{said: name, call: "{ahead}{name}", takes: takes, file: f, line: at + 1})
+        if not is_orb:
+            out = out + examples
+            examples = []
+    out + examples
+
+# The name on a line that begins a test, or "".
 define ot_line_name(line: text) -> text:
-    edit r = line
-    if starts_with(r, "public "):
-        r = ot_after(r, 7)
-    edit off = 0
-    if starts_with(r, "define test_"):
-        off = 7
-    if off is 0:
-        return ""
-    bs = bytes_of(r)
-    n = length(bs)
-    edit p = off
-    loop:
-        if p >= n:
-            break
-        if byte_at(bs, p) is '(':
-            break
-        p = p + 1
-    if p + 1 >= n:
-        return ""
-    if byte_at(bs, p + 1) is not ')':
-        return ""
-    text_of(bytes_part(bs, off, p))
+    example ot_line_name("public define test_it():") is "test_it"
+    example ot_line_name("define testing():") is ""
+    bare = if starts_with(line, "public ") then ot_after(line, 7) else line
+    if starts_with(bare, "define test_") and contains(bare, "(") then trim(split(ot_after(bare, 7), "(")[0]) else ""
 
-define ot_test_names(src: text) -> [text]:
-    edit out = []
-    lines = nb_lines(src)
-    loop i in 0 until length(lines):
-        nm = ot_line_name(lines[i])
-        if nm is not "":
-            out = append(out, nm)
-    out
+# What a test wants made up, `h: Hero, price: number`: all within its outermost brackets.
+define ot_takes(line: text) -> text:
+    example ot_takes("define test_a(step: function(number) -> text, n: number) -> truth: true") is "step: function(number) -> text, n: number"
+    example ot_takes("define test_a():") is ""
+    pieces = ot_pieces(ot_after(line, bytes_count(split(line, "(")[0]) + 1), ')')
+    trim(pieces[0])
 
-# A test that answers with a truth has to answer `true`.
-define ot_call(lines: [text], name: text) -> text:
-    loop line in lines:
-        if ot_line_name(line) is name and contains(line, "->"):
-            return (if contains(line, "-> truth") then "require " else "_ = ") + name + "()"
-    name + "()"
+# A text cut where `mark` stands outside of all brackets.
+define ot_pieces(said: text, mark: number) -> [text]:
+    example ot_pieces("a: table of (text, number), b: Pair<x, y>", 44) is ["a: table of (text, number)", " b: Pair<x, y>"]
+    edit out: [text] = []
+    edit from = 0
+    edit deep = 0
+    bytes = bytes_of(said)
+    loop i, b in bytes:
+        if b is mark and deep is 0:
+            out = append(out, text_of(bytes_part(bytes, from, i)))
+            from = i + 1
+        else if b is '(' or b is '[' or b is '<': deep += 1
+        else if b is ')' or b is ']' or (b is '>' and i > 0 and bytes[i - 1] is not '-'): deep -= 1
+    append(out, text_of(bytes_part(bytes, from, length(bytes))))
 
-# The program with a `use` for those of its files that it does not name itself.
-define ot_with_files(src: text, own: [text]) -> text:
-    named = loop line in nb_lines(src) where starts_with(line, "use "): collect split(line, " ")[1]
-    join([src] + loop f in own where not list_contains(named, ot_file_stem(f)): collect "use {ot_file_stem(f)}", "\n")
+define ot_is_named_twice(code: text, name: text) -> truth:
+    example ot_is_named_twice("define test_a(n: number): 1\ntest_ab(2)", "test_a") is false
+    example ot_is_named_twice("define test_a(n: number): 1\ntest_a(2)", "test_a")
+    edit count = 0
+    loop i, rest in split(code, name) where i > 0:
+        next = if rest is "" then ' ' else byte_at(rest, 0)
+        choose next:
+            '_' | 48 to 57 | 65 to 90 | 97 to 122 then _ = 0
+            _ then count += 1
+    count > 1
+
+# The lines that ask what stands in the file `f`. Each has the number that `ot_run` knows it by.
+define ot_asks(f: text, asked: list of Asked) -> text:
+    edit out = "public define tests_of_{ot_file_stem(f)}():\n"
+    edit made = ""
+    loop i, a in asked where a.file is f:
+        out = "{out}    if __call(\"tests_ask\", {i}) is 1:\n        {if a.takes is "" then a.call + (if starts_with(a.said, "example ") then "" else "()") else "tried_{i}()"}\n        _ = __call(\"tests_held\")\n"
+        if a.takes is not "": made = made + ot_tried(i, a)
+    out + made
+
+# The one that calls a test with what is made up for it.
+define ot_tried(i: number, a: Asked) -> text:
+    edit out = "define tried_{i}():\n    loop while __call(\"tries_more\") is 1:\n"
+    takes = loop one in ot_pieces(a.takes, ','): collect trim(split(one, " = ")[0])
+    names = loop one in takes: collect trim(split(one, ":")[0])
+    loop one in takes: out = "{out}        {one} = __tried()\n"
+    shown = loop n in names: collect "\"{n}: \" + __shown({n})"
+    "{out}        if __call(\"tries_fits\") is 1:\n            if __call(\"tries_shown\") is 1: print_line(\"@@with \" + {join(shown, " + \", \" + ")})\n            {a.call}({join(names, ", ")})\n"
+
+# What makes values up reads them as `config` does.
+define ot_uses(asked: list of Asked) -> text: if any(asked, (a: Asked) -> truth: a.takes is not "") then "use config\n" else ""
+
+# An orb is asked by one more file of it, for a while, so that it sees all the orb does.
+define ot_orb_driver(asked: list of Asked) -> text:
+    edit whole = loop a in asked: collect Asked{..a, file: "its"}
+    "with its orb\n{ot_uses(asked)}\n{ot_asks("its", whole)}\npublic define ask_its_tests(): tests_of_its()\n"
+
+# The program with its `main` put aside and one that asks. The other files are asked in themselves, where all their names
+# are known: the compiler takes those lines out of the notes here (`drv_text`).
+define ot_driver(path: text, own: [text], asked: list of Asked) -> text:
+    lines = loop line in nb_lines(read_file(path)): collect if starts_with(line, "define main(") then "define __app_main" + ot_after(line, 11) else if starts_with(line, "public define main(") then "define __app_main" + ot_after(line, 18) else line
+    named = loop line in lines where starts_with(line, "use "): collect split(line, " ")[1]
+    has_any = (f: text) -> truth: any(asked, (a: Asked) -> truth: a.file is f)
+    theirs = keep(own, has_any)
+    mine = keep([path], has_any)
+    uses = join(loop f in own where not list_contains(named, ot_file_stem(f)): collect "use {ot_file_stem(f)}\n", "")
+    calls = join(loop f in mine + theirs: collect "    tests_of_{ot_file_stem(f)}()\n", "")
+    notes = join(loop f in theirs: collect join(loop line in nb_lines(ot_asks(f, asked)) where line is not "": collect "#asks {ot_file_stem(f)}#{line}\n", ""), "")
+    "{join(lines, "\n")}\n{uses}{ot_uses(asked)}\n{join(loop f in mine: collect ot_asks(f, asked), "")}\ndefine main():\n{calls}{notes}"
 
 define ot_file_stem(f: text) -> text: replace(replace(f, ot_dirname(f), ""), ".or", "")
-
-# What stands after each `example` in a function: `double(2) is 4`.
-define ot_examples(src: text) -> [text]:
-    edit out: [text] = []
-    loop line in nb_lines(src):
-        said = trim(line)
-        if starts_with(line, " ") and starts_with(said, "example ") and not starts_with(said, "example ="): out = append(out, ot_after(said, 8))
-    out
-
-# A text as it is written in a program.
-define ot_written(said: text) -> text: replace(replace(replace(said, "\\", "\\\\"), "\"", "\\\""), "\{", "\\\{")
-
-# The lines that ask them, one by one. In an `if`, so that one that is wrong is told when it runs and not when it is built.
-define ot_asked(claims: [text]) -> text:
-    join(loop claim in claims: collect "    print(\"example {ot_written(claim)} ... \")\n    if not slot_has(\"orbit test\"): require {claim}\n    print_line(\"ok\")\n", "")
-
-# What asks those of a file beside the program: the compiler puts it in that file, which knows its own names.
-define ot_asked_there(f: text, src: text) -> text:
-    asked = ot_asked(ot_examples(src))
-    if asked is "": return ""
-    stem = ot_file_stem(f)
-    lines = ["public define test_examples_of_{stem}():"] + nb_lines(asked)
-    join(loop line in lines where line is not "": collect "#asks {stem}#{line}\n", "")
-
-define ot_calls(names: [text], tested: [text]) -> text:
-    edit out = ""
-    loop i in 0 until length(names):
-        nm = names[i]
-        # The name goes out BEFORE the test runs, the verdict after -
-        # so a failed `require` aborts mid-line and the line itself
-        # says which test died: `test_x ... orion: requirement failed`.
-        out = out + "    print(\"" + nm + " ... \")\n"
-        out = out + "    " + ot_call(tested, nm) + "\n"
-        out = out + "    print_line(\"ok\")\n"
-    out
-
-# What runs the tests of an orb: one more file of it for a while, so that it sees all the orb does.
-define ot_asks_orb(names: [text], tested: text) -> text:
-    lines = nb_lines(tested)
-    "with its orb\n\npublic define ask_its_tests():\n" + ot_calls(names, lines) + "    print_line(\"{length(names)} test(s) passed\")\n"
-
-define ot_driver(src: text, names: [text], tested: [text], claims: text, many: number) -> text:
-    lines = nb_lines(src)
-    edit out = ""
-    loop i in 0 until length(lines):
-        line = lines[i]
-        edit kept = line
-        if starts_with(line, "define main("):
-            kept = "define __app_main" + ot_after(line, 11)
-        out = out + kept + "\n"
-    out = out + "\n# generated by `orbit test` - runs every test_* in the entry file\n"
-    out = out + "define main():\n"
-    out = out + ot_calls(names, tested)
-    out = out + claims
-    said = if many is 0 then "" else " and {many} example(s)"
-    out + "    print_line(\"{length(names)} test(s){said} passed\")\n"
 
 # The orbs that a project can name: each is a folder in one of the places orbs are found.
 define __os_orbit_stdlib_orbs() -> [text]:

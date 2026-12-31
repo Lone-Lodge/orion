@@ -88,7 +88,7 @@ for name in covers_view covers; do
     cp "$ROOT/tools/$name.or" "$name/src/main.or"
 done
 (cd covers_view && "$ROOT/dist/orbit.exe" test) > view.log 2>&1 || { tail -20 view.log; fail "the page reads it wrong"; }
-grep -q "test_what_is_missing_is_found" view.log || { tail -20 view.log; fail "the tests of the page did not run"; }
+grep -qE "^[1-9][0-9]* held" view.log || { tail -20 view.log; fail "the tests of the page did not run"; }
 "$ROOT/dist/orion.exe" covers/src/main.or covers.ll "$ROOT/orbs" "--lib=$ROOT/orbs" > covers.log 2>&1 || { cat covers.log; fail "tools/covers.or does not build"; }
 echo "  the page: ok"
 echo "covers_test: ok"

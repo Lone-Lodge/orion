@@ -16,7 +16,7 @@ tried() { (cd "$work/$1" && "$ROOT/dist/orbit.exe" test "$2.or" > "$work/$1.txt"
 tried errand errand & tried blow blow & tried pack pack & tried plane plane & tried wrong plane & wait
 fail=0
 for game in errand plane blow pack; do
-    if [ "$(cat "$work/$game.code")" = 0 ]; then echo "  ok    $game ($(grep -c "^test_.* ok$" "$work/$game.txt") tests)"
+    if [ "$(cat "$work/$game.code")" = 0 ]; then echo "  ok    $game ($(tail -1 "$work/$game.txt"))"
     else echo "  FAIL  $game"; cat "$work/$game.txt"; fail=1; fi
 done
 if [ "$(cat "$work/wrong.code")" != 0 ] && grep -q "wolf.rules:$line:.*doo" "$work/wrong.txt"; then echo "  ok    a wrong word is told where it is"

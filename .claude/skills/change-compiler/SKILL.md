@@ -34,9 +34,6 @@ fresh clone. So the compiler's own source may only use syntax the seed knows.
 - Columns in error messages count from 0.
 - `wasm_conformance` wants every smoke test right in a web page, but for the ones
   listed in `NATIVE_ONLY`. A pointer is 4 bytes there: pass it as an i64 word.
-- `docs/samples.json` holds compiled wasm, so rebake
-  it when a sample or the generated code changes:
-  `bash tools/playground_bake.sh`. The "N of M samples baked" count may not fall.
 - C that links `runtime/orion_rt.c` alone needs stubs for the names the compiler
   emits; copy them from `tools/png_test.sh`.
 - `compile_bench` is only meaningful on an idle machine, against the same machine.
