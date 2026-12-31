@@ -120,6 +120,7 @@ An effect has parts, blows, lamps and volumes. Each `part` is one kind of mote.
 | `covers` `lit` | 0 only adds light, 1 hides what is behind; how much the light of the world counts | 0.8 for `puff`, else 0 |
 | `shines` | the colour a `puff` glows with | fire |
 | `bends` | how many metres a `haze` or `ripple` moves what is seen through it | |
+| `veins` | how many cracks a `stain` has round it, that shine in its last colour as strongly as `glows` says: coals in the ground, or blue in rime | 0 |
 | `long` `spin` `soft` | seconds of its way a `streak` shows, turns, and how soft it meets walls | |
 | `stands` | for a `model`: it shoots up out of the ground and stands there, as ice does, and does not tumble | no |
 | `flickers` `varies` `front` | 0 to 1, colours that differ, and metres nearer when it is decided what is in front | 0 |
@@ -159,9 +160,11 @@ effect shield:
 
 | | | unless said |
 |---|---|---|
-| `fills` | a `stream` that begins at a point, opens along the `way` and ends where that does, a `dome` that is held up towards the `way`, or a `ball` | `ball` |
+| `fills` | a `stream` that begins at a point, opens along the `way` and ends where that does, a `dome` that is held up towards the `way`, a `ball`, `air`: the light in the dust round a fire, or a `bolt` of lightning that finds its way to where the `way` ends | `ball` |
+| `ahead` | so much of the `way` ahead of the effect, as for a `lamp` | 0 |
 | `wide` `thick` | how far out it goes, and how much of that the wall of a dome is | 1, 0.08 |
-| `flows` `folds` `whirl` | metres a second, how many folds there are across it, and how much they are bent | 3, 3, 0.7 |
+| `flows` `folds` `whirl` | metres a second, how many folds there are across it, and how much they are bent; for a `bolt` its bends, 3 to 16, and how long its branches are | 3, 3, 0.7 |
+| `out` | with `set_off`: how many metres a second a `dome` or a `ball` grows, for a wave of fire that is thrown off | 0 |
 | `colours` `glows` | one to four, from what is hottest to what is nearly out | fire |
 | `covers` `lit` | how much it hides, and how much of the light of the world it shows: 1 for frost, dust and mist, that are cold | 0.5, 0 |
 | `after` `lasts` | with `set_off`: when it begins, and how long it is fed | 0, 0.5 |
@@ -171,6 +174,9 @@ it burns, so that a shield can be held at 0.4 and flare to 1.5.
 
 It burns hottest where something solid stands in it or behind it, by itself. `flare_up(edit fx, at, hard)` tells it of a blow: a hot spot there, that a dome
 flows away from, and a ring that goes out over it.
+
+**A fire that does not light the air looks laid on the picture.** Give each strong one a `volume` that fills `air`, `wide` as far as its light is seen. What
+stands before it is dark against it. With `whirl = 0` it has no dust in it, and costs next to nothing: right for a torch. `fire`, `torch` and `burst` have it.
 
 Light that reaches skin and thin parts is said with a `lamp` beside it, as for all else. What it does in there is `shone_through` in `render`.
 
