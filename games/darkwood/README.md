@@ -9,10 +9,10 @@ orbit run -- still 1280 720 build/seen_ film4    # a picture: film1 to film7, ri
 orbit package darkwood.or windows                # one .exe
 ```
 
-**One rides as one wants**: W A S D and the mouse, Shift gallops, and 1 to 4 go to the wood, the deer, the battle and the town. The horse
+**One rides as one wants**: W A S D and the mouse, and Shift gallops. The horse
 goes round trees by itself. It is evening when one comes down to the town.
 
-**X gets off the horse and on again**: it stands where it was left. 5 is on foot by the battle. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
+**X gets off the horse and on again**: it stands where it was left. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
 [`swordplay`](../../orbs/swordplay), and what his spells look like is `warden.effects`.
 
 | Key | Pad | |
@@ -27,7 +27,6 @@ goes round trees by itself. It is evening when one comes down to the town.
 | R | RT | do the spell that is chosen |
 | V | right | drink out of a flask; there are three, and the saddlebag fills them |
 | Tab | R3 | keep an eye on one |
-| 1 | up | ride |
 | F | L3 | look at what lies there, and talk |
 | I, K, J | View | the bag, what the warden has learnt, and the journal; Q and E turn the page |
 
@@ -52,7 +51,7 @@ on the look-out, wind and crows over the snow, and many voices in the market. Th
 what happens is in [`heard.or`](heard.or): the horse and its harness, wolves that howl far off, owls and crows, the battle, the smith, and a band in the inn. The music
 ([`darkwood.tune`](darkwood.tune)) is calm, tells of danger, and rises when there are blows near.
 
-**6 shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
+With `Travel by keys` on, under Settings and Gameplay, 1 to 5 go to a place at once and **6 shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
 
 The world is the kit [`wildwood`](../../kits/wildwood). It takes a strong card.
 
