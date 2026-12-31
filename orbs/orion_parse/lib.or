@@ -2761,15 +2761,18 @@ define psr_field_assign_at(tokens: [table], position: number) -> number:
 # `owner` with the field named at `position` changed, or a field of that one: the
 # names go on until the sign at `op_at`. The type has no name here, it is `owner`'s.
 define psr_with_field(tokens: [table], owner: table, position: number, op_at: number, value: table) -> table:
+    psr_put_field(tokens, owner, position, op_at, value, psr_peek_value(tokens, op_at))
+
+# The same, where `op` says if `value` is added to what is there.
+define psr_put_field(tokens: [table], owner: table, position: number, op_at: number, value: table, op: text) -> table:
     field = psr_peek_value(tokens, position)
     # Its place is that of the `.`, as where a field is read.
     line = psr_peek_line(tokens, position - 1)
     col = psr_peek_col(tokens, position - 1)
     held = {"kind": "Field", "object": owner, "field": field, "line": line, "col": col}
-    op = psr_peek_value(tokens, op_at)
     edit new_value = value
     if position + 1 < op_at:
-        new_value = psr_with_field(tokens, held, position + 2, op_at, value)
+        new_value = psr_put_field(tokens, held, position + 2, op_at, value, op)
     else if op is "+=" or op is "-=" or op is "*=" or op is "/=":
         new_value = {"kind": "Binary", "op": part(op, 0, 1), "left": held, "right": value, "late": 1, "line": line, "col": col}
     made = {"kind": "StructCons", "name": "", "fields": [{"name": field, "value": new_value, "line": line, "col": col}], "spread": owner, "line": line, "col": col}
@@ -2837,8 +2840,42 @@ define psr_change_field(tokens: [table], places: list of number, call: table, en
     out = append(out, {"kind": "MutLet", "name": taken, "value": psr_path_node(tokens, places), "moved": 1, "part": taken, "changes": get(call, "callee"), "line": line, "col": col})
     out = append(out, {"kind": "LetOrAssign", "name": taken, "value": set(set(call, "args", args), "callee", callee), "ia": 1, "line": line, "col": col})
     owner = psr_path_node(tokens, [places[0]])
-    back = psr_with_field(tokens, owner, places[1], places[length(places) - 1] + 1, name)
+    back = psr_put_field(tokens, owner, places[1], places[length(places) - 1] + 1, name, "=")
     append(out, {"kind": "LetOrAssign", "name": psr_peek_value(tokens, places[0]), "value": back, "back": 1, "part": taken, "line": line, "col": col})
+
+# What `p.xs = append(append(p.xs, a), b)`, `p.xs = p.xs + [a, b]` and `p.xs += [a, b]` add, in order; [] for anything else.
+define psr_added_to(tokens: [table], given: table, places: list of number, op: text) -> [table]:
+    edit out: [table] = []
+    if op is "+=": return if get(given, "kind") is "ListLit" then get_list(given, "items") else out
+    if op is not "=": return out
+    edit value = given
+    if get(value, "kind") is "Binary" and get(value, "op") is "+" and get(get_map(value, "right"), "kind") is "ListLit":
+        return if psr_is_path(tokens, get_map(value, "left"), places, length(places)) then get_list(get_map(value, "right"), "items") else out
+    loop while get(value, "kind") is "Call" and get(value, "callee") is "append" and length(get_list(value, "args")) is 2:
+        edit longer = [get_list(value, "args")[1]]
+        loop item in out: longer = append(longer, item)
+        out = longer
+        value = get_list(value, "args")[0]
+    if psr_is_path(tokens, value, places, length(places)) then out else part(out, 0, 0)
+
+# Past the first `p.xs` after `from`, where what is added begins, or `from` when it is written in another way.
+define psr_past_path(tokens: [table], from: number, places: list of number) -> number:
+    edit at = from
+    loop while psr_peek_value(tokens, at) is "append" and psr_is_symbol(tokens, at + 1, "("): at += 2
+    loop i, place in places:
+        if psr_peek_value(tokens, at + i * 2) is not psr_peek_value(tokens, place): return from
+    at + length(places) * 2 - 1
+
+# The same as `psr_change_field`, with one `append` for each of them.
+define psr_add_to_field(tokens: [table], places: list of number, items: [table], ends: list of number) -> [table]:
+    place = {"kind": "Call", "callee": "append", "args": [psr_path_node(tokens, places)] + items, "line": psr_peek_line(tokens, places[0]), "col": psr_peek_col(tokens, places[0])}
+    steps = psr_change_field(tokens, places, place, ends)
+    at = length(steps) - 2
+    change = get_map(steps[at], "value")
+    args = get_list(change, "args")
+    edit out = part(steps, 0, at)
+    loop i in 1 until length(args): out = append(out, set(steps[at], "value", set(change, "args", [args[0], args[i]])))
+    append(out, steps[at + 1])
 
 # Do the two read the same place, by names, fields, numbers and what they add up to?
 public define psr_same_place(a: table, b: table) -> truth:
@@ -3594,6 +3631,13 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                         statements = append(statements, fa_one)
                     cursor = fa_end
                     continue
+            fa_added = psr_added_to(tokens, fa_node, fa_places, psr_peek_value(tokens, field_op_at))
+            if length(fa_added) > 0:
+                fa_end = get_int(fa_rhs, "next")
+                loop fa_one in psr_add_to_field(tokens, fa_places, fa_added, [psr_past_path(tokens, field_op_at + 1, fa_places), fa_end]):
+                    statements = append(statements, fa_one)
+                cursor = fa_end
+                continue
             fa_value = psr_with_field(tokens, fa_name, cursor + 2, field_op_at, get_map(fa_rhs, "node"))
             statements = append(statements, {"kind": "LetOrAssign", "name": value_here, "value": fa_value, "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             cursor = get_int(fa_rhs, "next")

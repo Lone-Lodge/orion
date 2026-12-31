@@ -2,10 +2,12 @@
  *
  * With `orbit run --record` one small value in each half megabyte is noted, and every large one, with the way there (orion_way.c).
  * A noted small value gets a block of its own, so that the heap knows it when it is given back, and nothing is asked of the others.
- * For each way is kept what it has taken in all, what it holds now, and what it held long before, for what only grows. */
+ * For each way is kept what it has taken in all, what it holds now, and what it held long before, for what only grows. What is taken for
+ * a copy, or by work aside, is a way of its own.
+ * `orbit worst` asks for the same of a program that runs, for some seconds. */
 #if defined(HAS_TAKES)
 enum { TAKE_DEEP = 24, TAKE_WAYS = 1 << 13, TAKE_LIVE = 1 << 17, TAKE_EACH = (1 << 19) + 8 }; /* never as large as whole blocks are */
-typedef struct { unsigned long long key; long long now, seen, mid, early, taken; unsigned at[TAKE_DEEP]; int count; } take_way;
+typedef struct { unsigned long long key; long long now, seen, mid, early, taken, taken_mid, taken_early; unsigned at[TAKE_DEEP]; int count, how; } take_way;
 typedef struct { size_t block; long long size; int way; } take_live;
 static take_way *take_ways;
 static take_live *take_lives; /* by block, plus one; 0 is an empty place */
@@ -51,14 +53,15 @@ static void take_change(int way, long long by) { take_ways[way].now += by; take_
 static void take_noted(size_t block, long long size, long long weight) {
     unsigned at[TAKE_DEEP];
     int count = take_from_here(at);
-    unsigned long long key = 14695981039346656037ull;
+    int how = (take_copies > 0) + 2 * aside_here;
+    unsigned long long key = 14695981039346656037ull ^ (unsigned)how;
     for (int i = 0; i < count; i++) key = (key ^ at[i]) * 1099511628211ull;
     lock_take(&take_lock);
     int way = (int)(key % TAKE_WAYS);
     while (take_ways[way].count && take_ways[way].key != key) way = (way + 1) % TAKE_WAYS;
     if (count && (take_ways[way].count || take_full < TAKE_WAYS * 3 / 4)) {
         take_way *w = &take_ways[way];
-        if (!w->count) w->key = key, w->count = count, memcpy(w->at, at, sizeof at), take_full++;
+        if (!w->count) w->key = key, w->how = how, w->count = count, memcpy(w->at, at, sizeof at), take_full++;
         w->taken += weight;
         if (take_count < TAKE_LIVE / 2) {
             take_live *it = &take_lives[take_place(block)];
@@ -126,37 +129,53 @@ static void take_grew(size_t block, long long size) {
     lock_give(&take_lock);
 }
 
+static void take_afresh(void) { for (int i = 0; i < TAKE_WAYS; i++) take_ways[i].taken = take_ways[i].now; }
 static void take_looked(void) { for (int i = 0; i < TAKE_WAYS; i++) take_ways[i].seen = take_ways[i].now; }
 /* After a picture. What is held is seen now and then, for when the program ends it has let go of it. */
 static void takes_picture(long long turn) {
-    if (!heap_asks || (turn > 30 && turn % 30)) return;
+    if (!take_looks || !turn || (turn > 30 && turn % 30)) return;
     lock_take(&take_lock);
     take_looked();
     /* What it takes to begin is not what a picture takes. */
-    if (turn == 30) for (int i = 0; i < TAKE_WAYS; i++) take_ways[i].taken = take_ways[i].now;
+    if (turn == 30) take_afresh();
     if (turn >= take_next_at) {
-        for (int i = 0; i < TAKE_WAYS; i++) take_ways[i].early = take_ways[i].mid, take_ways[i].mid = take_ways[i].seen;
+        for (int i = 0; i < TAKE_WAYS; i++) {
+            take_way *w = &take_ways[i];
+            w->early = w->mid, w->mid = w->seen, w->taken_early = w->taken_mid, w->taken_mid = w->taken;
+        }
         take_early_at = take_mid_at;
         take_mid_at = turn;
         take_next_at = turn * 2;
     }
     lock_give(&take_lock);
 }
+/* `memory`, what is held, what it grew, what a picture takes and gives back (of the last pictures, since what a game loads
+ * while it begins is something else), 1 for a copy and 2 for work aside, and the way. */
 static void takes_write(FILE *f) {
     if (!take_ways) return;
     if (!turns_recorded) take_looked();
-    fprintf(f, "held %lld %lld\n", turns_recorded > 30 ? turns_recorded - 30 : 0, take_early_at);
+    fprintf(f, "held %lld %lld\n", take_early_at ? turns_recorded - take_early_at : turns_recorded > 30 ? turns_recorded - 30 : 0, take_early_at);
     for (int i = 0; i < TAKE_WAYS; i++) {
         const take_way *w = &take_ways[i];
         if (!w->count) continue;
-        fprintf(f, "memory %lld %lld %lld", w->seen, take_early_at ? w->seen - w->early : 0, w->taken);
+        long long grew = w->seen - w->early, left = take_early_at ? w->taken - w->taken_early - grew : w->taken - w->seen;
+        fprintf(f, "memory %lld %lld %lld %d", w->seen, take_early_at ? grew : 0, left, w->how);
         for (int k = 0; k < w->count; k++) fprintf(f, " %x", w->at[k]);
         fputc('\n', f);
     }
 }
-static void takes_begin(void) {
-    take_ways = (take_way *)calloc(TAKE_WAYS, sizeof *take_ways);
-    take_lives = (take_live *)calloc(TAKE_LIVE, sizeof *take_lives);
-    if (take_ways && take_lives) heap_asks = take_asked, heap_ready = 0;
+static int takes_begin(void) {
+    if (!take_ways) take_ways = (take_way *)calloc(TAKE_WAYS, sizeof *take_ways);
+    if (!take_lives) take_lives = (take_live *)calloc(TAKE_LIVE, sizeof *take_lives);
+    if (!take_ways || !take_lives) return 0;
+#if defined(_WIN32)
+    looks_base = (uintptr_t)GetModuleHandleW(NULL);
+#else
+    looks_base = way_base();
+#endif
+    heap_asks = take_asked;
+    take_looks = 1;
+    heap_ready = 0;
+    return 1;
 }
 #endif

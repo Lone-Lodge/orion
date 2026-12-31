@@ -305,3 +305,43 @@ __attribute__((constructor)) static void looks_from_start(void) {
 #else
 static void look_at_me(void) {}
 #endif
+/* For `orbit worst`: from now on it is noted, or no longer. Not while the whole run is recorded, for then it is already. */
+long long rec_takes_look(long long on) {
+#if defined(HAS_TAKES)
+    static int asked;
+    if (on && !take_looks) {
+        if (!takes_begin()) return 0;
+        lock_take(&take_lock);
+        take_afresh();
+        lock_give(&take_lock);
+        asked = 1;
+    } else if (!on && asked) take_looks = asked = 0, heap_ready = 0;
+#endif
+    (void)on;
+    return 1;
+}
+/* What it was: the program's file, and a row for each way that took more than a thousandth, as above. */
+const char *rec_takes_told(void) {
+    static pile said;
+    said.count = 0;
+#if defined(HAS_TAKES)
+    char exe[4096];
+    if (take_ways && self_exe(exe, sizeof exe)) {
+        long long all = 0;
+        pile_say(&said, exe);
+        for (int i = 0; i < TAKE_WAYS; i++) if (take_ways[i].count) all += take_ways[i].taken - take_ways[i].now;
+        for (int i = 0; i < TAKE_WAYS; i++) {
+            const take_way *w = &take_ways[i];
+            if (!w->count || w->taken - w->now <= all / 1000) continue;
+            char row[96];
+            snprintf(row, sizeof row, "\nmemory %lld 0 %lld %d", w->now, w->taken - w->now, w->how);
+            pile_say(&said, row);
+            for (int k = 0; k < w->count; k++) {
+                snprintf(row, sizeof row, " %x", w->at[k]);
+                pile_say(&said, row);
+            }
+        }
+    }
+#endif
+    return text_answer(said.all ? said.all : "");
+}

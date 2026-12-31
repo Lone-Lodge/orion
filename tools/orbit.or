@@ -1029,9 +1029,24 @@ define cmd_worst():
             said = read_file("{folder}/{file}")
             if starts_with(said, "{number}\n"):
                 told[file] = true
-                print_line(part(said, length(number) + 1, length(said)))
+                # What the program knows of its memory are addresses, and here is what says their lines.
+                halves = split(part(said, length(number) + 1, length(said)), "\n@memory ")
+                print_line(halves[0])
+                if length(halves) > 1: tell_left(split(halves[1], "\n"))
                 waited = 0
     if length(told) is 0: die("orbit worst: no program answered. Start one with `orbit run`, and ask while it runs")
+
+# `rows`: how many pictures, the program's file, and what orion_takes.c noted while they were drawn.
+define tell_left(rows: list of text):
+    if length(rows) < 3: return
+    loop line in left_said(takes_of(rows, stands_of(rows[1], rows)), max(to_whole(rows[0] as number), 1)): print_line(line)
+
+define stands_of(exe: text, rows: list of text) -> table of list of Stand:
+    edit seen: table of truth = {}
+    loop row in rows:
+        words = split(row, " ")
+        loop k in (if words[0] is "memory" then 5 else 3) until length(words): seen[words[k]] = true
+    stands_at(exe, map_keys(seen))
 
 define cmd_map():
     if first_param() is "": die("orbit map: a name, an orb, or words to look for")
@@ -2412,11 +2427,7 @@ define tell_looks(noted: text, measured: text):
     all = to_whole(counts[0] as number)
     waits = to_whole(counts[1] as number)
     if all is 0: return
-    edit seen: table of truth = {}
-    loop i in 2 until length(rows):
-        words = split(rows[i], " ")
-        loop k in (if words[0] is "memory" then 4 else 3) until length(words): seen[words[k]] = true
-    stands = stands_at(rows[0], map_keys(seen))
+    stands = stands_of(rows[0], part(rows, 2, length(rows)))
     if length(stands) is 0: return
     eprint("\nwhere the program was, looked at {all} times, one each ms" + (if waits > 0 then "; in {percent(waits, all)} of them it waited" else ""))
     rest = keep(part(rows, 2, length(rows)), (r: text) -> truth: not starts_with(r, "memory ") and not starts_with(r, "held "))
@@ -2453,43 +2464,60 @@ define tell_looks(noted: text, measured: text):
 
 # Which lines hold the memory, and which take and leave it in every picture.
 define tell_takes(rows: list of text, stands: table of list of Stand):
-    edit held: table of Took = {}
     edit pictures = 0
     edit early = 0
-    loop row in rows:
-        words = split(row, " ")
-        if words[0] is "held" and length(words) > 2:
-            pictures = to_whole(words[1] as number)
-            early = to_whole(words[2] as number)
-        if words[0] is not "memory" or length(words) < 5: continue
-        way = loop k in 4 until length(words):
-            loop s in get_or(stands, words[k], []): collect s
-        if length(way) is 0: continue
-        key = "{way[0].name}\t{way[0].at}\t{way_said(way)}"
-        if not has(held, key): held[key] = Took{name: way[0].name, at: way[0].at, from: way_said(way), now: 0, grew: 0, taken: 0}
-        held[key].now += to_whole(words[1] as number)
-        held[key].grew += to_whole(words[2] as number)
-        held[key].taken += to_whole(words[3] as number)
-    all = map_values(held)
+    loop row in rows where starts_with(row, "held "):
+        pictures = to_whole(split(row, " ")[1] as number)
+        early = to_whole(split(row, " ")[2] as number)
+    all = takes_of(rows, stands)
     edit now = 0
     loop t in all: now += t.now
+    edit held: table of Took = {}
+    loop t in all:
+        key = "{t.name}\t{t.at}\t{t.from}"
+        was = get_or(held, key, Took{..t, now: 0, grew: 0})
+        held[key] = Took{..t, now: was.now + t.now, grew: was.grew + t.grew}
     # One in half a megabyte is noted, so less than some of those says nothing.
-    holders = keep(sort_by(all, (a: Took, b: Took) -> truth: a.now > b.now), (t: Took) -> truth: t.now >= 2 * MB and t.now * 100 >= now)
+    holders = keep(sort_by(map_values(held), (a: Took, b: Took) -> truth: a.now > b.now), (t: Took) -> truth: t.now >= 2 * MB and t.now * 100 >= now)
     if length(holders) > 0:
         eprint("\nwhat holds the memory, {in_mb(now)} MB" + (if early > 0 then ", and what it grew since picture {early}" else ""))
         loop t in part(holders, 0, min(12, length(holders))):
             grew = if t.grew >= 2 * MB then "+" + in_mb(t.grew) else ""
             eprint("  {pad_left(in_mb(t.now), 9, " ")} MB {pad_left(grew, 9, " ")}  {pad_right(t.name, 30, " ")} {t.at}")
             if t.from is not "": eprint(c_dim("                          from {t.from}"))
-    if pictures < 30: return
-    takers = keep(sort_by(all, (a: Took, b: Took) -> truth: a.taken - a.now > b.taken - b.now), (t: Took) -> truth: t.taken - t.now >= pictures * 10000 and t.taken - t.now >= 8 * MB)
-    if length(takers) is 0: return
-    eprint("\nwhat is taken and given back, for each picture")
-    loop t in part(takers, 0, min(8, length(takers))):
-        eprint("  {pad_left(in_mb((t.taken - t.now) // pictures), 9, " ")} MB            {pad_right(t.name, 30, " ")} {t.at}")
-        if t.from is not "": eprint(c_dim("                          from {t.from}"))
+    if pictures >= 30: loop line in left_said(all, pictures): eprint(line)
 
-type Took: name: text, at: text, from: text, now: number, grew: number, taken: number
+# For each line, way there and how: what it holds and what it takes.
+define takes_of(rows: list of text, stands: table of list of Stand) -> list of Took:
+    edit held: table of Took = {}
+    loop row in rows:
+        words = split(row, " ")
+        if words[0] is not "memory" or length(words) < 6: continue
+        way = loop k in 5 until length(words):
+            loop s in get_or(stands, words[k], []): collect s
+        if length(way) is 0: continue
+        how = to_whole(words[4] as number)
+        key = "{how}\t{way[0].name}\t{way[0].at}\t{way_said(way)}"
+        if not has(held, key): held[key] = Took{name: way[0].name, at: way[0].at, from: way_said(way), how, now: 0, grew: 0, left: 0}
+        held[key].now += to_whole(words[1] as number)
+        held[key].grew += to_whole(words[2] as number)
+        held[key].left += to_whole(words[3] as number)
+    map_values(held)
+
+# What a picture takes and gives back. A copy is needless when the other who holds the value is only passing by, so those stand first.
+define left_said(all: list of Took, pictures: number) -> list of text:
+    edit out: list of text = []
+    titles = ["copied in every picture, since the value that is changed there lies under another name too", "taken and given back in every picture", "the same, by work aside"]
+    loop kind, title in titles:
+        mine = keep(sort_by(all, (a: Took, b: Took) -> truth: a.left > b.left), (t: Took) -> truth: (if t.how >= 2 then 2 else 1 - t.how) is kind and t.left >= pictures * 10000 and t.left >= 2 * MB)
+        if length(mine) is 0: continue
+        out = append(out, "\n{title}")
+        loop t in part(mine, 0, min(8, length(mine))):
+            out = append(out, "  {pad_left(in_mb(t.left // pictures), 9, " ")} MB            {pad_right(t.name, 30, " ")} {t.at}")
+            if t.from is not "": out = append(out, c_dim("                          from {t.from}"))
+    out
+
+type Took: name: text, at: text, from: text, how: number, now: number, grew: number, left: number
 MB = 1048576
 
 define in_mb(bytes: number) -> text:

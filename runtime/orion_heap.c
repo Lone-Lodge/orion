@@ -215,10 +215,14 @@ static inline unsigned int count_down(heap_head *h) { return THREADS_LIVE ? coun
 #define HAS_TAKES 1
 static heap_head *(*heap_asks)(size_t size, size_t room) = NULL;
 static void take_given(size_t block);
+static int take_looks;               /* they are noted now, and not only what becomes of those that were */
+static ORION_TLS int take_copies;    /* what is taken now is for a copy of a value that somebody else holds too */
 static void take_grew(size_t block, long long size);
 #define TOLD(of) do { if (heap_asks) of; } while (0)
+#define A_COPY(of) do { take_copies++; of; take_copies--; } while (0)
 #else
 #define TOLD(of) ((void)0)
+#define A_COPY(of) do { of; } while (0)
 #endif
 
 /* ---- What the system lends us ---- */
@@ -966,8 +970,8 @@ static heap_head *heap_take(size_t size, size_t room) {
     if (!heap_ready) {
         if (!heap_base) heap_open();
 #if defined(HAS_TAKES)
-        heap_ready = !heap_asks;
-        heap_head *noted = heap_asks ? heap_asks(size, room) : NULL;
+        heap_ready = !take_looks;
+        heap_head *noted = take_looks ? heap_asks(size, room) : NULL;
         if (noted) return noted;
 #else
         heap_ready = 1;
@@ -1538,7 +1542,10 @@ void *orion_list_sorted(const void *from, long long kind) {
 /* A copy with room to grow. */
 void *orion_list_wider(const void *from) {
     const long long *old = (const long long *)from;
-    return list_copy(old, old[1] < 1 ? 4 : (old[1] + 1) * 2, list_shape(old), 0);
+    void *copy;
+    if (old[1] < 1) return list_copy(old, 4, list_shape(old), 0);
+    A_COPY(copy = list_copy(old, (old[1] + 1) * 2, list_shape(old), 0));
+    return copy;
 }
 
 /* The same where an item of `shape` comes next: what is empty takes it on. */
@@ -1726,7 +1733,8 @@ static void table_keep(long long *table, long long at, long long word, int count
 
 void *orion_table_copy(const void *from) {
     const long long *old = (const long long *)from;
-    long long *table = (long long *)orion_table_new(old[2]);
+    long long *table;
+    A_COPY(table = (long long *)orion_table_new(old[2]));
     memcpy(table_entries(table), table_entries(old), (size_t)old[2] * 16);
     table[2] = old[2];
     table[5] = old[5];
@@ -1737,6 +1745,13 @@ void *orion_table_copy(const void *from) {
             if (table_holds(old, i)) table_keep(table, i, table_entries(table)[i], 1);
     if (old[3]) table_index(table);
     return table;
+}
+
+/* All of a list, for a name that is written to while another has the same. */
+void *orion_list_own(const void *from, long long lo, long long hi) {
+    void *copy;
+    A_COPY(copy = orion_list_slice(from, lo, hi));
+    return copy;
 }
 
 /* ---- A value that is changed where it lies ----
@@ -1751,7 +1766,7 @@ static long long value_copy(long long word) {
     void *value = (void *)(uintptr_t)word;
     heap_head *cell = value_at(word);
     if (cell && cell->kind == KIND_TABLE) return (long long)(uintptr_t)orion_table_copy(value);
-    return (long long)(uintptr_t)orion_list_slice(value, 0, ((long long *)value)[1]);
+    return (long long)(uintptr_t)orion_list_own(value, 0, ((long long *)value)[1]);
 }
 
 /* A name lets go of `word`, which the function called next takes over. */

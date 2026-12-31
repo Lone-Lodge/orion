@@ -23,7 +23,7 @@ done
 # one that a loop went over is let go of where the loop ends.
 test=test_96_a_list_taken_out_of_another
 compile "$test"
-rc=0; body "$test" turn | grep -q 'orion_list_slice' && rc=1
+rc=0; body "$test" turn | grep -q 'orion_list_\(slice\|own\)' && rc=1
 say "$rc" turn "a list that is taken out is copied each time"
 rc=0; body "$test" count_on | sed -n '/^fin_.*_end:/,$p' | sed '/orion_own_held/,$d' | grep -q 'store i64 0, ptr %v.*\.o$' || rc=1
 say "$rc" count_on "the list of the loop is held to the end of the function"
