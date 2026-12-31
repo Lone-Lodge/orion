@@ -305,7 +305,7 @@ makes only the rows that are seen, so ten thousand cost as much as ten. `show_ro
 and written in; `did.value` either way.
 
 **Maps and the like**: `pointed(image(...), map)` says where it was pressed in `did.place` and `did.on` when the press began, with `turns: true` the wheel in `did.value` too, and
-`layers(wide, tall, [...])` puts marks over it with `stands(x, y, part)`.
+`layers(wide, tall, [...])` puts marks over it with `stands(x, y, part)`. An `image` with a `corner` of half its width is round.
 
 **A rectangle over the game**: `screen([...], sweeps: true)`, and `swept(ui)` tells from where to
 where, in pixels, and when it is `done`. A press without dragging is one with no size.
