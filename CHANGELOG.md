@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **One ring for everything in the editor** - Space over a thing has what is done with it, and over the ground all there is to take. Write while it is open, and it is a search in its middle: Space, "wall", Enter, and the
+  wall is in the hand. F2, Ctrl F and Ctrl K open it too. W, E, R and Q choose between move, turn, size and all of them, Ctrl P plays and pauses, and the right button with W A S D flies. Only the scene, the values and the library stand there at first;
+  what is in the hand brings its own tool. `toolbelt` has the search for every game.
+- **A calmer editor** - a press on a thing only chooses it, and the ring comes with Space or the right button. The values lie over the picture while something is chosen, on the side where it is not and no taller than
+  they need, so the picture never jumps. The header has one button for the tools in place of five, Esc no longer shuts the editor, a copy stands beside what it was made from, and what a pen has drawn is chosen. Stop shows the whole world as it began, where it left an empty one.
 - **What one walks on remembers it** - the orb `tracks`: grass lies down where somebody goes and rises again, snow and sand keep the print of each foot
   until snow falls or a wave takes it, bushes and flowers give way and swing back, and trees are firm. It costs the card nothing before anybody has trodden.
   `scenery`, `turf`, `flora`, `woodland` and `adventure` know it, and in Bramblewick one leaves tracks on foot (P).
@@ -35,10 +40,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   `window_beside` in `window`, `show_beside_window` in `gpu` and `draw_ui_beside` in `ui` do the same for any program.
 - **Four views and layouts in the editor** - see the scene from above, from the front and from the side beside the game, and choose and pull things in any of them. Set the desk
   as you like and keep it under a name, for every game. A view that is away costs nothing. `show_beside` in `render`.
+- **An error says where the wrong value came from** - "argument 1 to `total` is a `[text]` but the parameter is declared `[number]`; `b` is given on line 9, from `names` on line 2". One mistake is told once, and not again of all that is read from it.
 - **The 3D template starts each time again** - now and then it stopped before the first picture, for something a picture that is only gone through had given back.
 - **A packaged game does not say what files it is made of** - where it would say `foes.or:137` it says `#3f2a9c1b-12`, and `orbit way` tells its maker which line that is.
   `licences.txt` goes along with every game, with the thanks that the fonts, faces and recordings in it ask for. `orbit get` says when an orb is somebody else's code.
 - **`orbit package` again with nothing changed is at once** - before 40 s for the 3D template on three systems.
+- **An orb from somebody else reaches only what you allow** - `orbit add` asks before it takes one in: files, the net, other programs, the rest of the computer, or
+  C code that nobody can check. The answer stands under `[allow]` in Orbit.toml. The compiler follows everything the orb calls and makes no program when it reaches more, and
+  `orbit update` asks again when a new version wants more. Before, an orb had all that the program has.
 - **A function says which errors it can give** - `-> result number or BuyError`, where `BuyError` is a type of one's own. A `choose` must have an arm for each, and the build names the
   one that is missing. `?` hands on an error of the same type, puts it in the case that is there for it in another, and makes it a text for a plain `result T`.
 - **Types with a condition** - `type Month = 1 to 12`, `type Share = 0.0 to 1.0`, `type Name = text where length(value) > 0`. A value that is not one is stopped when the program is
@@ -53,6 +62,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A new game is there at once** - what `orbit new` makes is the template under another name until something is changed in it, so it starts as the program
   that the template was built to before: 0.1 s to its window, before 28 s. Its own code is built meanwhile, and a first change is seen as fast as any. The launcher of an
   installed Orion builds the templates while one looks around.
+- **`orbit check` says what is wrong in seconds** - it makes no program any longer, so a whole game takes 25 s and not 83, and the compiler stays for five minutes: after a
+  change the answer is there in 2 to 3 s. `--whole` goes through all of the orbs as well. A change in a game's main file is seen as fast as one in any other under `orbit run`, and
+  one mistake is no longer told of as several.
+- **What moves goes evenly on fast screens** - the time that a program is told was in whole milliseconds, so on a screen with 165 pictures a second a step was 6 or 7 ms for 6.06.
+  Now it is exact, and evened out by how the screen shows its pictures. Turns that come as they can are told as they are.
 - **An installer that takes away only its own** - the setup exe of a game keeps a list of what it laid there, and uninstalling removes that and nothing else;
   before, it removed the whole folder, whatever folder one had chosen. It has the game's icon and name, speaks English or Swedish, can be made on Linux
   too, and runs without its window with `--silent --to=C:/Games/boat`.
@@ -1181,6 +1195,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **No Menu button over a game** - nothing of the engine lies over a game in play. Escape opens the menu, or Start on a pad. Whoever plays with
+  fingers still has a small button.
 - **120 pictures a second where the screen shows them** - `render` gives up pixels, down to two thirds each way, for as many pictures as the screen shows, `aims` (120) at most.
   It was content with 60. Where nobody knows the screen's rate, as on Linux and in a page, all is as before. `window_screen_turns()` says it.
 - **A nearly empty scene costs the card less** - light that bounces is laid out a fourth as often once it has gone round and nothing changes, and a scene
@@ -1347,6 +1363,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The keys in the texts are the game's** - the free flight in the editor and in photo mode told of its own, and `[jump]` was left as it is written.
 - **A list of constants never stops a program** - `f([3])` could end in "the program reached for memory that is not its own" in a program made with `-O1`, as `orbit run` makes a
   large game. Only a list on the heap is asked what it holds.
+- **`orbit run --record` does not hang at the start on Windows** - a program that loaded a dll, as a graphics driver does, while it was looked at could stand still for ever.
 - **Craggy stones are cheaper from afar** - one bad step no longer spoils the coarser models of a `fine_model`: as fair to the eye, the rocks of Bramblewick are
   1.6 million triangles in a picture and were 2.8.
 - **Stone from close by looks like stone** - the grain one sees there is small pits, and no longer dark spots as on a hide.

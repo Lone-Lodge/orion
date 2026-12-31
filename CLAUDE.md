@@ -7,6 +7,7 @@ CONTRIBUTING.md has the branch, commit and diff rules.
 ```sh
 bash tools/bootstrap.sh          # fresh clone -> dist/orion.exe, dist/orbit.exe
 dist/orbit.exe run file.or       # compile, link, run; exit code is what main returns
+dist/orbit.exe check file.or     # all that is wrong, and nothing is made; in a project the second time takes 2 s
 dist/orbit.exe worst             # what is slow or wrong in the program that runs now, with file and line
 dist/orbit.exe map quat_mix      # what a name is, what it uses, who uses it
 bash tools/test.sh sum_types     # smoke tests whose name contains the word
