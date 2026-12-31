@@ -18,6 +18,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/docs/reference.html"
 MODE="file"
 [ "${1:-}" = "--stdout" ] && MODE="stdout"
+. "$ROOT/tools/orb_files.sh"
 
 # User-facing orbs, curated order first so `text` is not buried under `assert`.
 # Any non-orion_ orb not listed here is appended alphabetically, so a new orb
@@ -28,7 +29,7 @@ all=""
 for d in "$ROOT"/orbs/*/; do
     n="$(basename "$d")"
     case "$n" in orion_*) continue;; esac
-    [ -f "$d/lib.or" ] || continue
+    is_orb "${d%/}" || continue
     all="$all $n"
 done
 
@@ -43,11 +44,11 @@ done
 kits=""
 for d in "$ROOT"/kits/*/; do
     n="$(basename "$d")"
-    [ -f "$d/lib.or" ] || continue
+    is_orb "${d%/}" || continue
     case " $ordered " in *" $n "*) ;; *) kits="$kits $n";; esac
 done
 
-lib_of() { [ -f "$ROOT/orbs/$1/lib.or" ] && echo "$ROOT/orbs/$1/lib.or" || echo "$ROOT/kits/$1/lib.or"; }
+lib_of() { if is_orb "$ROOT/orbs/$1"; then orb_files "$ROOT/orbs/$1"; else orb_files "$ROOT/kits/$1"; fi; }
 
 # The four escapes and the `backtick`->code conversion, shared by every pass.
 AWK_LIB='
@@ -71,7 +72,7 @@ blurb() {
         function stripname(s){ sub("^" name " ", "", s); sub(/^[ ]*[^A-Za-z0-9(]+[ ]*/, "", s); return s }
         /^[ \t]*#/ { l = $0; sub(/^[ \t]*#[ ]?/, "", l); if (!incmt) { allcmt = l; incmt = 1 } else { allcmt = allcmt " " l } next }
         { if (allcmt != "") print codetags(esc(stripname(firstsentence(allcmt)))); exit }
-    ' "$(lib_of "$1")"
+    ' $(lib_of "$1")
 }
 
 # Every exported type: one-line records printed whole, multi-line sum types
@@ -97,7 +98,7 @@ types() {
         intype && /^[ \t]+[A-Za-z0-9_(]/ { v = $0; sub(/^[ \t]+/, "", v); variants = (variants == "") ? esc(v) : variants " | " esc(v); next }
         /^[^ \t]/ { flush() }
         END { flush() }
-    ' "$(lib_of "$1")"
+    ' $(lib_of "$1")
 }
 
 # Every exported function: signature, the WHOLE comment above it (the code
@@ -125,7 +126,7 @@ funcs() {
         /^[ \t]+# no example:/ { next }
         { allcmt = ""; incmt = 0 }
         END { flush() }
-    ' "$(lib_of "$1")"
+    ' $(lib_of "$1")
 }
 
 section() {
