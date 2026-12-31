@@ -39,9 +39,9 @@ in [`soon`](../soon/README.md) or gets a `breathe()` of its own. In a browser wh
 What [`pending`](../pending/README.md) is told of: shaders, what `soon` makes on another core, files of `stream` and `assets`, land of
 `roam`, scenes that come in pieces, and light that goes from wall to wall in `render`. Then some forty pictures more, in which light and edges are gathered. Meanwhile the game
 is drawn under the screen, stands still and is not heard. Something of your own that takes several pictures says `note_pending()`
-in each of them until it is there.
+in each of them until it is there, or `note_working()` when it is being made and is sure to come.
 
-What never comes keeps nobody out: after 20 seconds with nothing new, or 90 in all, the game begins and the log says so. What is
+What is being made is waited for however long it takes. What never comes keeps nobody out: after 20 seconds with nothing new, or 90 in all, the game begins and the log says so. What is
 far away in a large world comes as one walks there, as always.
 
 - **Another place in the same game**: call `load_again()` when it goes there. The screen comes back only if there is something to

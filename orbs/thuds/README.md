@@ -12,6 +12,7 @@ _ = play_at(edit ears, hit_on("wood", blows, 2), at, 1, "things")
 |---|---|
 | `step_on(on, turn, hard)` | a foot on `grass` `stone` `wood` `snow` `carpet` `metal`, and on `gravel` `sand` `leaves` `mud` with what lies loose there |
 | `hit_on(on, turn, hard)` | something struck: `wood` `metal` `glass` `stone` `earth` `flesh` |
+| `hoof_on(on, turn, hard)` | a shod hoof: a knock on stone, a thud on earth and grass |
 | `splash_on(turn, hard)` | water that something goes into: 0.3 a foot, 1 a body, 2 a fall from high up |
 | `thuds_ahead()` | unpacks them all on another core, before the first step makes a picture late |
 

@@ -22,6 +22,7 @@ The return value names the action that gave up the key. An empty string means
 no other action moved. Check `key_for` afterwards if a swap might be impossible.
 An unknown action, an empty key or a swap that would leave another action
 without any binding leaves the controls unchanged.
+`shares_key(t, name)` names the actions that the same key does too, to warn of.
 
 ## In a game
 
@@ -59,7 +60,7 @@ The mouse turns the view while a button of it is down, and all the while when it
 
 What one does for a while has actions of its own: `new_steering(all_actions(actions, [mode("driving", locked, [action("brake", ["space"])])]))`,
 and `go_to_mode(edit steering, "driving", s)` when it begins. Then only those of that mode are heard, beside those that have none, and
-a key of the mode is not that of another action too. What is down when it changes has to be pressed again.
+a key of the mode is not that of another action too. An action that several modes have is one: give it the same keys in all of them, and a new key goes for them all. What is down when it changes has to be pressed again.
 
 The player picks a key in a settings menu: wait for `key_just_used(s)` of [`grip`](../grip), give
 the menu a screen with no `events` meanwhile, and call `_ = give_key(edit g.steering, "jump", key)`. An
