@@ -4,7 +4,7 @@ import numpy as np
 
 import figures as F
 from figures import FOUND, INDEX, NAMES, Figure, branch, mix, rough as uneven, step, strands
-from found import Found, Piece, as_a_sword, boned, ends_of, held_by, in_hand, turn_to
+from found import Found, Piece, as_a_sword, boned, ends_of, held_by, in_hand, islands, turn_to
 
 
 def of_found(library, name, tall, where, change, most, seed=5, without=(), firmly={}, only=None, aside=0., aims={}, wide={}, fine={}, beside=(), **more):
@@ -53,7 +53,7 @@ def robber(library):
 
     def change(P, of, c, rough, metal, glow):
         mud = step(.60, .05, P[:, 1]) * (.3 + uneven(P, 8)); return mix(dulled(c, .75, .72) * (1 - .42 * np.clip(metal, 0, 1))[:, None], np.array([.20, .165, .125]), np.clip(mud, 0, .8)), np.clip(rough + .12, .3, 1), metal, glow
-    return with_sword(of_found(library, "guard", 1.80, where, change, 17000), .92)
+    return with_sword(of_found(library, "guard", 1.80, where, change, 17000, only=below_the_knee(1.80)), .92)
 
 
 HELM_TALL, HELM_AT = .300, (.0, .108, .022)
@@ -82,22 +82,85 @@ def brute(library):
     f.pieces.append(Piece(helm, np.tile(np.eye(len(NAMES))[INDEX["head"]], (len(helm.v), 1)), battered)); return f
 
 
-def soldier(library, far=False):
-    """One of the host: a helm with a guard for the nose, a tunic in his lord's colour, a round shield and a sword."""
-    where = {"hips": (0, .53, .0), "waist": (0, .59, .0), "belly": (0, .65, .0), "chest": (0, .72, -.01), "neck": (0, .835, -.012), "head": (0, .875, .005), "shoulder": (.025, .82, -.012), "arm": (.110, .82, -.012), "fore": (.245, .817, -.014), "hand": (.375, .815, -.010),
-             "grip": (.435, .815, -.004), "curl": (.455, .80, .010), "thigh": (.048, .51, .0), "shin": (.050, .27, .0), "foot": (.045, .06, -.020), "toes": (.047, .02, .050)}
+SAXON = {"hips": (0, .53, .0), "waist": (0, .59, .0), "belly": (0, .65, .0), "chest": (0, .72, -.01), "neck": (0, .835, -.012), "head": (0, .875, .005), "shoulder": (.025, .82, -.012), "arm": (.110, .82, -.012), "fore": (.245, .817, -.014), "hand": (.375, .815, -.010),
+         "grip": (.435, .815, -.004), "curl": (.455, .80, .010), "thigh": (.048, .51, .0), "shin": (.050, .27, .0), "foot": (.045, .06, -.020), "toes": (.047, .02, .050)}
+MEN_TALL = 1.78
 
-    def change(P, of, c, rough, metal, glow):
-        of = of.astype(str); has = lambda *w: np.any([np.char.startswith(of, x) for x in w], 0)[:, None]
-        c = np.where(has("Tunic"), .30 + .75 * c.mean(1, keepdims=True), np.where(has("Trousers"), dulled(c, .35, .55, (1, .95, .88)), np.where(has("Shield"), dulled(c, .7, .6), np.where(has("Helmet", "Sword"), dulled(c, .6, .62), np.where(has("Head", "Hands"), dulled(c, .9, .85), dulled(c, .6, .55))))))
-        mud = step(.62, .05, P[:, 1]) * (.25 + uneven(P, 8)); return mix(c, np.array([.22, .18, .14]), np.clip(mud, 0, .8)), np.clip(rough + .08, .34, 1), metal, glow
 
+def on_shield(P, c, kind):
+    """The front of a round shield as its owner has painted it, long ago: in quarters, with a cross, or in stripes. Where blows have come the wood is bare."""
+    mid = (P.min(0) + P.max(0)) / 2; y, z = (P[:, 1] - mid[1]), (P[:, 2] - mid[2]); wide = max(np.abs(y).max(), 1e-6); y, z = y / wide, z / wide
+    red, bone, coal, ochre, green = (np.array(x) for x in ((.35, .125, .095), (.54, .49, .40), (.13, .125, .13), (.45, .345, .19), (.165, .205, .16)))
+    if kind == 0: on = (y * z > 0); one, two = red, bone
+    elif kind == 1: on = (np.abs(y) < .16) | (np.abs(z) < .16); one, two = bone, coal
+    else: on = np.sin((y + z) * 5.2) > 0; one, two = ochre, green
+    paint = np.where(on[:, None], one, two); grain = c.mean(1, keepdims=True) / max(c.mean(), 1e-6)
+    cuts = step(.012, .004, np.abs(np.sin(z * 7 + y * 2.3 + kind) * .5 + np.sin(y * 5 - z * 3.1 + 2 * kind) * .5)) * step(.45, .55, uneven(P, 6))
+    bare = np.clip(step(.58, .74, uneven(P, 13, 4)) + step(.80, 1.02, np.hypot(y, z)) * uneven(P, 30) * 1.3 + cuts, 0, 1)
+    return mix(paint * (.55 + .45 * grain), dulled(c, .5, .55), bare * .85)
+
+
+def man_of_the_host(P, of, c, rough, metal, glow, kind):
+    """Homespun, leather and dull iron, and mud to the knee. The tunic is grey here, and takes the colour its wearer has."""
+    of = of.astype(str); has = lambda *w: np.any([np.char.startswith(of, x) for x in w], 0)[:, None]
+    legs = ((.35, .55, (1, .95, .88)), (.2, .42, (1.05, .92, .74)), (.15, .56, (.97, .96, .90)))[kind]
+    c = np.where(has("Tunic"), .30 + .75 * c.mean(1, keepdims=True), np.where(has("Trousers"), dulled(c, *legs), np.where(has("Shield"), dulled(c, .7, .6), np.where(has("Helmet", "Sword"), dulled(c, .6, .62), np.where(has("Head", "Hands"), dulled(c, .9, .85), dulled(c, .6, .55))))))
+    board = has("Shield")[:, 0] & (metal < .5)
+    if board.sum() > 9: c[board] = on_shield(P[board], c[board], kind); rough = np.where(board, .86, rough)
+    if kind == 2:
+        # He lost his helm, or never had one: cropped hair, and no razor since the autumn.
+        head, y, z = has("Head")[:, 0], P[:, 1], P[:, 2]; fuzz = (.55 + .9 * uneven(P * [1, .4, 1], 130))[:, None]
+        chin = head * step(1.655, 1.625, y) * step(1.545, 1.575, y) * step(.02, .05, z) * (.45 + .55 * uneven(P, 90)); crop = head * step(1.700, 1.725, y - .55 * np.clip(z - .015, 0, 1) - .35 * np.clip(-z, 0, .06)) * (.75 + .25 * uneven(P, 60))
+        c = mix(c, np.array([.17, .105, .065]) * fuzz, np.maximum(chin * .84, crop * .92)); rough = np.maximum(rough, .85 * np.maximum(chin, crop))
+    iron = metal * step(.52, .72, uneven(P, 22)); c = mix(c, np.array([.15, .085, .05]), iron * .6); metal = metal * (1 - .6 * iron)
+    mud = step(.62, .05, P[:, 1]) * (.25 + uneven(P, 8)); return mix(c, np.array([.22, .18, .14]), np.clip(mud, 0, .8)), np.clip(np.maximum(rough + .08, .55 * iron + .3), .34, 1), metal, glow
+
+
+def soldier(library, far=False, kind=0):
+    """One of the host: a helm, a tunic in his lord's colour, a round shield and a sword. `kind` 0 has a guard for the nose, and 2 a bare head and a beard."""
     def beside(v, d):
         # The shirt hangs from the body, and no arm takes it along.
         for i, n in enumerate(NAMES):
             if n[:-2] in ("arm", "fore", "hand", "grip", "curl"): d[v[:, 1] < 1.25, i] = 99
-    f = of_found(library, "saxon", 1.78, where, change, 3600 if far else 26000, fine={} if far else {"Head": 2.5, "Eyes": 4, "Hands": .8, "Trousers": .7}, without=("Teeth",) + (("Eyes", "Dagger", "Dag_", "Scabbard1") if far else ()), firmly={"Shield": "hand_l", "Sword_07": "hand_r"}, only=beside)
-    f.pieces[0].dyed = "Tunic"; return f
+    f = of_found(library, "saxon", MEN_TALL, SAXON, lambda *a: man_of_the_host(*a, kind), 3600 if far else 26000, fine={} if far else {"Head": 2.5, "Eyes": 4, "Hands": .8, "Trousers": .7},
+                 without=("Teeth",) + (("Eyes", "Dagger", "Dag_", "Scabbard1") if far else ()) + (("Helmet", "Chain_mail") if kind == 2 else ()), firmly={"Shield": "hand_l", "Sword_07": "hand_r"}, only=beside)
+    f.pieces[0].dyed = "Tunic"
+    return f
+
+
+def below_the_knee(tall):
+    """The straps of a greave are its shin's alone, or they stand out like straws when the knee bends."""
+    def only(v, d):
+        for i, n in enumerate(NAMES):
+            if n.startswith("thigh"): d[v[:, 1] < .278 * tall, i] = 99
+            if n[:-2] in ("foot", "toes"): d[v[:, 1] > .085 * tall, i] = 99
+    return only
+
+
+def footman(library, far=False):
+    """Another of the host: plates of leather over a tunic, mail before his mouth, and a shield with a cross."""
+    where = {"hips": (0, .53, .010), "waist": (0, .59, .012), "belly": (0, .65, .010), "chest": (0, .71, .005), "neck": (0, .845, .0), "head": (0, .885, .005), "shoulder": (.020, .82, -.005), "arm": (.112, .795, -.010), "fore": (.176, .655, -.010),
+             "hand": (.226, .505, .015), "grip": (.240, .455, .032), "curl": (.236, .42, .036), "thigh": (.052, .515, .0), "shin": (.068, .285, -.008), "foot": (.085, .055, -.035), "toes": (.092, .02, .035)}
+
+    def change(P, of, c, rough, metal, glow):
+        c = np.where((of == "Tunic")[:, None], .22 + .55 * c.mean(1, keepdims=True), dulled(c, .5, .92, (1, .94, .86))); iron = metal * step(.50, .70, uneven(P, 22))
+        # Farther off his greaves are only painted on.
+        if far: c = mix(c, np.array([.105, .078, .058]) * (.6 + .8 * uneven(P * [6, 1, 6], 9))[:, None], step(.52, .49, P[:, 1]) * step(.30, .34, P[:, 1]))
+        mud = step(.62, .05, P[:, 1]) * (.25 + uneven(P, 8)); c = mix(c * (1 - .30 * np.clip(metal, 0, 1))[:, None], np.array([.15, .085, .05]), iron * .6)
+        return mix(c, np.array([.22, .18, .14]), np.clip(mud, 0, .8)), np.clip(rough + .12, .34, 1), metal * (1 - .6 * iron), glow
+    f = of_found(library, "guard", 1.80, where, change, 4600 if far else 17000, fine={"_0": 2.2, "_5": 1.5, "_4": .4} if far else {}, only=below_the_knee(1.80))
+    if far:
+        # So few triangles make splinters of the straps of his greaves: the boots alone are left.
+        own = f.pieces[0].f; where_ = islands(own.v, own.t)[own.t[:, 0]]; low = np.array([own.v[own.t[where_ == i]][..., 1].min() if n else 9 for i, n in enumerate(np.bincount(where_))])
+        own.keeps(~np.array([n.endswith("_5") for n in own.names])[own.m] | (low[where_] < .05))
+    # What hangs below his belt is of cloth, and dyed.
+    body = f.pieces[0].f; middle = body.v[body.t].mean(1); piece = islands(body.v, body.t)[body.t[:, 0]]; high = np.array([middle[piece == i][:, 1].max() if n else 0 for i, n in enumerate(np.bincount(piece))])
+    skirt = (body.m == next(i for i, n in enumerate(body.names) if n.endswith("_0"))) & (high[piece] < 1.16) & (middle[:, 1] > .6) & (np.abs(middle[:, 0]) < .24)
+    body.sheets.append(body.sheets[next(i for i, n in enumerate(body.names) if n.endswith("_0"))]); body.names.append("Tunic"); body.m = np.where(skirt, len(body.names) - 1, body.m); f.pieces[0].dyed = "Tunic"
+    with_sword(f, .92)
+    shield = Found(f"{FOUND}/figures/saxon.glb", MEN_TALL, without=("Teeth",), beside=("Shield", "Sword_07"), most=9000 if far else 60000); shield.keeps(np.array(["Shield" in n for n in shield.names])[shield.m])
+    shield.v = shield.v - np.array(SAXON["hand"]) * MEN_TALL + f.rest[INDEX["hand_l"]]
+    f.pieces.append(Piece(shield, in_hand(f, shield, "hand_l"), lambda *a: man_of_the_host(*a, 1))); return f
 
 
 def rooted(f, crown, many=5, thick=1.):
