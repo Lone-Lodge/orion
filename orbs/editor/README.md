@@ -100,7 +100,7 @@ The game has the room between the tools, and no more of it is drawn.
 ## What one can do, a line each
 
 A **deed** is one thing to do. It stands by its icon in the ring round a thing it fits, in the ring that Space opens and in the search, and the game shows what would
-come of it while one only points at it. A press writes it in the scene, as one change to undo. This is all it takes, in a game or in an orb's `systems.or`:
+come of it while one only points at it. A press writes it in the scene, as one change to undo. This is all it takes, in a game or in a file of an orb that begins `with engine`:
 
 ```orion
 use engine
@@ -168,7 +168,7 @@ define wolves_did(before: Worked<OrionGame, Has<Own> >, did: Did<Pressed>) -> Wo
 ```
 
 It shows anything [`ui`](../ui/README.md) has, with words of its own type, and knows of no other tool. An orb can bring one in
-its `systems.or`, as [`nursery`](../nursery/README.md) does.
+its file that begins `with engine`, as [`nursery`](../nursery/README.md) does.
 
 | `Worked` | what a tool may look at and change |
 |---|---|

@@ -38,7 +38,7 @@ one() {
     local lib="$1" orb n proj rc=0 out broke known
     orb=$(basename "$(dirname "$lib")")
     # One that takes something is a helper of the others, and not run by itself.
-    n=$(grep -cE "^(public )?define test_[A-Za-z0-9_]*\(\)" "$lib")
+    n=$(cat $(orb_files "$(dirname "$lib")") | grep -cE "^(public )?define test_[A-Za-z0-9_]*\(\)")
     proj="$work/$orb"
     mkdir -p "$proj/src"
     printf '[package]\nname = "orbtest_%s"\nversion = "0.0.1"\n\n[orbs]\n%s = "path:../../../%s"\n' "$orb" "$orb" "$(dirname "$lib")" > "$proj/Orbit.toml"
@@ -77,7 +77,11 @@ one() {
 export -f one
 export ORBIT KNOWN_RED work
 
-libs=$(grep -l "^define test_\|^public define test_" orbs/*/lib.or kits/*/lib.or)
+. tools/orb_files.sh
+libs=$(for dir in orbs/*/ kits/*/; do
+    files="$(orb_files "${dir%/}")"
+    [ -z "$files" ] || ! grep -q "^define test_\|^public define test_" $files || echo "${dir}lib.or"
+done)
 if [ -n "${ONLY:-}" ]; then
     libs=$(for lib in $libs; do case " $ONLY " in (*" $(basename "$(dirname "$lib")") "*) echo "$lib" ;; esac; done)
     [ -n "$libs" ] || { echo "orb tests: none in $ONLY"; exit 0; }
