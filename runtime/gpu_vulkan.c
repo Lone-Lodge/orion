@@ -17,6 +17,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #ifdef __ANDROID__
 struct ANativeWindow;
@@ -45,6 +46,7 @@ typedef unsigned long Window, VisualID;
     X(vkCreateImageView) X(vkDestroyImageView) X(vkCreateSampler) X(vkDestroySampler) X(vkCreateShaderModule) X(vkDestroyShaderModule) \
     X(vkCreateRenderPass) X(vkDestroyRenderPass) X(vkCreateFramebuffer) X(vkDestroyFramebuffer) X(vkCreateDescriptorSetLayout) \
     X(vkDestroyDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkDestroyPipelineLayout) X(vkCreateGraphicsPipelines) X(vkCreateComputePipelines) \
+    X(vkCreatePipelineCache) X(vkDestroyPipelineCache) X(vkGetPipelineCacheData) X(vkMergePipelineCaches) \
     X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
     X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatch) X(vkCmdDispatchBase) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
@@ -1134,6 +1136,131 @@ static void layout_make(thing *t, const char *shapes) {
     must(pvkCreatePipelineLayout(device, &info, NULL, &t->layout), "take a shader");
 }
 
+/* ---- What the driver has made is kept ----
+ * The same shader is never made twice on a computer: not when the game starts again or is built anew, and not by the finished game after
+ * the editor. All programs of a user share one file for each card, `ORION_SHADERS` says another folder, and with "" there is none.
+ * A driver that is new makes all anew, and so says the head of what it gave. */
+#define KEPT_MOST (64u << 20)
+typedef struct { char mark[8]; uint64_t size, sum; } kept_head;
+static VkPipelineCache made_before;
+static size_t kept_bytes;
+
+static uint64_t kept_sum(const unsigned char *at, size_t size) {
+    uint64_t sum = 1469598103934665603u;
+    for (size_t i = 0; i < size; i++) sum = (sum ^ at[i]) * 1099511628211u;
+    return sum;
+}
+
+/* The file, with `end` after its name, and its folder is made. */
+static int kept_path(char *out, size_t room, const char *end) {
+    const char *said = getenv("ORION_SHADERS");
+    char folder[900];
+    if (said) snprintf(folder, sizeof folder, "%s", said);
+    else {
+#ifdef _WIN32
+        const char *home = getenv("LOCALAPPDATA");
+        snprintf(folder, sizeof folder, "%s/Orion/shaders", home ? home : "");
+#else
+        const char *home = getenv("XDG_CACHE_HOME");
+        const int is_said = home && *home;
+        if (!is_said) home = getenv("HOME");
+        snprintf(folder, sizeof folder, "%s%s/orion/shaders", home ? home : "", is_said ? "" : "/.cache");
+#endif
+        if (!home || !*home) return 0;
+    }
+    if (!*folder) return 0;
+    for (char *p = folder + 1;; p++) {
+        char was = *p;
+        if (was && was != '/' && was != '\\') continue;
+        *p = 0;
+#ifdef _WIN32
+        CreateDirectoryA(folder, NULL);
+#else
+        mkdir(folder, 0755);
+#endif
+        if (!(*p = was)) break;
+    }
+    return snprintf(out, room, "%s/%04x-%04x%s", folder, card.vendorID, card.deviceID, end) < (int)room;
+}
+
+/* What the file holds, if it is whole and this driver's own, and `size` says how much. */
+static unsigned char *kept_read(size_t *size) {
+    char path[1000];
+    kept_head head;
+    unsigned char *all = NULL;
+    uint32_t says[4];
+    FILE *file = kept_path(path, sizeof path, ".made") ? fopen(path, "rb") : NULL;
+    *size = 0;
+    if (!file) return NULL;
+    int is_good = fread(&head, sizeof head, 1, file) == 1 && !memcmp(head.mark, "ORIMADE1", 8) && head.size >= 16 + VK_UUID_SIZE && head.size <= KEPT_MOST &&
+                  (all = malloc((size_t)head.size)) && fread(all, 1, (size_t)head.size, file) == head.size && kept_sum(all, (size_t)head.size) == head.sum;
+    fclose(file);
+    if (is_good) {
+        memcpy(says, all, sizeof says);
+        is_good = says[2] == card.vendorID && says[3] == card.deviceID && !memcmp(all + 16, card.pipelineCacheUUID, VK_UUID_SIZE);
+    }
+    if (!is_good) {
+        free(all);
+        return NULL;
+    }
+    *size = (size_t)head.size;
+    return all;
+}
+
+static VkPipelineCache kept_with(const void *bytes, size_t size) {
+    VkPipelineCacheCreateInfo info = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO, NULL, 0, size, bytes};
+    VkPipelineCache it = VK_NULL_HANDLE;
+    return pvkCreatePipelineCache(device, &info, NULL, &it) == VK_SUCCESS ? it : VK_NULL_HANDLE;
+}
+
+static size_t kept_much(VkPipelineCache it) {
+    size_t size = 0;
+    return it && pvkGetPipelineCacheData(device, it, &size, NULL) == VK_SUCCESS ? size : 0;
+}
+
+static void kept_open(void) {
+    size_t size;
+    unsigned char *bytes = kept_read(&size);
+    made_before = kept_with(bytes, size);
+    kept_bytes = kept_much(made_before);
+    free(bytes);
+}
+
+/* Written beside and then put in place, with what another program has kept there meanwhile. A file that has grown too large begins anew. */
+static void kept_write(void) {
+    size_t now = kept_much(made_before), size;
+    char path[1000], fresh[1000], end[40];
+    if (now <= kept_bytes) return;
+    kept_bytes = now;
+    unsigned char *bytes = kept_read(&size);
+    VkPipelineCache both = kept_with(bytes, size), from = made_before;
+    free(bytes);
+    if (both && pvkMergePipelineCaches(device, both, 1, &made_before) == VK_SUCCESS && kept_much(both) <= KEPT_MOST) from = both;
+    size = kept_much(from);
+#ifdef _WIN32
+    snprintf(end, sizeof end, ".%lu", (unsigned long)GetCurrentProcessId());
+#else
+    snprintf(end, sizeof end, ".%ld", (long)getpid());
+#endif
+    if (size && size <= KEPT_MOST && (bytes = malloc(size))) {
+        if (pvkGetPipelineCacheData(device, from, &size, bytes) == VK_SUCCESS && kept_path(path, sizeof path, ".made") && kept_path(fresh, sizeof fresh, end)) {
+            kept_head head = {{'O', 'R', 'I', 'M', 'A', 'D', 'E', '1'}, size, kept_sum(bytes, size)};
+            FILE *file = fopen(fresh, "wb");
+            if (file) {
+                int is_whole = fwrite(&head, sizeof head, 1, file) == 1 && fwrite(bytes, 1, size, file) == size;
+                is_whole = fclose(file) == 0 && is_whole;
+#ifdef _WIN32
+                if (!is_whole || !MoveFileExA(fresh, path, MOVEFILE_REPLACE_EXISTING)) remove(fresh);
+#else
+                if (!is_whole || rename(fresh, path)) remove(fresh);
+#endif
+            }
+        }
+        free(bytes);
+    }
+    if (both) pvkDestroyPipelineCache(device, both, NULL);
+}
+
 /* A pipeline is for one kind of picture: `kind` is as in `pipelines`. */
 static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
     VkPipelineShaderStageCreateInfo stages[] = {
@@ -1167,7 +1294,7 @@ static VkResult look_made(const thing *t, int kind, VkPipeline *made) {
     }
     orion_measure_in("make a look ready", NULL);
     orion_measure_in(t->name, NULL);
-    VkResult said = pvkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    VkResult said = pvkCreateGraphicsPipelines(device, made_before, 1, &info, NULL, made);
     orion_measure_out();
     orion_measure_out();
     return said;
@@ -1178,7 +1305,7 @@ static VkResult work_made(const thing *t, VkPipeline *made) {
         {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, t->vertex, "main", NULL}, t->layout, VK_NULL_HANDLE, 0};
     orion_measure_in("make a look ready", NULL);
     orion_measure_in(t->name, NULL);
-    VkResult said = pvkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, NULL, made);
+    VkResult said = pvkCreateComputePipelines(device, made_before, 1, &info, NULL, made);
     orion_measure_out();
     orion_measure_out();
     return said;
@@ -1191,7 +1318,7 @@ static VkResult work_made(const thing *t, VkPipeline *made) {
 struct making { thing of; int bright, begun, done, wanted, later, elsewhere; VkResult said; VkPipeline made; making *next; };
 #define MAKERS 8
 static making *making_first, *making_last;
-static int makers, making_ends, making_later, program_begins;
+static int makers, making_ends, making_later, program_begins, making_unkept, making_writes;
 #ifdef _WIN32
 static HANDLE maker[MAKERS];
 static SRWLOCK making_lock = SRWLOCK_INIT;
@@ -1238,6 +1365,7 @@ static void pipeline_make(making *it) {
     MAKING_LOCK();
     it->said = said;
     it->done = 1;
+    making_unkept = 1;
     MAKING_TELL();
 }
 
@@ -1256,7 +1384,20 @@ static void *maker_works(void *unused) {
                 break;
             } else if (!it && (!other->later || (!program_begins && !making_later))) it = other;
         if (!it) {
-            MAKING_WAIT();
+            /* When nothing more has come for a while, what was made is put on the disk. */
+            if (!making_unkept || making_writes) MAKING_WAIT();
+            else {
+                making_unkept = 0;
+                making_writes = 1;
+                MAKING_WAIT_MS(1500);
+                if (making_ends || making_unkept || making_first) making_unkept = 1;
+                else {
+                    MAKING_GIVE();
+                    kept_write();
+                    MAKING_LOCK();
+                }
+                making_writes = 0;
+            }
             continue;
         }
         making_leaves(it);
@@ -1307,6 +1448,7 @@ static void makers_end(void) {
 #endif
     }
     makers = 0;
+    if (device && made_before) kept_write();
 }
 
 static making *pipeline_begin(const thing *t, int bright, int later) {
@@ -2332,6 +2474,7 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     VK_DEVICE(VK_FIND_ON)
     if (with_window) { VK_SWAP(VK_FIND_ON) }
     pvkGetDeviceQueue(device, family, 0, &queue);
+    kept_open();
     call_it(VK_OBJECT_TYPE_QUEUE, (uint64_t)(uintptr_t)queue, "drawing and counting");
     for (int i = 0; i < MOMENTS; i++) {
         VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, family};
@@ -2413,6 +2556,8 @@ i64 gpu_close(void) {
         if (i % 4 != FLAT) pvkDestroyRenderPass(device, smooth_pass_for[i / 12][i / 4 % 3][i % 4], NULL);
     }
     upscale_closed();
+    if (made_before) pvkDestroyPipelineCache(device, made_before, NULL);
+    made_before = VK_NULL_HANDLE;
     pvkDestroyDevice(device, NULL);
     if (surface) pvkDestroySurfaceKHR(instance, surface, NULL);
     pvkDestroyInstance(instance, NULL);

@@ -58,7 +58,7 @@ views 100 views: drawn
 effect_window 100 effect_window: drawn
 overture 100 overture: painted
 upscale 100 upscale: made sharp"
-ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window rest aside soon refused slow_start"
+ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window rest aside soon refused slow_start slow_change"
 if [ "${1:-}" = --about ]; then
     shift
     for word in "$@"; do
@@ -175,12 +175,26 @@ if [ "$(uname -s)" = Linux ] && [ -n "${DISPLAY:-}" ] && [ -n "$real" ] && asked
     mkdir -p "$work/slow"
     cc -shared -fPIC -o "$work/slow/libvulkan.so.1" tests/screen/slow_card.c || exit 1
     limit 100 "$work/slow_start" > /dev/null 2>&1
-    REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/slow" limit 100 "$work/slow_start" > "$work/slow_start.txt" 2>&1
+    rm -rf "$work/slow/kept"
+    REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/slow" ORION_SHADERS="$PWD/$work/slow/kept" limit 100 "$work/slow_start" > "$work/slow_start.txt" 2>&1
+    # The next start has them all from the disk.
+    REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/slow" ORION_SHADERS="$PWD/$work/slow/kept" limit 100 "$work/slow_start" > "$work/slow_again.txt" 2>&1
+    again="$(grep -c "a shader" "$work/slow_again.txt")"
+    [ "$again" -eq 0 ] || { echo "  slow start: FAIL $again shaders were made again at the second start"; fail=1; }
     grep -v "a shader" "$work/slow_start.txt" > "$work/slow_said.txt"
     judge "slow start" "$work/slow_said.txt" "slow start: moved"
     # A look says what it is for, and the start waits for no other sort of it: 82 are made, and 179 when all sorts are.
     made="$(grep -c "a shader" "$work/slow_start.txt")"
     [ "$made" -le 110 ] || { echo "  slow start: FAIL $made shaders were made before the game was there, and 82 is enough"; fail=1; }
+fi
+
+# The same driver, and a game that goes on: what is new in it comes when it is made, and no picture waits for that.
+if [ "$(uname -s)" = Linux ] && [ -n "${DISPLAY:-}" ] && [ -n "$real" ] && asked slow_change && ! grep -q SKIP "$work/card.txt"; then
+    mkdir -p "$work/slow"
+    cc -shared -fPIC -o "$work/slow/libvulkan.so.1" tests/screen/slow_card.c || exit 1
+    limit 100 "$work/slow_change" > /dev/null 2>&1
+    REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/slow" ORION_SHADERS="" limit 100 "$work/slow_change" 2>&1 | grep -v "a shader" > "$work/slow_change.txt"
+    judge "slow change" "$work/slow_change.txt" "slow change: went on"
 fi
 
 # A window goes as fast as it is told, and nearly not at all while another covers it. Without a desktop both open in the same corner.
@@ -202,7 +216,7 @@ fi
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
     for name in $ALL; do
-        case "$name" in ghost|flaws|models|slow_start) continue ;; esac
+        case "$name" in ghost|flaws|models|slow_start|slow_change) continue ;; esac
         asked "$name" || continue
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }

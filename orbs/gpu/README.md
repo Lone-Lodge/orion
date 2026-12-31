@@ -47,6 +47,9 @@ define main():
 - **`part_of_list(g, first, count)`** is a stretch of a kept list as a list by itself, so that
   many short lists are written and counted by the card in one go.
 
+**What the driver has made of the shaders** is kept between starts, natively, in the player's own folder for such things, so the next start makes none. `ORION_SHADERS` is
+another folder, and `ORION_SHADERS=` keeps nothing.
+
 **What shaders read** is given in the order they ask, first those of the corners:
 
 | | |
