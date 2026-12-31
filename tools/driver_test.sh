@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # driver_test.sh - the compiler by itself, `orion file.or [what] [orb folders]`: what it tells
-# the tools (orb_shapes, touched, covers, the language server, compile_bench), and what it says
+# the tools (touched, covers, the language server, compile_bench), and what it says
 # when it is asked wrongly.
 #
 #   bash tools/driver_test.sh

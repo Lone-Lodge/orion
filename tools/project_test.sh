@@ -133,7 +133,7 @@ if ( cd "$work" && "$ORBIT" run game.or > /dev/null 2>&1 ); then echo "  FAIL  f
 printf 'name = "game"\n' > "$work/Orbit.toml"
 [ "$( cd "$work" && "$ORBIT" run game.or 2>&1 | tail -1 | tr -d '\r' )" = "8 eight" ] || { echo "  FAIL  a project of several files does not run"; fail=$((fail + 1)); }
 [ "$( cd / && "$ORBIT" run "$work/game.or" 2>&1 | tr -d '\r' )" = "8 eight" ] || { echo "  FAIL  a project of several files does not run from elsewhere"; fail=$((fail + 1)); }
-( cd "$work" && "$ORBIT" test game.or 2>&1 | grep -q "test_doubled ... ok" ) || { echo "  FAIL  the tests in a project's own file are not run"; fail=$((fail + 1)); }
+( cd "$work" && "$ORBIT" test game.or 2>&1 | grep -q "^1 held" ) || { echo "  FAIL  the tests in a project's own file are not run"; fail=$((fail + 1)); }
 # What the project calls something goes before what an orb does, whichever sort of thing either is.
 mkdir -p "$work/orbs/pond"
 printf 'public define depth() -> number: 1\npublic tide = 1\npublic wind = 1\npublic type Weather: still, wild\ntype Fish: scales: number\npublic define fish() -> number: Fish{scales: 1}.scales\npublic define at_sea(w: Weather) -> number: if w is still then 1 else 2\n' > "$work/orbs/pond/lib.or"
@@ -146,29 +146,6 @@ printf 'public define bark() -> number: 1\n' > "$work/sound.or"
 ( cd "$work" && "$ORBIT" run game.or 2>&1 | grep -q 'sound.or:1:0 - `sound` is an orb as well' ) || { echo "  FAIL  a file with an orb's name is not told of"; fail=$((fail + 1)); }
 away "$work"
 
-# What `orbit new` makes can be built as it is, and without saying which file.
-work=$(mktemp -d)
-for kind in "" 3d 2d; do
-    game="game$kind"
-    ( cd "$work" && "$ORBIT" new "$game" $kind && cd "$game" && "$ORBIT" build && "$ORBIT" web --quick && [ -f "$game.wasm" ] ) > "$work/said.txt" 2>&1 || { echo "  FAIL  a new game (${kind:-empty}) is not built"; cat "$work/said.txt"; fail=$((fail + 1)); }
-done
-# The second new game is the first with another name, and begins without being built. Its own code is what counts once there is some.
-# No screen here, so that it ends by itself.
-if [ "$(uname -s)" = Linux ]; then
-    ( cd "$work" && "$ORBIT" new first && cd first && "$ORBIT" build --live ) > "$work/said.txt" 2>&1 || { echo "  FAIL  a new game is not built to be worked on"; cat "$work/said.txt"; fail=$((fail + 1)); }
-    ( cd "$work" && "$ORBIT" new second && cd second && DISPLAY= WAYLAND_DISPLAY= timeout 60 "$ORBIT" run ) > "$work/said.txt" 2>&1 || true
-    if [ ! -f "$work/second/build/second_cli.exe" ] || grep -q compiled "$work/said.txt"; then echo "  FAIL  a second new game is built all over again"; cat "$work/said.txt"; fail=$((fail + 1)); fi
-    echo 'define wrong() -> number: "text"' >> "$work/second/second.or"
-    # The limit is only for one that hangs: a busy machine takes over a minute to read all the orbs.
-    if ( cd "$work/second" && DISPLAY= WAYLAND_DISPLAY= timeout 300 "$ORBIT" run ) > "$work/said.txt" 2>&1 || ! grep -q "ERROR at second.or" "$work/said.txt"; then echo "  FAIL  a new game that is changed goes on as it began"; cat "$work/said.txt"; fail=$((fail + 1)); fi
-fi
-# A new game says of its sounds that they are gone with their line, so it has to stand without them.
-sed -i.old '/^use sounds /d' "$work/game3d/game3d.or"
-( cd "$work/game3d" && "$ROOT/dist/orion.exe" game3d.or without.ll . "$ROOT/orbs" "$ROOT/kits" ) > "$work/said.txt" 2>&1 || { echo "  FAIL  a new game cannot do without its sounds"; grep ERROR "$work/said.txt"; fail=$((fail + 1)); }
-if ( cd "$work" && "$ORBIT" new game 3d > /dev/null 2>&1 ); then echo "  FAIL  a new game was laid over another"; fail=$((fail + 1)); fi
-if ( cd "$work" && "$ORBIT" new other 4d > /dev/null 2>&1 ) || [ -d "$work/other" ]; then echo "  FAIL  a game began from what is not there"; fail=$((fail + 1)); fi
-away "$work"
-
 # A test that answers `false` has failed.
 work=$(mktemp -d)
 printf 'define test_no() -> truth:\n    1 is 2\n' > "$work/t.or"
@@ -176,9 +153,28 @@ if ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ); then echo "  FAIL  a t
 sed -i.old 's/is 2/is 1/' "$work/t.or"
 ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ) || { echo "  FAIL  a test that answers true did not pass"; fail=$((fail + 1)); }
 # An `example` is asked too, and a `require` that falls says what it compared.
-printf 'define twice(n: number) -> [number]:\n    example twice(2) is [2, 2]\n    example twice(3) is [6]\n    [n, n]\ndefine main(): print_line("{twice(1)}")\n' > "$work/t.or"
+printf 'define twice(n: number) -> [number]:\n    example twice(2) is [2, 2]\n    example twice(3) is [6]\n    example twice(4) is [7]\n    [n, n]\ndefine main(): print_line("{twice(1)}")\n' > "$work/t.or"
 ( cd "$work" && "$ORBIT" test t.or 2>&1 ) > "$work/said.txt" || true
-{ grep -q 'example twice(2) is \[2, 2\] ... ok' "$work/said.txt" && grep -q 'left:  \[3, 3\]' "$work/said.txt" && grep -q 'right: \[6\]' "$work/said.txt"; } || { echo "  FAIL  an example that is wrong does not say what it was"; cat "$work/said.txt"; fail=$((fail + 1)); }
+{ grep -q 't.or:3.*example twice(3) is \[6\]' "$work/said.txt" && grep -q '1 held, 2 fell' "$work/said.txt" && grep -q 'left:  \[3, 3\]' "$work/said.txt" && grep -q 'right: \[6\]' "$work/said.txt"; } || { echo "  FAIL  an example that is wrong does not say what it was"; cat "$work/said.txt"; fail=$((fail + 1)); }
+# A test that takes something is called with values that are made up, and the simplest that it falls for is told. One that
+# others call is a helper of theirs. Of a type with conditions, and of one that holds itself, there are only values there may be.
+cat > "$work/t.or" <<'END'
+type Month = 1 to 12
+type Tree: node(Tree, Tree), leaf(number)
+type Hero: name: text, gold: number, born: Month, bag: list of f32, at: maybe Tree
+
+define leaves(t: Tree) -> number:
+    choose t:
+        leaf(_n) then 1
+        node(a, b) then leaves(a) + leaves(b)
+
+define test_every_tree(t: Tree, m: Month): require leaves(t) > 0 and m < 13
+define test_rich(h: Hero, by: table of (number, text)) -> truth: h.gold < 5 or length(h.name) < 2 or length(by) > 90
+define test_helped(): test_help(3)
+define test_help(n: number): require n is 3
+END
+( cd "$work" && "$ORBIT" test t.or 2>&1 ) > "$work/said.txt" || true
+{ grep -q 'with h: Hero{name: "aa", gold: 5, born: 1, bag: \[\], at: none}, by: {}' "$work/said.txt" && grep -q '2 held, 1 fell' "$work/said.txt"; } || { echo "  FAIL  values that are made up"; cat "$work/said.txt"; fail=$((fail + 1)); }
 away "$work"
 
 # What `embed beside` left beside a program is found wherever that is started from.

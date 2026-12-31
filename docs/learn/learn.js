@@ -240,7 +240,9 @@ export async function mount(box, shell = {}) {
   const side = el('nav', { className: 'learn-side', 'aria-label': 'Libraries' }), main = el('main', { className: 'learn-main' });
   const whole = el('div', { className: 'learn' }, side, main);
   box.replaceChildren(whole);
-  let page = pages.find((one) => one.orb === 'vfx') || pages[0];
+  // `orbit learn` in somebody's own project puts pages made of that code first.
+  const own = pages.filter((one) => one.own);
+  let page = own[0] || pages.find((one) => one.orb === 'vfx') || pages[0];
   const signOf = (orb) => PARTS.flatMap((part) => part.groups).find(([, , all]) => all.includes(orb))?.[1] || 'orb';
   // Who uses what is the largest part, and only asked for when a function is opened.
   const webs = once(() => got('uses.json', 'json'));
@@ -265,6 +267,7 @@ export async function mount(box, shell = {}) {
 
   const has = (orb) => pages.some((one) => one.orb === orb);
   const parts = PARTS.map((part) => ({ ...part, groups: part.groups.map(([name, its, all]) => [name, its, all.filter(has)]).filter(([, , all]) => all.length) })).filter((part) => part.groups.length);
+  if (own.length) parts.unshift({ name: 'Yours', says: 'Made of your own code', groups: [['Your program', 'play', own.map((one) => one.orb)]] });
   const placed = new Set(parts.flatMap((part) => part.groups.flatMap(([, , all]) => all))), rest = pages.map((one) => one.orb).filter((orb) => !placed.has(orb));
   if (rest.length) parts.push({ name: 'More', says: 'The other libraries', groups: [['Libraries', 'orb', rest]] });
   // A guide has a title of its own.
@@ -598,6 +601,8 @@ export async function mount(box, shell = {}) {
   }
   // `f(2) is 4`: proven each time Orion is tested, and here anybody may ask it something else.
   function claim(orb, text) {
+    // The compiler in the page has only Orion's own orbs. `orbit test` asks these.
+    if (own.some((one) => one.orb === orb)) return { row: el('div', { className: 'learn-claim' }, el('pre', {}, painted(text))), ask: () => {} };
     const input = el('input', { value: text, spellcheck: false, 'aria-label': 'An example to change' }), answer = el('output', { className: 'learn-mono' });
     let clock = 0, turn = 0;
     const ask = async () => {
@@ -669,7 +674,7 @@ export async function mount(box, shell = {}) {
     // Until who uses it is here it is told without.
     let known = { ...fact, uses: [], used_by: [] };
     const web = el('div');
-    webs().then((all) => { const [uses, used_by] = all[`${fact.orb}.${fact.name}`] || [[], []]; known = { ...fact, uses, used_by }; web.append(map(known) || ''); }).catch(() => {});
+    (fact.uses ? Promise.resolve({ [`${fact.orb}.${fact.name}`]: [fact.uses, fact.used_by] }) : webs()).then((all) => { const [uses, used_by] = all[`${fact.orb}.${fact.name}`] || [[], []]; known = { ...fact, uses, used_by }; web.append(map(known) || ''); }).catch(() => {});
     const out = el('div', { className: 'learn-card' }, head, told(fact.note) ? said : null, ...claims.map((it) => it.row), web, el('div', { className: 'learn-row' },
       copier(() => asWords(known)),
       shell.openIn ? el('button', { textContent: `Open ${fact.path}:${fact.line}`, onclick: () => toCode(fact.path, fact.line) }) : el('span', { className: 'learn-said learn-mono', textContent: `${fact.path}:${fact.line}` })));

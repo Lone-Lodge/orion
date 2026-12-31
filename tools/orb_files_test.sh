@@ -41,7 +41,7 @@ printf 'use pond\npublic define wide() -> number: 5\npublic define named(f: Fish
 build orbs/pond/pool.or || fail "an orb that is used by one it uses is read twice"
 mkdir -p src; printf '[package]\nname = "ring"\nversion = "0.0.1"\n\n[orbs]\npond = "path:orbs/pond"\nshore = "path:orbs/shore"\n' > Orbit.toml; printf 'define main() -> number: 0\n' > src/main.or
 rm orbs/pond/__tests_pond.or
-"$ROOT/dist/orbit.exe" test > log 2>&1 && grep -q '^test_pool .*ok' log || fail "the tests of an orb that is used by one it uses do not run"
+"$ROOT/dist/orbit.exe" test > log 2>&1 && grep -qE '^[1-9][0-9]* held' log || fail "the tests of an orb that is used by one it uses do not run"
 printf 'define weight() -> number: 3\n' > orbs/pond/more.or
 build whole.or && fail "two functions of one name in an orb went unsaid"
 grep -q 'pond/\(more\|water\|fish\).or:[0-9]' log || fail "the error does not name the file"
