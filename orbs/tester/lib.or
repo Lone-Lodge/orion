@@ -480,13 +480,13 @@ public define dead_ends given state (s: Search<state>, goal: number, sure = 4) -
 # --- Every state there is ---
 
 # What there was to find when nothing is left to chance. `states` is how many different ones the
-# model can be in, `whole` whether that is all of them, and `faults` has a way for each goal: the
-# shortest there is to where it goes wrong, or none for a goal that holds.
-public type Checked: states: number, longest: number, whole: truth, faults: list of maybe SearchWay
+# model can be in, `whole` whether that is all of them that matter, and `faults` has a way for each goal: the
+# shortest there is to where it goes wrong, or none for a goal that holds. `sure` says for each whether that is known.
+public type Checked: states: number, longest: number, whole: truth, faults: list of maybe SearchWay, sure: list of truth
 
 # Tries every move from every state, the nearest first, until there is nothing new or `most` states
-# have been seen. Two states are the same when all that is in them is, so leave out what only
-# counts, such as the time that has gone.
+# have been seen, or until no goal can be answered otherwise. Two states are the same when all that is in them
+# is, so leave out what only counts, such as the time that has gone.
 #   always      holds in every state
 #   in_the_end  can still be reached, whatever has been done: there is no state one is stuck in
 #   some_time   holds in some state
@@ -505,8 +505,13 @@ public define check_every_state given state (t: Trial<state>, seed = 0, most = 1
     edit whole = true
     edit wrong = loop _g in t.goals: collect -1
     edit met: list of number = []
-    loop while length(near) > 0:
+    # The goals that more states could still say something about.
+    edit open = loop g in t.goals: collect true
+    loop while length(near) > 0 and any(open, (o: truth) -> truth: o):
         edit next: list of state = []
+        # Where each of them leads, on all cores. What is new is found out of that in order, so the answer is always the same.
+        edit from_here: list of list of Moved<state> = loop _n in near: collect []
+        loop parallel i in 0 until length(near): from_here[i] = moved_from(t, near[i])
         loop i, now in near:
             at = base + i
             edit bits = 0
@@ -514,32 +519,41 @@ public define check_every_state given state (t: Trial<state>, seed = 0, most = 1
                 holds = g.met(now)
                 if holds: bits = bits | (1 << k)
                 if not holds and g.asked is When.every_step and wrong[k] < 0: wrong[k] = at
+                if open[k] and (holds and g.asked is When.any_step or wrong[k] >= 0): open[k] = false
             met = append(met, bits)
-            if t.over(now): continue
-            loop move in 0 until t.moves:
-                after: state = t.plays(now, move)
-                key = "{after}"
-                if not has(known, key):
+            loop m in from_here[i]:
+                if not has(known, m.key):
                     if length(came) >= most:
                         whole = false
                         continue
-                    known[key] = length(came)
-                    came = append(came, Step{from: at, move: move, to: length(came)})
-                    next = append(next, after)
-                if known[key] is not at: steps = append(steps, Step{from: at, move: move, to: known[key]})
+                    known[m.key] = length(came)
+                    came = append(came, Step{from: at, move: m.move, to: length(came)})
+                    next = append(next, m.after)
+                steps = append(steps, Step{from: at, move: m.move, to: known[m.key]})
         base += length(near)
         near = next
         if length(near) > 0: longest += 1
     loop k, g in t.goals:
         if g.asked is When.last_step: wrong[k] = first_stuck(steps, met, k)
         # One that never holds has gone wrong already in the first state, and in none when some are left.
-        if g.asked is When.any_step and whole and not any(met, (b: number) -> truth: b & (1 << k) is not 0): wrong[k] = 0
+        if g.asked is When.any_step and whole and open[k] and not any(met, (b: number) -> truth: b & (1 << k) is not 0): wrong[k] = 0
         # What was not tried might have been the way out.
         if g.asked is When.last_step and not whole: wrong[k] = -1
     faults: list of maybe SearchWay = loop at in wrong: collect if at < 0 then none else some(SearchWay{seed: seed, moves: moves_back(came, at)})
-    Checked{states: length(came), longest: longest, whole: whole, faults: faults}
+    Checked{states: length(came), longest: longest, whole: whole, faults: faults, sure: loop o in open: collect whole or not o}
 
 type Step: from: number, move: number, to: number
+
+type Moved given state: move: number, key: text, after: state
+
+define moved_from given state (t: Trial<state>, now: state) -> list of Moved<state>:
+    edit out: list of Moved<state> = []
+    if t.over(now): return out
+    loop move in 0 until t.moves:
+        after: state = t.plays(now, move)
+        # Most moves do nothing where they cannot be made.
+        if after is not now: out = append(out, Moved{move: move, key: "{after}", after: after})
+    out
 
 # The first state from which there is no way to where the goal holds, or -1.
 define first_stuck(steps: list of Step, met: list of number, goal: number) -> number:
@@ -573,7 +587,7 @@ public define checked_in_words given state (t: Trial<state>, found: Checked, nam
     of_all = if found.whole then "all {found.states} states" else "the first {found.states} states, and there are more"
     lines = loop k, g in t.goals: collect choose found.faults[k]:
         none then
-            if not found.whole and g.asked is not When.every_step then "{g.name}: not known, {of_all}" else "{g.name}: yes, in {of_all}"
+            if not found.sure[k] then "{g.name}: not known, {of_all}" else if g.asked is When.any_step then "{g.name}: yes" else "{g.name}: yes, in {of_all}"
         some(way) then
             if g.asked is When.any_step then "{g.name}: never, in {of_all}"
             else if length(way.moves) is 0 then "{g.name}: no, not from the start"
