@@ -2307,6 +2307,13 @@ static FILE *file_to_read(const char *path) {
             while (end > 0 && at[end - 1] != '/' && at[end - 1] != '\\') end--;
             snprintf(at + end, sizeof at - end, "%s", path);
             file = fopen(at, "rb");
+#ifdef __APPLE__
+            /* In an app the program is in Contents/MacOS, and what goes with it in Contents/Resources. */
+            if (!file) {
+                snprintf(at + end, sizeof at - end, "../Resources/%s", path);
+                file = fopen(at, "rb");
+            }
+#endif
         }
     }
 #endif
@@ -2330,6 +2337,31 @@ static char *load_read(const char *path, long long *size) {
     *size = (long long)used;
     return bytes;
 }
+
+#if !defined(__wasm__)
+/* The large texts of a program that is handed out lie in files beside it, so that a new version of the code is not
+ * all of it to fetch again (`with_large_beside` in tools/orbit.or). Each is read the first time it is used.
+ * `text` has room for its hash, its size and its bytes, as every text that is written in a program. */
+void orion_beside(char *text, long long hash, long long size, const char *path) {
+    static thread_lock turn = THREAD_LOCK_NEW;
+    long long *head = (long long *)text;
+    if (__atomic_load_n(&head[1], __ATOMIC_ACQUIRE)) return;
+    lock_take(&turn);
+    if (!head[1]) {
+        const long long begins = 13; /* "orion beside" and a line's end */
+        FILE *file = file_to_read(path);
+        int whole = file && !fseek(file, 0, SEEK_END) && ftell(file) == begins + size && !fseek(file, begins, SEEK_SET) && fread(text + 16, 1, (size_t)size, file) == (size_t)size;
+        if (file) fclose(file);
+        if (!whole) {
+            fprintf(stderr, "orion: `%s` belongs beside this program and is %s. Put the program there again with all its files\n", path, file ? "not whole" : "not there");
+            exit(1);
+        }
+        head[0] = hash;
+        __atomic_store_n(&head[1], size, __ATOMIC_RELEASE);
+    }
+    lock_give(&turn);
+}
+#endif
 
 static void load_here(long long at, char *bytes, long long size) {
     loads[at].bytes = bytes;
