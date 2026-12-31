@@ -9,7 +9,7 @@
  * Handles are returned as the platform socket cast to i64 (Orion's `int`): a
  * valid handle is >= 0, every failure is -1. Texts cross the boundary via the
  * runtime's headered layout ([hash][len][bytes][NUL]); recv fills one of those
- * and seals its length. These match the extern decls in orbs/net/lib.or.
+ * and seals its length. These match the extern decls in orbs/net/net.or.
  */
 #include <stdio.h>
 #include <string.h>

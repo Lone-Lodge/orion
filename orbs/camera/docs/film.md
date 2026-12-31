@@ -42,7 +42,7 @@ thing knock:                       # a scene
 
 The outermost things are the scenes, and the film begins with the first. What stands in a
 scene happens **one after the other**, and what stands in a moment happens **at the same time**
-as it. The file is read by [`config`](../../config), so what is misspelled is told with its line.
+as it. The file is read by [`config`](../../data/docs/config.md), so what is misspelled is told with its line.
 
 | When | |
 |---|---|

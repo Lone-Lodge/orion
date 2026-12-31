@@ -1,0 +1,905 @@
+# shape - splines, outlines and meshes: what a drawn line can become.
+#
+#   Spline   spline  straight  spline_length  spline_at  spline_near  crossings
+#   lines    tidy_line  is_ring
+#   Outline  area_above  is_inside  fill
+#   Mesh     new_mesh  box_mesh  wedge_mesh  stone_mesh  rock_mesh  flag_mesh  lathe  raise  sweep
+#            place_mesh  join_mesh  mesh_met  SurfaceHit
+#   turns    round_at  part_turn  facing
+#   card     packed_corners  packed_corner  unpacked_corner  packed_pair  unpacked_place  with_bits  bits_low
+#
+# A line is a list of places, and is a ring when it ends where it began. Up is y, and
+# "from above" leaves y out. The answers are the same on every machine: nothing here
+# asks the machine for a sine. See README.md.
+
+# A line to walk along: places close to one another, and how far it is to each.
+public type Spline: points: list of Vec3, far: list of f32
+
+# A place on a spline, and the way it goes there, one long.
+public type Spot: at: Vec3, ahead: Vec3
+
+# Where two splines cross, seen from above, and how far along each of them it is.
+public type Crossing: at: Vec3, far: f32, other: f32
+
+# `on` is the place in a picture laid over the surface, in the lengths of the world.
+public type Corner: at: Vec3, facing: Vec3, on: Vec2
+
+# A corner as it lies on a graphics card, 16 bytes: `packed_corner` makes it and `unpacked_corner` reads it, also in a shader.
+public type PackedCorner: a: u32, b: u32, c: u32, d: u32
+
+# Three corners, counter-clockwise for the one who looks at the front.
+public type Face: a: u32, b: u32, c: u32
+
+public type Mesh: corners: list of Corner, faces: list of Face
+
+# What a look along a way met: where, which way it faces there, how far off, and which thing it is, by its
+# path in the scene, "" where there is none.
+public type SurfaceHit: at: Vec3, facing: Vec3, far: f32, path: text
+
+# Two places closer than this are the same place.
+same = 0.001
+
+# --- Corners on a graphics card ---
+
+# There are millions of corners, so each takes half the room there. A place has 20 bits each way, and they stretch as far as its
+# own farthest: right to 1/500 of a millimetre within a metre of the middle and to 1/8 within 100. The same place becomes the same
+# bits in every mesh, so what met before still meets. The facing is right to a seventeenth of a degree, and always one long. Each
+# number in `on` keeps 15 bits: whole ones are exact to 32,768, and a place on a picture is right to 1/32,768 of it.
+
+public define packed_corners(all: list of Corner) -> list of PackedCorner:
+    example packed_corners([]) is []
+    loop c in all: collect packed_corner(c)
+
+public define packed_corner(c: Corner) -> PackedCorner:
+    example unpacked_corner(packed_corner(Corner{at: vec3(0.5, -3, 70), facing: vec3(0, 0, -2), on: vec2(0.25, -1000)})) is Corner{at: vec3(0.5, -3, 70), facing: vec3(0, 0, -1), on: vec2(0.25, -1000)}
+    e = stretch_of(c.at)
+    x = packed_length(c.at.x, e)
+    y = packed_length(c.at.y, e)
+    z = packed_length(c.at.z, e)
+    u = short_float(c.on.x)
+    v = short_float(c.on.y)
+    PackedCorner{a: (x | (y & 4095) << 20) as u32, b: (y >> 12 | z << 8 | e << 28) as u32, c: (packed_facing(c.facing) | (v & 255) << 24) as u32, d: (u | (v >> 8) << 20) as u32}
+
+public define unpacked_corner(p: PackedCorner) -> Corner:
+    example unpacked_corner(packed_corner(Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(1, 0)})).on is vec2(1, 0)
+    Corner{at: unpacked_place(p.a, p.b), facing: unpacked_facing(p.c), on: vec2(long_float(p.d & 1048575), long_float(p.d >> 20 << 8 | p.c >> 24))}
+
+# Two places in the room of a corner, for what needs no facing: `unpacked_place(p.a, p.b)` and `unpacked_place(p.c, p.d)` read them.
+public define packed_pair(one_place: Vec3, other: Vec3) -> PackedCorner:
+    example unpacked_place(packed_pair(vec3(0, 0, 0), vec3(1, 2, 3)).c, packed_pair(vec3(0, 0, 0), vec3(1, 2, 3)).d) is vec3(1, 2, 3)
+    p = packed_corner(Corner{at: one_place, facing: vec3(0, 1, 0), on: vec2(0, 0)})
+    q = packed_corner(Corner{at: other, facing: vec3(0, 1, 0), on: vec2(0, 0)})
+    PackedCorner{a: p.a, b: p.b, c: q.a, d: q.b}
+
+public define unpacked_place(a: u32, b: u32) -> Vec3:
+    example unpacked_place(packed_pair(vec3(9, 0, 0.5), vec3(0, 0, 0)).a, packed_pair(vec3(9, 0, 0.5), vec3(0, 0, 0)).b) is vec3(9, 0, 0.5)
+    e = b >> 28
+    step = ((1 as u32) << reach_bits(e)) as f32 * 0.0000019073486328125
+    vec3(((a & 1048575) as f32 - 524288) * step, ((a >> 20 | (b & 255) << 12) as f32 - 524288) * step, ((b >> 8 & 1048575) as f32 - 524288) * step)
+
+# The same corner with 40 bits of your own in place of `on`, for a look that has more to say with them: `low` is under 256, and
+# lies in `bits_low(p)`, and `d` is `high`.
+public define with_bits(p: PackedCorner, low: number, high: number) -> PackedCorner:
+    example bits_low(with_bits(packed_pair(vec3(0, 0, 0), vec3(0, 0, 0)), 200, 7)) is 200
+    PackedCorner{..p, c: (p.c & 16777215 | low << 24) as u32, d: high as u32}
+
+public define bits_low(p: PackedCorner) -> u32:
+    example bits_low(packed_corner(Corner{at: vec3(0, 0, 0), facing: vec3(0, 1, 0), on: vec2(0, 0)})) is 0
+    p.c >> 24
+
+# How far a place needs its bits to reach, as a number from 0 to 15.
+define stretch_of(p: Vec3) -> number:
+    far = max(abs(p.x), max(abs(p.y), abs(p.z)))
+    edit e = 0
+    loop while e < 15 and far >= (1 << reach_bits(e as u32)): e += 1
+    e
+
+# Twice as far for each up to 4 kilometres. What is in other lengths than metres may reach much farther.
+define reach_bits(e: u32) -> u32: if e < 13 then e else if e is 13 then 14 else if e is 14 then 17 else 24
+
+define packed_length(x: f32, e: number) -> number:
+    # What is no number is 0.
+    if not (x is x): return 524288
+    to_whole(clamp(floor(x / (1 << reach_bits(e as u32)) * 524288 + 0.5), -524288, 524287)) + 524288
+
+# A way as a place on a square: the half that faces z in the middle, and the other half folded out to its corners.
+define packed_facing(n: Vec3) -> number:
+    long = abs(n.x) + abs(n.y) + abs(n.z)
+    # One that faces nowhere faces up.
+    if not (long > 0 and long < 1.0e30): return 2047 | 4094 << 12
+    x = n.x / long
+    y = n.y / long
+    u = if n.z >= 0 then x else (1 - abs(y)) * (if x < 0 then -1 else 1)
+    v = if n.z >= 0 then y else (1 - abs(x)) * (if y < 0 then -1 else 1)
+    to_whole(floor(u * 2047 + 0.5)) + 2047 | to_whole(floor(v * 2047 + 0.5)) + 2047 << 12
+
+define unpacked_facing(c: u32) -> Vec3:
+    u: f32 = ((c & 4095) as f32 - 2047) / 2047
+    v: f32 = ((c >> 12 & 4095) as f32 - 2047) / 2047
+    z = 1 - abs(u) - abs(v)
+    x = if z >= 0 then u else (1 - abs(v)) * (if u < 0 then -1 else 1)
+    y = if z >= 0 then v else (1 - abs(u)) * (if v < 0 then -1 else 1)
+    norm(vec3(x, y, z))
+
+# A number in 20 bits: its sign, 5 for how large it is, and 14 for the rest.
+define short_float(x: f32) -> number:
+    if not (x is x): return 0
+    below = if x < 0 then 1 << 19 else 0
+    far: f32 = min(abs(x), 131000)
+    edit e = 15
+    edit whole: f32 = 1
+    loop while far >= whole * 2:
+        whole = whole * 2
+        e += 1
+    loop while e > 1 and far < whole:
+        whole = whole / 2
+        e -= 1
+    # What is rounded up to the next size carries over by itself.
+    below | to_whole(floor(far / whole * 16384 + 0.5)) + (e - 1) * 16384
+
+define long_float(n: u32) -> f32:
+    e = n >> 14 & 31
+    most = if e > 0 then e else 1 as u32
+    far = ((n & 16383) + (if e > 0 then 16384 else 0)) as f32 * (((1 as u32) << most) as f32 * 0.0000000018626451492309570)
+    if n >> 19 > 0 then 0 - far else far
+
+# --- Turns without a sine ---
+
+# A place on the circle that is one wide, `part` of a whole turn from x towards y.
+# The nearest eighth is worked out with a short sum, right to a millionth.
+public define round_at(part: f32) -> Vec2:
+    example round_at(0) is vec2(1, 0)
+    example round_at(0.25) is vec2(0, 1)
+    example round_at(1.5) is vec2(-1, 0)
+    turned = part - floor(part)
+    quarter = floor(turned * 4 + 0.5)
+    a = (turned - quarter * 0.25) * 6.2831853
+    b = a * a
+    x = 1 - b * (0.5 - b * (0.041666667 - b * (0.0013888889 - b * 0.0000248016)))
+    y = a * (1 - b * (0.16666667 - b * (0.0083333333 - b * 0.0001984127)))
+    side = to_whole(quarter) % 4
+    if side is 0 then vec2(x, y) else if side is 1 then vec2(0 - y, x) else if side is 2 then vec2(0 - x, 0 - y) else vec2(y, 0 - x)
+
+# `part` of a whole turn about an axis, which need not be one long: `quat_about`
+# with the same answer everywhere.
+public define part_turn(axis: Vec3, part: f32) -> Quat:
+    example part_turn(vec3(0, 1, 0), 0) is quat_none()
+    example turn(part_turn(vec3(0, 0, 2), 0.5), vec3(1, 0, 0)) is vec3(-1, 0, 0)
+    half = round_at(part * 0.5)
+    along = scale(norm(axis), half.y)
+    Quat{x: along.x, y: along.y, z: along.z, w: half.x}
+
+# The turn about the up axis that makes x point the way `ahead` does, seen from above.
+public define facing(ahead: Vec3) -> Quat:
+    example facing(vec3(1, 0, 0)) is quat_none()
+    example turn(facing(vec3(-5, 3, 0)), vec3(1, 0, 0)) is vec3(-1, 0, 0)
+    way = norm(vec3(ahead.x, 0, ahead.z))
+    if way.x is 0 and way.z is 0: return quat_none()
+    # Half the angle, from the cosine of the whole of it.
+    half = sqrt(max(0, (1 - way.x) * 0.5))
+    Quat{x: 0, y: if way.z > 0 then 0 - half else half, z: 0, w: sqrt(max(0, (1 + way.x) * 0.5))}
+
+# --- Lines ---
+
+public define is_ring(line: list of Vec3) -> truth:
+    example is_ring([vec3(0, 0, 0), vec3(1, 0, 0), vec3(0, 0, 1), vec3(0, 0, 0)])
+    example not is_ring([vec3(0, 0, 0), vec3(1, 0, 0)])
+    length(line) > 3 and distance(line[0], line[length(line) - 1]) < same
+
+# How far `p` is from the straight way from `a` to `b`.
+define off_line(p: Vec3, a: Vec3, b: Vec3) -> f32:
+    distance(p, mix(a, b, part_along(p, a, b)))
+
+# Which part of the way from `a` to `b` is nearest to `p`, from 0 to 1.
+define part_along(p: Vec3, a: Vec3, b: Vec3) -> f32:
+    way = sub(b, a)
+    long = dot(way, way)
+    if long < same * same then 0 else max(0, min(1, dot(sub(p, a), way) / long))
+
+# The few places that say the same as the many a hand leaves behind it: none of those
+# taken away is more than `within` from the line that is left.
+public define tidy_line(line: list of Vec3, within: f32) -> list of Vec3:
+    example tidy_line([vec3(0, 0, 0), vec3(1, 0, 0.01), vec3(2, 0, 0)], 0.1) is [vec3(0, 0, 0), vec3(2, 0, 0)]
+    example length(tidy_line([vec3(0, 0, 0), vec3(1, 0, 1), vec3(2, 0, 0)], 0.1)) is 3
+    count = length(line)
+    if count < 3: return line
+    edit kept: list of truth = loop _p in line: collect false
+    kept[0] = true
+    kept[count - 1] = true
+    # Stretches still to look at, as pairs of their ends.
+    edit ends: list of number = [0, count - 1]
+    edit i = 0
+    loop:
+        if i >= length(ends): break
+        from = ends[i]
+        to = ends[i + 1]
+        i += 2
+        edit worst: f32 = within
+        edit at = 0
+        loop k in from + 1 until to:
+            off = off_line(line[k], line[from], line[to])
+            if off > worst:
+                worst = off
+                at = k
+        if at > 0:
+            kept[at] = true
+            ends = ends + [from, at, at, to]
+    edit out: list of Vec3 = []
+    loop k, p in line:
+        if kept[k]: out = append(out, p)
+    out
+
+# --- Splines ---
+
+# Straight from place to place.
+public define straight(line: list of Vec3) -> Spline:
+    example spline_length(straight([vec3(0, 0, 0), vec3(3, 0, 0), vec3(3, 0, 4)])) is 7
+    edit points: list of Vec3 = []
+    edit far: list of f32 = []
+    edit gone: f32 = 0
+    loop p in line:
+        count = length(points)
+        step: f32 = if count is 0 then 0 else distance(points[count - 1], p)
+        if count is 0 or step >= same:
+            gone += step
+            points = append(points, p)
+            far = append(far, gone)
+    Spline{points: points, far: far}
+
+# A soft line through every place, with a point at least every `step`. Points far apart
+# and points close together both give a line without loops (a centripetal Catmull-Rom).
+public define spline(line: list of Vec3, step: f32) -> Spline:
+    example spline_length(spline([vec3(0, 0, 0), vec3(4, 0, 0)], 1)) is 4
+    require step > 0
+    rough = straight(line)
+    from = rough.points
+    count = length(from)
+    if count < 3: return rough
+    ring = is_ring(from)
+    edit out: list of Vec3 = [from[0]]
+    loop i in 0 until count - 1:
+        b = from[i]
+        c = from[i + 1]
+        a = if i > 0 then from[i - 1] else if ring then from[count - 2] else sub(scale(b, 2), c)
+        d = if i + 2 < count then from[i + 2] else if ring then from[1] else sub(scale(c, 2), b)
+        pieces = to_whole(ceil(distance(b, c) / step))
+        loop k in 1 until pieces: out = append(out, between(a, b, c, d, k / pieces))
+        out = append(out, c)
+    straight(out)
+
+# From `b` at 0 to `c` at 1, on the soft line that also goes through `a` and `d`.
+define between(a: Vec3, b: Vec3, c: Vec3, d: Vec3, part: f32) -> Vec3:
+    t1 = sqrt(distance(a, b))
+    t2 = t1 + sqrt(distance(b, c))
+    t3 = t2 + sqrt(distance(c, d))
+    t = t1 + (t2 - t1) * part
+    ab = mix(a, b, t / t1)
+    bc = mix(b, c, part)
+    cd = mix(c, d, (t - t2) / (t3 - t2))
+    mix(mix(ab, bc, t / t2), mix(bc, cd, (t - t1) / (t3 - t1)), part)
+
+public define spline_length(s: Spline) -> f32:
+    example spline_length(straight([])) is 0
+    if length(s.far) is 0 then 0 else s.far[length(s.far) - 1]
+
+# The place `far` along it. Before its start and after its end is its start and its end.
+public define spline_at(s: Spline, far: f32) -> Spot:
+    example spline_at(straight([vec3(0, 0, 0), vec3(4, 0, 0)]), 1) is Spot{at: vec3(1, 0, 0), ahead: vec3(1, 0, 0)}
+    require length(s.points) > 0
+    if length(s.points) is 1: return Spot{at: s.points[0], ahead: vec3(1, 0, 0)}
+    # Halve until the stretch with `far` in it is left.
+    edit low = 0
+    edit high = length(s.points) - 1
+    loop:
+        if high - low < 2: break
+        middle = (low + high) // 2
+        if s.far[middle] <= far:
+            low = middle
+        else:
+            high = middle
+    a = s.points[low]
+    b = s.points[high]
+    part = (far - s.far[low]) / (s.far[high] - s.far[low])
+    Spot{at: mix(a, b, max(0, min(1, part))), ahead: norm(sub(b, a))}
+
+# How far along the spline its nearest place to `p` is.
+public define spline_near(s: Spline, p: Vec3) -> f32:
+    example spline_near(straight([vec3(0, 0, 0), vec3(4, 0, 0)]), vec3(3, 0, 9)) is 3
+    edit best: f32 = 0
+    edit closest: f32 = -1
+    loop i in 0 until length(s.points) - 1:
+        a = s.points[i]
+        b = s.points[i + 1]
+        part = part_along(p, a, b)
+        off = distance(p, mix(a, b, part))
+        if closest < 0 or off < closest:
+            closest = off
+            best = s.far[i] + (s.far[i + 1] - s.far[i]) * part
+    best
+
+# Metres, more than a sum of places is ever wrong by.
+spare = 0.01
+
+# Everywhere two splines cross, seen from above, in the order they come along `a`.
+# `at` is on `a`.
+public define crossings(a: Spline, b: Spline) -> list of Crossing:
+    example crossings(straight([vec3(0, 0, 0), vec3(4, 0, 0)]), straight([vec3(1, 0, -2), vec3(1, 0, 2)])) is [Crossing{at: vec3(1, 0, 0), far: 1, other: 2}]
+    edit out: list of Crossing = []
+    if length(b.points) is 0: return out
+    # Most stretches of `a` are nowhere near `b`: a square round it, and a little to spare.
+    edit low = b.points[0]
+    edit high = b.points[0]
+    loop q in b.points:
+        low = vec3(min(low.x, q.x - spare), 0, min(low.z, q.z - spare))
+        high = vec3(max(high.x, q.x + spare), 0, max(high.z, q.z + spare))
+    loop i in 0 until length(a.points) - 1:
+        p = a.points[i]
+        way = sub(a.points[i + 1], p)
+        edit here: list of Crossing = []
+        far_off = max(p.x, p.x + way.x) < low.x or min(p.x, p.x + way.x) > high.x or max(p.z, p.z + way.z) < low.z or min(p.z, p.z + way.z) > high.z
+        loop k in 0 until (if far_off then 0 else length(b.points) - 1):
+            q = b.points[k]
+            other = sub(b.points[k + 1], q)
+            flat = way.x * other.z - way.z * other.x
+            if flat is not 0:
+                gap = sub(q, p)
+                part = (gap.x * other.z - gap.z * other.x) / flat
+                part_b = (gap.x * way.z - gap.z * way.x) / flat
+                # The end of one stretch is the start of the next, and counts once.
+                if part >= 0 and part < 1 and part_b >= 0 and part_b < 1:
+                    here = append(here, Crossing{at: add(p, scale(way, part)), far: a.far[i] + (a.far[i + 1] - a.far[i]) * part, other: b.far[k] + (b.far[k + 1] - b.far[k]) * part_b})
+        if length(here) > 1: here = sort_by(here, (x: Crossing, y: Crossing) -> truth: x.far < y.far)
+        out = out + here
+    out
+
+# --- Outlines ---
+#
+# The places around something, seen from above, the last one next to the first.
+
+# How large it is, and less than zero when it goes clockwise for the one who looks down.
+public define area_above(outline: list of Vec3) -> f32:
+    example area_above([vec3(0, 0, 0), vec3(0, 0, 2), vec3(3, 0, 2), vec3(3, 0, 0)]) is 6
+    edit twice: f32 = 0
+    loop i, b in outline:
+        a = outline[if i is 0 then length(outline) - 1 else i - 1]
+        twice += a.z * b.x - a.x * b.z
+    twice * 0.5
+
+public define is_inside(outline: list of Vec3, p: Vec3) -> truth:
+    example is_inside([vec3(0, 0, 0), vec3(0, 0, 2), vec3(3, 0, 2), vec3(3, 0, 0)], vec3(1, 5, 1))
+    example not is_inside([vec3(0, 0, 0), vec3(0, 0, 2), vec3(3, 0, 2), vec3(3, 0, 0)], vec3(4, 0, 1))
+    edit in_it = false
+    loop i, b in outline:
+        a = outline[if i is 0 then length(outline) - 1 else i - 1]
+        # Each side that a line from `p` along x meets.
+        if (a.z > p.z) is not (b.z > p.z) and p.x < a.x + (b.x - a.x) * (p.z - a.z) / (b.z - a.z):
+            in_it = not in_it
+    in_it
+
+# The outline as triangles that look up, by the numbers of its places. It may bend
+# inwards, and go either way round, but not cross itself.
+public define fill(outline: list of Vec3) -> list of Face:
+    example fill([vec3(0, 0, 0), vec3(0, 0, 1), vec3(1, 0, 1)]) is [Face{a: 0, b: 1, c: 2}]
+    edit left: list of number = loop i in 0 until length(outline): collect i
+    if area_above(outline) < 0: left = reversed(left)
+    edit out: list of Face = []
+    edit i = 0
+    # Cut off one corner at a time that has nobody else in it.
+    edit tried = 0
+    loop:
+        count = length(left)
+        if count < 3 or tried > count: break
+        a = left[i % count]
+        b = left[(i + 1) % count]
+        c = left[(i + 2) % count]
+        if is_ear(outline, left, a, b, c):
+            if side_of(outline[a], outline[b], outline[c]) > 0: out = append(out, Face{a: a, b: b, c: c})
+            at = (i + 1) % count
+            left = part(left, 0, at) + part(left, at + 1, count)
+            tried = 0
+            if at < i % count: i -= 1
+        else:
+            tried += 1
+        i += 1
+    out
+
+# Over zero when `a`, `b`, `c` go counter-clockwise for the one who looks down.
+define side_of(a: Vec3, b: Vec3, c: Vec3) -> f32:
+    (b.z - a.z) * (c.x - a.x) - (b.x - a.x) * (c.z - a.z)
+
+define is_ear(outline: list of Vec3, left: list of number, a: number, b: number, c: number) -> truth:
+    pa = outline[a]
+    pb = outline[b]
+    pc = outline[c]
+    if side_of(pa, pb, pc) < 0: return false
+    loop k in left:
+        if k is not a and k is not b and k is not c:
+            p = outline[k]
+            if side_of(pa, pb, p) > 0 and side_of(pb, pc, p) > 0 and side_of(pc, pa, p) >= 0: return false
+    true
+
+# --- Meshes ---
+
+public define new_mesh() -> Mesh:
+    example length(new_mesh().faces) is 0
+    Mesh{corners: [], faces: []}
+
+# A flat piece with four corners, counter-clockwise from the front. Its picture starts
+# in `a` and goes along to `b`.
+define put_side(edit m: Mesh, a: Vec3, b: Vec3, c: Vec3, d: Vec3):
+    first = length(m.corners)
+    # The second is for a piece with `b` and `a` in the same place.
+    front = norm(cross(sub(c, a), sub(d, b)))
+    along = norm(sub(if distance(a, b) < same then c else b, if distance(a, b) < same then d else a))
+    up = cross(front, along)
+    loop p in [a, b, c, d]:
+        m.corners = append(m.corners, Corner{at: p, facing: front, on: vec2(dot(sub(p, a), along), dot(sub(p, a), up))})
+    m.faces = append(m.faces, Face{a: first, b: first + 1, c: first + 2})
+    m.faces = append(m.faces, Face{a: first, b: first + 2, c: first + 3})
+
+define put_three(edit m: Mesh, a: Vec3, b: Vec3, c: Vec3):
+    first = length(m.corners)
+    front = norm(cross(sub(b, a), sub(c, a)))
+    along = norm(sub(b, a))
+    up = cross(front, along)
+    loop p in [a, b, c]:
+        m.corners = append(m.corners, Corner{at: p, facing: front, on: vec2(dot(sub(p, a), along), dot(sub(p, a), up))})
+    m.faces = append(m.faces, Face{a: first, b: first + 1, c: first + 2})
+
+# A box with its middle in the middle of the world.
+public define box_mesh(size: Vec3) -> Mesh:
+    example length(box_mesh(vec3(1, 1, 1)).faces) is 12
+    x = size.x * 0.5
+    y = size.y * 0.5
+    z = size.z * 0.5
+    edit m = new_mesh()
+    put_side(edit m, vec3(-x, -y, z), vec3(x, -y, z), vec3(x, y, z), vec3(-x, y, z))
+    put_side(edit m, vec3(x, -y, -z), vec3(-x, -y, -z), vec3(-x, y, -z), vec3(x, y, -z))
+    put_side(edit m, vec3(x, -y, z), vec3(x, -y, -z), vec3(x, y, -z), vec3(x, y, z))
+    put_side(edit m, vec3(-x, -y, -z), vec3(-x, -y, z), vec3(-x, y, z), vec3(-x, y, -z))
+    put_side(edit m, vec3(-x, y, z), vec3(x, y, z), vec3(x, y, -z), vec3(-x, y, -z))
+    put_side(edit m, vec3(-x, -y, -z), vec3(x, -y, -z), vec3(x, -y, z), vec3(-x, -y, z))
+    m
+
+# A roof on its own: as a box, but the top is a ridge along x.
+public define wedge_mesh(size: Vec3) -> Mesh:
+    example length(wedge_mesh(vec3(1, 1, 1)).faces) is 8
+    x = size.x * 0.5
+    y = size.y * 0.5
+    z = size.z * 0.5
+    edit m = new_mesh()
+    put_side(edit m, vec3(-x, -y, z), vec3(x, -y, z), vec3(x, y, 0), vec3(-x, y, 0))
+    put_side(edit m, vec3(x, -y, -z), vec3(-x, -y, -z), vec3(-x, y, 0), vec3(x, y, 0))
+    put_side(edit m, vec3(-x, -y, -z), vec3(x, -y, -z), vec3(x, -y, z), vec3(-x, -y, z))
+    put_three(edit m, vec3(x, -y, z), vec3(x, -y, -z), vec3(x, y, 0))
+    put_three(edit m, vec3(-x, -y, -z), vec3(-x, -y, z), vec3(-x, y, 0))
+    m
+
+# A small flag of three corners that hangs from its upper edge, in the middle of a box of this size. It is seen from
+# both sides, and is as thin as the box is deep.
+public define flag_mesh(size: Vec3) -> Mesh:
+    example length(flag_mesh(vec3(1, 1, 0.1)).faces) is 2
+    x = size.x * 0.5
+    y = size.y * 0.5
+    z = size.z * 0.5
+    edit m = new_mesh()
+    put_three(edit m, vec3(-x, y, z), vec3(0, -y, z), vec3(x, y, z))
+    put_three(edit m, vec3(x, y, -z), vec3(0, -y, -z), vec3(-x, y, -z))
+    m
+
+# A box whose edges are cut off by `cut`, so that the light finds each stone in a wall.
+public define stone_mesh(size: Vec3, cut: f32) -> Mesh:
+    example length(stone_mesh(vec3(1, 1, 1), 0.1).faces) is 44
+    half = scale(size, 0.5)
+    low = sub(half, vec3(cut, cut, cut))
+    edit m = new_mesh()
+    loop side in [-1, 1]:
+        # The flat sides, each on its own axis.
+        loop axis in 0 until 3:
+            out = side * from_axis(half, axis)
+            u = from_axis(low, axis + 1)
+            v = from_axis(low, axis + 2) * side
+            put_side(edit m, on_axes(axis, out, -u, -v), on_axes(axis, out, u, -v), on_axes(axis, out, u, v), on_axes(axis, out, -u, v))
+        # The cut edges: along `axis`, between the two others.
+        loop other in [-1, 1]:
+            loop axis in 0 until 3:
+                x = 0 - from_axis(low, axis) * side * other
+                u = from_axis(half, axis + 1) * side
+                v = from_axis(half, axis + 2) * other
+                u_in = from_axis(low, axis + 1) * side
+                v_in = from_axis(low, axis + 2) * other
+                put_side(edit m, on_axes(axis, -x, u, v_in), on_axes(axis, x, u, v_in), on_axes(axis, x, u_in, v), on_axes(axis, -x, u_in, v))
+            # And the four corners on this side of x.
+            loop last in [-1, 1]:
+                a = vec3(half.x * side, low.y * other, low.z * last)
+                b = vec3(low.x * side, half.y * other, low.z * last)
+                c = vec3(low.x * side, low.y * other, half.z * last)
+                if side * other * last > 0:
+                    put_three(edit m, a, b, c)
+                else:
+                    put_three(edit m, a, c, b)
+    m
+
+# A rock that has split along flat sides, about one wide in every direction: a box that planes have cut the corners of. The same `seed` is the same rock.
+public define rock_mesh(seed: number) -> Mesh:
+    example rock_mesh(3) is rock_mesh(3)
+    example length(rock_mesh(3).faces) > 20
+    lot = rock_lot(seed)
+    x = vec3(0.5, 0, 0)
+    y = vec3(0, 0.5, 0)
+    z = vec3(0, 0, 0.5)
+    edit sides: list of list of Vec3 = []
+    loop s in [-1, 1]:
+        loop a in [[x, y, z], [y, z, x], [z, x, y]]:
+            out = scale(a[0], s)
+            u = scale(a[1], s)
+            v = a[2]
+            sides = append(sides, [sub(sub(out, u), v), sub(add(out, u), v), add(add(out, u), v), add(sub(out, u), v)])
+    # One for each corner and four more, so that no two edges are alike.
+    loop k in 0 until 12:
+        sides = cut_off(sides, rock_cut(lot, k), rock_far(lot, k))
+    edit m = new_mesh()
+    loop side in sides:
+        loop i in 2 until length(side): put_three(edit m, side[0], side[i - 1], side[i])
+    m
+
+define rock_lot(seed: number) -> (number) -> f32: (n: number) -> f32: (wrapped((seed * 7919 + n) * 2654435761 + 12345) & 4294967295) // 65536 / 65536
+
+# The way a plane that cuts a rock faces, and how far out it lies.
+define rock_cut(lot: (number) -> f32, k: number) -> Vec3:
+    norm(vec3((if k % 2 is 0 then 1 else -1) * (0.35 + lot(k * 4)), (if k // 2 % 2 is 0 then 1 else -1) * (0.25 + lot(k * 4 + 1)), (if k // 4 % 2 is 0 then 1 else -1) * (0.35 + lot(k * 4 + 2))))
+
+define rock_far(lot: (number) -> f32, k: number) -> f32: 0.44 + 0.16 * lot(k * 4 + 3)
+
+# The same rock as `rock_mesh(seed)`, as years have left it: its edges are worn round, pieces have come off along
+# ledges, and no side is quite flat. Each of its six sides is `fine` times `fine` squares, for `in_pieces` in the orb `render`.
+public define worn_rock_mesh(seed: number, fine = 56) -> Mesh:
+    example length(worn_rock_mesh(3, 4).faces) is 192
+    example worn_rock_mesh(3, 4) is worn_rock_mesh(3, 4)
+    lot = rock_lot(seed)
+    edit planes: list of Vec3 = []
+    loop way in [vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)]: planes = planes + [scale(way, 2), scale(way, -2)]
+    loop k in 0 until 12: planes = append(planes, scale(rock_cut(lot, k), 1 / rock_far(lot, k)))
+    edit m = new_mesh()
+    loop a in [[vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)], [vec3(0, 1, 0), vec3(0, 0, 1), vec3(1, 0, 0)], [vec3(0, 0, 1), vec3(1, 0, 0), vec3(0, 1, 0)]]:
+        loop s in [-1, 1]:
+            first = length(m.corners)
+            loop i in 0 until (fine + 1) * (fine + 1):
+                # Even steps along the ball rather than along the box round it.
+                u = tan((i % (fine + 1) / fine - 0.5) * 1.5707963)
+                v = tan((i // (fine + 1) / fine - 0.5) * 1.5707963)
+                d = norm(add(scale(a[0], s), add(scale(a[1], u * s), scale(a[2], v))))
+                side = norm(cross(d, a[2]))
+                down = cross(d, side)
+                here = scale(d, worn_out(d, planes, seed))
+                one = sub(worn_at(norm(add(d, scale(side, 0.02))), planes, seed), here)
+                other = sub(worn_at(norm(add(d, scale(down, 0.02))), planes, seed), here)
+                m.corners = append(m.corners, Corner{at: here, facing: norm(cross(one, other)), on: vec2(i % (fine + 1) / fine, i // (fine + 1) / fine)})
+            loop i in 0 until fine * fine:
+                p = first + i // fine * (fine + 1) + i % fine
+                m.faces = m.faces + [Face{a: p as u32, b: (p + 1) as u32, c: (p + fine + 2) as u32}, Face{a: p as u32, b: (p + fine + 2) as u32, c: (p + fine + 1) as u32}]
+    m
+
+define worn_at(d: Vec3, planes: list of Vec3, seed: number) -> Vec3: scale(d, worn_out(d, planes, seed))
+
+# How far out a rock goes along `d`: to the nearest of its planes, each as its way through how far out it lies.
+define worn_out(d: Vec3, planes: list of Vec3, seed: number) -> f32:
+    edit sum: f32 = 0
+    loop p in planes:
+        near = max(dot(d, p), 0)
+        n = near * near * near * near
+        sum += n * n * n * n * n * n * n
+    out = 1 / pow(sum, 1 / 28)
+    # Pieces have come off along three ways, and each step stands a little farther in or out than the next.
+    here = scale(d, out)
+    edit more: f32 = 0
+    loop k, way in [vec3(0.36, 0.86, 0.36), vec3(-0.8, 0.3, 0.52), vec3(0.45, -0.3, 0.84)]:
+        x = dot(here, way) * (2.6 + k * 0.9) + seed * 0.37 + sin(dot(here, vec3(3, 5, 4)) + k) * 0.35
+        n = floor(x)
+        part = clamp((x - n - 0.8) / 0.2, 0, 1)
+        one = step_of(n + k * 31)
+        more += one + (step_of(n + 1 + k * 31) - one) * part * part * (3 - 2 * part) - 0.5
+    waves = sin(here.x * 7 + here.y * 5 + seed) * sin(here.z * 6 - here.y * 4) * 0.012
+    out * (1 + more * 0.075 + waves)
+
+define step_of(n: f32) -> f32:
+    x = sin(n * 12.9898) * 43758.547
+    x - floor(x)
+
+# What is left of a body with flat sides, none of them hollow, when all that lies further out than `far` along `way` is gone.
+define cut_off(sides: list of list of Vec3, way: Vec3, far: f32) -> list of list of Vec3:
+    edit out: list of list of Vec3 = []
+    edit rim: list of Vec3 = []
+    loop side in sides:
+        edit left: list of Vec3 = []
+        loop i, a in side:
+            b = side[(i + 1) % length(side)]
+            over_a = dot(a, way) - far
+            over_b = dot(b, way) - far
+            if over_a <= 0: left = append(left, a)
+            if over_a * over_b < 0:
+                there = mix(a, b, over_a / (over_a - over_b))
+                left = append(left, there)
+                rim = append(rim, there)
+        if length(left) > 2: out = append(out, left)
+    if length(rim) < 3: return out
+    # The new side: its corners in their order round the middle.
+    edit middle = vec3(0, 0, 0)
+    loop p in rim: middle = add(middle, scale(p, 1 / length(rim)))
+    u = norm(sub(rim[0], middle))
+    v = cross(way, u)
+    turned = (p: Vec3) -> f32: atan2(dot(sub(p, middle), v), dot(sub(p, middle), u))
+    append(out, sorted_by_turn(rim, turned))
+
+define sorted_by_turn(places: list of Vec3, turned: function(Vec3) -> f32) -> list of Vec3:
+    edit out: list of Vec3 = []
+    loop p in places:
+        edit at_place = 0
+        loop q in out:
+            if turned(q) < turned(p): at_place += 1
+        out = part(out, 0, at_place) + [p] + part(out, at_place, length(out))
+    out
+
+define from_axis(v: Vec3, axis: number) -> f32:
+    a = axis % 3
+    if a is 0 then v.x else if a is 1 then v.y else v.z
+
+# `a` on the axis, `b` on the one after it and `c` on the one after that.
+define on_axes(axis: number, a: f32, b: f32, c: f32) -> Vec3:
+    if axis is 0 then vec3(a, b, c) else if axis is 1 then vec3(c, a, b) else vec3(b, c, a)
+
+# Turned about the up axis: `profile` is how wide it is at each height, from below, and
+# `sides` how many it gets around. A cone, a pillar, a bowl.
+public define lathe(profile: list of Vec2, sides: number) -> Mesh:
+    example length(lathe([vec2(1, 0), vec2(0, 2)], 8).faces) is 8
+    example length(lathe([vec2(1, 0), vec2(1, 2)], 8).faces) is 16
+    require sides > 2
+    around = loop k in 0 to sides: collect round_at(k / sides)
+    edit m = new_mesh()
+    edit far: f32 = 0
+    loop i in 0 until length(profile) - 1:
+        a = profile[i]
+        b = profile[i + 1]
+        slope = norm2(vec2(b.y - a.y, a.x - b.x))
+        first = length(m.corners)
+        next = far + distance2(a, b)
+        loop k, r in around:
+            # The same way round as seen from outside: z is towards the one who looks.
+            out = vec3(r.x * slope.x, slope.y, 0 - r.y * slope.x)
+            wide = k / sides * 6.2831853
+            m.corners = append(m.corners, Corner{at: vec3(r.x * a.x, a.y, 0 - r.y * a.x), facing: out, on: vec2(wide * a.x, far)})
+            m.corners = append(m.corners, Corner{at: vec3(r.x * b.x, b.y, 0 - r.y * b.x), facing: out, on: vec2(wide * b.x, next)})
+        loop k in 0 until sides:
+            at = first + k * 2
+            if a.x > 0: m.faces = append(m.faces, Face{a: at, b: at + 2, c: at + 1})
+            if b.x > 0: m.faces = append(m.faces, Face{a: at + 1, b: at + 2, c: at + 3})
+        far = next
+    m
+
+# An outline raised straight up, with a top and a bottom.
+public define raise(outline: list of Vec3, high: f32) -> Mesh:
+    example length(raise([vec3(0, 0, 0), vec3(0, 0, 1), vec3(1, 0, 1)], 2).faces) is 8
+    edit m = new_mesh()
+    around = if area_above(outline) < 0 then reversed(outline) else outline
+    count = length(around)
+    up = vec3(0, high, 0)
+    loop p in around: m.corners = append(m.corners, Corner{at: add(p, up), facing: vec3(0, 1, 0), on: vec2(p.x, 0 - p.z)})
+    loop p in around: m.corners = append(m.corners, Corner{at: p, facing: vec3(0, -1, 0), on: vec2(p.x, p.z)})
+    loop f in fill(around):
+        m.faces = append(m.faces, f)
+        m.faces = append(m.faces, Face{a: f.a + count, b: f.c + count, c: f.b + count})
+    loop i, a in around:
+        b = around[(i + 1) % count]
+        put_side(edit m, a, b, add(b, up), add(a, up))
+    m
+
+# A profile drawn along a spline: a road, a rail, a rope. In the profile x is to the
+# right of the one who walks and y is up; it goes from right to left over the top. One
+# that ends where it began is a pipe, and gets a lid in each end.
+public define sweep(profile: list of Vec2, s: Spline) -> Mesh:
+    example length(sweep([vec2(1, 0), vec2(-1, 0)], straight([vec3(0, 0, 0), vec3(4, 0, 0)])).faces) is 2
+    edit m = new_mesh()
+    count = length(s.points)
+    if count < 2 or length(profile) < 2: return m
+    ring = is_ring(s.points)
+    rights = loop i in 0 until count: collect right_of(s, i, ring)
+    edit across: f32 = 0
+    loop k in 0 until length(profile) - 1:
+        a = profile[k]
+        b = profile[k + 1]
+        out = norm2(vec2(b.y - a.y, a.x - b.x))
+        first = length(m.corners)
+        next = across + distance2(a, b)
+        loop i, p in s.points:
+            front = norm(add(scale(rights[i], out.x), vec3(0, out.y, 0)))
+            m.corners = append(m.corners, Corner{at: beside(p, rights[i], a), facing: front, on: vec2(s.far[i], across)})
+            m.corners = append(m.corners, Corner{at: beside(p, rights[i], b), facing: front, on: vec2(s.far[i], next)})
+        loop i in 0 until count - 1:
+            at = first + i * 2
+            m.faces = append(m.faces, Face{a: at, b: at + 2, c: at + 3})
+            m.faces = append(m.faces, Face{a: at, b: at + 3, c: at + 1})
+        across = next
+    if not ring and length(profile) > 3 and distance2(profile[0], profile[length(profile) - 1]) < same:
+        put_lid(edit m, profile, s.points[0], rights[0], false)
+        put_lid(edit m, profile, s.points[count - 1], rights[count - 1], true)
+    m
+
+define beside(p: Vec3, right: Vec3, off: Vec2) -> Vec3:
+    add(p, add(scale(right, off.x), vec3(0, off.y, 0)))
+
+# To the right of the one who walks, longer in a bend so that the width stays the same.
+define right_of(s: Spline, i: number, ring: truth) -> Vec3:
+    count = length(s.points)
+    p = s.points[i]
+    before = if i > 0 then sub(p, s.points[i - 1]) else if ring then sub(p, s.points[count - 2]) else sub(s.points[1], p)
+    after_it = if i + 1 < count then sub(s.points[i + 1], p) else if ring then sub(s.points[1], p) else before
+    a = norm(vec3(0 - before.z, 0, before.x))
+    b = norm(vec3(0 - after_it.z, 0, after_it.x))
+    middle = norm(add(a, b))
+    # In a hairpin it would go on for ever.
+    scale(middle, 1 / max(0.35, dot(middle, a)))
+
+define put_lid(edit m: Mesh, profile: list of Vec2, at: Vec3, right: Vec3, last: truth):
+    outline = loop i in 0 until length(profile) - 1: collect vec3(profile[i].x, 0, 0 - profile[i].y)
+    first = length(m.corners)
+    # Right is x and up is y for the one who looks back along the line.
+    ahead = cross(vec3(0, 1, 0), norm(right))
+    loop p in outline:
+        m.corners = append(m.corners, Corner{at: beside(at, right, vec2(p.x, 0 - p.z)), facing: if last then ahead else scale(ahead, -1), on: vec2(p.x, 0 - p.z)})
+    loop f in fill(outline):
+        m.faces = append(m.faces, if last then Face{a: first + f.a, b: first + f.c, c: first + f.b} else Face{a: first + f.a, b: first + f.b, c: first + f.c})
+
+# All of it somewhere else, turned and sized as the place says.
+public define place_mesh(m: Mesh, place: Mat4) -> Mesh:
+    example place_mesh(box_mesh(vec3(1, 1, 1)), mat_none()) is box_mesh(vec3(1, 1, 1))
+    # What is made flatter faces more the way it was flattened.
+    straight_out = mat_flip(mat_back(place))
+    corners = loop c in m.corners: collect Corner{at: mat_point(place, c.at), facing: norm(mat_direction(straight_out, c.facing)), on: c.on}
+    Mesh{corners: corners, faces: m.faces}
+
+# no example: changes what it is given - proven by test_every_mesh_is_closed_and_looks_out
+public define join_mesh(edit m: Mesh, other: Mesh):
+    first = length(m.corners)
+    # One at a time, since `+` makes the whole list anew.
+    loop c in other.corners: m.corners = append(m.corners, c)
+    loop f in other.faces: m.faces = append(m.faces, Face{a: first + f.a, b: first + f.b, c: first + f.c})
+
+# ----- Tests (`orbit test` runs these) -----
+
+define shape_near3(a: Vec3, b: Vec3) -> truth:
+    distance(a, b) < 0.001
+
+# How much there is in a mesh. Right only if every face looks out and none is missing:
+# then it is the same from wherever it is counted.
+define room_in(m: Mesh, from: Vec3) -> f32:
+    edit sum: f32 = 0
+    loop f in m.faces:
+        a = sub(m.corners[f.a].at, from)
+        b = sub(m.corners[f.b].at, from)
+        c = sub(m.corners[f.c].at, from)
+        sum += dot(a, cross(b, c)) / 6
+    sum
+
+define holds(m: Mesh, room: f32) -> truth:
+    loop f in m.faces:
+        a = m.corners[f.a]
+        front = cross(sub(m.corners[f.b].at, a.at), sub(m.corners[f.c].at, a.at))
+        if dot(front, a.facing) <= 0: return false
+    here = room_in(m, vec3(0, 0, 0)) - room
+    there = room_in(m, vec3(7, -5, 9)) - room
+    abs(here) < 0.02 and abs(there) < 0.02
+
+# The nearest place where a line from `from`, going `way`, meets a mesh from the front. It asks every face: for a hand that points,
+# and not for a thousand lines in a picture.
+public define mesh_met(m: Mesh, from: Vec3, way: Vec3) -> maybe SurfaceHit:
+    example mesh_met(box_mesh(vec3(2, 2, 2)), vec3(0, 0, 5), vec3(0, 0, -1)) is some(SurfaceHit{at: vec3(0, 0, 1), facing: vec3(0, 0, 1), far: 4, path: ""})
+    edit least: f32 = 1000000000
+    edit facing = vec3(0, 0, 0)
+    loop f in m.faces:
+        a = m.corners[to_whole(f.a)].at
+        ab = sub(m.corners[to_whole(f.b)].at, a)
+        ac = sub(m.corners[to_whole(f.c)].at, a)
+        out = cross(ab, ac)
+        towards = 0 - dot(way, out)
+        if towards <= 0: continue
+        off = sub(from, a)
+        far = dot(off, out)
+        if far < 0 or far >= least * towards: continue
+        turned = cross(way, off)
+        along = 0 - dot(ac, turned)
+        across = dot(ab, turned)
+        if along < 0 or across < 0 or along + across > towards: continue
+        least = far / towards
+        facing = out
+    if least >= 1000000000 then none else some(SurfaceHit{at: add(from, scale(way, least)), facing: norm(facing), far: least, path: ""})
+
+define test_every_mesh_is_closed_and_looks_out():
+    require holds(box_mesh(vec3(1, 2, 3)), 6)
+    require holds(wedge_mesh(vec3(1, 2, 3)), 3)
+    require holds(stone_mesh(vec3(2, 2, 2), 0.1), 7.8853)
+    require holds(lathe([vec2(0, 0), vec2(1, 0), vec2(1, 2), vec2(0, 2)], 90), 6.2831853)
+    corner = [vec3(0, 0, 0), vec3(0, 0, 2), vec3(1, 0, 2), vec3(1, 0, 1), vec3(2, 0, 1), vec3(2, 0, 0)]
+    require holds(raise(corner, 2), 6)
+    require holds(raise(reversed(corner), 2), 6)
+    pipe = [vec2(1, 0), vec2(1, 1), vec2(-1, 1), vec2(-1, 0), vec2(1, 0)]
+    require holds(sweep(pipe, straight([vec3(0, 0, 0), vec3(5, 0, 0)])), 10)
+    require holds(sweep(pipe, straight([vec3(0, 0, 0), vec3(5, 0, 0), vec3(5, 0, 5)])), 20)
+    ring = [vec3(0, 0, 0), vec3(5, 0, 0), vec3(5, 0, 5), vec3(0, 0, 5), vec3(0, 0, 0)]
+    require holds(sweep(pipe, straight(ring)), 40)
+    edit two = box_mesh(vec3(1, 1, 1))
+    join_mesh(edit two, place_mesh(box_mesh(vec3(1, 1, 1)), mat_place(vec3(5, 0, 0), facing(vec3(1, 0, 1)), vec3(1, 3, 1))))
+    require holds(two, 4)
+
+define test_a_ring_of_places_is_round():
+    loop k in 0 until 100:
+        angle = k / 100 * 6.283185307179586
+        require distance2(round_at(k / 100), vec2(cos(angle), sin(angle))) < 0.000002
+        way = vec3(cos(angle), 0, sin(angle))
+        require shape_near3(turn(facing(way), vec3(1, 0, 0)), way)
+
+define test_a_soft_line_goes_through_its_places():
+    places = [vec3(0, 0, 0), vec3(4, 1, 0), vec3(4.2, 1, 0.1), vec3(5, 0, 8), vec3(-3, 0, 4), vec3(0, 0, 0)]
+    s = spline(places, 0.25)
+    loop p in places: require shape_near3(spline_at(s, spline_near(s, p)).at, p)
+    edit sharpest: f32 = 1
+    loop i in 1 until length(s.points) - 1:
+        a = norm(sub(s.points[i], s.points[i - 1]))
+        sharpest = min(sharpest, dot(a, norm(sub(s.points[i + 1], s.points[i]))))
+        require distance(s.points[i], s.points[i - 1]) < 0.5
+    require sharpest > 0
+
+define test_as_far_along_as_asked():
+    s = straight([vec3(0, 0, 0), vec3(3, 0, 0), vec3(3, 0, 0), vec3(3, 0, 4)])
+    require length(s.points) is 3
+    require spline_at(s, 5) is Spot{at: vec3(3, 0, 2), ahead: vec3(0, 0, 1)}
+    require spline_at(s, -5).at is vec3(0, 0, 0) and spline_at(s, 50).at is vec3(3, 0, 4)
+
+define test_a_filled_outline_is_as_large_as_it():
+    comb = [vec3(0, 0, 0), vec3(0, 0, 3), vec3(1, 0, 3), vec3(1, 0, 1), vec3(2, 0, 1), vec3(2, 0, 3), vec3(3, 0, 3), vec3(3, 0, 1), vec3(4, 0, 1), vec3(4, 0, 0)]
+    loop outline in [comb, reversed(comb)]:
+        edit sum: f32 = 0
+        loop f in fill(outline):
+            area = area_above([outline[f.a], outline[f.b], outline[f.c]])
+            require area > 0
+            sum += area
+        require abs(sum - 8) < 0.001
+
+define test_crossings_come_in_order():
+    zigzag = straight([vec3(5, 0, -1), vec3(4, 0, 1), vec3(3, 0, -1), vec3(2, 0, 1)])
+    found = crossings(straight([vec3(0, 0, 0), vec3(9, 0, 0)]), zigzag)
+    require length(found) is 3
+    require shape_near3(found[0].at, vec3(2.5, 0, 0)) and shape_near3(found[2].at, vec3(4.5, 0, 0))
+    require shape_near3(spline_at(zigzag, found[0].other).at, found[0].at)
+
+define test_a_rock_is_whole_and_faces_outward():
+    loop seed in 0 until 12:
+        m = rock_mesh(seed)
+        edit sum = vec3(0, 0, 0)
+        loop f in m.faces:
+            out = cross(sub(m.corners[f.b].at, m.corners[f.a].at), sub(m.corners[f.c].at, m.corners[f.a].at))
+            require dot(out, m.corners[f.a].at) > -0.00001
+            sum = add(sum, out)
+        require magnitude(sum) < 0.001
+
+define test_a_packed_corner_is_where_it_was():
+    loop k in 0 until 2000:
+        r = round_at(k * 0.6180339)
+        t = round_at(k * 0.7548777)
+        far: f32 = (1 << k % 24) / 64 * (0.5 + abs(r.y))
+        facing = norm(vec3(r.x * t.x, t.y, r.y * t.x))
+        c = Corner{at: vec3(t.x * far, r.x * far, facing.z * far), facing: facing, on: vec2(r.x * 7, t.y * far)}
+        d = unpacked_corner(packed_corner(c))
+        if far < 4000: require distance(c.at, d.at) <= max(far, 1) * 0.0000034
+        require distance(c.facing, d.facing) < 0.0011
+        require abs(c.on.x - d.on.x) <= 0.00013
+        if far < 100000: require abs(c.on.y - d.on.y) <= abs(c.on.y) / 32000 + 0.00000001
+        # And a second time changes nothing.
+        require unpacked_corner(packed_corner(d)).at is d.at and unpacked_corner(packed_corner(d)).on is d.on
+
+define test_a_packed_corner_keeps_what_is_exact():
+    loop n in [0, 1, 7, 255, 1000, 17383, 32767]:
+        c = Corner{at: vec3(n, 0 - n, n / 2), facing: vec3(0, -1, 0), on: vec2(n, 0 - n)}
+        require unpacked_corner(packed_corner(c)) is c
+    none: f32 = 0
+    lost = unpacked_corner(packed_corner(Corner{at: vec3(none / none, 1, 1.0e30), facing: vec3(0, 0, 0), on: vec2(none / none, 1.0e30)}))
+    require lost.at.x is 0 and lost.at.z > 16000000 and lost.facing is vec3(0, 1, 0) and lost.on.x is 0

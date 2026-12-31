@@ -21,7 +21,7 @@ What they want is text, `guards.minds` and `guards.rules`, for the orbs [`mind`]
 
 It is the orb [`story`](../../orbs/gameplay), and `telling.or` is what the castle adds to it.
 
-**Castles are given away and got** on the page "Mods" in the menu, the orb [`modmenu`](../../orbs/modmenu): the castle as it stands becomes a .zip for a friend, and
+**Castles are given away and got** on the page "Mods" in the menu, the orb [`modmenu`](../../orbs/mods): the castle as it stands becomes a .zip for a friend, and
 those of others are under "New". A castle is `castles/<name>.castle` in the mod. `castle_faults` and `sharing.or` say no to all that could not be built, whoever has made it.
 What its maker has mixed or placed of sounds stays with the maker.
 

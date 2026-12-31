@@ -29,7 +29,7 @@ unpacks them on another core. The deer is written as text in [`calls.tune`](call
 
 They go round without a seam, lie at the level of the beds the engine makes by itself, and none that plays at once with
 another goes at quite the same pace. All of them add 2.3 MB to a game, and `ambience_sounds({"wind": wild_wind(), "birds": wild_birds()})` only those two. They are unpacked when they are asked
-for, some 3 MB of memory for each and a twentieth of a second, so a game with all of them makes them beside the game with `there` of [`soon`](../soon/README.md). `wild_fire()` is one of them as a sound of its own, for `play_at`.
+for, some 3 MB of memory for each and a twentieth of a second, so a game with all of them makes them beside the game with `there` of [`soon`](../gpu/docs/soon.md). `wild_fire()` is one of them as a sound of its own, for `play_at`.
 `claps()` is thunder, for `new_voices` in [`thunder`](../thunder/README.md).
 
 The three birds are singers cut out of one recording. The names tell them apart; they do not say what species sings.

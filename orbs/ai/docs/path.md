@@ -1,7 +1,7 @@
 # path
 
 Who is to go somewhere finds the way there, also when a wall has just come down. On top of
-[`physics`](../../physics/docs/physics.md) and [`world`](../../world).
+[`physics`](../../physics/docs/physics.md) and [`world`](../../world/docs/world.md).
 
 In a game of components `use ai` is all: what has `walk_speed = 2` in the scene goes with `send(edit world, GoTo{to: me, place: vec3(9, 0, 4)})`, round
 all that is `solid`, and hears `Arrived{to, reaches}`. `StopWalking{to: me}` ends it. In the plane the same, with `spot3(at)` for the place.
@@ -32,7 +32,7 @@ once in every step, and a new `goal` may be set at any time.
 - **Nobody walks into anybody.** Those who meet both give way, and to the same side. Who has
   come steps aside for the others, and who has been held up for long squeezes through.
 - **Other cores do the work.** Squares of the map and ways are begun some steps before they are
-  wanted ([`aside`](../../aside)), and taken in at a given step, never sooner.
+  wanted ([`aside`](../../tasks/docs/aside.md)), and taken in at a given step, never sooner.
 - **The answer is the same every time**, on one core, on all of them and on the web. `Paths`
   is a value: `kept = g` keeps the moment, and squares that are alike are shared.
 

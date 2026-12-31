@@ -1,7 +1,7 @@
 # texels
 
 Packs pictures on the graphics card, so that they take a quarter of the room there and are read faster. [`material`](../../material/README.md)
-packs what it has cooked with it, and [`stream`](../../stream/README.md) what it has fetched.
+packs what it has cooked with it, and [`stream`](../../assets/docs/stream.md) what it has fetched.
 
 ```orion
 kind = packing_for("colour")                 # "bc7" on a computer, "astc" on a phone, "colour" where neither is

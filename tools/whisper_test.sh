@@ -34,8 +34,7 @@ bash "$ROOT/tools/whisper_build.sh" || fail "could not build libwhisper.a"
 rm -rf "$WORK"; mkdir -p "$WORK"
 cat > "$WORK/probe.or" <<'EOF'
 use sound
-use text
-use os
+use files
 
 define main() -> number:
     ear = hear_open(arg(1))

@@ -1,4 +1,4 @@
-/* dials.c - values in the code that can be turned while the program runs (orbs/dial). Included by
+/* dials.c - values in the code that can be turned while the program runs (orbs/bridge). Included by
  * orion_rt.c. A dial is there from the first time its line is run, with what the code said. Whoever
  * turns it, the palette, a terminal or the page round the program, finds it by its layer and name.
  */

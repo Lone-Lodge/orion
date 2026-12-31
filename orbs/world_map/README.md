@@ -20,8 +20,8 @@ eye = map_moved(land, eye, pull, wheel, turn, on: mouse, wide: 1.6)
 sheet = map_picture(edit r, land, eye, 1600, 1000, time, houses)
 ```
 
-- `map_land` takes a second or so: make it with [`soon`](../soon).
-- Ask for a picture before the game's own is begun, and show it with `image` of [`ui`](../ui), where `corner` makes it round.
+- `map_land` takes a second or so: make it with [`soon`](../gpu/docs/soon.md).
+- Ask for a picture before the game's own is begun, and show it with `image` of [`ui`](../ui/docs/ui.md), where `corner` makes it round.
 - `map_place` says where in the picture a place in the world is, for signs and for "you are here". `map_under` says what lies under the mouse.
 - A map in a corner has `turned` as one looks and a `tilt` of its own. It costs nothing in a picture where it is not drawn.
 - `far` goes from `map_near` to `map_far`, and `map_rise` says how much of a model it is there.

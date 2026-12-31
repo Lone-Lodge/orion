@@ -1,7 +1,7 @@
 # cloth
 
 Flags, sails, cloaks and curtains that hang, blow, drape over what is in the way, and tear.
-On top of [`world`](../../world), and drawn with [`render`](../../render/docs/render.md).
+On top of [`world`](../../world/docs/world.md), and drawn with [`render`](../../render/docs/render.md).
 
 ```orion
 type Game: who: World, flags: Column<Cloth>, steps: number, look: Look
