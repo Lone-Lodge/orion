@@ -1,0 +1,158 @@
+# fireside - people one comes close to: bodies in leather, mail and fur, with the living faces of `face`.
+#
+#   edit f = fireside([guest(Garb.hunter, 8, at, way, "sit"), guest(Garb.wanderer, 31, there, back, "sit_talk")])
+#   f.fire = some(vec3(0, 0.3, 0))                      # what they look into when nobody is near
+#   fireside_lives(edit f, warden, dt)                  # a step: they look up when somebody comes
+#   draw_scene(edit r, v, scene + fireside_drawn(f, v))
+#
+# See README.md for what a guest can do and where the bodies are from.
+
+use people
+use images
+use math
+use models
+use render
+
+public type Garb:
+    hunter
+    mailed
+    wanderer
+
+# Somebody by a fire. `moves` is a movement: stand, rests, talk, sit, sit_talk, kneel, drink or walk.
+public type Sitter: garb: Garb, at: Vec3, way: f32, look: Extra, face: LivingFace, who: number, moves: text
+
+type Garbed: glb: Glb, folk: Folk, head: number, rest: Quat
+type Head: form: HeadForm, hair: Hairdo
+
+public type Fireside: guests: list of Sitter, garbs: list of Garbed, heads: list of Head, skin: FaceLook, fire: maybe Vec3, time: f32
+
+# So near they look up at who comes, and so near the fine hairs are drawn.
+minds_within = 6
+fine_within = 2.2
+
+# Where the middle of a living head is, as seen from the joint of the body it sits on.
+head_off = Vec3{x: 0, y: 0.088, z: 0.022}
+
+# What they wear, and the skin and hair of `seeds`, are made here: some tenths of a second for each.
+# no example: needs a graphics card - proven by games/darkwood
+public define fireside(guests: list of Sitter) -> Fireside:
+    garbs = [garbed(model_in(embed "hunter.glb")), garbed(model_in(embed "mailed.glb")), garbed(model_in(embed "wanderer.glb"))]
+    heads = loop g in guests: collect head_for(g.who)
+    Fireside{guests: (loop g in guests: collect Sitter{..g, look: Extra{..g.look, does: move_of(garbs[garb_number(g.garb)].folk, g.moves), was: move_of(garbs[garb_number(g.garb)].folk, g.moves)}}), garbs: garbs, heads: heads, skin: face_look(), fire: none, time: 0}
+
+# One of them, whose face comes from `seed`.
+public define guest(garb: Garb, seed: number, at: Vec3, way: f32, moves: text = "sit") -> Sitter:
+    example guest(Garb.hunter, 3, vec3(0, 0, 0), 0).moves is "sit"
+    Sitter{garb: garb, at: at, way: way, moves: moves, look: Extra{..extra(at, 0, way: way), at_does: seed % 7, dye_2: dye_of(vec3(0.16, 0.05, 0.045))}, face: new_face(seed), who: seed}
+
+# A face the wind and the smoke have been at. The same for a seed always.
+public define weathered_face(seed: number) -> Likeness:
+    example weathered_face(3) is weathered_face(3)
+    l = made_up(seed)
+    man = l.ways[0] < 0
+    Likeness{..l, age: max(l.age, 0.42), ruddy: 0.75, dirt: 0.55 + 0.1 * (seed % 4), wet: 0.3, beard: if man then 1.15 + 0.3 * (seed % 4) else 0, brow_hair: if man then 1.35 else 1.05}
+
+define head_for(seed: number) -> Head:
+    l = weathered_face(seed)
+    form = new_head(l, 1, 0.3, false, true)
+    cut = if l.ways[0] >= 0 then bob_cut else if seed % 3 is 0 then short_cut else if seed % 3 is 1 then bob_cut else back_cut
+    Head{form: form, hair: cut_hair(form, cut, 36000)}
+
+define garb_number(g: Garb) -> number:
+    choose g:
+        hunter then 0
+        mailed then 1
+        wanderer then 2
+
+define garbed(g: Glb) -> Garbed:
+    head = joint_named(g, "head")
+    Garbed{glb: g, folk: folk_of(g, [Outfit{wears: [Garment{part: "body", dye: 2, over: 0}]}], []), head: head, rest: held_at(g, (loop n in g.nodes: collect n.rest), head).turned}
+
+define joint_named(g: Glb, name: text) -> number:
+    loop i, n in g.nodes: if n.name is name: return i
+    -1
+
+# Where a joint is in the model, and how it is turned.
+define held_at(g: Glb, places: list of NodePlace, joint: number) -> NodePlace:
+    edit at = vec3(0, 0, 0)
+    edit turned = quat_none()
+    edit n = joint
+    loop while n >= 0:
+        p = places[n]
+        at = add(p.at, turn(p.turned, at))
+        turned = quat_times(p.turned, turned)
+        n = g.nodes[n].under
+    NodePlace{at: at, turned: turned, size: vec3(1, 1, 1)}
+
+# The middle of the head of guest `k` as the body holds it.
+define head_of(f: Fireside, k: number) -> Copy:
+    g = f.guests[k]
+    body = f.garbs[garb_number(g.garb)]
+    now = stance(body.glb, g.moves, g.look.at_does, false)
+    joint = held_at(body.glb, now.places, body.head)
+    way = quat_about(vec3(0, 1, 0), g.look.way)
+    # What the bone has turned since it was made is what the head has.
+    turned = quat_norm(quat_times(way, quat_times(joint.turned, quat_back(body.rest))))
+    Copy{at: add(g.look.at, add(turn(way, joint.at), turn(turned, head_off))), turned: turned, size: vec3(1, 1, 1), paint: vec3(1, 1, 1)}
+
+# Where somebody's eyes are, for others to look at.
+public define guest_eyes(f: Fireside, k: number) -> Vec3:
+    # no example: needs a graphics card - proven by games/darkwood
+    add(head_of(f, k).at, vec3(0, 0.03, 0))
+
+# A step. They look at each other and into the fire by turns, and at `comes` when it is near.
+# no example: needs a graphics card - proven by games/darkwood
+public define fireside_lives(edit f: Fireside, comes: Vec3, dt: f32):
+    f.time += dt
+    many = length(f.guests)
+    loop k in 0 until many:
+        head = head_of(f, k)
+        turn_of_it = to_whole(floor((f.time + k * 2.3) / (4.5 + k % 3)))
+        edit g = f.guests[k]
+        if distance(comes, head.at) < minds_within:
+            look_to(edit g.face, comes)
+            feel(edit g.face, Feelings{..calm, amazed: 0.12, glad: 0.1 * (k % 2)}, 1.2)
+        else if turn_of_it % 3 is 1 and many > 1:
+            # Up at one who stands they do not roll their eyes: it is enough to look towards the face.
+            other = guest_eyes(f, (k + 1 + turn_of_it % (many - 1)) % many)
+            look_to(edit g.face, vec3(other.x, head.at.y + (other.y - head.at.y) * 0.45, other.z))
+            feel(edit g.face, Feelings{..calm, glad: 0.22 * ((k + turn_of_it) % 2), sad: 0.12}, 1.5)
+        else:
+            choose f.fire:
+                some(it) then look_to(edit g.face, it)
+                none then look_away(edit g.face)
+            feel(edit g.face, Feelings{..calm, sad: 0.24, angry: 0.06 * (k % 3)}, 2)
+        live(edit g.face, head.at, head.turned, dt)
+        g.look = moved_on(g.look, dt)
+        f.guests[k] = g
+
+# no example: needs a graphics card - proven by games/darkwood
+public define fireside_drawn(f: Fireside, v: View) -> list of Copies:
+    edit out: list of Copies = []
+    loop garb, b in f.garbs:
+        out = out + crowd(b.folk, (loop g in f.guests where garb_number(g.garb) is garb: collect g.look), v.eye.from)
+    edit last: list of Copies = []
+    loop k, g in f.guests:
+        body = head_of(f, k)
+        head = turned_head(g.face, body.at, body.turned)
+        far = distance(head.at, v.eye.from)
+        if far > 40: continue
+        h = f.heads[k]
+        out = out + drawn_face(h.form, g.face, head, v, f.skin, strands: far * v.eye.fov < 2.4, foot: some(body.turned))
+        out = append(out, drawn_haircut(h.hair, g.face, head, v, f.skin))
+        if far * v.eye.fov < fine_within: last = append(last, drawn_down(h.hair, g.face, head, v, f.skin))
+    out + last
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_a_head_sits_on_its_shoulders():
+    loop g in [model_in(embed "hunter.glb"), model_in(embed "mailed.glb"), model_in(embed "wanderer.glb")]:
+        head = joint_named(g, "head")
+        chest = joint_named(g, "chest")
+        loop moves in ["stand", "sit", "sit_talk"]:
+            now = stance(g, moves, 0.5, false)
+            above = sub(held_at(g, now.places, head).at, held_at(g, now.places, chest).at)
+            require above.y > 0.12 and above.y < 0.4
+
+define test_a_weathered_face_has_a_beard_if_it_is_a_mans():
+    loop seed in 1 to 12: require (weathered_face(seed).beard > 1) is (made_up(seed).ways[0] < 0)

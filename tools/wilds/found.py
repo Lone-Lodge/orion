@@ -10,18 +10,27 @@ from scipy.spatial import cKDTree
 
 class Found:
     """The corners, triangles and pictures of a .glb, with its height along y and its face towards z, as tall as `tall` metres. What is `beside` it, as a sword, is not
-    reckoned with where its middle is and how tall it is. `fine`: what keeps so many times more of its triangles than all else."""
+    reckoned with where its middle is and how tall it is. `fine`: what keeps so many times more of its triangles than all else. `as_bound`: as it was when its own bones were put in,
+    and not in the pose it was left in. `upside_down`: some hang so. `weld`: corners that lie in one place become one, or a coarser scan has holes."""
 
-    def __init__(self, path, tall, without=(), only=(), most=0, beside=(), fine={}):
+    def __init__(self, path, tall, without=(), only=(), most=0, beside=(), fine={}, as_bound=False, upside_down=False, weld=False):
         import bpy, json, struct
         raw = open(path, "rb").read(); n = struct.unpack("<I", raw[12:16])[0]; self.j, self.bin = json.loads(raw[20:20 + n]), raw[28 + n:]
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.import_scene.gltf(filepath=path)
+        for o in bpy.context.scene.objects:
+            if as_bound and o.type == "ARMATURE": o.data.pose_position = "REST"
         bpy.context.view_layer.update()
         self.sheets, self.names, seen = [], [], {}
         V, F, U, N, M = [], [], [], [], []
         first = 0
         all_ = [o for o in bpy.context.scene.objects if o.type == "MESH" and o.data.uv_layers and o.material_slots and not any(w in x for w in without for x in [o.name] + [m.name for m in o.data.materials if m]) and (not only or any(w in x for w in only for x in [o.name] + [m.name for m in o.data.materials if m]))]
+        if weld:
+            bpy.ops.object.select_all(action="DESELECT"); bpy.context.view_layer.objects.active = all_[0]
+            for o in all_: o.select_set(True)
+            if len(all_) > 1: bpy.ops.object.join()
+            o = bpy.context.view_layer.objects.active; all_ = [o]
+            bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.mesh.remove_doubles(threshold=max(o.dimensions) * 1e-5 / max(o.matrix_world.to_scale())); bpy.ops.object.mode_set(mode="OBJECT")
         whole = sum(len(o.data.polygons) for o in all_)
         for o in all_:
             if most and whole > most and len(o.data.polygons) > 400:
@@ -45,11 +54,16 @@ class Found:
             V.append(v); F.append(t + first); U.append(uv.reshape(-1, 2)[li].reshape(-1, 3, 2)); N.append(n[li].reshape(-1, 3, 3)); M.append(np.array(where)[mi]); first += len(v)
         swap = lambda x: np.stack([x[..., 0], x[..., 2], -x[..., 1]], -1)
         v, self.t, self.uv, n, self.m = swap(np.concatenate(V)), np.concatenate(F), np.concatenate(U), swap(np.concatenate(N)), np.concatenate(M)
+        if upside_down: v, n = v * [-1, -1, 1], n * [-1, -1, 1]
         own = v[np.unique(self.t[~np.isin(self.m, [i for i, n in enumerate(self.names) if any(w in n for w in beside)])])]; low, high = own.min(0), own.max(0)
-        self.size = tall / (high[1] - low[1]); self.off = np.array([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2])
+        self.tall = tall; self.size = tall / (high[1] - low[1]); self.off = np.array([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2])
         self.v = (v - self.off) * self.size
         self.n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-9)
         del self.bin
+
+    def keeps(self, those):
+        """Only the triangles in `those` are left."""
+        self.t, self.uv, self.n, self.m = self.t[those], self.uv[those], self.n[those], self.m[those]
 
     def pictures_of(self, name):
         """Its colours, facings, and how rough and how metal it is: each a picture, or one number where it has none."""
@@ -188,6 +202,10 @@ def held_by(v, t, names, joints, ends, wide, seam=.022, firm=.30, only=None):
     one = np.zeros((len(u), len(joints))); one[back] = w; w = even(neighbours(len(u), back[t]), one, 4)[back]; w /= np.maximum(w.sum(1, keepdims=True), 1e-9)
     k = islands(v, t); many = k.max() + 1
     low, high = np.full((many, 3), 9.), np.full((many, 3), -9.); np.minimum.at(low, k, v); np.maximum.at(high, k, v)
+    # A heel lies right under the shin and is still the foot's, as all that ends below the ankle is.
+    for side in ("_l", "_r"):
+        shin, foot = names.index("shin" + side), names.index("foot" + side); under = (high[:, 1] < joints[foot][1] + .005)[k]
+        w[under, foot] += w[under, shin]; w[under, shin] = 0
     small = np.linalg.norm(high - low, axis=1) < firm
     s, c = np.zeros((many, len(joints))), np.zeros(many); np.add.at(s, k, w); np.add.at(c, k, 1)
     s = s / c[:, None]; s = np.where(s < .25 * s.max(1, keepdims=True), 0, s) ** 2; s /= s.sum(1, keepdims=True)
@@ -205,7 +223,7 @@ def boned(f, found, where, wide={}, aims={}):
     the height: across, up and ahead. A bone whose name is not there stays put. `aims` says which way what a hand holds points, for "_l" or "_r":
     the mannequin holds everything straight ahead."""
     from figures import NAMES, UP, INDEX
-    tall = found.v[:, 1].max(); here = f.rest.copy(); limb = lambda n: n[:-2] if n[-2:] in ("_l", "_r") else n
+    tall = found.tall; here = f.rest.copy(); limb = lambda n: n[:-2] if n[-2:] in ("_l", "_r") else n
     for n in NAMES:
         # A name with its side goes before one without: not everybody stands alike on both.
         k = where.get(n, where.get(limb(n)))
