@@ -102,7 +102,7 @@ if [ "${1:-}" != --count ]; then
     for gate in $picked; do
         case "$gate" in
             test) whole="$gate" ;;
-            bridge_test|orb_test|example_check|screen_test|speed_test|play_test) orbs="$orbs $gate" ;;
+            bridge_test|orb_test|screen_test|speed_test|play_test) orbs="$orbs $gate" ;;
             *) rest="$rest $gate" ;;
         esac
     done

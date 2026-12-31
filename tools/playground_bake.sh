@@ -4,7 +4,7 @@
 # The playground compiles through `node tools/playground.js`, which shells out
 # to the compiler. GitHub Pages has no such thing: the POST landed on a 404
 # page and the Run button died on `<html>` is not valid JSON. The samples are
-# fixed, so they are compiled here and committed as docs/samples.json; the page
+# fixed, so they are compiled here to docs/samples.json where the site is published; the page
 # uses that when the code has not been edited, and asks for the local server
 # when it has.
 #
@@ -15,7 +15,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 ORBIT="$ROOT/dist/orbit.exe"
 [ -x "$ORBIT" ] || { echo "build the compiler first: bash tools/bootstrap.sh"; exit 1; }
 
-OUT="${1:-$ROOT/docs/samples.json}"
+OUT="$ROOT/docs/samples.json"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -55,6 +55,6 @@ n=0; ok=0
     echo
     echo "]"
 } > "$OUT"
-[ -n "$1" ] || cp "$ROOT/runtime/orion_host.js" "$ROOT/docs/orion_host.js"
+cp "$ROOT/runtime/orion_host.js" "$ROOT/docs/orion_host.js"
 
 echo "  playground: $ok of $n samples baked to wasm ($(wc -c < "$OUT") bytes)"

@@ -25,7 +25,7 @@ try() {
     fi
     # A template is called `start`, and what is asked of it is not in the game that people get.
     local main="$name"; if [ -f start.or ]; then main=start; cat "$ROOT/tests/whole/$name.txt" >> start.or; fi
-    if "$ROOT/dist/orbit.exe" test "$main.or" > "$WORK/$name.log" 2>&1; then echo "  $name: ok, $(grep -c '\.\.\. ok' "$WORK/$name.log") tests"
+    if "$ROOT/dist/orbit.exe" test "$main.or" > "$WORK/$name.log" 2>&1; then echo "  $name: $(tail -1 "$WORK/$name.log")"
     else echo "  $name: FAIL"; tail -12 "$WORK/$name.log"; return 1; fi
 }
 export -f try

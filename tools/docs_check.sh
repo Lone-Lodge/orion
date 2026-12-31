@@ -103,32 +103,11 @@ for f in "$WORK/$(echo "$PAGES" | awk '{print $1}' | sed 's/\.html//')"/*.or; do
     fi
 done
 
-# --- the swedish syntax page ---------------------------------------------
-# A .md served by Pages arrives as raw text in a browser, so the guide links a
-# page. That page is generated from the markdown; a drifted one is a lie.
+# --- what is made for the site ----------------------------------------------
+# Nothing of it is committed (tools/site.sh), so nothing can be out of date. Here it is made and tried.
 echo
-python tools/guide.py --check || fail=$((fail + 1))
-
-# --- the baked playground ---------------------------------------------------
-# docs/samples.json is what makes Run work on a static host. It is generated
-# from the very samples above, so it goes stale the moment one of them changes.
-# Same promise the reference page gets: regenerate and compare.
-echo
-# The machine code differs with the LLVM version, so it is left out.
-BAKE_TMP=$(mktemp)
-without_code() { sed 's/"wasm":"[^"]*"/"wasm":""/' "$1"; }
-if bash "$ROOT/tools/playground_bake.sh" "$BAKE_TMP" > /dev/null 2>&1; then
-    if cmp -s <(without_code "$BAKE_TMP") <(without_code "$ROOT/docs/samples.json") \
-       && cmp -s "$ROOT/runtime/orion_host.js" "$ROOT/docs/orion_host.js"; then
-        echo "  playground: baked samples up to date with the guide"
-    else
-        echo "  playground: FAIL - docs/samples.json or docs/orion_host.js is stale, run tools/playground_bake.sh"
-        fail=$((fail + 1))
-    fi
-else
-    echo "  playground: FAIL - could not bake the samples"
-    fail=$((fail + 1))
-fi
+if bash "$ROOT/tools/site.sh" > "$WORK/site.txt" 2>&1; then echo "  site: made"
+else echo "  site: FAIL"; tail -10 "$WORK/site.txt" | sed 's/^/    /'; fail=$((fail + 1)); fi
 # A sample that is refused is baked as its error, so fresh and broken look the
 # same above. Once 12 of the 13 were errors and this gate was green.
 MIN_BAKED=13
@@ -137,8 +116,7 @@ if [ "$baked" -lt "$MIN_BAKED" ]; then
     echo "  playground: FAIL - only $baked samples run in the browser, $MIN_BAKED did before"
     fail=$((fail + 1))
 fi
-rm -f "$BAKE_TMP"
-# The committed machine code has to run on the committed host.
+# What was baked has to run.
 node -e '
 const { orionHost, OrionExit } = require("./docs/orion_host.js");
 let bad = 0;
@@ -223,22 +201,18 @@ awk '
 ' "$ROOT/docs/style.css" || fail=$((fail + 1))
 
 # --- library reference ----------------------------------------------------
-# docs/reference.html is generated from the orbs where the site is published
-# (.github/workflows/pages.yml), and is not committed: nearly every change would
-# touch it. Here it is made once, with a chapter for every orb.
+# A chapter for every orb.
 echo
-if bash "$ROOT/tools/orb_reference.sh" --stdout > "$WORK/reference.html" 2> "$WORK/reflog.txt"; then
+if [ -f "$ROOT/docs/reference.html" ]; then
     without=""
     for dir in "$ROOT"/orbs/*/ "$ROOT"/kits/*/; do
         orb="$(basename "$dir")"
         case "$orb" in orion_*) continue ;; esac
-        [ ! -f "$dir/Orb.toml" ] || grep -q "<h2 id=\"$orb\">" "$WORK/reference.html" || without="$without $orb"
+        [ ! -f "$dir/Orb.toml" ] || grep -q "<h2 id=\"$orb\">" "$ROOT/docs/reference.html" || without="$without $orb"
     done
     if [ -z "$without" ]; then echo "  reference: every orb has its chapter"
     else echo "  reference: FAIL - no chapter for$without"; fail=$((fail + 1)); fi
 else
-    echo "  reference: generator failed"
-    sed 's/^/    /' "$WORK/reflog.txt" | head -10
     fail=$((fail + 1))
 fi
 

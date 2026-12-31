@@ -25,5 +25,14 @@ red="$(for dir in orbs/*/ kits/*/; do
 done
 grep -h '^description' orbs/*/Orb.toml kits/*/Orb.toml | tr -d '\r' | sort | uniq -d | sed 's/$/ stands in two orbs/')"
 
+# Who says "proven by" something names a test or a file that is there. The bash of a Mac needs both brackets of a `case` in here.
+there="$(grep -hoE '(define |^)test_[A-Za-z0-9_]+' orbs/*/*.or kits/*/*.or tests/*/*.or | sed 's/define //'; ls tests/suite/tests | sed 's/\.or$//')"
+red="$red$(grep -oE 'proven by [A-Za-z0-9_./]+' orbs/*/*.or kits/*/*.or | sed 's|:proven by |: |; s|\.$||' | sort -u | awk '{ print $2, $1 }' | while read -r what where; do
+    case "$what" in
+        (test_*) printf '%s\n' "$there" | grep -qx "${what%.or}" || echo "$where there is no $what" ;;
+        (*/*) [ -e "$what" ] || echo "$where there is no $what" ;;
+    esac
+done)"
+
 if [ -n "$red" ]; then printf '%s\n' "$red" | sed 's/^/  FAIL  /'; exit 1; fi
 echo "orb form ok"
