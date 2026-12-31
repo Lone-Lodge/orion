@@ -51,6 +51,7 @@ vista 200 vista: seen
 acre 200 acre: shaped
 mini 100 mini: painted
 miniature 100 miniature: drawn
+oldwood 200 oldwood: drawn
 world_map 100 world_map: drawn
 inspect 100 inspect: drawn
 editor 100 editor: drawn
