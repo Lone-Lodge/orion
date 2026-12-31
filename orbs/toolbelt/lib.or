@@ -311,7 +311,7 @@ define point(edit b: Toolbelt, s: Screen, p: Vec2, kinds: list of ToolKind):
     if out < still / room * step: return
     angle = atan2(p.y - mid.y, p.x - mid.x)
     tools = kinds[b.kind].tools
-    if length(tools) > 1 and out > (near_by(kinds) + 0.5) * step:
+    if length(tools) > 1 and out > (near_by(kinds) + 0.6) * step:
         # With several rows it is the nearest of them that is pointed in.
         row = clamp(round((out / step - far_by(kinds)) / row_high), 0, row_of(kinds, length(tools) - 1).row)
         edit least = half_turn / row_by(kinds, row)
@@ -338,9 +338,9 @@ define turned_from(a: f32, b: f32) -> f32:
     (off - floor(off + 0.5)) * 2 * half_turn
 
 # The rings, in rooms from the middle: that of the kinds is as wide as it takes for each to have its own.
-define near_by(kinds: list of ToolKind) -> f32: max(1.25, length(kinds) * 1.04 / (2 * half_turn))
+define near_by(kinds: list of ToolKind) -> f32: max(1.7, length(kinds) * 1.12 / (2 * half_turn))
 
-define far_by(kinds: list of ToolKind) -> f32: near_by(kinds) + 1.06
+define far_by(kinds: list of ToolKind) -> f32: near_by(kinds) + 1.4
 
 define is_deep(kinds: list of ToolKind) -> truth: any(kinds, (k: ToolKind) -> truth: length(k.tools) > 1)
 
@@ -416,9 +416,9 @@ define box_at(b: Toolbelt, s: Screen, angle: f32, out: f32) -> Vec4:
     vec4(mid.x + cos(angle) * out * step, mid.y + sin(angle) * out * step, step, step)
 
 # What is seen of it, for a `screen` of `ui`: nothing while it is shut. It is pressed through `belt_turn`, and
-# says no words of its own. While what is pointed at `shows` in the picture, the ring lets nearly all of that through.
+# says no words of its own. It is a constellation: a star where the hand was, and lines from that to all that comes out of it. Between them the picture is as it was.
 # no example: needs a type for its words - proven by test_what_is_seen_is_where_it_is_pressed
-public define belt_shown given wish (b: Toolbelt, s: Screen, shows: truth = false) -> list of Part<wish>:
+public define belt_shown given wish (b: Toolbelt, s: Screen) -> list of Part<wish>:
     kinds = b.kinds
     if b.at is none: return []
     if b.wanted is not "": return found_shown(b, s)
@@ -426,34 +426,74 @@ public define belt_shown given wish (b: Toolbelt, s: Screen, shows: truth = fals
     mid = middle_of(b, s)
     step = step_of(b, s)
     since = s.time - b.since
-    grown = come(since, 0)
-    # One dark ring that lets the picture through, open in the middle where the hand is.
     wide = step / unit
-    ring = (near_by(kinds) + 0.5) * wide * 2 * grown
-    edit out: list of Part<wish> = [round_at(mid.x, mid.y, unit, ring, vec4(0.07, 0.065, 0.09, if shows then 0.16 else 0.62))]
     tools = kinds[b.kind].tools
-    # One that is alone of its kind says its own name.
-    edit says = if length(tools) is 1 then tools[0].name else kinds[b.kind].name
-    edit key = if length(tools) is 1 then tools[0].key else ""
-    if length(tools) > 1:
+    is_deep_one = length(tools) > 1
+    is_lit = is_deep_one or b.over is not ""
+    # Each comes out along its line.
+    along = (box: Vec4, from: Vec2, there: f32) -> Vec4: vec4(from.x + (box.x - from.x) * there, from.y + (box.y - from.y) * there, box.z, box.w)
+    boxes = loop i, _k in kinds: collect along(kind_box(b, s, kinds, i), mid, come(since, 0.012 * i))
+    edit lines: list of Part<wish> = loop i, box in boxes: collect star_line(mid, vec2(box.x, box.y), unit, i is b.kind and is_lit)
+    edit rounds: list of Part<wish> = []
+    edit tag: list of Part<wish> = []
+    edit says = if is_deep_one then kinds[b.kind].name else ""
+    if is_deep_one:
+        its = boxes[b.kind]
+        from = vec2(its.x, its.y)
         loop i, t in tools:
-            box = tool_box(b, s, kinds, i)
             there = come(since, 0.05 + 0.012 * i)
-            out = append(out, round_at(box.x, box.y, unit, wide * 0.94 * there, vec4(0.07, 0.065, 0.09, 0.78)))
+            box = along(tool_box(b, s, kinds, i), from, there)
             on = t.name is b.over
+            # Those in the rows outside the first have a line only when the hand is there, or there would be nothing but lines.
+            if on or row_of(kinds, i).row is 0: lines = append(lines, star_line(from, vec2(box.x, box.y), unit, on))
             if on:
-                says = t.name
-                key = t.key
-            out = out + sign_at(box, unit, there, t.sign, kinds[b.kind].paint, on, t.name is b.now)
+                says = ""
+                tag = name_beside(t, box, mid, s, wide)
+            else: rounds = rounds + sign_at(box, unit, there, t.sign, false, t.name is b.now)
+        loop i, t in tools where t.name is b.over: rounds = rounds + sign_at(tool_box(b, s, kinds, i), unit, 1, t.sign, true, t.name is b.now)
     loop i, k in kinds:
-        there = come(since, 0.012 * i)
-        out = out + sign_at(kind_box(b, s, kinds, i), unit, there, k.sign, k.paint, i is b.kind and (length(k.tools) > 1 or b.over is not ""), any(k.tools, (t: ToolSign) -> truth: t.name is b.now))
-    if b.over is "" and length(tools) is 1: says = ""
+        on = i is b.kind and is_lit
+        rounds = rounds + sign_at(boxes[i], unit, come(since, 0.012 * i), k.sign, on, any(k.tools, (t: ToolSign) -> truth: t.name is b.now))
+        if on and not is_deep_one: tag = name_beside(tools[0], boxes[i], mid, s, wide)
     # Before anything is pointed at it says what else one can do.
-    if says is "" and not b.is_loose and not b.by_finger: return append(out, over(mid.x, mid.y + 9 * unit, tinted(small(centred(words("Type"))), vec4(1, 1, 1, 0.6))))
-    if says is "": return out
-    if key is not "" and b.over is not "": out = append(out, over(mid.x, mid.y + 24 * unit, tinted(small(centred(words(key))), vec4(1, 1, 1, 0.6))))
-    append(out, over(mid.x, mid.y + (if key is "" or b.over is "" then 10 else 6) * unit, small(centred(words(says)))))
+    if says is "" and b.over is "" and not b.is_loose and not b.by_finger: says = "Type"
+    star: list of Part<wish> = [round_at(mid.x, mid.y, unit, 30, dark), over(mid.x, mid.y + 11 * unit, tinted(icon("=star", 22), light))]
+    under: list of Part<wish> = if says is "" then [] else [over(mid.x, mid.y + 41 * unit, name_tag(says, "", says is "Type"))]
+    lines + rounds + star + under + tag
+
+# Solid, so that a sign is as easy to see over a white wall as over the night.
+dark = Vec4{x: 0.102, y: 0.102, z: 0.102, w: 1}
+light = Vec4{x: 0.97, y: 0.97, z: 0.97, w: 1}
+
+# A line of the constellation, in pixels from one place to another: thin, and firmer to what the hand is on.
+public define star_line given wish (from: Vec2, to: Vec2, unit: f32, on: truth = false) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_seen_is_where_it_is_pressed
+    least = vec2(min(from.x, to.x), min(from.y, to.y))
+    wide = max(2, abs(to.x - from.x) / unit)
+    tall = max(2, abs(to.y - from.y) / unit)
+    in_it = (p: Vec2) -> Vec2: vec2((p.x - least.x) / unit, (p.y - least.y) / unit)
+    over(least.x + wide * unit / 2, least.y + tall * unit, tinted(trace(wide, tall, [in_it(from), in_it(to)], if on then 2 else 1), Vec4{..light, w: if on then 1 else 0.55}))
+
+define tag_wide(says: text, key: text) -> f32: letters_in(says) * 7.4 + 20 + (if key is "" then 0 else letters_in(key) * 6.8 + 10)
+
+define name_tag given wish (says: text, key: text, faint: truth = false) -> Part<wish>:
+    wide = tag_wide(says, key)
+    edit inside: list of Part<wish> = [tinted(small(words(says)), if faint then Vec4{..light, w: 0.6} else light)]
+    if key is not "": inside = append(inside, tinted(small(words(key)), Vec4{..light, w: 0.6}))
+    # The row stands in the middle of its own room, whatever letters it has.
+    layers(wide, 24, [stands(wide / 2, 12, tinted(patch(wide, 24, 2), dark)), stands(wide / 2, 12, centred(row(inside, gap: 8)))])
+
+# What it is called, on the side away from the middle, or on the other where the picture ends.
+define name_beside given wish (t: ToolSign, box: Vec4, mid: Vec2, s: Screen, wide: f32) -> list of Part<wish>:
+    unit = unit_of(s)
+    half = tag_wide(t.name, t.key) * unit / 2
+    off = wide * unit * 0.62 + 8 * unit + half
+    fits = (x: f32) -> truth: x - half >= 0 and x + half <= s.width
+    first = if box.x >= mid.x - 1 then box.x + off else box.x - off
+    x = if fits(first) then first else 2 * box.x - first
+    if fits(x): return [over(x, box.y + 12 * unit, name_tag(t.name, t.key))]
+    # Where neither side has room it stands over it.
+    [over(clamp(box.x, half, max(half, s.width - half)), box.y - wide * unit * 0.62 - 6 * unit, name_tag(t.name, t.key))]
 
 # What a key does just now, small at the edge of the picture: the key as a light cap, and what it does beside it on a band that
 # lets the picture through. Show only those that hold now, one to three.
@@ -479,8 +519,6 @@ define round_at given wish (x: f32, y: f32, unit: f32, wide: f32, paint: Vec4) -
     across = max(1, wide)
     over(x, y + across * unit * 0.5, tinted(patch(across, across, across * 0.5), paint))
 
-# A picture in the colour of its kind. The one under the hand lies on a round of that colour, and what one has in the hand has a
-# ring round it.
 # A sign that is a picture from the orb `gpu`, for what is told by how it looks, as a material. `name` is its own among all such signs: a picture
 # that is given with the same name takes its place.
 public define picture_sign(name: text, sheet: Given) -> text:
@@ -510,24 +548,18 @@ public define sign_part given wish (sign: text, size: f32) -> Part<wish>:
     name = part(sign, 1, length(sign))
     if has(all, name) then image(all[name], size, size) else gap(size)
 
-define sign_at given wish (box: Vec4, unit: f32, large: f32, sign: text, paint: Vec3, on: truth, is_now: truth) -> list of Part<wish>:
-    wide = max(1, box.z / unit * 0.86 * large * (if on then 1.08 else 1))
-    light = vec4(mix1(paint.x, 1, 0.25), mix1(paint.y, 1, 0.25), mix1(paint.z, 1, 0.25), 1)
-    edit out: list of Part<wish> = []
-    if on: out = append(out, round_at(box.x, box.y, unit, wide, light))
-    else if is_now: out = append(out, over(box.x, box.y + wide * unit * 0.5, tinted(patch(wide, wide, wide * 0.5, false), vec4(light.x, light.y, light.z, 0.7))))
-    # A colour stands as a round of itself, with a ring round it under the hand.
-    if starts_with(sign, "#"):
-        c = colour_from(sign, light)
-        return append(out, round_at(box.x, box.y, unit, wide * (if on then 0.78 else 0.62), c))
-    # So does a picture, nearly as large as the round it is in: it is the picture that one chooses by.
+define sign_at given wish (box: Vec4, unit: f32, large: f32, sign: text, on: truth, is_now: truth) -> list of Part<wish>:
+    wide = max(1, box.z / unit * 0.88 * large * (if on then 1.2 else 1))
+    # A colour or a picture is what one chooses by, so that stays as it is under the hand and only grows. Any other sign turns white.
+    is_seen = starts_with(sign, "#") or starts_with(sign, "@")
+    edit out: list of Part<wish> = [round_at(box.x, box.y, unit, wide, if on and not is_seen then light else dark)]
+    if is_now or on and is_seen: out = append(out, over(box.x, box.y + wide * unit * 0.5, tinted(patch(wide, wide, wide * 0.5, false), Vec4{..light, w: if on then 1 else 0.7})))
+    if starts_with(sign, "#"): return append(out, round_at(box.x, box.y, unit, wide * 0.86, colour_from(sign, light)))
     if starts_with(sign, "@"):
-        across = wide * 0.86
+        across = wide * 0.9
         return append(out, over(box.x, box.y + across * unit * 0.5, sign_part(sign, across)))
-    size = wide * 0.56
-    append(out, over(box.x, box.y + size * unit * 0.5, tinted(icon(sign, size), if on then vec4(0.1, 0.08, 0.1, 1) else light)))
-
-define mix1(a: f32, b: f32, t: f32) -> f32: a + (b - a) * t
+    size = wide * (if on then 0.44 else 0.48)
+    append(out, over(box.x, box.y + size * unit * 0.5, tinted(icon(sign, size), if on then dark else light)))
 
 # ----- Tests (`orbit test` runs these) -----
 
@@ -644,8 +676,8 @@ define test_a_picture_is_a_sign():
     require length(seen.sheet) is 1 and seen.sheet[0].id is 7 and seen.wide is 20 and length(gone.sheet) is 0
     # In a ring it is there under the hand as well as when it only stands there.
     loop on in [true, false]:
-        drawn: list of Part<number> = sign_at(vec4(0, 0, 40, 40), 1, 1, "@oak", vec3(1, 1, 1), on, false)
-        require length(drawn) is (if on then 2 else 1)
+        drawn: list of Part<number> = sign_at(vec4(0, 0, 40, 40), 1, 1, "@oak", on, false)
+        require length(drawn) is (if on then 3 else 2)
 
 define test_what_is_seen_is_where_it_is_pressed():
     edit b = new_toolbelt(some_kinds(), "House")
@@ -653,8 +685,8 @@ define test_what_is_seen_is_where_it_is_pressed():
     s = at_with(5, 5, 1, [did_key("key_down", "space")])
     _ = belt_turn(edit b, s)
     seen: list of Part<text> = belt_shown(b, Screen{..s, time: 2})
-    # The ring, a round and a picture for each of four tools, and two kinds, of which one is open, and the name.
-    require length(seen) >= 12
+    # A line, a round and a picture for each of four tools and two kinds, the star, and the name.
+    require length(seen) >= 20
     # In a corner too, all of it is inside the window.
     loop i in 0 until 2: require is_inside(kind_box(b, s, kinds, i))
     loop i in 0 until 4: require is_inside(tool_box(b, s, kinds, i))
@@ -667,9 +699,9 @@ define test_the_way_from_the_middle_points():
     # The first is straight up and the second straight down, and a hand that has hardly moved points at nothing.
     point(edit b, s, vec2(402, 295), kinds)
     require b.over is ""
-    point(edit b, s, vec2(405, 250), kinds)
+    point(edit b, s, vec2(405, 215), kinds)
     require b.over is "Pull"
-    point(edit b, s, vec2(395, 350), kinds)
+    point(edit b, s, vec2(395, 385), kinds)
     require b.over is "" and b.kind is 1
     # Further out it is at one of its tools, and each is met where it stands.
     loop i in 0 until 4:
@@ -699,7 +731,7 @@ define test_a_loose_ring_is_in_nobodys_way():
     space = belt_turn(edit b, Screen{..s, events: [did_key("key_down", "space")]})
     require length(space.events) is 1 and b.at is not none
     # A press on one of its own is not the game's.
-    taken = belt_turn(edit b, Screen{..s, events: [Event{what: "mouse_down", key: "mouse_left", x: 402, y: 240}]})
+    taken = belt_turn(edit b, Screen{..s, events: [Event{what: "mouse_down", key: "mouse_left", x: 402, y: 212}]})
     require taken.events is [] and b.chose is some("Pull") and b.at is none
     open_ring(edit b, vec2(400, 300), 2)
     beside = belt_turn(edit b, Screen{..s, events: [Event{what: "mouse_down", key: "mouse_left", x: 60, y: 60}]})

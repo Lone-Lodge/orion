@@ -16,7 +16,7 @@ choose belt.chose:
 belt_shown(belt, s)
 ```
 
-- **Kinds stand in a ring round the hand, and the tools of the one that is pointed at in a ring outside it.** It is the way from
+- **It is a constellation.** Kinds stand round the hand with a line to each, and the tools of the one that is pointed at grow out of that one. It is the way from
   the middle that points, so nothing has to be hit, and each stands in the same place every time. A kind with a single tool is chosen at once.
 - **Or write.** While it is open what is written is looked for among all its tools, and Enter takes the best. `finds: (wanted) -> [BeltFound{..}]` of `belt_turn` answers with more that is not in the ring, which comes in `took`.
 - **Press Space, point, press.** Or hold Space, point and let go. Space again, Escape or a press beside it shuts it.
@@ -32,5 +32,5 @@ belt_shown(belt, s)
 | what there is to choose | `ToolKind` `ToolSign`, whose `key` is what does the same without the ring, and `picture_sign(name, sheet)` for a sign that is a picture; `sign_or(name, other)` is that sign, or `other` until there is one |
 | a sign by itself | `sign_part` |
 | each step | `Toolbelt` `new_toolbelt` `belt_turn` `open_ring` |
-| each picture | `belt_shown`, with `shows: true` while the picture shows what is pointed at; `belt_place` says where it is |
+| each picture | `belt_shown`; `belt_place` says where it is, and `star_line` is a line as those in it |
 | what a key does just now, and with `touch = true` a button for fingers | `key_hint("Ctrl", "Draw over")` |
