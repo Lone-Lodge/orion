@@ -63,6 +63,7 @@ i64 wnd_screen(void) { return 0; }
 i64 wnd_to_screen(i64 i) { (void)i; return 0; }
 i64 wnd_size(i64 wide, i64 high) { (void)wide, (void)high; return 0; }
 
+i64 wnd_ways(void) { return 1; }
 i64 wnd_fill(i64 on) { (void)on; return 0; }
 static void window_where(window_place *p) { (void)p; }
 static void window_put(const window_place *p) { (void)p; }

@@ -435,6 +435,7 @@ i64 wnd_size(i64 wide, i64 high) {
     return 0;
 }
 
+i64 wnd_ways(void) { return 2; }
 /* The desktop does it when it is asked. */
 i64 wnd_fill(i64 on) {
     if (!display) return 0;

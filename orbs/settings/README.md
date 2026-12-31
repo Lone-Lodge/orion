@@ -9,7 +9,7 @@ title = "The bay"
 screen:
     width = 1100
     height = 700
-    fills = false                  # true takes the whole screen
+    mode = "borderless"            # window, borderless or full: the player can choose another
     size = 1.2                     # how large words and buttons are
     meter = true                   # shows how fast it goes
     display = 2                    # which screen, 1 for the one with the taskbar

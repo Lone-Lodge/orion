@@ -112,6 +112,7 @@ i64 wnd_screen(void) { return 0; }
 i64 wnd_to_screen(i64 i) { (void)i; return 0; }
 i64 wnd_size(i64 wide, i64 high) { (void)wide, (void)high; return 0; }
 
+i64 wnd_ways(void) { return 2; }
 i64 wnd_fill(i64 on) { page_window_fill(on != 0); return 0; }
 i64 wnd_most(double a_second) { page_window_most(a_second); return 0; }
 i64 wnd_ease(double a_second) { page_window_ease(a_second); return 0; }
