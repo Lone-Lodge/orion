@@ -28,7 +28,7 @@ public type ToolKind: name: text, sign: text, paint: Vec3, tools: list of ToolSi
 # is where a finger lies still, and since when. One that `is_loose` came by `open_ring`. `wanted` is what is written while it is open, `found`
 # what is called that, the best first, `found_at` the one that Enter takes, and `took` one that was found and is not in the ring.
 # `beside` is how much of the picture something else lies over, to the left in `x` and to the right in `y`, in pixels: the ring keeps out of it.
-public type Toolbelt: kinds: list of ToolKind, at: maybe Vec2, kind: number, over: text, since: f32, by_finger: truth, rest: maybe Rest, now: text, chose: maybe text, is_loose: truth, wanted: text = "", found: list of BeltFound = [], found_at: number = 0, took: maybe BeltFound = none, beside: Vec2 = Vec2{x: 0, y: 0}
+public type Toolbelt: kinds: list of ToolKind, at: maybe Vec2, kind: number, over: text, since: f32, by_finger: truth, rest: maybe Rest, now: text, chose: maybe text, is_loose: truth, wanted: text = "", found: list of BeltFound = [], found_at: number = 0, took: maybe BeltFound = none, beside: Vec2 = Vec2{x: 0, y: 0}, slides: maybe Vec2 = none
 
 # One that is found by writing. `kind` is what it belongs to, seen beside its name.
 public type BeltFound: name: text, kind: text, sign: text, key: text = ""
@@ -101,7 +101,9 @@ public define belt_turn(edit b: Toolbelt, s: Screen, may_rest: truth = true, fin
                     is_mine = true
                     if s.time - b.since > holds_for and b.over is not "": take(edit b, b.over)
             "finger_down" then:
-                b.rest = if b.rest is none and not was_open then some(Rest{at: p, since: s.time}) else none
+                # The others come for two fingers that look about, or three.
+                b.rest = if e.key is "1" and not was_open then some(Rest{at: p, since: s.time}) else none
+                if was_open: b.by_finger = true
             "finger_up" then:
                 b.rest = none
             "finger_move" then:
@@ -112,7 +114,13 @@ public define belt_turn(edit b: Toolbelt, s: Screen, may_rest: truth = true, fin
                 if was_open and b.wanted is not "":
                     i = found_under(b, s, p)
                     if i >= 0: b.found_at = i
-                else if was_open: point(edit b, s, p, kinds)
+                else if was_open and not is_still(b, s, p): point(edit b, s, p, kinds)
+            "mouse_up" then:
+                # A finger chooses where it lets go, so it can slide until the name in the middle is the right one.
+                if was_open and b.wanted is "" and b.slides is not none and not is_still(b, s, p):
+                    point(edit b, s, p, kinds)
+                    if b.over is not "" and is_in_ring(b, s, p, leaves * unit_of(s)): take(edit b, b.over)
+                b.slides = none
             "mouse_down" then:
                 if was_open and b.wanted is not "":
                     i = found_under(b, s, p)
@@ -120,21 +128,30 @@ public define belt_turn(edit b: Toolbelt, s: Screen, may_rest: truth = true, fin
                     else if not is_in_box(found_box(b, s), p): b.at = none
                 else if was_open and e.key is "mouse_left":
                     point(edit b, s, p, kinds)
-                    if b.over is not "": take(edit b, b.over)
+                    if b.by_finger and is_in_ring(b, s, p, 0): b.slides = some(vec2(-1000, -1000))
+                    else if b.over is not "" and not b.by_finger: take(edit b, b.over)
                     else if not is_in_ring(b, s, p, 0): b.at = none
                 else if was_open: b.at = none
             _ then _ = 0
-        if not is_mine and not (was_open and (starts_with(e.what, "mouse") or starts_with(e.what, "finger") or e.what is "wheel")): events = append(events, e)
+        # Whoever was told that a finger came is told that it went.
+        if e.what is "finger_up" or not is_mine and not (was_open and (starts_with(e.what, "mouse") or starts_with(e.what, "finger") or e.what is "wheel")): events = append(events, e)
     choose b.rest:
         some(r) then:
             if not may_rest: b.rest = none
             else if s.time - r.since > rests_for and b.at is none:
                 open_at(edit b, r.at, s.time, kinds, true)
+                b.slides = some(r.at)
                 b.rest = none
         none then _ = 0
     if b.at is none: return Screen{..s, events: events}
     # Nor does it get the letters.
     Screen{..s, events: events, down: keep(s.down, (key: text) -> truth: not starts_with(key, "mouse") and (commands or length(key) > 1))}
+
+# A finger that opened the ring and has not slid from there points at nothing yet.
+define is_still(b: Toolbelt, s: Screen, p: Vec2) -> truth:
+    choose b.slides:
+        some(from) then distance2(from, p) < 14 * unit_of(s)
+        none then false
 
 # --- Found by writing ---
 
@@ -376,7 +393,15 @@ define middle_of(b: Toolbelt, s: Screen) -> Vec2:
         some(p) then p
         none then vec2(s.width * 0.5, s.height * 0.5)
     least = b.beside.x + half
-    vec2(clamp(at.x, least, max(least, s.width - b.beside.y - half)), clamp(at.y, half, max(half, s.height - half)))
+    most = max(least, s.width - b.beside.y - half)
+    mid = vec2(clamp(at.x, least, most), clamp(at.y, half, max(half, s.height - half)))
+    # One round a thing leaves that free to be pulled: at the edge of the picture it stands beside it, and not with a tool over it.
+    if not b.is_loose or distance2(mid, at) < still / room * step_of(b, s): return mid
+    if abs(mid.y - at.y) >= abs(mid.x - at.x):
+        y = if mid.y > at.y then at.y + half else at.y - half
+        if y >= half and y <= s.height - half: return vec2(mid.x, y)
+    x = if mid.x > at.x then at.x + half else at.x - half
+    if x >= least and x <= most then vec2(x, mid.y) else mid
 
 # Where one stands, in pixels: its middle in x and y, and how wide and high it is.
 define kind_box(b: Toolbelt, s: Screen, kinds: list of ToolKind, i: number) -> Vec4: box_at(b, s, kind_angle(kinds, i), near_by(kinds))
@@ -581,6 +606,24 @@ define test_a_finger_that_rests_opens_it():
     require b.at is none
     _ = belt_turn(edit b, at_with(200, 400, 1.5, []))
     require b.at is some(vec2(200, 400))
+    # It slides on to what is wanted, and lets go there.
+    b.kind = 1
+    at_wall = tool_box(b, at_with(0, 0, 1, []), some_kinds(), 0)
+    _ = belt_turn(edit b, at_with(at_wall.x, at_wall.y, 1.7, [Event{what: "mouse_move", key: "", x: at_wall.x, y: at_wall.y}]))
+    require b.over is "Wall" and b.at is not none
+    after = belt_turn(edit b, at_with(at_wall.x, at_wall.y, 1.8, [Event{..down, what: "finger_up"}, Event{what: "mouse_up", key: "mouse_left", x: at_wall.x, y: at_wall.y}]))
+    require b.chose is some("Wall") and b.at is none and length(after.events) is 1
+    # Let go where it opened it stays, and a tap takes.
+    edit d = new_toolbelt(some_kinds(), "House")
+    _ = belt_turn(edit d, at_with(200, 400, 1, [down]))
+    _ = belt_turn(edit d, at_with(200, 400, 1.5, []))
+    _ = belt_turn(edit d, at_with(202, 400, 1.6, [Event{what: "mouse_up", key: "mouse_left", x: 202, y: 400}]))
+    require d.at is not none and d.chose is none
+    tap = Event{what: "mouse_down", key: "mouse_left", x: at_wall.x, y: at_wall.y}
+    _ = belt_turn(edit d, at_with(at_wall.x, at_wall.y, 2, [Event{..tap, what: "finger_down", key: "1"}, tap]))
+    require d.at is not none
+    _ = belt_turn(edit d, at_with(at_wall.x, at_wall.y, 2.1, [Event{..tap, what: "mouse_up"}]))
+    require d.chose is some("Wall")
     # One that moves draws.
     edit c = new_toolbelt(some_kinds(), "House")
     _ = belt_turn(edit c, at_with(200, 400, 1, [down, Event{..down, what: "finger_move", x: 240}]))
@@ -663,6 +706,15 @@ define test_a_loose_ring_is_in_nobodys_way():
     open_ring(edit b, vec2(400, 300), 4)
     away = belt_turn(edit b, Screen{..s, events: [did_key("key_down", "escape")]})
     require away.events is [] and b.at is none
+
+define test_a_loose_ring_at_the_edge_leaves_its_thing_free():
+    edit b = new_toolbelt(some_kinds(), "")
+    b.is_loose = true
+    s = at_with(400, 40, 1, [])
+    b.at = some(vec2(400, 40))
+    require not is_in_ring(b, s, vec2(400, 40), 0) and is_in_ring(b, s, vec2(400, 200), 0)
+    b.at = some(vec2(400, 300))
+    require middle_of(b, s) is vec2(400, 300)
 
 define test_a_hint_is_as_wide_as_its_words():
     require letters_in("Ctrl") is 4
