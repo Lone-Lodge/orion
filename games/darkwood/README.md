@@ -31,7 +31,7 @@ goes round trees by itself. It is evening when one comes down to the town.
 | F | L3 | look at what lies there, and talk |
 | I, K, J | View | the bag, what the warden has learnt, and the journal; Q and E turn the page |
 
-The warden is a man in black plate with his helm shut. His mantle is strands of [`hair`](../../orbs/hair), and his voice is worked out by [`voice`](../../orbs/voice).
+The warden is a man in black plate with his helm shut. His mantle is strands of [`hair`](../../orbs/people), and his voice is worked out by [`voice`](../../orbs/sound).
 
 **Whom one meets.** Every foe lifts its arm and flares up a quarter of a second before the blow falls: turn it back then, or go aside. Robbers wait at two
 fires by the path and meet light blows with their own blade, a brute gives way for heavy ones only, and wolves go round one, leap, and run when half of

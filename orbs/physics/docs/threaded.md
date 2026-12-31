@@ -1,4 +1,6 @@
-# Physics on a thread of its own
+# threaded
+
+Physics on a thread of its own.
 
 `simulate` is done before the next line, so the picture waits for it. With many bodies that is what the picture has
 least time for. `physics_thread` has the bodies on a thread of their own: a step is worked out on the cores that are free while the

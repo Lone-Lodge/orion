@@ -54,7 +54,7 @@ The orb [`nursery`](../../nursery/README.md) shapes one with sliders.
 - **`made_ready` is the slow part** and needs no card either, so give it to [`aside`](../../aside/README.md) while a game goes on,
   and what comes back to `planted_from`.
 - **Same shapes, again and again.** A plant has a few shapes of limb (`shapes`), turned and of different size.
-  [`detail`](../../detail/README.md) cuts each shape in pieces, and the card picks: every leaf near the eye, fewer and larger
+  [`detail`](../../render/docs/detail.md) cuts each shape in pieces, and the card picks: every leaf near the eye, fewer and larger
   farther away.
 - **It gives way for who goes there**: `standing_plants(.., nudges: nudges_in(t))`, with the `Tracks` of [`tracks`](tracks.md).
 - **Far away it is a cloud of flecks**, as large as the leaves in it. `standing_plants(.., near: 80)` says where they begin.

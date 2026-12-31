@@ -26,9 +26,9 @@ draw_scene(edit r, v, scene + drawn_stallion(it, [living_stallion(s, bay)]))
 - **`lunges`, `winces` and `lies`**, 0 to 1, throw the head forward, jerk it aside and lay it on its side: the right one, or the left when `falls` is -1.
 - **A `HorseCoat`** is a colour, how dark the legs and nose are, how much it shines, and its dapples: `bay`, `black_coat`, `chestnut`
   and `grey`, or your own.
-- **It has no mane or tail hair.** That is [`hair`](../../orbs/hair/README.md), as in `examples/sinews`.
+- **It has no mane or tail hair.** That is [`hair`](../../orbs/people/docs/hair.md), as in `examples/sinews`.
 
-[`ride`](../../orbs/ride/README.md) has a horse one sits on, of wood and with its own way of moving. They are not joined yet.
+[`ride`](../../orbs/character/docs/ride.md) has a horse one sits on, of wood and with its own way of moving. They are not joined yet.
 
 ## Where it comes from
 

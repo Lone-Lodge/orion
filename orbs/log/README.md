@@ -3,7 +3,7 @@
 What a program says, counts and measures, on one time line.
 
 ```orion
-log_warn("no way to the well", at: wolf.place)     #  warn path  no way to the well at 3, 0, 12  orbs/path/lib.or:87:8
+log_warn("no way to the well", at: wolf.place)     #  warn path  no way to the well at 3, 0, 12  orbs/ai/path.or:87:8
 log_info("{count} wolves woke")
 log_number("wolves awake", count)
 
