@@ -1,0 +1,280 @@
+# The map: a page of the menu, and the round one in the corner. Both are the land itself out of `world_map`, so what stands in the world stands there too:
+# from afar a drawn sheet, and near a small model of the wood and the town.
+#
+#   Chart  chart_page  chart_seen           the page
+#   mini_shown  mini_seen                   the round one
+#   chart_land                              the land they are drawn from
+
+use engine
+use fair (town_middle, town_round)
+use gpu
+use math
+use render (Copies, Render)
+use soon (Later, there, unmade)
+use spoils
+use ui
+use vale (brook_over, land_at, off_path, wood_open, wood_places)
+use wildwood (wood_place)
+use world_map
+use world
+
+# `eye` is what is seen and `wish` where it glides to. `place` is the found place that is chosen, and `mouse` where the hand was when it took hold of the sheet.
+singleton Chart: eye: MapEye = whole_sheet, wish: MapEye = whole_sheet, open: truth = false, place: text = "", holds: truth = false, mouse: Vec2 = Vec2{x: 0, y: 0}, pad: truth = false, clock: f32 = 0
+
+event ChartPicks: name: text
+# Opens the map with this in the middle.
+event ChartShows: at: Vec3
+event ChartHome
+event ChartTravels
+
+# The road runs across the page, from the wood on the left to the town on the right.
+whole_sheet = MapEye{at: Vec2{x: 5, y: -255}, far: 780, turned: 1.5707963}
+land_low = Vec2{x: -330, y: -680}
+land_high = Vec2{x: 370, y: 170}
+public chart_page_at = 3
+
+# --- The land, made once ---
+
+define spot(x: f32, z: f32) -> MapSpot:
+    p = vec3(x, 0, z)
+    aside = abs(off_path(p))
+    way = if z < -36 and z > -600 then clamp(1.6 - aside / 2.2, 0, 1) else 0
+    # The town has a ground of its own, which lies on this one.
+    MapSpot{high: land_at(p) - (if distance(p, town_middle) < town_round then 0.7 else 0), water: brook_over(p), path: way, wood: 1 - clamp(wood_open(x, z) * 1.4, 0, 1), snow: 0.35}
+
+define land_made(_n: number) -> MapLand:
+    trees = loop c in wood_places(1)[0]: collect c.at
+    map_land(land_low, land_high, spot, trees, cell: 2)
+
+define no_land() -> list of MapLand: []
+define land_there() -> list of MapLand: kept_here("darkwood chart land", no_land)
+
+# It is made on another core. Ask once a picture until it is there.
+public define chart_land() -> list of MapLand:
+    had = land_there()
+    if length(had) > 0: return had
+    edit coming: Later<MapLand> = kept_here("darkwood chart comes", () -> Later<MapLand>: unmade())
+    found = there(edit coming, land_made, 0)
+    keep_here("darkwood chart comes", coming)
+    choose found:
+        some(land) then:
+            keep_here("darkwood chart land", [land])
+            [land]
+        none then []
+
+# --- The hand on the sheet ---
+
+# Where the sheet is on the page, in the same measure as `View`.
+public type Frame: left: f32, top: f32, wide: f32, tall: f32
+
+system chart_opens(it: ChartShows, edit folio: Folio, edit chart: Chart):
+    folio = Folio{..folio, open: true, page: chart_page_at}
+    chart = Chart{..chart, open: true, eye: whole_sheet, wish: MapEye{at: vec2(it.at.x, it.at.z), far: 300, turned: whole_sheet.turned}}
+
+system chart_goes_home(_it: ChartHome, edit chart: Chart):
+    me = hero_at()
+    chart.wish = MapEye{at: vec2(me.x, me.z), far: min(chart.wish.far, 260), turned: chart.wish.turned}
+
+# The first press chooses the place and goes nearer to it.
+system chart_picks(it: ChartPicks, edit chart: Chart):
+    chart.place = it.name
+    loop k in places_known() where k.name is it.name: chart.wish = MapEye{at: vec2(k.at.x, k.at.z), far: min(chart.wish.far, 330), turned: chart.wish.turned}
+
+# To a place one has been to, on foot or in the saddle as one is. Nobody gets away from a fight that way.
+system chart_travels(_it: ChartTravels, edit chart: Chart, edit folio: Folio, afoot: Afoot, spoils: Spoils, edit world):
+    if not may_travel(chart, spoils, afoot): return
+    loop k in places_known() where k.name is chart.place:
+        if afoot.goes: send(edit world, ToFoot{z: k.at.z, off: off_path(k.at)})
+        else: send(edit world, ToRide{z: min(k.at.z, -58)})
+    folio.open = false
+
+define may_travel(chart: Chart, spoils: Spoils, afoot: Afoot) -> truth: has(spoils.places, chart.place) and not (afoot.goes and afoot.told.fights) and place_here(hero_at()) is not chart.place
+
+define hero_at() -> Vec3: slot_get("darkwood:hero", vec3(0, 0, -520))
+
+system chart_moves(hands, edit chart: Chart, folio: Folio, view: View, now):
+    if not folio.open or folio.page is not chart_page_at:
+        chart.open = false
+        return
+    if not chart.open: chart = Chart{..chart, open: true, eye: whole_sheet, wish: whole_sheet, place: "", holds: false}
+    page = hands.page
+    dt = now.seconds
+    chart.clock += dt
+    frame = chart_frame(view)
+    on = vec2((page.mouse.x - frame.left) / frame.wide, (page.mouse.y - frame.top) / frame.tall)
+    inside = on.x > 0 and on.y > 0 and on.x < 1 and on.y < 1
+    moved = sub2(page.mouse, chart.mouse)
+    chart.mouse = page.mouse
+    pulls = has(page.down, "mouse_left")
+    turns = has(page.down, "mouse_right")
+    if magnitude2(moved) > 1: chart.pad = false
+    if not pulls and not turns: chart.holds = false
+    # Taken hold of on the sheet, and then it follows also outside of it.
+    edit pull = vec2(0 - page.go.x * dt * 0.8, page.go.y * dt * 0.8)
+    edit nearer = if inside then page.wheel else 0
+    edit turn = 0.0 as f32
+    if chart.holds:
+        if pulls: pull = add2(pull, vec2(moved.x / frame.tall, moved.y / frame.tall))
+        else: turn = moved.x * 0.006
+    else if (pulls or turns) and inside: chart.holds = true
+    else if magnitude2(page.look) > 0.002:
+        chart.pad = true
+        turn = 0 - page.look.x * 0.6
+        nearer += page.look.y * 3
+    land = land_there()
+    if length(land) is 0: return
+    if chart.wish.far > whole_sheet.far * 1.1: nearer = max(nearer, 0)
+    chart.wish = map_moved(land[0], chart.wish, pull, nearer, turn, on: if chart.pad then vec2(0.5, 0.5) else on, wide: frame.wide / frame.tall)
+    # What the hand holds follows it at once, and the rest glides.
+    chart.eye = map_between(chart.eye, chart.wish, if chart.holds then 1 else 1 - exp(0 - dt * 9))
+
+# --- The page ---
+
+# The colour of what has been found, of what one is asked to go to, and of oneself.
+found_colour = Vec4{x: 1, y: 0.86, z: 0.55, w: 1}
+goal_colour = Vec4{x: 0.42, y: 0.95, z: 0.86, w: 1}
+own_colour = Vec4{x: 1, y: 1, z: 1, w: 1}
+dark_ground = Vec4{x: 0.02, y: 0.025, z: 0.03, w: 0.72}
+diamond = "24 M12,1L23,12 12,23 1,12Z"
+
+# An arrow that points the way somebody looks, on a sheet that lies `turned`.
+define arrow_to(faces: f32, turned: f32) -> text:
+    corner = (a: f32, far: f32) -> text:
+        x = 12 - sin(faces - turned + a) * far
+        y = 12 - cos(faces - turned + a) * far
+        "{to_whole(x * 100) / 100},{to_whole(y * 100) / 100}"
+    "24 M{corner(0, 11)}L{corner(2.5, 9.5)} {corner(3.1415927, 4)} {corner(-2.5, 9.5)}Z"
+
+# A sign with its name under it, which is read over light paper as well as over dark woods.
+define sign_at(on: Vec2, mark: list of Part<Event>, name: text, colour: Vec4) -> list of Part<Event>:
+    out = [stands(on.x, on.y, layers(44, 44, mark))]
+    if name is "" then out else append(out, stands(on.x, on.y + 28, tinted(over_picture(in_bold(words(name))), colour)))
+
+define seen_on(land: MapLand, chart: Chart, frame: Frame, p: Vec3, high: f32) -> maybe Vec2:
+    choose map_place(land, chart.eye, frame.wide / frame.tall, p.x, p.z, high: high):
+        some(on) then if on.x < 0.02 or on.x > 0.98 or on.y < 0.04 or on.y > 0.92 then none else some(vec2(frame.left + on.x * frame.wide, frame.top + on.y * frame.tall))
+        none then none
+
+public define chart_page(chart: Chart, pursuit: Pursuit, spoils: Spoils, frame: Frame) -> list of Part<Event>:
+    middle = vec2(frame.left + frame.wide / 2, frame.top + frame.tall / 2)
+    sheet = slot_get("darkwood:chart sheet", no_sheet())
+    land = land_there()
+    if length(sheet) is 0 or length(land) is 0: return [stands(middle.x, middle.y, tinted(words("The map is being drawn"), vec4(0.66, 0.93, 0.87, 0.5)))]
+    edit all: list of Part<Event> = [stands(middle.x, middle.y, image(sheet[0], frame.wide, frame.tall, corner: 5)), stands(middle.x, middle.y, tinted(patch(frame.wide, frame.tall, corner: 5, filled: false), vec4(0.66, 0.93, 0.87, 0.3)))]
+    loop k in places_known():
+        choose seen_on(land[0], chart, frame, k.at, 9):
+            none then _ = 0
+            some(on) then:
+                if has(spoils.places, k.name):
+                    chosen = k.name is chart.place
+                    size: f32 = if chosen then 30 else 24
+                    mark: Part<Event> = quiet(card([layers(30, 30, [stands(15, 15, tinted(icon(diamond, size), dark_ground)), stands(15, 15, tinted(icon(diamond, size - 7), found_colour))])], send(ChartPicks{name: k.name}), on: chosen))
+                    all = all + [stands(on.x, on.y, Part{..mark, pad: 3})] + sign_at(on, [], k.name, found_colour)
+                # Somewhere one has not been is there, but not what it is.
+                else: all = all + sign_at(on, [stands(22, 22, tinted(icon(diamond, 15), dark_ground)), stands(22, 22, tinted(icon(diamond, 7), vec4(1, 1, 1, 0.55)))], "", found_colour)
+    if chart.eye.far < 420 and has(spoils.places, "The town"):
+        loop (name, says) in [("trader", "Trader"), ("board", "Notices")]:
+            choose seen_on(land[0], chart, frame, wood_place(name), 5):
+                some(on) then all = all + sign_at(on, [stands(22, 22, tinted(patch(14, 14, corner: 7), dark_ground)), stands(22, 22, tinted(patch(8, 8, corner: 4), own_colour))], says, own_colour)
+                none then _ = 0
+    if pursuit.shows:
+        choose seen_on(land[0], chart, frame, pursuit.at, 6):
+            none then _ = 0
+            some(on) then:
+                wave = chart.clock * 0.7 - floor(chart.clock * 0.7)
+                wide = 14 + 28 * wave
+                all = all + sign_at(on, [stands(22, 22, tinted(patch(wide, wide, corner: wide / 2, filled: false), vec4(goal_colour.x, goal_colour.y, goal_colour.z, 1 - wave))), stands(22, 22, tinted(patch(18, 18, corner: 9), dark_ground)), stands(22, 22, tinted(patch(11, 11, corner: 5.5), goal_colour))], "{pursuit.says}, {pursuit.far} m", goal_colour)
+    choose seen_on(land[0], chart, frame, hero_at(), 2):
+        some(on) then all = all + sign_at(on, [stands(22, 22, tinted(patch(34, 34, corner: 17), dark_ground)), stands(22, 22, tinted(icon(arrow_to(slot_get("darkwood:faces", 0.0 as f32), chart.eye.turned), 24), own_colour))], "", own_colour)
+        none then _ = 0
+    how = if chart.pad then "Left stick to move, right stick to turn and come nearer" else "Drag to move, scroll to come nearer, right button to turn"
+    append(all, stands(middle.x, frame.top + frame.tall - 20, tinted(over_picture(small(words(how))), vec4(1, 1, 1, 0.75))))
+
+# What can be done there, for the foot of the page.
+public define chart_foot(chart: Chart, spoils: Spoils, afoot: Afoot) -> list of Part<Event>:
+    home = prompt("Where I am", send(ChartHome{}), "c", "north")
+    if chart.place is "": return [home]
+    if may_travel(chart, spoils, afoot): return [prompt("Travel there", send(ChartTravels{}), "f", "west"), home]
+    why = if afoot.goes and afoot.told.fights then "Nobody travels out of a fight" else "You are there"
+    [tinted(words(why), vec4(0.66, 0.93, 0.87, 0.5)), home]
+
+define no_sheet() -> list of Given: []
+
+# --- Drawn ---
+
+# Pictures of the map, each with a renderer of its own that is kept.
+define drawn(name: text, land: MapLand, eye: MapEye, wide: number, high: number, clock: f32, town: list of Copies, fine: f32) -> list of Given:
+    nobody: list of Render = []
+    edit all = kept_here("darkwood render {name}", () -> list of Render: nobody)
+    keep_here("darkwood render {name}", nobody)
+    if length(all) is 0: all = [map_render(fine)]
+    edit r = all[0]
+    all = []
+    seen = map_picture(edit r, land, eye, wide, high, clock, loop c in town: collect on_map(land, c))
+    keep_here("darkwood render {name}", [r])
+    choose seen:
+        some(it) then [it]
+        none then []
+
+# The page, once a picture while it is open. `across` is how many pixels the whole picture has.
+public define chart_seen(chart: Chart, view: View, across: number, clock: f32, town: list of Copies):
+    land = chart_land()
+    if length(land) is 0: return
+    frame = chart_frame(view)
+    size = across / max(view.wide, 1)
+    slot_set("darkwood:chart sheet", drawn("chart", land[0], chart.eye, to_whole(frame.wide * size), to_whole(frame.tall * size), clock, town, 1.3))
+
+# --- The round one ---
+
+public mini_wide = 164.0
+# The button of the menu stands in that corner.
+under_menu = 52.0
+
+type MiniSeen: eye: MapEye, sheet: list of Given, clock: f32
+
+define no_mini() -> MiniSeen: MiniSeen{eye: whole_sheet, sheet: [], clock: -9}
+
+# It lies as one looks, from above and leaning a little. It is drawn anew only when one has moved or turned enough to be seen, and at most 30 times a second.
+public define mini_seen(at: Vec3, faces: f32, rides: truth, view: View, across: number, clock: f32, town: list of Copies):
+    land = chart_land()
+    if length(land) is 0: return
+    was = kept_here("darkwood mini", no_mini)
+    eye = MapEye{at: vec2(at.x, at.z), far: if rides then 280 else 190, turned: faces, tilt: 1.12}
+    stood = magnitude2(sub2(eye.at, was.eye.at)) < 0.15 and abs(sin(faces - was.eye.turned)) < 0.006 and cos(faces - was.eye.turned) > 0 and eye.far is was.eye.far
+    if length(was.sheet) > 0 and (stood or abs(clock - was.clock) < 0.03): return
+    size = max(64, to_whole(mini_wide * across / max(view.wide, 1)))
+    keep_here("darkwood mini", MiniSeen{eye: eye, sheet: drawn("mini", land[0], eye, size, size, clock, town, 1), clock: clock})
+
+# Where a place is on it, and what lies outside at the rim, the way it is.
+define on_mini(land: MapLand, eye: MapEye, p: Vec3, rim: truth) -> maybe Vec2:
+    reach = 0.46
+    choose map_place(land, eye, 1, p.x, p.z):
+        some(on) then if magnitude2(vec2(on.x - 0.5, on.y - 0.5)) < reach: return some(scale2(on, mini_wide))
+        none then _ = 0
+    if not rim: return none
+    off = vec2(p.x - eye.at.x, p.z - eye.at.y)
+    x = 0 - off.x * cos(eye.turned) + off.y * sin(eye.turned)
+    y = off.x * sin(eye.turned) + off.y * cos(eye.turned)
+    far = max(magnitude2(off), 0.01)
+    some(vec2(mini_wide * (0.5 + x / far * reach), mini_wide * (0.5 - y / far * reach)))
+
+define dot_at(on: maybe Vec2, wide: f32, colour: Vec4) -> list of Part<Event>:
+    choose on:
+        some(p) then [stands(p.x, p.y, tinted(patch(wide + 4, wide + 4, corner: wide / 2 + 2), dark_ground)), stands(p.x, p.y, tinted(patch(wide, wide, corner: wide / 2), colour))]
+        none then []
+
+# The land round one, with the foes that are near, the horse, and what one is asked to go to.
+public define mini_shown(afoot: Afoot, pursuit: Pursuit) -> list of Part<Event>:
+    half = mini_wide / 2
+    was = kept_here("darkwood mini", no_mini)
+    land = land_there()
+    edit all: list of Part<Event> = [stands(half, half, tinted(patch(mini_wide + 6, mini_wide + 6, corner: half + 3), dark_ground))]
+    if length(was.sheet) > 0: all = append(all, stands(half, half, image(was.sheet[0], mini_wide, mini_wide, corner: half)))
+    all = append(all, stands(half, half, tinted(patch(mini_wide + 2, mini_wide + 2, corner: half + 1, filled: false), vec4(0.87, 0.8, 0.62, 0.7))))
+    if length(land) > 0:
+        if afoot.goes:
+            loop p in afoot.told.foes: all = all + dot_at(on_mini(land[0], was.eye, p, false), 6, vec4(0.92, 0.16, 0.13, 1))
+            all = all + dot_at(on_mini(land[0], was.eye, afoot.told.horse, false), 8, vec4(0.92, 0.88, 0.76, 1))
+        if pursuit.shows: all = all + dot_at(on_mini(land[0], was.eye, pursuit.at, true), 10, goal_colour)
+    all = all + [stands(half, half, tinted(patch(28, 28, corner: 14), dark_ground)), stands(half, half, tinted(icon(arrow_to(slot_get("darkwood:faces", 0.0 as f32), was.eye.turned), 20), own_colour))]
+    [layers(mini_wide, mini_wide + under_menu, [stands(half, half + under_menu, layers(mini_wide, mini_wide, all))])]

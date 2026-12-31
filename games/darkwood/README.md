@@ -29,7 +29,7 @@ goes round trees by itself. It is evening when one comes down to the town.
 | Tab | R3 | keep an eye on one |
 | 1 | up | ride |
 | F | L3 | look at what lies there, and talk |
-| I, K, J | View | the bag, what the warden has learnt, and the journal; Q and E turn the page |
+| I, K, J, M | View | the bag, what the warden has learnt, the journal and the map; Q and E turn the page |
 
 The warden is a man in black plate with his helm shut. His mantle is strands of [`hair`](../../orbs/people), and his voice is worked out by [`voice`](../../orbs/sound).
 
@@ -40,6 +40,9 @@ them have fallen. In the glade two hosts stand before each other; the battle com
 **What there is to do.** Runa stands by the stairs in the square, and her son has not come down from the bell in the wood. Talk to her with F: the journal, the
 corner and the map tell where to go. It is written in [`darkwood.quests`](darkwood.quests) and [`darkwood.talks`](darkwood.talks), and ends in two ways. What the warden can learn
 is [`darkwood.talents`](darkwood.talents), and what he can carry [`darkwood.goods`](darkwood.goods).
+
+**The map is the world itself** ([`chart.or`](chart.or), by the orb [`world_map`](../../orbs/world_map)): a drawn sheet from afar, and a small model when one scrolls nearer. Pull it, turn it with the right
+button, and press a place one has found to travel there, but not out of a fight. The round one in the corner is the same map, turned as one looks.
 
 **Who falls carries something**: F searches the fallen, and picks the bitterroot that stands pale beside the road. In the bag one eats, drinks, sharpens the blade, and makes draughts and
 black oil out of what one has found; what works on one is seen at the left edge with its time. Halla at the first stall in the east of the square buys and sells, and on the board where the street comes

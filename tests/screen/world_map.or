@@ -1,0 +1,74 @@
+# A map out of a made-up land: a sheet from afar, a model near, and what is told of places agrees with what is seen.
+# tools/screen_test.sh runs it natively.
+
+use gpu
+use images
+use math
+use render
+use shape
+use world_map
+
+wide = 320
+high = 200
+
+define tell(name: text, right: truth, says: text) -> number:
+    print_line(if right then "ok   {name}" else "FAIL {name}: {says}")
+    if right then 0 else 1
+
+# A hill in the middle, a river to the east of it and a road to the west.
+define spot(x: f32, z: f32) -> MapSpot:
+    MapSpot{high: 40 * exp(0 - (x * x + z * z) / 3000), water: clamp(1 - abs(x - 90) / 8, 0, 1), path: clamp(1.5 - abs(x + 80) / 4, 0, 1), wood: if z > 60 then 1 else 0}
+
+define seen(edit r: Render, l: MapLand, e: MapEye, things: list of Copies, name: text) -> list of u32:
+    edit out: list of u32 = []
+    loop k in 0 until 3:
+        choose map_picture(edit r, l, e, wide, high, 1 + k * 0.03, things):
+            some(it) then out = read_pixels(it)
+            none then _ = 0
+    if length(out) > 0: _ = write_file("dist/.screen_test/world_map_{name}.png", png_of(wide, high, out))
+    out
+
+define red(c: u32) -> number: (c & 255) as number
+define blue(c: u32) -> number: ((c >> 16) & 255) as number
+
+define at_place(l: MapLand, e: MapEye, all: list of u32, x: f32, z: f32) -> u32:
+    choose map_place(l, e, wide / high, x, z):
+        some(on) then all[min(to_whole(on.y * high), high - 1) * wide + min(to_whole(on.x * wide), wide - 1)]
+        none then 0
+
+define apart(a: list of u32, b: list of u32) -> number: length(loop i, c in a where abs(red(c) - red(b[i])) + abs(blue(c) - blue(b[i])) > 24: collect i)
+
+define main() -> number:
+    choose card_start(64, 64):
+        ok(name) then print_line("card: {name}")
+        error(why) then:
+            print_line("SKIP no graphics card here: {why}")
+            return 0
+    trees = loop i in 0 until 300: collect vec3((i * 37 % 240) - 120, 0, 65 + i % 60)
+    l = map_land(vec2(-200, -200), vec2(200, 200), spot, trees, cell: 2)
+    edit wrong = tell("the ground is as high as it was told", abs(map_high(l, 0, 0) - 40) < 0.5 and map_high(l, 900, 0) is 0, "{map_high(l, 0, 0)}")
+    house = copies(model(box_mesh(vec3(30, 30, 30))), keep_data([copy(vec3(-20, 0, -90), vec3(1, 1, 1), vec3(0.8, 0.1, 0.1))]), matte)
+    edit r = map_render(1)
+    far = MapEye{at: vec2(0, 0), far: 800}
+    near = MapEye{at: vec2(0, 0), far: 330}
+    sheet = seen(edit r, l, far, [on_map(l, house)], "sheet")
+    near_seen = seen(edit r, l, near, [on_map(l, house)], "near")
+    if length(sheet) is 0 or length(near_seen) is 0: return tell("there is a picture", false, "none")
+    loop (name, e, all) in [("from afar", far, sheet), ("near", near, near_seen)]:
+        water = at_place(l, e, all, 90, 0)
+        land = at_place(l, e, all, 40, -60)
+        wrong += tell("the river is where it is, {name}", blue(water) - red(water) > blue(land) - red(land) + 8, "{red(water)} {blue(water)} and {red(land)} {blue(land)}")
+    without = seen(edit r, l, near, [], "without")
+    count = apart(near_seen, without)
+    wrong += tell("a house of the world stands on it", count > 200, "{count}")
+    # Straight from above and as one looks, for a map in a corner.
+    turned = seen(edit r, l, MapEye{at: vec2(0, 0), far: 330, turned: 1.6, tilt: 1.2}, [on_map(l, house)], "turned")
+    wrong += tell("it turns with the one who looks", apart(near_seen, turned) > 4000, "{apart(near_seen, turned)}")
+    # The hand holds a place, and has it still under itself when it has gone nearer.
+    on = vec2(0.75, 0.4)
+    was = map_under(l, far, 1.6, on)
+    now = map_under(l, map_moved(l, far, vec2(0, 0), 2, 0, on: on, wide: 1.6), 1.6, on)
+    wrong += tell("one goes nearer to what the hand is on", distance(vec3(was.x, 0, was.y), vec3(now.x, 0, now.y)) < 4, "{was} {now}")
+    card_stop()
+    print_line("world_map: drawn")
+    if wrong > 0 then 1 else 0

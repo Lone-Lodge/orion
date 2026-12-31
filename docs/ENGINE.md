@@ -93,7 +93,7 @@ title fallen:
 - **How a thing looks** are components too: `edit paint`, `edit coat`, `edit light`, `edit words`, `edit hidden`, and `under` is what it stands under.
 - **What a model from Blender does** is `edit moves`, the name of a movement in its file, and `send(edit world, PlayMove{to: wolf, move: "Attack"})` has it do one once. Recordings in the folder `moves`, `.bvh` or `.glb`, are for every body on two legs: `moves = "sword/Slash"`, and one made by hand in Animate is `moves/name.move`. Several at once: `moves = "dance + wave on left arm at 0.5"`.
 - **From where it is seen** is a singleton: a system with `edit view: View` sets `view.eye`. Without one it is the thing that has `looks_at`.
-- **Who steers** has `player = 1` in the scene, and gets `hands`: `hands.go`, `holds(hands, "run")`, `presses(hands, "jump")`.
+- **Who steers** has `player = 1` in the scene, and gets `hands`: `hands.go`, `holds(hands, "run")`, `presses(hands, "jump")`. While a part of the screen `takes = all` they are still, and `hands.page` has the sticks, the wheel and the mouse for a page one moves about in, such as a map.
   What one can do is said once: `actions = [action("jump", ["space", "south"], "Jump")]`.
 - **What the mouse is for** follows from what is there. `mouse = locked` hides it and lets it turn the view, `mouse = free` is to point
   with. A part in `ui` that says `takes = mouse` has it free for as long as it is there, and with `takes = all` the keys do not go to the
