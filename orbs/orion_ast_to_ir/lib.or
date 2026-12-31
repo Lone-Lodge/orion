@@ -557,6 +557,11 @@ define parse_int(text: text) -> number:
 # width and carry the type - so `x: u8 = 200` then `x + 100` wraps (44,
 # not 300) instead of drifting off as plain i64.
 define let_value_to_ir(fn_in: IRFn, scope_in: Scope, stmt: table, value_node: table) -> ConvResult:
+    # `hero: Hero = __tried()`: a value that is made up, for a test that takes something (`orbit test`).
+    if get(value_node, "kind") is "Call" and get(value_node, "callee") is "__tried":
+        t = ast_type_to_ir_with_scope(get_map(stmt, "decl_type"), scope_in)
+        if refuse_no_data(scope_in, t, stmt): return ConvResult{function: fn_in, scope: scope_in, id: 0 - 1}
+        return taken_to_ir(fn_in, scope_in, t, stmt)
     before = told_so_far()
     base = ast_value_to_ir(fn_in, scope_in, value_node)
     if not has(stmt, "decl_type"):
@@ -1117,7 +1122,7 @@ define block_to_ir(fn_value: IRFn, scope: Scope, node: table, room: text) -> Con
             edit asks = ir_call(checker, [cr.id, ws.id], "i64")
             if length(sides) is 2 and kinds[0] is kinds[1] and (kinds[0] is "i64" or kinds[0] is "f64" or kinds[0] is "text"):
                 asks = ir_call("orion_require_{if kinds[0] is "i64" then "whole" else if kinds[0] is "f64" then "real" else "text"}", [cr.id, ws.id] + sides, "i64")
-            else if length(sides) is 2 and friendly_fn_name(ws.function.name) is "main":
+            else if length(sides) is 2 and is_asking(friendly_fn_name(ws.function.name)):
                 ws = says_sides(ws, cr, sides, stmt)
             pr_chk = ir_fn_push(ws.function, asks)
             current_fn = pr_chk.function
@@ -1864,7 +1869,11 @@ define sides_compared(fn_value: IRFn, id: number) -> [number]:
     if inst.op is "call" and starts_text(inst.name, "made__same$") and length(inst.args) is 2: return inst.args
     []
 
-# Lists and records are written out in `main` only, where tests ask: it is code of its own for each type.
+define is_asking(name: text) -> truth:
+    example is_asking("test_pay") and not is_asking("pay")
+    name is "main" or starts_text(name, "test_") or starts_text(name, "tests_of_")
+
+# Lists and records are written out only where tests ask: it is code of its own for each type.
 define says_sides(at: PushResult, asked: ConvResult, sides: [number], node: table) -> PushResult:
     loop side in sides:
         t = get_value_type(at.function, side)
@@ -2325,6 +2334,20 @@ define packed_source(scope: Scope, t: text) -> text:
         arms = "{arms}        {variant_pattern(scope, t, variant, "a")} then\n                _ = __call(\"config_put\", {v}, 4)\n{held}                0\n"
     arms
 
+# The first choice of `t` that holds no other `t`, or -1 where that does not matter: with it what is made up has an end.
+# For a `maybe` it is `none`.
+define least_choice(scope: Scope, t: text) -> number:
+    name = if is_enum_type(t) then text_after(t, 5) else strip_struct_prefix(t)
+    if is_enum_type(t) or (not is_maybe_type(t) and not holds_type(scope, t, t, "")): return -1
+    loop v, variant in split_csv(enum_variant_csv(scope, name)):
+        if not any(payload_types_in(scope, name, variant, t), (held: text) -> truth: is_maybe_type(t) or held is t or holds_type(scope, held, t, "")): return v
+    -1
+
+# Is there always or sometimes a `wanted` inside a `t`? A list or a table may be empty, and is no way there.
+define holds_type(scope: Scope, t: text, wanted: text, seen: text) -> truth:
+    if is_list_type(t) or is_map_type(t) or not has_parts(t) or contains(seen, "|{t}|"): return false
+    any(part_types(scope, t), (one: text) -> truth: one is wanted or holds_type(scope, one, wanted, "{seen}|{t}|"))
+
 # `config_take_choice` answers a choice there is, and has `config_done` refuse bytes that
 # say another.
 define taken_source(scope: Scope, t: text) -> text:
@@ -2344,7 +2367,8 @@ define taken_source(scope: Scope, t: text) -> text:
         made = if length(tuple_types(t)) > 0 then "({given})" else "{name}\{{given}\}"
         return "{lines}    {made}\n"
     variants = split_csv(enum_variant_csv(scope, name))
-    edit body = "{head}    tag = __call(\"config_take_choice\", {length(variants)})\n"
+    least = least_choice(scope, t)
+    edit body = "{head}    tag = __call(\"config_take_choice{if least < 0 then "\", " else "_of\", {least}, "}{length(variants)})\n"
     loop v, variant in variants:
         edit given = ""
         edit lines = ""
@@ -2429,7 +2453,7 @@ define taken_to_ir(fn_value: IRFn, scope: Scope, t: text, node: table) -> ConvRe
             read = ir_fn_push(w.function, ir_call("config_take_real", [w.id], "f64"))
             made = if t is "f32" then as_real(read.function, read.id, "f32") else read
             return ConvResult{function: made.function, scope: scope, id: made.id}
-        read = ir_fn_push(w.function, ir_call("config_take", [w.id], if t is "truth" then "truth" else "i64"))
+        read = ir_fn_push(w.function, ir_call(if t is "truth" then "config_take_truth" else "config_take", [w.id], if t is "truth" then "truth" else "i64"))
         if sized_width(t) is 0:
             return ConvResult{function: read.function, scope: scope, id: read.id}
         cut = otir_mask_to(read.function, read.id, t)

@@ -18,7 +18,7 @@ today's, so nothing is built or tested again (9 s). `--fresh` begins from the se
 ## Prove it
 
 ```sh
-ONLY="flat ui" bash tools/gates.sh orb_test example    # these orbs, while you work
+ONLY="flat ui" bash tools/gates.sh orb_test    # these orbs, while you work
 bash tools/gates.sh --touched    # what your change touches and reaches: once, when it is done
 bash tools/gates.sh              # every gate, as CI runs them on `dev`
 bash tools/gates.sh negative lsp # only the ones whose name contains a word

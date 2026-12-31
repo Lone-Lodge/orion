@@ -133,7 +133,7 @@ if ( cd "$work" && "$ORBIT" run game.or > /dev/null 2>&1 ); then echo "  FAIL  f
 printf 'name = "game"\n' > "$work/Orbit.toml"
 [ "$( cd "$work" && "$ORBIT" run game.or 2>&1 | tail -1 | tr -d '\r' )" = "8 eight" ] || { echo "  FAIL  a project of several files does not run"; fail=$((fail + 1)); }
 [ "$( cd / && "$ORBIT" run "$work/game.or" 2>&1 | tr -d '\r' )" = "8 eight" ] || { echo "  FAIL  a project of several files does not run from elsewhere"; fail=$((fail + 1)); }
-( cd "$work" && "$ORBIT" test game.or 2>&1 | grep -q "test_doubled ... ok" ) || { echo "  FAIL  the tests in a project's own file are not run"; fail=$((fail + 1)); }
+( cd "$work" && "$ORBIT" test game.or 2>&1 | grep -q "^1 held" ) || { echo "  FAIL  the tests in a project's own file are not run"; fail=$((fail + 1)); }
 # What the project calls something goes before what an orb does, whichever sort of thing either is.
 mkdir -p "$work/orbs/pond"
 printf 'public define depth() -> number: 1\npublic tide = 1\npublic wind = 1\npublic type Weather: still, wild\ntype Fish: scales: number\npublic define fish() -> number: Fish{scales: 1}.scales\npublic define at_sea(w: Weather) -> number: if w is still then 1 else 2\n' > "$work/orbs/pond/lib.or"
@@ -176,9 +176,28 @@ if ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ); then echo "  FAIL  a t
 sed -i.old 's/is 2/is 1/' "$work/t.or"
 ( cd "$work" && "$ORBIT" test t.or > /dev/null 2>&1 ) || { echo "  FAIL  a test that answers true did not pass"; fail=$((fail + 1)); }
 # An `example` is asked too, and a `require` that falls says what it compared.
-printf 'define twice(n: number) -> [number]:\n    example twice(2) is [2, 2]\n    example twice(3) is [6]\n    [n, n]\ndefine main(): print_line("{twice(1)}")\n' > "$work/t.or"
+printf 'define twice(n: number) -> [number]:\n    example twice(2) is [2, 2]\n    example twice(3) is [6]\n    example twice(4) is [7]\n    [n, n]\ndefine main(): print_line("{twice(1)}")\n' > "$work/t.or"
 ( cd "$work" && "$ORBIT" test t.or 2>&1 ) > "$work/said.txt" || true
-{ grep -q 'example twice(2) is \[2, 2\] ... ok' "$work/said.txt" && grep -q 'left:  \[3, 3\]' "$work/said.txt" && grep -q 'right: \[6\]' "$work/said.txt"; } || { echo "  FAIL  an example that is wrong does not say what it was"; cat "$work/said.txt"; fail=$((fail + 1)); }
+{ grep -q 't.or:3.*example twice(3) is \[6\]' "$work/said.txt" && grep -q '1 held, 2 fell' "$work/said.txt" && grep -q 'left:  \[3, 3\]' "$work/said.txt" && grep -q 'right: \[6\]' "$work/said.txt"; } || { echo "  FAIL  an example that is wrong does not say what it was"; cat "$work/said.txt"; fail=$((fail + 1)); }
+# A test that takes something is called with values that are made up, and the simplest that it falls for is told. One that
+# others call is a helper of theirs. Of a type with conditions, and of one that holds itself, there are only values there may be.
+cat > "$work/t.or" <<'END'
+type Month = 1 to 12
+type Tree: node(Tree, Tree), leaf(number)
+type Hero: name: text, gold: number, born: Month, bag: list of f32, at: maybe Tree
+
+define leaves(t: Tree) -> number:
+    choose t:
+        leaf(_n) then 1
+        node(a, b) then leaves(a) + leaves(b)
+
+define test_every_tree(t: Tree, m: Month): require leaves(t) > 0 and m < 13
+define test_rich(h: Hero, by: table of (number, text)) -> truth: h.gold < 5 or length(h.name) < 2 or length(by) > 90
+define test_helped(): test_help(3)
+define test_help(n: number): require n is 3
+END
+( cd "$work" && "$ORBIT" test t.or 2>&1 ) > "$work/said.txt" || true
+{ grep -q 'with h: Hero{name: "aa", gold: 5, born: 1, bag: \[\], at: none}, by: {}' "$work/said.txt" && grep -q '2 held, 1 fell' "$work/said.txt"; } || { echo "  FAIL  values that are made up"; cat "$work/said.txt"; fail=$((fail + 1)); }
 away "$work"
 
 # What `embed beside` left beside a program is found wherever that is started from.

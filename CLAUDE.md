@@ -18,13 +18,12 @@ bash tools/gates.sh [word...]    # every gate, or the matching ones; GitHub does
 - Ask `orbit map` before grep or reading a `lib.or` whole: `map name` or `map orb.name`
   before a change, `map orb` for what an orb offers, `map wave height` when the name is
   not known. It costs a third to a tenth of the tokens. Then read only the lines it names.
-- While you work, run only what you touched: `ONLY="flat ui" bash tools/gates.sh orb_test example`,
+- While you work, run only what you touched: `ONLY="flat ui" bash tools/gates.sh orb_test`,
   `SCREENS=flat bash tools/screen_test.sh`, `bash tools/test.sh word`. `--touched` once at the
   end. Never the whole suite by hand, and never again what is green and has not changed.
 - The binaries are named `.exe` on every platform. On Windows, run the scripts in Git Bash.
-- Everything under `dist/` is generated. So are `docs/reference.html` (not committed),
-  `docs/samples.json`, `docs/syntax.sv.html`, `docs/first_game.sv.html`,
-  `lyktorna.or`, `scenes/start.scene` and `ui/lanterns.ui` in `examples/first` and `tools/shapes/`: a red gate
+- Everything under `dist/` is generated, and what `tools/site.sh` makes in `docs/` (not committed). So are
+  `lyktorna.or`, `scenes/start.scene` and `ui/lanterns.ui` in `examples/first`: a red gate
   names the script that rewrites them.
 - Orion looks like Python and is not. Use the `write-orion` skill before writing
   any `.or`, and `change-compiler` before touching `orbs/orion_*` or `runtime/`.

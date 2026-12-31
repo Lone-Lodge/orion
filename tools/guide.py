@@ -4,15 +4,11 @@
 # One source for each. The markdown is what GitHub renders and what a person reads in
 # the repo; the page is the same text on the workshop paper, with the code
 # coloured. A .md served by Pages arrives as raw text in the browser, which is
-# why the guide links the page and not the file. `--check` fails when the
-# committed page is not what this script makes.
-#
-#   python tools/guide.py           # write the pages
-#   python tools/guide.py --check   # fail if a committed page is stale
+# why the guide links the page and not the file. The pages are not
+# committed: tools/site.sh makes them where the site is published.
 import html
 import os
 import re
-import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -174,17 +170,6 @@ def build(source, title, lede, more):
 
 
 if __name__ == '__main__':
-    stale = False
     for source, name, *words in PAGES:
-        page, path = build(source, *words), os.path.join(ROOT, 'docs', name)
-        if '--check' in sys.argv:
-            have = open(path, encoding='utf-8').read() if os.path.exists(path) else ''
-            if have.replace('\r\n', '\n') != page:
-                print('  guide: FAIL - docs/' + name + ' is stale, run python tools/guide.py')
-                stale = True
-            else:
-                print('  guide: docs/' + name + ' matches docs/' + source)
-        else:
-            open(path, 'w', encoding='utf-8', newline='').write(page)
-            print('  guide: docs/' + name + ' written from docs/' + source)
-    sys.exit(stale)
+        open(os.path.join(ROOT, 'docs', name), 'w', encoding='utf-8', newline='').write(build(source, *words))
+        print('  guide: docs/' + name + ' written from docs/' + source)
