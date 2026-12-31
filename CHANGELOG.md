@@ -64,7 +64,7 @@ versions follow [Semantic Versioning](https://semver.org/).
   that the template was built to before: 0.1 s to its window, before 28 s. Its own code is built meanwhile, and a first change is seen as fast as any. The launcher of an
   installed Orion builds the templates while one looks around.
 - **`orbit check` says what is wrong in seconds** - it makes no program any longer, so a whole game takes 25 s and not 83, and the compiler stays for five minutes: after a
-  change the answer is there in 2 to 3 s. `--whole` goes through all of the orbs as well. A change in a game's main file is seen as fast as one in any other under `orbit run`, and
+  change the answer is there in 1 to 3 s, also while something is still wrong. `--whole` goes through all of the orbs as well. A change in a game's main file is seen as fast as one in any other under `orbit run`, and
   one mistake is no longer told of as several.
 - **What moves goes evenly on fast screens** - the time that a program is told was in whole milliseconds, so on a screen with 165 pictures a second a step was 6 or 7 ms for 6.06.
   Now it is exact, and evened out by how the screen shows its pictures. Turns that come as they can are told as they are.
@@ -1363,6 +1363,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   the program, and so did the figure's window in a pane with no room for it. `play_test` has one who builds in the 3D template without a thought.
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of
   its own is changed where the scene says it, as `spins` or `own.spins`, and not beside it, where nobody read it.
+- **A list that is born empty and read first** - with `edit xs = []`, and `xs` read in a loop further up than where something is put in it, numbers with fractions came out as other numbers, and
+  a table in it did not link. Now what it holds is known from the start, and where it cannot be known the compiler asks for its type.
+- **Wrong ways to write it that work or are told well** - `max(xs)` and `min(xs)` of a list, and `maybe of number`. A function that takes too few things is told of where it is handed over and not
+  inside `sort_by`, and `Box: number, number` in a type says how one of several is written.
+- **What a change left behind** - after a change `orbit check` and `orbit run` said nothing of a name that is never read, and a mistake on the line of the last one, or in a call that needed
+  a new copy of a function, could make them miss the next mistake or start over. A whole number is no longer given a fraction because another loop in the function has a name like it, and
+  `edit` before what is given to a function that is not there says that the function is not there.
 - **The keys in the texts are the game's** - the free flight in the editor and in photo mode told of its own, and `[jump]` was left as it is written.
 - **A list of constants never stops a program** - `f([3])` could end in "the program reached for memory that is not its own" in a program made with `-O1`, as `orbit run` makes a
   large game. Only a list on the heap is asked what it holds.
