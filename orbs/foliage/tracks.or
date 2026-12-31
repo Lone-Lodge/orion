@@ -105,7 +105,7 @@ public define steps_on(edit t: Tracks, at: Vec3, ahead: Vec3, long: f32 = 0.3, h
     require long > 0 and long < 8
     if t.now.feet < 0: t.now.feet = 0
     to = norm_or_none(ahead)
-    press(edit t.prints, t.now.feet, at, long * 0.85, (off: Vec2) -> Vec4: printed(off, to, long, hard), ground_left)
+    press(edit t.prints, t.now.feet, at, long * 0.85, (off: Vec2) -> Vec4: at_level(printed(off, to, long, hard), at.y), ground_left)
     t.latest = append(if length(t.latest) >= 256 then part(t.latest, 1, length(t.latest)) else t.latest, Print{at: at, wide: long * 0.9})
 
 # The form of a sole `off` from its middle, with a rim that has been pushed up round it.
@@ -117,6 +117,14 @@ define printed(off: Vec2, to: Vec3, long: f32, hard: f32) -> Vec4:
     vec4(to.x, to.z, softly(1.12, 0.72, far) * clamp(hard, 0.3, 1) - rim_high * softly(1.0, 1.25, far) * softly(1.75, 1.3, far), 0)
 
 rim_high = 0.2
+
+# A print is on the stone one stands on, and not on the ground under it: how high it is, in half metres that begin again after 64 m. In `w`, and
+# never 0, that says that a cell keeps its way.
+define at_level(p: Vec4, high: f32) -> Vec4: vec4(p.x, p.y, p.z, level_of(high) + 1)
+
+define level_of(high: f32) -> f32:
+    n = floor(high * 2)
+    n - floor(n / 128) * 128
 
 # A wave has gone over a place: it is smooth again `wide` metres round it.
 # no example: changes what it is given - proven by test_a_wave_takes_a_print
@@ -194,11 +202,11 @@ define place_in_net(i: number, across: number) -> number: i - i // across * acro
 # Which time over the world the net is, in 18 bits: it is the same again after 16 km.
 define tile_of(i: number, k: number, across: number) -> number: (i // across & 511) | (k // across & 511) << 9
 
-# How deep in 6 bits, from -0.25 for a rim to 1, which way in 7, and the tile in 18. 0 is a cell that nobody has pressed.
+# How deep in 6 bits, from -0.25 for a rim to 1, which way in 7, or how high up a print is, and the tile in 18. 0 is a cell that nobody has pressed.
 define held(p: Vec4, tile: number) -> u32:
     deep = to_whole(clamp(floor((p.z + 0.25) * 49.6 + 0.5), 0, 62)) + 1
     turned = atan2(p.y, p.x) / 6.2831853
-    way = to_whole(floor((turned + 1) * 128 + 0.5)) & 127
+    way = if p.w > 0 then to_whole(p.w - 1) & 127 else to_whole(floor((turned + 1) * 128 + 0.5)) & 127
     (deep | way << 6 | tile << 13) as u32
 
 define deep_in(holds: u32) -> f32:
@@ -230,8 +238,11 @@ define grass_cell(c: TrackCell, i: f32, k: f32, now: f32) -> Vec3:
     way = way_in(c.holds)
     vec3(cos(way) * much, much, sin(way) * much)
 
-define ground_cell(c: TrackCell, i: f32, k: f32, now: f32) -> f32:
+define ground_cell(c: TrackCell, i: f32, k: f32, now: f32, level: f32) -> f32:
     if cell_tile(i, k, 1024) is not ((c.holds >> 13) & 262143): return 0
+    # Half a metre up or down is a slope, and more is another floor.
+    apart = (((c.holds >> 6) & 127) as f32) - level
+    if abs(apart) > 1.5 and abs(apart) < 126.5: return 0
     deep_in(c.holds) * ground_left(now - c.when)
 
 define cell_tile(i: f32, k: f32, across: f32) -> number:
@@ -273,10 +284,11 @@ define ground_among(p: Vec3, now: f32, one: TrackCell, two: TrackCell, three: Tr
     z = p.z / 0.03125 - 0.5
     i = floor(x)
     k = floor(z)
-    a = ground_cell(one, i, k, now)
-    b = ground_cell(two, i + 1, k, now)
-    c = ground_cell(three, i, k + 1, now)
-    d = ground_cell(four, i + 1, k + 1, now)
+    level = level_of(p.y)
+    a = ground_cell(one, i, k, now, level)
+    b = ground_cell(two, i + 1, k, now, level)
+    c = ground_cell(three, i, k + 1, now, level)
+    d = ground_cell(four, i + 1, k + 1, now, level)
     # Softer than a straight line between them, so that the cells are not seen.
     u = softly(0, 1, x - i)
     v = softly(0, 1, z - k)
@@ -425,6 +437,13 @@ define test_a_wave_takes_a_print():
     loop i in 0 until 8: steps_on(edit t, vec3(i, 0, 0), vec3(1, 0, 0))
     loop _i in 0 until 12: wash_where(edit t, (p: Vec3) -> truth: p.x < 3.5)
     require sunk_at(t, vec3(3, 0, 0)) is 0 and sunk_at(t, vec3(4, 0, 0)) > 0.5 and length(t.latest) is 4
+
+define test_a_print_on_a_stone_is_not_on_the_ground_under_it():
+    edit t = new_tracks()
+    loop high in [2, -0.3]:
+        steps_on(edit t, vec3(5, high, 5), vec3(0, 0, 1))
+        require sunk_at(t, vec3(5, high, 5)) > 0.5 and sunk_at(t, vec3(5, high + 0.3, 5)) > 0.5
+        require sunk_at(t, vec3(5, high + 3, 5)) is 0 and sunk_at(t, vec3(5, high - 2, 5)) is 0
 
 define test_what_nobody_has_trodden_costs_nothing():
     edit t = new_tracks()

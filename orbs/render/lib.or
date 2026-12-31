@@ -1111,12 +1111,20 @@ public define lit_leaf(k: Skin, s: Surface, through: Vec3, air: Air, lamps: list
 public define lit_blade(k: Skin, s: Surface, through: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
     skin = with_marks(just(k), s, air, lamps).skin
     sun = scale(add(scale(skin.colour, max(dot(skin.facing, air.sun), 0)), through), sun_at_blade(s.place, air, near_shade, far_shade))
-    # The light from round about is that of the ground it stands on, as it lies there in `open`.
-    u = clamp(s.across.x / s.across.z * 0.5 + 0.5, 0, 1)
-    v = clamp(0.5 - s.across.y / s.across.z * 0.5, 0, 1)
-    ground = colour_at(open, u, v)
-    comes = if open.width < 2 then around_it(s.facing, air) else vec3(ground.x, ground.y, ground.z)
-    lit_by_lamps(add(times(sun, air.sunlight), times(skin.colour, comes)), skin, s, air, lamps, lamp_shade)
+    lit_by_lamps(add(times(sun, air.sunlight), times(skin.colour, light_of_ground(s, air, open))), skin, s, air, lamps, lamp_shade)
+
+# The light from round about where a blade of grass stands: that of the ground behind it, as it lies there in `open`. On the
+# top of a hill there is no ground behind it but the sky, which is dark in `open`. Then what lies half a metre lower is asked,
+# and where that is sky too there is nothing round about but sky.
+define light_of_ground(s: Surface, air: Air, open: Picture) -> Vec3:
+    sky_all = around_it(s.facing, air)
+    if open.width < 2: return sky_all
+    away = s.across.z
+    u = clamp(s.across.x / away * 0.5 + 0.5, 0, 1)
+    v = clamp(0.5 - s.across.y / away * 0.5, 0, 1)
+    edit c = colour_at(open, u, v)
+    if abs(c.w) > away * 2 + 20: c = colour_at(open, u, min(v + 0.25 / (away * air.lens.y), 1))
+    if abs(c.w) > away * 2 + 20 then sky_all else vec3(c.x, c.y, c.z)
 
 # The sun that comes round to where it does not shine, `much` of it from 0 to 1: add it to `lit` or `lit_leaf` for soft
 # shadows, as in what is painted, or in what the light goes far into.
@@ -2693,7 +2701,7 @@ define is_among(g: Vec3, s: Spread) -> truth:
 define round_again(a: f32, many: number) -> number: to_whole(a - floor(a / many) * many + 0.5)
 
 # What a point knows of one side. The fourth number is 8 for each turn that saw it in the air, up to twice round, and 1 and how many blocks
-# away the nearest thing is on that side: 0 in all is a point inside of something.
+# away the nearest thing is on that side: 1 in all is a point inside of something, and 0 one that nobody has asked yet.
 define point_at(points: Picture, part: number, g: Vec3, side: number) -> Vec4:
     layer = round_again(g.y, points_layers)
     pixel_at(points, layer % 8 * points_across * 3 + round_again(g.x, points_across) * 3 + side % 3, (part * 2 + layer // 8) * points_across * 2 + round_again(g.z, points_across) * 2 + side // 3)
@@ -2818,7 +2826,8 @@ define join_turns(f: Flat, now: Picture, kept: Picture, before: Picture, blocks:
                     # Made as light as it would be now.
                     by = if is_young then 1 else min((bright + 0.0001) * c.w / (c.x + c.y + c.z + 0.0001), 10)
                     sum = add4(sum, vec4(c.x * by, c.y * by, c.z * by, 1))
-    if sum.w < 0.5: return vec4(0, 0, 0, 0)
+    # Inside of something is known too, and is not the same as not asked yet.
+    if sum.w < 0.5: return vec4(0, 0, 0, if new.w >= 0 or there.w > 0.5 and there.w < 7.5 then 1 else 0)
     mean = scale(vec3(sum.x, sum.y, sum.z), 1 / sum.w)
     far = nearest_on(add(scale(g, 2), vec3(1, 1, 1)), side_way(side), blocks, part)
     # Until all turns have come twice the plain mean is all there is to say: how light each turn is beside the whole is only
@@ -2893,7 +2902,8 @@ define note_turn(f: Flat, now: Picture, all: Picture, kept: Picture, mine: Sprea
     vec4(c.x, c.y, c.z, clamp((c.x + c.y + c.z + 0.0001) / (a.x + a.y + a.z + 0.0001), 0.1, 10))
 
 # The light that comes to a place that faces `facing`, by the eight points round about, and as the fourth number how
-# much it is to be trusted: 0 when none of them is in the air, and next to nothing when all of them have something between.
+# much it is to be trusted: next to nothing when all of them have something between, and when none of them says anything 0 or
+# less, down to -1 when none has been asked yet.
 define from_points(place: Vec3, facing: Vec3, seen_from: Vec3, points: Picture, spreads: list of Spread, part: number) -> Vec4:
     step = max(spreads[part * points_layers].step, 0.001)
     here = scale(place, 1 / step)
@@ -2935,18 +2945,24 @@ define from_points(place: Vec3, facing: Vec3, seen_from: Vec3, points: Picture, 
     hold = vec3(sides(most.x / max(most_of.x, 0.00001), least.x / max(least_of.x, 0.00001), seen_from.x), sides(most.y / max(most_of.y, 0.00001), least.y / max(least_of.y, 0.00001), seen_from.y), sides(most.z / max(most_of.z, 0.00001), least.z / max(least_of.z, 0.00001), seen_from.z))
     edit sum = vec3(0, 0, 0)
     edit weight: f32 = 0
+    edit untold: f32 = 0
+    edit asked: f32 = 0
     loop i in 0 until 8:
         g = vec3(low.x + i % 2, low.y + i // 2 % 2, low.z + i // 4)
         close = (if i % 2 is 0 then 1 - in_x else in_x) * (if i // 2 % 2 is 0 then 1 - in_y else in_y) * (if i // 4 is 0 then 1 - in_z else in_z)
-        if is_among(g, spreads[part * points_layers + round_again(g.y, points_layers)]):
-            to = sub(add(g, vec3(0.5, 0.5, 0.5)), here)
+        to = sub(add(g, vec3(0.5, 0.5, 0.5)), here)
+        # A point behind the surface sees something else.
+        before = clamp(dot(to, facing) * 3, 0, 1)
+        asked += close * before
+        if not is_among(g, spreads[part * points_layers + round_again(g.y, points_layers)]): untold += close * before
+        else:
             a = point_at(points, part, g, side_x)
+            if a.w < 0.5: untold += close * before
             if a.w > 7.5:
                 b = point_at(points, part, g, side_y)
                 c = point_at(points, part, g, side_z)
-                # A point behind the surface sees something else, and so does one with something between: from the point
-                # one looks back at the place. Along the way the surface faces it lies on what is there itself.
-                before = clamp(dot(to, facing) * 3, 0, 1)
+                # And so does one with something between: from the point one looks back at the place. Along the way the
+                # surface faces it lies on what is there itself.
                 own_way = sees_from(to, facing, point_at(points, part, g, if i % 2 is 1 then 3 else 0).w, point_at(points, part, g, if i // 2 % 2 is 1 then 4 else 1).w, point_at(points, part, g, if i // 4 is 1 then 5 else 2).w)
                 all = (if i % 2 is 1 then hold.x else 1 - hold.x) * (if i // 2 % 2 is 1 then hold.y else 1 - hold.y) * (if i // 4 is 1 then hold.z else 1 - hold.z)
                 sees = max(own_way.x, 0) * max(own_way.y, 0) * max(own_way.z, 0) * all * all
@@ -2956,7 +2972,7 @@ define from_points(place: Vec3, facing: Vec3, seen_from: Vec3, points: Picture, 
                 light = add(add(scale(vec3(a.x, a.y, a.z), facing.x * facing.x), scale(vec3(b.x, b.y, b.z), facing.y * facing.y)), scale(vec3(c.x, c.y, c.z), facing.z * facing.z))
                 sum = add(sum, scale(light, much))
                 weight += much
-    if weight <= 0: return vec4(0, 0, 0, 0)
+    if weight <= 0: return vec4(0, 0, 0, 0 - untold / max(asked, 0.001))
     vec4(sum.x / weight, sum.y / weight, sum.z / weight, clamp(weight * 400, 0, 1))
 
 # How much is asked of the points on the one side of a place, 0 to 1, and the rest of those on the other, when they see it
@@ -2991,7 +3007,7 @@ define ease_points(f: Flat, known: Picture, shown: Picture, spreads: list of Spr
     # glides over to its own light then.
     if part is 0 and (is_new or turns_seen < turns):
         large = from_points(scale(add(g, vec3(0.5, 0.5, 0.5)), lay.step), side_way(x % 3 + y % 2 * 3), vec3(0, 0, 0), known, spreads, 1)
-        about = mix(c, vec3(large.x, large.y, large.z), large.w)
+        about = mix(c, vec3(large.x, large.y, large.z), max(large.w, 0))
         c = mix(about, c, min(turns_seen / turns, 1))
         if is_new: from = about
     else if is_new: return now
@@ -3014,6 +3030,7 @@ define light_at(place: Vec3, facing: Vec3, seen_from: Vec3, air: Air, points: Pi
     edit sum = vec3(0, 0, 0)
     edit left = close
     edit poor = vec4(0, 0, 0, 0)
+    edit untold: f32 = 0
     # Under a ball on a floor all points in front lie inside the ball and know nothing, or have the ball between, so then
     # those a step farther out are asked, and then the large ones.
     loop i in 0 until 4:
@@ -3021,11 +3038,14 @@ define light_at(place: Vec3, facing: Vec3, seen_from: Vec3, air: Air, points: Pi
         if left > 0.01:
             out = scale(facing, spreads[i // 2 * points_layers].step * (i % 2))
             c = from_points(add(place, out), facing, seen_from, points, spreads, i // 2)
-            sum = add(sum, scale(vec3(c.x, c.y, c.z), left * c.w))
-            left = left * (1 - c.w)
+            told = max(c.w, 0)
+            sum = add(sum, scale(vec3(c.x, c.y, c.z), left * told))
+            left = left * (1 - told)
             if c.w > poor.w: poor = c
-    # What nobody knows better than those that were refused.
-    add(sum, scale(if poor.w > 0 then vec3(poor.x, poor.y, poor.z) else scale(around_it(facing, air), 0.2), left))
+            if i is 2: untold = max(0 - c.w, 0)
+    # What nobody knows better than those that were refused. Where none has been asked yet it is under the sky, as where the
+    # points end: one who runs comes there before them, and would see the ground black.
+    add(sum, scale(if poor.w > 0 then vec3(poor.x, poor.y, poor.z) else scale(around_it(facing, air), blend(0.2, 1, untold)), left))
 
 # The layer in the middle of both sets of blocks, how large the picture is that they are asked in, and how much of the
 # light has come, 0 to 1: it comes up softly once it is known.
@@ -4485,12 +4505,12 @@ type Edges: on: truth, were: truth, tried: truth, wait: number, waits: number
 # Fewer pixels that did not help are given back, and no more are taken the next `holds` times, `held` of them at first.
 # `fell` is the level it had when a picture took all of `fell_took`, or -1.
 # `climbs` is the level where it began to try whether finer pixels cost anything at all, or -1, and `foot_took` what a picture took
-# there. It is not tried again before `rest` choices, `rests` of them the next time.
-type Pace: wide: number, high: number, sum: f32, told: number, gains: list of f32, from: number, was: f32, fresh: number, late: number, good: number, tried: truth, waits: number, holds: number, held: number, fell: number, fell_took: f32, climbs: number, foot_took: f32, rest: number, rests: number
+# there. It is not tried again before `rest` choices, `rests` of them the next time. `usual` is what a picture took lately.
+type Pace: wide: number, high: number, sum: f32, told: number, gains: list of f32, from: number, was: f32, fresh: number, late: number, good: number, tried: truth, waits: number, holds: number, held: number, fell: number, fell_took: f32, climbs: number, foot_took: f32, rest: number, rests: number, usual: f32
 
 define new_pace() -> Pace:
     gains = loop i in 1 until length(levels): collect 0.5 + 0.5 * pow(levels[i] / levels[i - 1], 2)
-    Pace{wide: 0, high: 0, sum: 0, told: 0, gains: gains, from: -1, was: 0, fresh: 0, late: 0, good: 0, tried: false, waits: 8, holds: 0, held: 8, fell: -1, fell_took: 0, climbs: -1, foot_took: 0, rest: 0, rests: 16}
+    Pace{wide: 0, high: 0, sum: 0, told: 0, gains: gains, from: -1, was: 0, fresh: 0, late: 0, good: 0, tried: false, waits: 8, holds: 0, held: 8, fell: -1, fell_took: 0, climbs: -1, foot_took: 0, rest: 0, rests: 16, usual: 0}
 
 new_edges = Edges{on: true, were: true, tried: false, wait: 0, waits: 100}
 
@@ -4697,12 +4717,14 @@ define room_at(r: Render, level: number, wish: number) -> f32: 1000 / (if level 
 
 define choose_by_card(edit r: Render, card: f32, wish: number):
     edit p = r.pace
-    p.sum += card
+    # A stop in one picture says nothing of pixels. What goes on for long is known as the usual soon enough.
+    p.sum += if p.usual > 0 then min(card, p.usual * 3) else card
     p.told += 1
     if p.told < 40:
         r.pace = p
         return
     took = p.sum / p.told
+    p.usual = took
     p.sum = 0
     p.told = 0
     if p.fresh > 0:
@@ -8119,11 +8141,26 @@ define test_what_lies_under_a_floor_does_not_light_it():
     wide = points_across * 24
     known = loop i in 0 until wide * points_across * 8:
         layer = i // wide // (points_across * 2) % 2 * 8 + i % wide // (points_across * 3)
-        collect if layer < 8 then vec4(9, 9, 9, 47) else if layer is 8 then vec4(0, 0, 0, 0) else vec4(1, 1, 1, 47)
+        collect if layer < 8 then vec4(9, 9, 9, 47) else if layer is 8 then vec4(0, 0, 0, 1) else vec4(1, 1, 1, 47)
     spreads = loop i in 0 until points_layers * 2: collect if i < points_layers then Spread{low: vec3(0, i, 0), step: 1} else no_spread
     points = Picture{width: wide, height: points_across * 8, pixels: known}
     c = light_at(vec3(9.5, 8.05, 9.5), vec3(0, 1, 0), vec3(0, 1, 0), air_of(morning()), points, spreads, 1)
     require abs(c.x - 1) < 0.05
+
+# One who runs comes to places before the points there have been asked. The ground was nearly black there, in bands with steps.
+define test_where_no_point_has_been_asked_yet_it_is_under_the_sky():
+    wide = points_across * 24
+    points_of = (told: f32) -> Picture: Picture{width: wide, height: points_across * 8, pixels: loop _i in 0 until wide * points_across * 8: collect vec4(0, 0, 0, told)}
+    spreads = loop i in 0 until points_layers * 2: collect if i < points_layers then Spread{low: vec3(0, i, 0), step: 1} else Spread{low: vec3(0, i - points_layers, 0), step: 4}
+    up = vec3(0, 1, 0)
+    air = air_of(morning())
+    seen_at = (points: Picture, x: f32) -> Vec3: light_at(vec3(x, 8.05, 9.5), up, up, air, points, spreads, 1)
+    sky = around_it(up, air)
+    require distance(seen_at(points_of(0), 9.5), sky) < 0.01
+    # Nor where the layers have not come that far.
+    require distance(seen_at(points_of(1), 400), sky) < 0.01
+    # Inside of something it is dark.
+    require seen_at(points_of(1), 9.5).x < sky.x * 0.3
 
 define test_the_grain_goes_with_the_thing():
     corners = packed_corners([Corner{at: vec3(0.5, 0.5, 0.5), facing: vec3(0, 1, 0), on: vec2(0, 0)}])
@@ -8304,6 +8341,20 @@ define test_pixels_given_up_for_nothing_come_back():
     edit slow = a_render()
     late = loop l in paced(edit slow, v, 14, 8, 40000).levels_had where l > 0: collect l
     require slow.level is 0 and length(late) < 3000
+
+# A walk in Bramblewick on an RTX 3050: the card stopped for more than two seconds now and then, and each time all went to half
+# the pixels each way and back again, which is seen as trees that flicker.
+define test_the_card_stopping_for_a_picture_takes_no_pixels():
+    v = View{..morning(), width: 2223, height: 1264, dense: 1, step: 1 / 60}
+    edit r = a_render()
+    _ = paced(edit r, v, 12, 0.5, 1000)
+    require r.level is whole_level
+    loop _i in 0 until 10:
+        require paced(edit r, v, 2400, 0.5, 1).changes is 0
+        require paced(edit r, v, 12, 0.5, 300).changes is 0
+    # What goes on being slow still gets fewer pixels, and soon.
+    _ = paced(edit r, v, 5, 12, 200)
+    require r.level < whole_level
 
 define test_a_larger_window_keeps_the_pixels_it_had():
     small = View{..morning(), width: 900, height: 600, step: 1 / 60}

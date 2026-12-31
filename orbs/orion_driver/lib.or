@@ -117,7 +117,13 @@ define drv_brings(name: text, wanted: text, roots: [text]) -> text:
     path = drv_resolve_path(name, roots)
     if path is "": return ""
     edit out = part([""], 0, 0)
+    package = package_of(path)
+    allowed = if package is "" then out else allowed_in(file_read("{project_of(path)}Orbit.toml"), package)
     loop file in drv_orb_files(drv_dirname(path), wanted):
+        # It becomes a part of the program, which may do anything, so what an orb may reach does not hold it.
+        if package is not "" and not drv_list_has(allowed, "native"):
+            compile_error("orion: ERROR at {file}:1:0 - `{package}` puts lines of its own into the program, so nobody can tell what it reaches. {drv_allow_it(package, allowed + ["native"])}")
+            return ""
         loop line in drv_split(file_read(file)) where line is not "with {wanted}": out = out + [line, "\n"]
     orion_text_join(out)
 
@@ -1148,6 +1154,7 @@ public define drv_collect(asked_src: text, roots: [text], entry_path: text) -> [
     # index is the only thing that survives: it is read off disk and does
     # not change.
     slot_set("drv:cnum", slot_get_number("drv:cnum") + 1)
+    slot_set("reach:strangers", drv_no_strangers())
     slot_set("drv:covers", if slot_has("drv:web") then covers_pages() else covers_wanted())
     drv_see_features()
     nothing = part([""], 0, 0)
@@ -1238,6 +1245,8 @@ public define drv_collect(asked_src: text, roots: [text], entry_path: text) -> [
             owners = append(owners, name)
             ends = append(ends, length(tokens))
             given = append(given, name is not orb and drv_is_given(name, src))
+            if package_of(path) is not "" and package_of(path) is not package_of(entry_path):
+                drv_note_stranger(name, path, roots, part(tokens, if length(ends) < 2 then 0 else ends[length(ends) - 2], length(tokens)))
             if slot_has("drv:stays"): files = append(files, File{owner: name, path: path, src: src, base: line_at - drv_count_lines(src) - 2})
             deps = drv_uses_of(src)
             n_deps = length(deps)
@@ -1257,6 +1266,113 @@ public define drv_collect(asked_src: text, roots: [text], entry_path: text) -> [
     slot_set("drv:bytes", orb_bytes + bytes_count(entry_src))
     slot_set("drv:lines", line_at + drv_count_lines(entry_src))
     drv_reached(tokens, given, ends, entry_tokens)
+
+# ---- What an orb from somebody else reaches ----
+
+# Such an orb: the package it was fetched in, its file, what it may reach, and the functions that its values, its types
+# and what its parameters are when nobody says name. Those are filled in where they are used, which is not in the orb.
+type Stranger: orb: text, package: text, path: text, allowed: [text], named: [text]
+
+define drv_no_strangers() -> list of Stranger: part([Stranger{orb: "", package: "", path: "", allowed: [], named: []}], 0, 0)
+
+define drv_note_stranger(orb: text, path: text, roots: [text], tokens: [table]):
+    package = package_of(path)
+    held: list of Stranger = slot_get("reach:strangers")
+    allowed = allowed_in(file_read("{project_of(path)}Orbit.toml"), package)
+    named = drv_named_at_top(tokens)
+    drv_unchecked_in(orb, package, path, allowed, tokens, 0)
+    # One more file of the same orb.
+    last = length(held) - 1
+    if last >= 0 and held[last].orb is orb:
+        slot_set("reach:strangers", part(held, 0, last) + [Stranger{..held[last], named: held[last].named + named}])
+        return
+    # Its name would stand for ours in the whole program, in Orion's own orbs too.
+    ours = drv_resolve_path(orb, keep(roots, (root: text) -> truth: package_of(root) is "" and not drv_ends(replace(root, "\\", "/"), "orbs_pkg/")))
+    if ours is not "": compile_error("orion: ERROR at {path}:1:0 - `{orb}` from the package `{package}` has the name of another orb, {ours}")
+    slot_set("reach:strangers", append(held, Stranger{orb: orb, package: package, path: path, allowed: allowed, named: named}))
+
+# What is written in it that no walk through its calls would find. In a text it stands between braces, and has no line.
+define drv_unchecked_in(orb: text, package: text, path: text, allowed: [text], tokens: [table], line: number):
+    loop one in embeds_outside(tokens): compile_error("orion: ERROR at {drv_token_place(tokens[one.at], line)} - `{package}` {one.why}")
+    if not has(allowed, "native"):
+        loop one in unchecked_in(orb, tokens): compile_error("orion: ERROR at {drv_token_place(tokens[one.at], line)} - `{package}` {one.why}, so nobody can tell what it reaches. {drv_allow_it(package, allowed + ["native"])}")
+    loop i, tok in tokens:
+        if get(tok, "kind") is "str" and contains(get(tok, "value"), "\{"):
+            inside = drv_holes(tokens, i, i + 1)
+            if inside is not "": drv_unchecked_in(orb, package, path, allowed, keep(self_lex(inside), (t: table) -> truth: get(t, "kind") is not "eof"), if line > 0 then line else get_int(tok, "line"))
+
+define drv_token_place(tok: table, line: number) -> text: otir_where(if line > 0 then line else get_int(tok, "line"), if line > 0 then 0 else get_int(tok, "col"))
+
+define drv_allow_it(package: text, words: [text]) -> text: "If you trust it with that, write `{package} = \"{join(words, ", ")}\"` under `[allow]` in Orbit.toml"
+
+# The names after a `=` or a `where` that stand outside the bodies of its functions.
+define drv_named_at_top(tokens: [table]) -> [text]:
+    edit out = part([""], 0, 0)
+    loop p in drv_pieces(tokens, 0, length(tokens), false):
+        edit deep = 0
+        edit from = 0 - 1
+        edit upto = p.from
+        loop:
+            if upto >= p.upto: break
+            word = get(tokens[upto], "value")
+            is_sign = get(tokens[upto], "kind") is "symbol"
+            if is_sign and has(["(", "[", "\{"], word): deep += 1
+            if is_sign and has([")", "]", "\}"], word): deep -= 1
+            # Here the body begins.
+            if p.name is not "" and is_sign and deep is 0 and (word is ":" or word is "="): break
+            if from < 0 and (word is "=" or word is "where"): from = upto
+            upto += 1
+        if from >= 0:
+            inside = drv_in_holes(tokens, Piece{from: from, upto: upto, name: "", given: false})
+            out = out + drv_names_in(tokens, from, upto) + drv_names_in(inside, 0, length(inside))
+    out
+
+# Everything each of them comes to has to be allowed in the project's Orbit.toml.
+define drv_check_strangers(module: IRModule):
+    strangers: list of Stranger = slot_get("reach:strangers")
+    if length(strangers) is 0: return
+    edit place: table of number = {}
+    edit by_name: table of text = {}
+    loop i, f in module.functions:
+        if not has(place, f.name): place[f.name] = i
+        plain = reach_plain(f.name)
+        by_name[plain] = if has(by_name, plain) then "{by_name[plain]} {f.name}" else f.name
+    loop s in strangers:
+        edit from = part([""], 0, 0)
+        loop f in module.functions:
+            if starts_text(f.name, "{s.orb}__"): from = append(from, f.name)
+        loop name in s.named:
+            if has(place, "{s.orb}__{name}") or not has(by_name, name): continue
+            from = from + split(by_name[name], " ")
+        drv_check_stranger(s, module, place, from)
+
+define drv_check_stranger(s: Stranger, module: IRModule, place: table of number, from: [text]):
+    ways = reached_from(module, place, from)
+    edit lacks = part([""], 0, 0)
+    edit said = part([""], 0, 0)
+    edit at = "{s.path}:1:0"
+    loop word in reach_words():
+        if not has(ways, word) or has(s.allowed, word): continue
+        way = ways[word]
+        if length(lacks) is 0 and slot_has("fn:at:{way.from}") and starts_text(way.from, "{s.orb}__"): at = slot_get("fn:at:{way.from}")
+        lacks = append(lacks, word)
+        begins = if contains(way.from, "lambda_") then "a function in it" else "`{reach_plain(way.from)}`"
+        said = append(said, "{word} ({begins}{if way.through is "" then "" else ", through {way.through}"})")
+    if length(lacks) > 0: compile_error("orion: ERROR at {at} - `{s.package}` may not reach {join(said, " or ")}. {drv_allow_it(s.package, s.allowed + lacks)}")
+    if has(s.allowed, "native"): return
+    loop f in module.functions:
+        if starts_text(f.name, "{s.orb}__"):
+            why = drv_believes(f)
+            if why is not "": compile_error("orion: ERROR at {slot_get("fn:at:{f.name}", "{s.path}:1:0")} - `{s.package}` {why}, so nobody can tell what it reaches. {drv_allow_it(s.package, s.allowed + ["native"])}")
+
+# A table or a slot that does not say what it holds is believed, and a text that is taken for a list or a function
+# lets a program reach any memory. A slot read as a number is asked for one while the program runs.
+define drv_believes(f: IRFn) -> text:
+    loop i, inst in f.instructions:
+        is_empty = inst.op is "map_lit" and length(inst.args) is 0
+        if not is_empty and has(["map", "map:dyn", "list:dyn", "list:map", "dyn"], get_value_type(f, i)): return "has a table that does not say what it holds (write `table of text`, or what it is)"
+        if inst.op is "slot_get": return "reads a slot that may hold anything (`slot_get_number` asks for a number)"
+    ""
 
 # ---- What is reached, and what differs from one time to another ----
 
@@ -1454,6 +1570,8 @@ define drv_stay(folder: text, entry_path: text):
         answer = drv_again(text_of(bytes_part(bytes_of(out_path), 0, bytes_count(out_path) - 1)), entry_path, folder, turn)
         _ = file_write("{folder}/said.{turn}", answer + "\nend\n")
         if starts_text(answer, "no"): return
+        # `check` has nobody who lives there: it is asked now and then.
+        if out_path is "check\n": heard = monotonic_ms()
         turn += 1
 
 define drv_again(out_path: text, entry_path: text, folder: text, turn: number) -> text:
@@ -1471,6 +1589,7 @@ define drv_again(out_path: text, entry_path: text, folder: text, turn: number) -
     if why_not_again() is not "": return "no\n{why_not_again()}"
     if compile_errors() > errors: return drv_wrong()
     drv_check_deterministic(module)
+    if out_path is "check": return if compile_errors() > errors then drv_wrong() else "ok\n{version()}\n"
     t2 = monotonic_ms()
     beside = if slot_has("psr:beside") then slot_get("psr:beside") else ""
     changed = emit_changed(module, touched())
@@ -1607,6 +1726,9 @@ define drv_changed(entry_path: text) -> [table]:
             continue
         if src is "":
             not_again("{f.path} is gone")
+            return nothing
+        if package_of(f.path) is not "":
+            not_again("{f.path} is somebody else's, and all it reaches is looked at anew")
             return nothing
         n = slot_get_number("drv:rebased") + 1
         slot_set("drv:rebased", n)
@@ -1865,11 +1987,13 @@ public define driver_main() -> number:
         # error, so the existing "no output on error" path below refuses to
         # write a binary that lies about being replayable.
         drv_check_deterministic(module)
+        drv_check_strangers(module)
         # Emit only what is reachable: an orb costs what you USE of it, not
         # what it contains (and no linker error for a C symbol behind a
         # function you never call).
         # After an error the module has holes in it, and nothing is written.
-        llvm_text = if compile_errors() > 0 then "" else emit_module(drv_prune(module))
+        # `check` asks only whether it compiles.
+        llvm_text = if compile_errors() > 0 or out_path is "check" then "" else emit_module(drv_prune(module))
         t4 = monotonic_ms()
         d_lex = t1 - t0
         d_parse = t2 - t1
@@ -1903,6 +2027,9 @@ public define driver_main() -> number:
             print_line(drv_red("orion: compilation FAILED with {n_errors} error(s) - no output written"))
             if slot_has("drv:stays"): _ = file_write("{slot_get("drv:stays")}/over", "")
             0 - 1
+        else if out_path is "check":
+            if slot_has("drv:stays"): drv_stay(slot_get("drv:stays"), in_path)
+            0
         else:
             ok = file_write(out_path, llvm_text + (if slot_has("psr:beside") then slot_get("psr:beside") else ""))
             if ok is 1:

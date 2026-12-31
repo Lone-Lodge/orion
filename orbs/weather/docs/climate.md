@@ -25,7 +25,8 @@ draw_scene(edit render, view, country_in(seen, v) + [outside(seen, houses)] + la
 - **Under a lawn the ground is darker**: `country_in(seen, v, 1)` where grass of `turf` stands on what is green, 0 to 1.
 - **What lies there stays when a hill is raised.** `land_follows` works only through what is between the two places.
   Along a whole road that is thousands of places to ask the terrain about: let another core `read_ground`, and `lay_ground` it here.
-- **Rivers and lakes freeze** from the shore and out, first clear, then white with cracks and snow. The sea, at 0, does not.
+- **Rivers and lakes freeze** from the shore and out, first clear, then white with cracks and snow. The sea, at 0, comes a little later, and no waves
+  go where ice lies: `held_by_ice` says the same to `is_washed`.
 - **A roof is all that is built higher over the ground than one can walk under.** No house has to say that it has one.
 
 | | |
