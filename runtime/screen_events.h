@@ -87,6 +87,67 @@ static void follow_turn(void) {
     follow_place(0);
 }
 
+side_window orion_sides[SIDES + 1];
+void (*orion_side_ends)(int);
+/* The hand holds something that can be put down in another of the windows. */
+static int side_carries;
+i64 wnd_side_carries(i64 on) { side_carries = on != 0; return 0; }
+
+/* What is known of a window: whether it is there, where its inside is on the screens, and how large that is. 0 is the program's own.
+ * One that somebody has shut is not there, though it still has to be ended. */
+static void side_main(int *x, int *y);
+i64 wnd_side(i64 which, i64 what) {
+    if (which < 0 || which > SIDES) return 0;
+    side_window s = orion_sides[which];
+    if (!which) {
+        s = (side_window){.is_open = still_open, .wide = (int)wnd_width(), .high = (int)wnd_height()};
+        side_main(&s.x, &s.y);
+    }
+#ifdef HAS_SIDES
+    if (what == 5) return wnd_handle(1) != NULL;
+#else
+    if (what == 5) return 0;
+#endif
+    return what == 0 ? s.is_open && !s.shut : what == 1 ? s.x : what == 2 ? s.y : what == 3 ? s.wide : s.high;
+}
+
+#ifdef HAS_SIDES
+/* A place in window `n` as the program is told it. While something is carried it is a place in the window it is over. */
+static void side_place(int n, int *x, int *y) {
+    side_window *s = &orion_sides[n];
+    int main_x, main_y, inside = *x >= 0 && *y >= 0 && *x < (n ? s->wide : width) && *y < (n ? s->high : height);
+    if (side_carries && !inside) {
+        side_main(&main_x, &main_y);
+        int at_x = *x + (n ? s->x : main_x), at_y = *y + (n ? s->y : main_y);
+        for (int i = 1; i <= SIDES; i++) {
+            side_window *o = &orion_sides[i];
+            if (!o->is_open || o->shut || o->hidden || at_x < o->x || at_y < o->y || at_x >= o->x + o->wide || at_y >= o->y + o->high) continue;
+            *x = at_x - o->x + i * SIDE_STEP, *y = at_y - o->y;
+            return;
+        }
+        if (at_x >= main_x && at_y >= main_y && at_x < main_x + width && at_y < main_y + height) {
+            *x = at_x - main_x, *y = at_y - main_y;
+            return;
+        }
+    }
+    *x += n * SIDE_STEP;
+}
+
+static int side_free(void) {
+    for (int i = 1; i <= SIDES; i++) if (!orion_sides[i].is_open) return i;
+    return 0;
+}
+
+static __attribute__((unused)) int side_seen(void) {
+    for (int i = 1; i <= SIDES; i++) if (orion_sides[i].is_open && !orion_sides[i].shut && !orion_sides[i].hidden) return 1;
+    return 0;
+}
+#else
+static void side_main(int *x, int *y) { *x = *y = 0; }
+i64 wnd_side_open(const char *title, i64 x, i64 y, i64 wide, i64 high) { (void)title, (void)x, (void)y, (void)wide, (void)high; return 0; }
+i64 wnd_side_shut(i64 which) { (void)which; return 0; }
+#endif
+
 #define EVENT_ROOM 512
 static screen_event event_ring[EVENT_ROOM], event_now;
 static unsigned event_first, event_last;

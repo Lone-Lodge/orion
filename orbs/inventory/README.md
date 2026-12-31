@@ -95,7 +95,7 @@ left = put_goods(edit bag, book, "oil", 3)       # how many had no room
 |---|---|
 | in and out | `put_goods`, `take_goods`, `put_stack` for one with things of its own (`Stack.own`: how worn it is), `count_goods`, `room_in_bag`, `bag_weight` |
 | moved by hand | `move_stack` in a bag, `give_over` between two, `tidy_bag` |
-| worn | `wear_stack`, `undress`, `worn_at`, `stats_worn` (all of them together), `states_worn` for `put_on` in `ability` |
+| worn | `wear_stack`, `undress`, `worn_in_place`, `stats_worn` (all of them together), `states_worn` for `put_on` in `ability` |
 | made | `recipes_with`, `lacks_for`, `make_goods`: all of it happens or none |
 | found | `found_goods(book, "beach", seed)`: the same seed finds the same |
 | bought | `buy_goods(buyer, seller, book, name)`: a shop is a bag with coins in it. `times` is what it costs more or less |

@@ -55,10 +55,15 @@ cp "$ROOT/tests/fault/fall.or" .
 "$ORBIT" package fall.or $system > package.txt 2>&1 || fail "it was not packaged" package.txt
 exe=dist/fall/fall; [ -f $exe ] || exe=dist/fall/fall.exe
 grep -aq "$ROOT\|$(basename "$(dirname "$ROOT")")/$(basename "$ROOT")/orbs" $exe && fail "the game says what folder it was made in"
+grep -aqE '[a-z_]+\.or:[0-9]+' $exe && fail "the game says what files it is made of"
 ORION_SAVES="$work/saves" $exe item > item.txt 2>&1
+grep -q 'at #[0-9a-f]\{8\}-[0-9]' item.txt || fail "the game does not say where it stopped" item.txt
 "$ORBIT" way saves/Fall_test-faults/last.save > way.txt 2>&1 || fail "the report could not be read" way.txt
 for row in "^orion: list index 3" "in   step .*fall.or:20$" "from main .*fall.or:"; do
     grep -q "$row" way.txt || fail "the way in the report lacks \`$row\`" way.txt
 done
+# Only the number, as somebody reads it aloud.
+"$ORBIT" way "$(grep -o '#[0-9a-f]\{8\}-[0-9]*' item.txt | head -1)" > said.txt 2>&1
+grep -q "fall.or:20" said.txt || fail "a number alone is not read" said.txt
 "$ORBIT" way "is-000000000000 12 34" > none.txt 2>&1 && fail "a game nobody kept was read" none.txt
 echo "  way: a stop says the way there, and so does the report of a game that was handed out"

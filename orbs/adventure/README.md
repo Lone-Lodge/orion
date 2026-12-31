@@ -153,7 +153,7 @@ Water answers who is in it. `splashes_heard` tells of each step, stroke, fall an
 ```
 loop s in splashes_heard(edit wet, a, dt):
     stirs(edit country.rings, s.at, s.hard, screen.time)      # rings, `sea`
-    splash(edit fx, s.at, s.hard)                             # drops, `vfx`
+    water_splash(edit fx, s.at, s.hard)                             # drops, `vfx`
     _ = play_at(edit ears, splash_on(turn, s.hard), s.at)     # `thuds`
 ```
 

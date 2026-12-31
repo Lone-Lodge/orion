@@ -28,7 +28,7 @@ ulimit -s unlimited 2>/dev/null || ulimit -s 65500 2>/dev/null || true
 mkdir -p "$HOME_OF/ran" "$HOME_OF/log"
 
 # These time things, look at how a program is built, run what another runs, look at texts, or run only in a page or with the bare seed.
-LEFT_OUT=" loops_test count_test value_check docs_check seed_check sends_test guard_test setup_test orb_deps orb_form_test "
+LEFT_OUT=" loops_test count_test value_check docs_check seed_check sends_test guard_test setup_test orb_deps orb_form_test shared_names_test "
 GATES="test demos_smoke"
 for f in tools/*_test.sh tools/*_check.sh; do
     name="$(basename "$f" .sh)"

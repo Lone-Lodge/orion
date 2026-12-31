@@ -47,10 +47,10 @@ to be named, so put this where your game thanks people:
 | `sit 1` to `3` | down on a seat, there, and up again: the hips come to 0.62, 0.60 and 0.47 m |
 | `carry` | walking with something in the arms |
 
-`mime_ends` lets it rise and go on. `begins_at` says where to stand first, so that the hips come down on the very
+`mime_ends` lets it rise and go on. `take_begins_at` says where to stand first, so that the hips come down on the very
 seat. The easy way is `act` in [`adventure`](../adventure), which walks there by itself.
 
-A `Recording` of your own does so too when it has a name and is learnt by `learn_acts`: from pose `from` to `to` it goes
+A `MoveRecording` of your own does so too when it has a name and is learnt by `learn_acts`: from pose `from` to `to` it goes
 round for as long as it stays, and `arms: true` is for the arms alone.
 
 ## Recordings of your own

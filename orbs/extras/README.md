@@ -30,7 +30,7 @@ draw_scene(edit r, view, houses + crowd(men, [one], eye.from))
 
 | | |
 |---|---|
-| made once | `folk_of` `move_of` `move_seconds` |
+| made once | `folk_of` `move_of` `folk_move_seconds` |
 | one of them | `extra` `dye_of` `now_does` `moved_on` |
 | to draw | `crowd` `held_one` `held_ones` |
 | who minds something | `no_heed` `heed_mixed` `bent_to` |
