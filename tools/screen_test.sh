@@ -114,6 +114,8 @@ layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"
 
 # What lies behind other windows is to be done with its test all the same.
 export ORION_AWAKE=1
+# And a slow computer draws the same pictures as a quick one: less light in the middle of a test is another picture.
+export ORION_STEADY=1
 
 while read -r name most last; do
     asked "$name" || continue
