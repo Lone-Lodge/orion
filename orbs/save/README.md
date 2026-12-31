@@ -46,9 +46,9 @@ saved game stays as it was:
 > `Monster.hunger` is new, and this saved game is from before it; say what it was then, as in
 > "Monster.hunger = 0"
 
-A new `maybe` is `none`, and a new list or table is empty. **Keep a saved game from every
-version that is handed out** and open it in a test: that is how a forgotten line is found by you
-and not by somebody who plays.
+A new `maybe` is `none`, and a new list or table is empty. A game with `engine` gets this
+tried by itself: `orbit package` lays a new game as that version keeps it in `saves`, and `orbit test` opens them all,
+so that a forgotten line is found by you and not by somebody who plays.
 
 A saved game that did not open is not lost when the game goes on without it. The first
 `save_game` under the same name sets the old one aside, as `Island/evening (not opened 1)`, and a later version that has
