@@ -12,7 +12,7 @@ draw_scene(edit r, v, scene + fireside_drawn(f, v))
 
 - **`guest(garb, seed, at, way, moves)`**: `seed` is who it is, and always the same face. `moves` is `sit`, `sit_talk`, `stand`, `rests`, `talk`,
   `kneel`, `drink` or `walk`. Who sits wants something to sit on that is 0.42 metres high.
-- **`weathered(seed)`** is a face of `face` with soot, sweat and years on it, for one's own figures.
+- **`weathered_face(seed)`** is a face of `face` with soot, sweat and years on it, for one's own figures.
 - A head is 14,000 corners bent on the processor and 36,000 hairs: a handful of people, and never a crowd. Beyond 40 metres they have none.
 
 ## Where the bodies are from
