@@ -50,4 +50,5 @@ see waits waits
 CANNOT_WAIT=1 see waits waits
 see front front
 CANNOT_WAIT=1 see front front
+FINGERS=1 see front front
 see devtools devtools

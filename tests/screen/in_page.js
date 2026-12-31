@@ -19,7 +19,7 @@ async function inPage(folder, viewport, tests) {
   const how = process.env.IN_WINDOW ? ['--use-gl=angle', '--use-angle=gl', '--ignore-gpu-blocklist'] : ['--use-webgpu-adapter=swiftshader', '--use-angle=vulkan', '--enable-features=Vulkan,DefaultANGLEVulkan,VulkanFromANGLE'];
   const browser = await chromium.launch({ channel: 'chromium', headless: !process.env.IN_WINDOW, args: ['--no-sandbox', '--enable-unsafe-webgpu', ...how] });
   try {
-    const page = await browser.newPage({ viewport });
+    const page = await browser.newPage({ viewport, hasTouch: !!process.env.FINGERS });
     page.on('pageerror', (e) => says('nothing goes wrong', false, e.message));
     // As Safari on an iPad before iPadOS 27, where a program cannot stand and wait for the card.
     if (process.env.CANNOT_WAIT) await page.addInitScript(() => { delete WebAssembly.Suspending; delete WebAssembly.promising; delete globalThis.ImageDecoder; });
