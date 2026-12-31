@@ -15,7 +15,7 @@ draw_scene(edit r, v, [ground] + wood_round(edit w, v.eye.from, v.time, high_at,
 | | |
 |---|---|
 | bring in | `oldwood` `load_more`, or `timber` on another core and then `oldwood_of` |
-| draw | `wood_round` `wood_floor` `wood_crag` `grow_anew` `far_firs` `firs_from` `far_shrubs` |
+| draw | `wood_round` `wood_floor` `wood_crag` `wood_hewn` `grow_anew` `far_firs` `firs_from` `far_shrubs` |
 | by hand | `plant_one` `Lying` `lying` `on_slope` |
 | light | `wood_light` `wood_fog` |
 | a look of your own | `stand_tree` `stand_plant` `Blown` |
@@ -43,6 +43,7 @@ The world [`wildwood`](../wildwood/README.md) has it all round.
 - `lying` is logs, stumps, roots and rocks by hand, one list for each kind however many there are.
 - `wood_floor` paints the ground with photographed needles and moss, trodden earth and old snow. `on` of a corner says how trodden
   it is there and how much of a roof is over it, each from 0 to 1.
+- `wood_hewn` paints hewn stone that has stood outside for hundreds of years. `on.x` of its corners says how open it is there.
 - `wood_crag` paints rock of your own making: beds, cracks, moss where it faces up, snow, and water that seeps down inside. What is `dry` has no snow.
 
 - `Render.fault` is what decides how much the card gets to do: 1.2 is as fine as can be seen, 1.8 a

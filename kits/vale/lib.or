@@ -4,6 +4,7 @@
 #   land_at  open_at  wood_open           how high the ground is, and how free of trees
 #   vale_materials  vale_ground           the ground as it is drawn, in one model
 #   glades  in_glade  beside_path         where it opens
+#   fought_at                             where two hosts have trodden the ground
 #   wood_places                           where trees stand far off
 #   brook  brook_over                    a brook over the path, and how deep it is at a place
 #   vale_crags                            crags beside the path
@@ -11,6 +12,7 @@
 #   CavePlant  cave_growth  cave_ice         what grows on it, and its icicles
 #   way_lanterns  vale_fence              the lanterns and the old fence up to the gate
 #   vale_hearth                           wood laid for a large fire
+#   kings_hall                            where the ruin with the seated kings of `kings` stands
 #   vale_strewn                           rocks, fallen trunks, stumps and roots, for `oldwood`
 #   vale_bars  bar_near                   what one can not go through, for what is steered without `physics`
 #
@@ -18,6 +20,7 @@
 
 use fair (town_high, town_middle, town_round)
 use gpu
+use kings (Hall, hall_floor, hall_free, hall_place, hall_stubs, in_hall)
 use material
 use math
 use oldwood (Lying)
@@ -118,7 +121,28 @@ define shaped(p: Vec3) -> f32:
     in_valley = by_the_brook(p, off, wild) + ridge_at(p.z, off)
     # Up behind the town too, as its upper streets lie higher.
     outside = eased(town_round + 0.6, town_round + 27, town)
-    in_valley * outside + town_high(0, 30) * eased(19, 32, p.z) * (1 - outside)
+    hall_floor(stood_hall, p, in_valley) * outside + town_high(0, 30) * eased(19, 32, p.z) * (1 - outside)
+
+# --- The hall of the kings ---
+
+# It is cut into the slope above the path, and its stair comes down to it. One sees it from the wood before one is there.
+hall_z = -432.0
+# no example: see `test_one_can_ride_all_the_way`
+public define kings_hall() -> Hall: stood_hall
+
+stood_hall = hall_there()
+
+define hall_there() -> Hall:
+    way = path_way(hall_z)
+    Hall{at: vec3(path_x(hall_z) + 40 * way.z, path_y(hall_z) + 6.6, hall_z - 40 * way.x), out: vec3(0 - way.z, 0, way.x)}
+
+# How free of trees it is there, and in the opening from the path up in the wood where one sees it first: 1 is quite free.
+define hall_open(p: Vec3) -> f32:
+    q = in_hall(stood_hall, p)
+    if abs(q.x) > 60 or q.z < -24 or q.z > 45: return 0
+    line = 1 - eased(5, 10, from_line(p, path_at(hall_z - 42), hall_place(stood_hall, vec3(-4, 0, 10))))
+    front = 1 - eased(12, 20, sqrt(q.x * q.x + (q.z - 24) * (q.z - 24)))
+    max(hall_free(stood_hall, p), 0.6 * max(line, front))
 
 # --- The brook ---
 
@@ -359,14 +383,21 @@ public define beside_path(z: f32, off: f32) -> Vec3:
     p = vec3(path_x(z) + off, 0, z)
     vec3(p.x, land_at(p), z)
 
-# 1 in the middle of a glade, and 0 among the trees.
+# 1 in the middle of a glade and in the hall of the kings, and 0 among the trees.
 public define in_glade(x: f32, z: f32) -> f32:
     example in_glade(0, 0) is 0
-    edit out: f32 = 0
+    edit out = hall_free(stood_hall, vec3(x, 0, z))
     loop g in round_glades:
         far = sqrt((x - g.x) * (x - g.x) + (z - g.y) * (z - g.y))
         if far < g.z * 1.1: out = max(out, 1 - eased(g.z * 0.7, g.z * 1.1, far + 5 * (noise(vec3(x * 0.12, 3, z * 0.12)) - 0.5)))
     out
+
+# How much two hosts have trodden the ground there, from 0 to 1: most of the large glade, and out to an edge that is nowhere straight.
+public define fought_at(p: Vec3) -> f32:
+    example fought_at(vec3(0, 0, 0)) is 0
+    g = round_glades[1]
+    far = sqrt((p.x - g.x) * (p.x - g.x) + (p.z - g.y) * (p.z - g.y))
+    if far > g.z then 0 else 1 - eased(g.z * 0.55, g.z * 0.95, far + 9 * (noise(vec3(p.x * 0.13, 61, p.z * 0.13)) - 0.5))
 
 # The same as `glades`, worked out once: x, z and how wide.
 round_glades = glades_round()
@@ -399,7 +430,7 @@ public define open_at(p: Vec3) -> f32:
     town = from_town(p.x, p.z)
     aside = abs(off_path(p))
     free = if p.z < 0 and p.z > far_end - 20 then 1 - eased(2.4, 4.6, aside) else 0
-    seen = seen_from_there(p)
+    seen = max(seen_from_there(p), hall_open(p))
     glade = eased(0.66, 0.76, noise(vec3(p.x * 0.03, 6, p.z * 0.03)))
     max(max(max(max(max(free, under_rock(p)), brook_open(p)), in_glade(p.x, p.z)), 1 - eased(56, 68, town)), max(seen, glade * 0.6))
 
@@ -415,7 +446,8 @@ public define wood_open(x: f32, z: f32) -> f32:
     free = if z < 0 and z > far_end - 20 then 1 - eased(1.4, 4.4, abs(off_path(p))) else 0
     seen = seen_from_there(p)
     glade = eased(0.66, 0.76, noise(vec3(x * 0.03, 6, z * 0.03)))
-    max(max(max(max(free, under_rock(p)), brook_open(p)), 1 - eased(52, 82, town)), 0.55 * max(max(seen, glade), min(in_glade(x, z) * 2, 1)))
+    hall = hall_open(p)
+    max(max(max(max(max(free, max(0.9 * fought_at(p), if hall > 0.6 then hall else hall * 0.9)), under_rock(p)), brook_open(p)), 1 - eased(52, 82, town)), 0.55 * max(max(seen, glade), min(in_glade(x, z) * 2, 1)))
 
 # --- What the ground is made of ---
 
@@ -516,8 +548,11 @@ public define vale_ground() -> Copies:
             # In the town it lies under the ground of `burgh`.
             y = laid_high[j * across + i] - (if town < town_round then 0.7 else 0)
             # It never snows in the cave, and nothing grows there: it is trodden earth all over.
-            trod = max(max(if z < 0 then worn_at(p) else 0, 1 - eased(46, 58, town)), dry_at(p))
-            g.corners = append(g.corners, Corner{at: vec3(p.x, y, z), facing: slope_at(p), on: vec2(trod, dry_at(p))})
+            # Where they have fought it is mud and trampled snow in patches, and more snow lies there than under the trees.
+            fought = fought_at(p)
+            mud = fought * eased(0.4, 0.62, noise(vec3(p.x * 0.16, 63, p.z * 0.16)) * 0.6 + noise(vec3(p.x * 0.5, 65, p.z * 0.5)) * 0.4)
+            trod = max(max(max(if z < 0 then worn_at(p) else 0, mud * 0.85), 1 - eased(46, 58, town)), dry_at(p))
+            g.corners = append(g.corners, Corner{at: vec3(p.x, y, z), facing: slope_at(p), on: vec2(trod, dry_at(p) - 0.5 * fought)})
     loop j in 0 until length(rows) - 1:
         loop i in 0 until across - 1:
             a = j * across + i
@@ -884,7 +919,8 @@ public define vale_bars() -> list of Bar:
     rails = loop f in fences(): collect Bar{a: f.a, b: f.b, thick: 0.08}
     logs = loop t in trunks(): collect Bar{a: t.a, b: t.b, thick: t.thick, high: t.thick * 2}
     stubs = loop p in stumps(): collect Bar{a: p, b: p, thick: 0.45, high: 0.5}
-    stones + posts + rails + logs + stubs + cave_bars() + (loop q in cave_growth() where q.dead: collect Bar{a: q.at, b: q.at, thick: 0.2, high: 5}) + (loop c in crags(): collect Bar{a: c.at, b: c.at, thick: c.size * 0.82, high: c.size})
+    hall = loop s in hall_stubs(stood_hall): collect Bar{a: s.a, b: s.b, thick: s.thick, high: s.high}
+    hall + stones + posts + rails + logs + stubs + cave_bars() + (loop q in cave_growth() where q.dead: collect Bar{a: q.at, b: q.at, thick: 0.2, high: 5}) + (loop c in crags(): collect Bar{a: c.at, b: c.at, thick: c.size * 0.82, high: c.size})
 
 # Whether one of them is within `room` metres of `p`, seen from above.
 public define bar_near(all: list of Bar, p: Vec3, room: f32) -> truth:

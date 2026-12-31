@@ -17,6 +17,7 @@ draw_scene(edit r, v, [wood_floor(w, vale_ground()), vale_fence(m)] + lying(w, v
 - **`vale_bars` is what one can not go through**: rocks, posts, fences, stumps and fallen trunks. `bar_near` asks whether one is close.
 - **`vale_ground` is the land** as one model, and `wood_floor` of `oldwood` paints it.
 - **`vale_strewn` is what lies there**: a sunken boulder here and there, stones at crags and brook, fallen trunks, stumps, and roots along the path, drawn by `lying` of `oldwood`.
+- **`kings_hall` is where the ruin of [`kings`](../kings) stands**: the land is cut for it, and the wood opens so that one sees it from the path.
 - **`brook` is a brook over the path** at `brook_at`, with stones in it. `brook_over` is how deep it is at a place: who treads there splashes.
 - **`cave_rock` is the rock that the path goes in under** just before the look-out, painted by `wood_crag` of `oldwood`. `under_rock` says where it is.
 - `vale_hearth` is wood laid for a fire in a ring of stones.

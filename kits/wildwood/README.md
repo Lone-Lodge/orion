@@ -21,8 +21,9 @@ draw_scene(edit r, seen.view, seen.copies)
   round trees and people by itself.
 - `wildwood_stand(edit w, -196, 5)` puts one on one's feet instead, and `wildwood_walks(edit w, WoodWalker{at: .., eye: ..}, dt)` lets the world go on round who walks there.
   `wood_ground` and `wildwood_firm` are the land and what stands firm on it, for [`adventure`](../../orbs/adventure/README.md).
+- `w.hour` is what o'clock it is when one rides or walks: `wood_hour_after` counts it on, and `night_at` says how much of a night it is.
 - `wood_underfoot(at)` is what one treads on there, and `w.treads` where the hooves came down since somebody emptied it.
 - `wood_place("bell ringer")` is a place that stays where it is when the rest is made over, for what a game puts there.
 - `new_wildwood(coarse: true)` has smaller pictures and fewer plants. `people` and `foes` are how many there are.
-- It is made of [`oldwood`](../oldwood/README.md), [`peaks`](../peaks/README.md), [`vale`](../vale/README.md), [`fair`](../fair/README.md), [`bulwark`](../bulwark/README.md), [`villagers`](../villagers/README.md),
+- It is made of [`oldwood`](../oldwood/README.md), [`peaks`](../peaks/README.md), [`vale`](../vale/README.md), [`fair`](../fair/README.md), [`bulwark`](../bulwark/README.md), [`kings`](../kings/README.md), [`villagers`](../villagers/README.md),
   [`saddled`](../saddled/README.md), [`wildlife`](../wildlife/README.md) and [`horde`](../horde/README.md).
