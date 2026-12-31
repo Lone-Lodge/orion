@@ -19,6 +19,7 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
 | `number`, `text`, `truth`, `table of T`, `list of T` | `int`, `float`, `str`, `bool`, `Map` |
 | `some` / `none`, `ok` / `error` | `Some`, `None`, `Ok`, `Err` |
 | `length(xs)`, `xs = append(xs, v)`, `part(s, a, b)` | `len`, `xs.push(v)`, `s[a:b]` |
+| `if let some(v) = find(x): ..` | a `choose` with `none then _ = 0` |
 | `1 to 9 then`, `(some(x), none) then`, `ball(r) \| box(r) then` | nested `if` |
 | `type Hero: name: text, hp: number = 100`, `Hero{name}` | a function that fills in |
 | `sorted(xs)`, `sort_by(xs, (a, b): a.hp < b.hp)` | `xs.sort()`, `key=` |

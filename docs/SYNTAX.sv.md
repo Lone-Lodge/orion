@@ -62,6 +62,9 @@ och i en med bara `result T` blir det en text. Efter `as` betyder `or` som annar
 
 `find(namn) or "ingen"` ger det som finns i en `maybe` eller en `result`, annars det som står efter `or`. Det räknas ut bara
 när det behövs, och flera i rad frågas i tur och ordning: `mitt(x) or ditt(x) or 0`.
+`if let some(hjälte) = find(namn): läk(edit hjälte)` gör något bara när det finns en, och tar ut den. Skriv det i stället för
+ett `choose` där den andra grenen inte gör något. `else` går bra efter, och det går lika bra med `ok(v)`, `error(varför)` och egna val.
+
 Funktionerna ÖVER dem (`unwrap_or`, `is_some`, `err_msg`) ligger kvar bakom `use option` / `use result`.
 
 En tables **element är dess nyckel**. `table of T` säger vad värdena är, precis som
