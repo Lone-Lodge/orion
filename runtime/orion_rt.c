@@ -28,7 +28,9 @@
 #include <sys/stat.h>
 #if !defined(_WIN32)
 #include <poll.h>       /* the scheduler waits on parked sockets with one poll */
+#include <fcntl.h>
 #endif
+#include <time.h>
 #endif
 
 /* ---- Console: color capability + VT enable --------------------------
@@ -1327,13 +1329,64 @@ const char *host_lines_of(const char *path, const char *heads) {
  * result were both discarded, so a full disk or a failed flush answered
  * "written" - and a caller that stores content under the hash of what it
  * MEANT to write then has a truncated file under a valid name. */
-__attribute__((weak)) long long orion_file_write(const char *path, const char *content) {
-    FILE *fp = fopen(path, "wb");
-    if (!fp) return 0;
+static int file_put(FILE *fp, const char *content) {
     size_t want = (size_t)orion_tlen_c(content);
     size_t put = fwrite(content, 1, want, fp);
     int closed = fclose(fp);
-    return (put == want && closed == 0) ? 1 : 0;
+    return put == want && closed == 0;
+}
+#if !defined(__wasm__)
+/* A file that is there is not emptied first: the new one is written beside it, as `<path>.part`, and takes its place when it is whole. So a
+ * program that is stopped in the middle, or a disk that is full, leaves the one there was. 1 written, 0 not, -1 it must be written where
+ * it lies: it is new, or no plain file of ours, or has another name too, or somebody else writes it or holds it open. */
+#if defined(_WIN32)
+__declspec(dllimport) int __stdcall ReplaceFileA(const char *path, const char *fresh, const char *old, unsigned long how, void *a, void *b);
+#endif
+static int file_write_beside(const char *path, const char *content) {
+    struct stat was, left;
+    char part[4096];
+    if (stat(path, &was) != 0 || (was.st_mode & S_IFMT) != S_IFREG || was.st_size == 0) return -1;
+    if (snprintf(part, sizeof part, "%s.part", path) >= (int)sizeof part) return -1;
+    /* What somebody left who was stopped. */
+    if (stat(part, &left) == 0 && time(NULL) - left.st_mtime > 10) remove(part);
+#if defined(_WIN32)
+    int file = _open(part, _O_CREAT | _O_EXCL | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+    FILE *fp = file < 0 ? NULL : _fdopen(file, "wb");
+#else
+    if (lstat(path, &left) != 0 || S_ISLNK(left.st_mode) || was.st_nlink != 1 || was.st_uid != geteuid() || access(path, W_OK) != 0) return -1;
+    int file = open(part, O_CREAT | O_EXCL | O_WRONLY, was.st_mode & 07777);
+    if (file >= 0) (void)!fchmod(file, was.st_mode & 07777);
+    FILE *fp = file < 0 ? NULL : fdopen(file, "wb");
+#endif
+    if (!fp) return -1;
+    if (!file_put(fp, content)) { remove(part); return 0; }
+#if defined(_WIN32)
+    if (ReplaceFileA(path, part, NULL, 2 /* what cannot be taken over is let be */, NULL, NULL)) return 1;
+#else
+    if (rename(part, path) == 0) return 1;
+#endif
+    remove(part);
+    return -1;
+}
+#endif
+/* A program one works in sets this. What it writes is then asked onto the disk at once, by a thread, and not when the system finds the time
+ * half a minute later: until then a file is all zeros if the current goes. */
+int orion_write_lasts;
+#if !defined(__wasm__)
+static void file_onto_disk(const char *path);
+#endif
+__attribute__((weak)) long long orion_file_write(const char *path, const char *content) {
+#if !defined(__wasm__)
+    int beside = file_write_beside(path, content);
+    if (beside == 1 && orion_write_lasts) file_onto_disk(path);
+    if (beside >= 0) return beside;
+#endif
+    FILE *fp = fopen(path, "wb");
+    if (!fp || !file_put(fp, content)) return 0;
+#if !defined(__wasm__)
+    if (orion_write_lasts) file_onto_disk(path);
+#endif
+    return 1;
 }
 
 /* Where every stop goes by: `orbit debug` and F5 in an editor break here. */
@@ -2442,6 +2495,13 @@ static FILE *file_to_read(const char *path) {
             while (end > 0 && at[end - 1] != '/' && at[end - 1] != '\\') end--;
             snprintf(at + end, sizeof at - end, "%s", path);
             file = fopen(at, "rb");
+#ifdef __APPLE__
+            /* In an app the program is in Contents/MacOS, and what goes with it in Contents/Resources. */
+            if (!file) {
+                snprintf(at + end, sizeof at - end, "../Resources/%s", path);
+                file = fopen(at, "rb");
+            }
+#endif
         }
     }
 #endif
@@ -2465,6 +2525,31 @@ static char *load_read(const char *path, long long *size) {
     *size = (long long)used;
     return bytes;
 }
+
+#if !defined(__wasm__)
+/* The large texts of a program that is handed out lie in files beside it, so that a new version of the code is not
+ * all of it to fetch again (`with_large_beside` in tools/orbit.or). Each is read the first time it is used.
+ * `text` has room for its hash, its size and its bytes, as every text that is written in a program. */
+void orion_beside(char *text, long long hash, long long size, const char *path) {
+    static thread_lock turn = THREAD_LOCK_NEW;
+    long long *head = (long long *)text;
+    if (__atomic_load_n(&head[1], __ATOMIC_ACQUIRE)) return;
+    lock_take(&turn);
+    if (!head[1]) {
+        const long long begins = 13; /* "orion beside" and a line's end */
+        FILE *file = file_to_read(path);
+        int whole = file && !fseek(file, 0, SEEK_END) && ftell(file) == begins + size && !fseek(file, begins, SEEK_SET) && fread(text + 16, 1, (size_t)size, file) == (size_t)size;
+        if (file) fclose(file);
+        if (!whole) {
+            fprintf(stderr, "orion: `%s` belongs beside this program and is %s. Put the program there again with all its files\n", path, file ? "not whole" : "not there");
+            exit(1);
+        }
+        head[0] = hash;
+        __atomic_store_n(&head[1], size, __ATOMIC_RELEASE);
+    }
+    lock_give(&turn);
+}
+#endif
 
 static void load_here(long long at, char *bytes, long long size) {
     loads[at].bytes = bytes;
@@ -4983,6 +5068,35 @@ static int save_write(const char *name, const char *bytes, size_t size) {
     if (whole && save_replace(fresh, path, old)) return 1;
     remove(fresh);
     return 0;
+}
+
+static void file_flush_now(char *path) {
+#if defined(_WIN32)
+    HANDLE file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (file != INVALID_HANDLE_VALUE) { FlushFileBuffers(file); CloseHandle(file); }
+#else
+    int file = open(path, O_RDONLY | O_CLOEXEC);
+    if (file >= 0) { fsync(file); close(file); }
+#endif
+    free(path);
+}
+#if defined(_WIN32)
+static DWORD WINAPI file_flush_entry(LPVOID path) { file_flush_now((char *)path); return 0; }
+#else
+static void *file_flush_entry(void *path) { file_flush_now((char *)path); return NULL; }
+#endif
+static void file_onto_disk(const char *path) {
+    char *mine = strdup(path);
+    if (!mine) return;
+#if defined(_WIN32)
+    HANDLE thread = CreateThread(NULL, 0, file_flush_entry, mine, 0, NULL);
+    if (thread) CloseHandle(thread);
+    else file_flush_now(mine);
+#else
+    pthread_t thread;
+    if (NO_THREADS || pthread_create(&thread, NULL, file_flush_entry, mine) != 0) file_flush_now(mine);
+    else pthread_detach(thread);
+#endif
 }
 
 /* Saves on their way to the disk while the game goes on: a slow disk takes many pictures to say that it has them.

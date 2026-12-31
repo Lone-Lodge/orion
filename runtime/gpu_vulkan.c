@@ -447,6 +447,8 @@ i64 gpu_took(void) {
 
 /* ---- Memory ---- */
 static VkDeviceMemory memory_for(VkMemoryRequirements need, VkMemoryPropertyFlags want, VkMemoryPropertyFlags would_like) {
+    VkResult last = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    /* When the card's own memory is used up, the computer's is slower and still there. */
     for (int turn = 0; turn < 2; turn++) {
         VkMemoryPropertyFlags flags = turn ? want : want | would_like;
         for (uint32_t i = 0; i < memories.memoryTypeCount; i++) {
@@ -455,10 +457,11 @@ static VkDeviceMemory memory_for(VkMemoryRequirements need, VkMemoryPropertyFlag
             VkDeviceMemory memory;
             VkResult r = pvkAllocateMemory(device, &info, NULL, &memory);
             if (r == VK_SUCCESS) return memory;
-            if (turn) must(r, "give more memory");
+            last = r;
+            if (r == VK_ERROR_DEVICE_LOST) break;
         }
     }
-    must(VK_ERROR_OUT_OF_DEVICE_MEMORY, "give more memory");
+    must(last, "give more memory");
     return VK_NULL_HANDLE;
 }
 
@@ -1825,6 +1828,9 @@ i64 gpu_changes(i64 id, i64 more) { return changes_of(id, more); }
 /* ---- The window ---- */
 #include "gpu_upscale.h"
 
+static int has_window;
+static int surface_gone; /* the driver took it back: surface_follows asks for another */
+
 #ifdef __ANDROID__
 /* A telephone that lies down is "not at its best" for as long as it does. */
 #define TURNED_BY_SYSTEM 1
@@ -1839,7 +1845,8 @@ static VkResult surface_make(void) {
 
 /* The window is another one each time the app has been away. */
 static int surface_follows(void) {
-    if (surface_window == wnd_handle(1)) return 1;
+    if (surface_window == wnd_handle(1) && !surface_gone) return 1;
+    surface_gone = 0;
     pvkDeviceWaitIdle(device);
     if (swapchain) pvkDestroySwapchainKHR(device, swapchain, NULL);
     pvkDestroySurfaceKHR(instance, surface, NULL);
@@ -1851,6 +1858,38 @@ static int surface_follows(void) {
 }
 #else
 #define TURNED_BY_SYSTEM 0
+static PFN_vkGetInstanceProcAddr driver(void);
+
+static VkResult surface_make(void) {
+#ifdef _WIN32
+    PFN_vkCreateWin32SurfaceKHR open = (PFN_vkCreateWin32SurfaceKHR)driver()(instance, "vkCreateWin32SurfaceKHR");
+    VkWin32SurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, NULL, 0, (HINSTANCE)wnd_handle(0), (HWND)wnd_handle(1)};
+#else
+    PFN_vkCreateXlibSurfaceKHR open = (PFN_vkCreateXlibSurfaceKHR)driver()(instance, "vkCreateXlibSurfaceKHR");
+    VkXlibSurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR, NULL, 0, (Display *)wnd_handle(0), (Window)wnd_handle(1)};
+#endif
+    return open ? open(instance, &where, NULL, &surface) : VK_ERROR_EXTENSION_NOT_PRESENT;
+}
+
+/* The driver may take the window's surface back, as when the screens change or another program takes one of them for itself. Then a new one is
+ * asked for, and until there is one nothing is shown. */
+static int surface_follows(void) {
+    static double tried;
+    if (!surface_gone) return 1;
+    if (ms_now() - tried < 100) return 0;
+    tried = ms_now();
+    between_end();
+    pvkDeviceWaitIdle(device);
+    if (swapchain) pvkDestroySwapchainKHR(device, swapchain, NULL);
+    swapchain = VK_NULL_HANDLE;
+    swap_width = 0;
+    VkSurfaceKHR old = surface;
+    if (old) pvkDestroySurfaceKHR(instance, old, NULL);
+    surface = VK_NULL_HANDLE;
+    VkBool32 shows = VK_FALSE;
+    if (surface_make() == VK_SUCCESS && pvkGetPhysicalDeviceSurfaceSupportKHR(physical, family, surface, &shows) == VK_SUCCESS && shows) surface_gone = 0;
+    return !surface_gone;
+}
 #endif
 
 static PFN_vkGetInstanceProcAddr driver(void);
@@ -1886,6 +1925,17 @@ i64 gpu_memory(i64 all) {
     for (uint32_t i = 0; i < memories.memoryHeapCount; i++)
         if (memories.memoryHeaps[i].flags & 1 /* the card's own */) sum += all ? now.may[i] : now.has[i];
     return (i64)(sum / 1000000);
+}
+
+/* How much memory the card has of its own, in millions of bytes, and 1 for one that shares the computer's. 0 for the software card, which only
+ * tests are drawn on. */
+i64 gpu_own_memory(void) {
+    VkDeviceSize most = 0;
+    if (!device || card.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) return 0;
+    if (card.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) return 1;
+    for (uint32_t i = 0; i < memories.memoryHeapCount; i++)
+        if (memories.memoryHeaps[i].flags & 1 && memories.memoryHeaps[i].size > most) most = memories.memoryHeaps[i].size;
+    return (i64)(most / 1000000);
 }
 
 /* In how many places at most a surface is read that is seen aslant: 1, 2, 4, 8 or 16. Answers whether the card has a choice. */
@@ -1924,7 +1974,7 @@ i64 gpu_in_step(i64 on) {
 static int swapchain_make(void) {
     VkSurfaceCapabilitiesKHR can;
     VkResult seen = pvkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, &can);
-    if (seen == VK_ERROR_SURFACE_LOST_KHR) return 0; /* the window has just been closed */
+    if (seen == VK_ERROR_SURFACE_LOST_KHR) return surface_gone = 1, 0; /* or the window has just been closed */
     must(seen, "look at the window");
     uint32_t w = can.currentExtent.width == UINT32_MAX ? (uint32_t)wnd_width() : can.currentExtent.width;
     uint32_t h = can.currentExtent.height == UINT32_MAX ? (uint32_t)wnd_height() : can.currentExtent.height;
@@ -1970,7 +2020,11 @@ static int swapchain_make(void) {
         info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
         between_begin(&info);
     }
-    if (!between_on) must(pvkCreateSwapchainKHR(device, &info, NULL, &swapchain), "show pictures in the window");
+    if (!between_on) {
+        VkResult made = pvkCreateSwapchainKHR(device, &info, NULL, &swapchain);
+        if (made == VK_ERROR_SURFACE_LOST_KHR || made == VK_ERROR_NATIVE_WINDOW_IN_USE_KHR) return swapchain = old, surface_gone = 1, 0;
+        must(made, "show pictures in the window");
+    }
     if (old) pvkDestroySwapchainKHR(device, old, NULL);
     swap_count = 16;
     must(pvkGetSwapchainImagesKHR(device, swapchain, &swap_count, swap_images), "show pictures in the window");
@@ -2109,16 +2163,14 @@ static void show_picture(void) {
     if (clear_wanted) pass_begin(1);
     pass_end();
     /* A program may close its window in the middle of a picture. */
-    if (!surface || !wnd_handle(1) || is_let_be) {
+    if (!has_window || !wnd_handle(1) || is_let_be) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 0);
         return;
     }
-#ifdef __ANDROID__
     if (!surface_follows()) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
         return;
     }
-#endif
     /* The picture may have another size than the window has by now: it is stretched. */
     if ((!swapchain || swap_width != wnd_width() || swap_height != wnd_height() || swap_out_of_step != out_of_step || between_changes()) && !swapchain_make()) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
@@ -2130,6 +2182,7 @@ static void show_picture(void) {
     VkResult r = WAIT(pvkAcquireNextImageKHR(device, swapchain, UINT64_MAX, m->ready, VK_NULL_HANDLE, &which));
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR) {
         send(VK_NULL_HANDLE, VK_NULL_HANDLE, 1);
+        surface_gone = r == VK_ERROR_SURFACE_LOST_KHR;
         swap_width = 0;
         return;
     }
@@ -2150,6 +2203,7 @@ static void show_picture(void) {
     VkPresentInfoKHR show = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &swap_done[which], 1, &swapchain, &which, NULL};
     shown_as(&show);
     r = WAIT(pvkQueuePresentKHR(queue, &show));
+    if (r == VK_ERROR_SURFACE_LOST_KHR) surface_gone = 1;
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || (r == VK_SUBOPTIMAL_KHR && !TURNED_BY_SYSTEM)) swap_width = 0;
     else must(r, "show pictures in the window");
 }
@@ -2433,19 +2487,13 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
         names_out = naming && names && *names == '1';
     }
     if (with_window) {
+        has_window = 1;
         VK_SURFACE(VK_FIND)
 #ifdef __ANDROID__
         surface_open = (PFN_vkCreateAndroidSurfaceKHR)find(instance, "vkCreateAndroidSurfaceKHR");
         if (!surface_open || surface_make() != VK_SUCCESS) return fail("the graphics driver cannot draw in this window");
 #else
-#ifdef _WIN32
-        PFN_vkCreateWin32SurfaceKHR open = (PFN_vkCreateWin32SurfaceKHR)find(instance, "vkCreateWin32SurfaceKHR");
-        VkWin32SurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, NULL, 0, (HINSTANCE)wnd_handle(0), (HWND)wnd_handle(1)};
-#else
-        PFN_vkCreateXlibSurfaceKHR open = (PFN_vkCreateXlibSurfaceKHR)find(instance, "vkCreateXlibSurfaceKHR");
-        VkXlibSurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR, NULL, 0, (Display *)wnd_handle(0), (Window)wnd_handle(1)};
-#endif
-        if (!open || open(instance, &where, NULL, &surface) != VK_SUCCESS) return fail("the graphics driver cannot draw in this window");
+        if (surface_make() != VK_SUCCESS) return fail("the graphics driver cannot draw in this window");
 #endif
     }
     if (!card_choose()) return fail("no graphics card here has Vulkan 1.1; a newer driver may help");
