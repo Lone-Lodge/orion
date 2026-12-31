@@ -35,7 +35,8 @@ external define stop_with(why: text) -> int
 # A mesh that lies on the card. No corner is farther from its middle than `reach`; 0 says
 # that it is not known, and then it is drawn whether it is seen or not. `cut` is there for
 # one of `fine_model`: its pieces, and how many they are.
-public type Model: corners: Given, faces: Given, count: number, reach: f32, cut: maybe CutUp
+# Forms with a fault of `hollow` metres or more are only what is seen from outside.
+public type Model: corners: Given, faces: Given, count: number, reach: f32, cut: maybe CutUp, hollow: f32 = 1000000
 
 # `bundles` tells of 32 pieces at a time (`bundles_of`), and `count` is how many pieces there are.
 public type CutUp: pieces: Given, bundles: Given, count: number, slides: truth
@@ -4015,8 +4016,9 @@ define put_together(f: Flat, drawn: Picture, last: Last) -> Vec4:
 
 # What decides whether a thing is seen: six planes that it has to be inside of, and how
 # small it may be, `least` for every metre away and `least_flat` wherever it is. `eye` is
-# that of the picture also when it is the sun that looks.
-type Sight: left: Vec4, right: Vec4, under: Vec4, over: Vec4, near: Vec4, far: Vec4, eye: Vec3, least: f32, least_flat: f32, reach: f32, from: f32, until: f32, corners: u32, count: u32, off: f32, off_flat: f32, across: f32, down: f32, room: u32, bent: u32, leaves: f32
+# that of the picture also when it is the sun that looks. `hollows` is 0 for light that is reckoned inside of houses too: a form
+# that only has an outside would let the sky in there.
+type Sight: left: Vec4, right: Vec4, under: Vec4, over: Vec4, near: Vec4, far: Vec4, eye: Vec3, least: f32, least_flat: f32, reach: f32, from: f32, until: f32, corners: u32, count: u32, off: f32, off_flat: f32, across: f32, down: f32, room: u32, bent: u32, leaves: f32, hollows: f32
 
 define sight_of(seen: Mat4, eye: Vec3, least: f32, least_flat: f32, off: f32, off_flat: f32) -> Sight:
     x = vec4(seen.a.x, seen.b.x, seen.c.x, seen.d.x)
@@ -4024,7 +4026,7 @@ define sight_of(seen: Mat4, eye: Vec3, least: f32, least_flat: f32, off: f32, of
     z = vec4(seen.a.z, seen.b.z, seen.c.z, seen.d.z)
     w = vec4(seen.a.w, seen.b.w, seen.c.w, seen.d.w)
     Sight{left: plane(add4(w, x)), right: plane(add4(w, scale4(x, -1))), under: plane(add4(w, y)), over: plane(add4(w, scale4(y, -1))),
-        near: plane(z), far: plane(add4(w, scale4(z, -1))), eye: eye, least: least, least_flat: least_flat, reach: 0, from: 0, until: 0, corners: 0, count: 0, off: off, off_flat: off_flat, across: 0, down: 0, room: 0, bent: 0, leaves: 1}
+        near: plane(z), far: plane(add4(w, scale4(z, -1))), eye: eye, least: least, least_flat: least_flat, reach: 0, from: 0, until: 0, corners: 0, count: 0, off: off, off_flat: off_flat, across: 0, down: 0, room: 0, bent: 0, leaves: 1, hollows: 1}
 
 define plane(p: Vec4) -> Vec4:
     scale4(p, 1 / max(magnitude(vec3(p.x, p.y, p.z)), 0.000001))
@@ -5569,11 +5571,15 @@ define nothing_of(c: Copies) -> Copies: Copies{..c, items: Given{..c.items, coun
 # `leaves` is how many times farther off pieces may be where they are leaves: nobody can tell which leaf
 # threw which spot of shadow, and a forest has all but nothing else to draw for the sun.
 define sight_for(c: Copies, sight: Sight) -> Sight:
-    Sight{..sight, off_flat: if has(c.more, "leafy") then sight.off_flat * sight.leaves else sight.off_flat, reach: c.model.reach, from: c.from, until: if c.until >= far_away then 1000000 else c.until, corners: c.model.count as u32, bent: if has(c.more, "bent") then sight.bent else 0}
+    Sight{..sight, off_flat: flat_fault(c, sight), reach: c.model.reach, from: c.from, until: if c.until >= far_away then 1000000 else c.until, corners: c.model.count as u32, bent: if has(c.more, "bent") then sight.bent else 0}
+
+define flat_fault(c: Copies, sight: Sight) -> f32:
+    most = if has(c.more, "leafy") then sight.off_flat * sight.leaves else sight.off_flat
+    if sight.hollows > 0 then most else min(most, c.model.hollow * 0.99)
 
 define no_sight() -> Sight:
     nowhere = vec4(0, 0, 0, 0)
-    Sight{left: nowhere, right: nowhere, under: nowhere, over: nowhere, near: nowhere, far: nowhere, eye: vec3(0, 0, 0), least: 0, least_flat: 0, reach: 0, from: 0, until: 0, corners: 0, count: 0, off: 0, off_flat: 0, across: 0, down: 0, room: 0, bent: 0, leaves: 1}
+    Sight{left: nowhere, right: nowhere, under: nowhere, over: nowhere, near: nowhere, far: nowhere, eye: vec3(0, 0, 0), least: 0, least_flat: 0, reach: 0, from: 0, until: 0, corners: 0, count: 0, off: 0, off_flat: 0, across: 0, down: 0, room: 0, bent: 0, leaves: 1, hollows: 1}
 
 # How large a fault a form may have, in metres for each metre it is away. A slow card takes coarser forms, draws fewer pixels and is asked for
 # less detail: each of them is fair, but together they would make a leaf as large as a hand. So it is no more than so many pixels of the screen
@@ -7156,7 +7162,7 @@ define draw_seen(edit r: Render, v: View, air: Air, s: Slot, faces: list of numb
     seen = if length(faces) is 1 then seen_by_lamp(s.at, s.reach, faces[0]) else mat_times(mat_flat(s.reach * 2, s.reach * 2, 0, s.reach * 2), mat_view(add(s.at, vec3(0, 0, s.reach)), s.at, vec3(0, 1, 0)))
     reached = in_sight(only_within(all, distance(v.eye.from, s.at) + s.reach), sight_of(seen, v.eye.from, 0, 0, 0, 0))
     # What is smaller than a pixel where the light ends is left out, but nothing close to it.
-    sort_out(edit r, reached, Sight{..sight_of(seen, v.eye.from, 0, pixel * 0.12, 0, pixel * 0.25), leaves: 8}, true)
+    sort_out(edit r, reached, Sight{..sight_of(seen, v.eye.from, 0, pixel * 0.12, 0, pixel * 0.25), leaves: 8, hollows: 0}, true)
     if slot >= 0: draw_on(r.lit_by.shade)
     else:
         draw_on(r.lit_by.rough)
@@ -7640,7 +7646,7 @@ define draw_layers(edit r: Render, edit w: Round, air: Air, all: list of Copies,
     # over a whole number of turns.
     high = first + ceil((low.y - first) / grid_layers) * grid_layers
     corner = vec3(low.x * cell, high * cell, low.z * cell)
-    sight = sight_of(from_above(corner, wide, cell * count), air.eye, 0, cell * 0.3, 0, cell * 0.3)
+    sight = Sight{..sight_of(from_above(corner, wide, cell * count), air.eye, 0, cell * 0.3, 0, cell * 0.3), hollows: 0}
     there_is = in_sight(all, sight)
     sort_out(edit r, there_is, sight, true)
     all_quiet = not any(r.lit_by.kept, (k: KeptList) -> truth: k.quiet is 0)
@@ -8098,6 +8104,14 @@ define test_a_bundle_is_passed_by_only_when_all_of_it_is():
                 require ((word >> j & 1) is 1) is here
                 if here: drawn += 1
     require drawn > 50 and asked * 4 < length(items) * length(bundles) * 2
+
+# A town far off is only what one sees from outside. The blocks of light and the lamps stand inside of its houses, and must have the walls.
+define test_light_in_a_house_never_has_a_form_without_rooms():
+    town = copies(Model{corners: nothing_given, faces: nothing_given, count: 0, reach: 1, cut: none, hollow: 0.06}, nothing_given, matte)
+    wide = Sight{..no_sight(), off_flat: 0.15}
+    require flat_fault(town, wide) > 0.06
+    require flat_fault(town, Sight{..wide, hollows: 0}) < 0.06
+    require flat_fault(town, Sight{..wide, off_flat: 0.02, hollows: 0}) < 0.021
 
 # What comes instead of a piece begins with 0 just when that ends with 1, wherever one goes.
 define test_a_piece_has_gone_all_the_way_when_it_is_taken_over():
