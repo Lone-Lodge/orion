@@ -488,15 +488,9 @@ define apart_again(edit now: list of f32, loud_at: number, angle_at: number, hal
     loop i in 0 until half:
         loud = now[loud_at + i]
         angle = now[angle_at + i]
-        if loud > 0:
-            if angle > 0: now[angle_at + i] = loud - angle
-            else:
-                now[angle_at + i] = loud
-                now[loud_at + i] = loud + angle
-        else if angle > 0: now[angle_at + i] = loud + angle
-        else:
-            now[angle_at + i] = loud
-            now[loud_at + i] = loud - angle
+        off: f32 = if loud > 0 then angle else 0 - angle
+        now[loud_at + i] = if angle > 0 then loud else loud + off
+        now[angle_at + i] = if angle > 0 then loud - off else loud
 
 # --- The floor ---
 
@@ -669,9 +663,15 @@ define turns_for(half: number) -> Turns:
     loop n in 0 until quarter:
         t.twist_x = append(t.twist_x, ogg_wave((8 * n + 1) / (16.0 * half) + 0.25))
         t.twist_y = append(t.twist_y, 0 - ogg_wave((8 * n + 1) / (16.0 * half)))
-    loop n in 0 until quarter // 2:
-        t.root_x = append(t.root_x, ogg_wave(n / (quarter * 1.0) + 0.25))
-        t.root_y = append(t.root_y, 0 - ogg_wave(n / (quarter * 1.0)))
+    # Those of a round lie together, the round for groups of `size` from place `size`.
+    t.root_x = [0]
+    t.root_y = [0]
+    edit size = 1
+    loop while size < quarter:
+        loop i in 0 until size:
+            t.root_x = append(t.root_x, ogg_wave(i / (size * 2.0) + 0.25))
+            t.root_y = append(t.root_y, 0 - ogg_wave(i / (size * 2.0)))
+        size = size * 2
     loop n in 0 until quarter:
         edit back = 0
         edit left = n
@@ -699,30 +699,52 @@ define to_samples(edit now: list of f32, first: number, line: list of f32, t: Tu
         place = to_whole(t.order[n])
         xs[place] = a * t.twist_x[n] - b * t.twist_y[n]
         ys[place] = a * t.twist_y[n] + b * t.twist_x[n]
-    edit size = 1
-    loop:
-        if size >= quarter: break
-        spread(edit xs, edit ys, t, quarter, size)
+    in_fours(edit xs, edit ys, quarter)
+    edit size = 4
+    loop while size < quarter:
+        spread(edit xs, edit ys, t.root_x, t.root_y, quarter, size)
         size = size * 2
     loop k in 0 until quarter:
         now[first + 2 * k] = xs[k] * t.twist_x[k] - ys[k] * t.twist_y[k]
         now[first + half - 1 - 2 * k] = 0 - (xs[k] * t.twist_y[k] + ys[k] * t.twist_x[k])
 
-# One round of the fast Fourier transform: groups of `size` two by two become twice as large.
-define spread(edit xs: list of f32, edit ys: list of f32, t: Turns, quarter: number, size: number):
-    step = quarter // (size * 2)
-    loop group in 0 until step:
-        a = group * size * 2
+# The first two rounds of the fast Fourier transform in one: nothing in them turns but by a quarter.
+define in_fours(edit xs: list of f32, edit ys: list of f32, quarter: number):
+    loop a in 0 until quarter by 4:
+        x0 = xs[a] + xs[a + 1]
+        y0 = ys[a] + ys[a + 1]
+        x1 = xs[a] - xs[a + 1]
+        y1 = ys[a] - ys[a + 1]
+        x2 = xs[a + 2] + xs[a + 3]
+        y2 = ys[a + 2] + ys[a + 3]
+        x3 = xs[a + 2] - xs[a + 3]
+        y3 = ys[a + 2] - ys[a + 3]
+        xs[a] = x0 + x2
+        ys[a] = y0 + y2
+        xs[a + 1] = x1 + y3
+        ys[a + 1] = y1 - x3
+        xs[a + 2] = x0 - x2
+        ys[a + 2] = y0 - y2
+        xs[a + 3] = x1 - y3
+        ys[a + 3] = y1 + x3
+
+# One more round: groups of `size` two by two become twice as large.
+define spread(edit xs: list of f32, edit ys: list of f32, roots_x: list of f32, roots_y: list of f32, quarter: number, size: number):
+    loop a in 0 until quarter by size * 2:
         b = a + size
         loop i in 0 until size:
-            cx = t.root_x[i * step]
-            cy = t.root_y[i * step]
-            x = xs[b + i] * cx - ys[b + i] * cy
-            y = xs[b + i] * cy + ys[b + i] * cx
-            xs[b + i] = xs[a + i] - x
-            ys[b + i] = ys[a + i] - y
-            xs[a + i] = xs[a + i] + x
-            ys[a + i] = ys[a + i] + y
+            cx = roots_x[size + i]
+            cy = roots_y[size + i]
+            bx = xs[b + i]
+            by = ys[b + i]
+            ax = xs[a + i]
+            ay = ys[a + i]
+            x = bx * cx - by * cy
+            y = bx * cy + by * cx
+            xs[b + i] = ax - x
+            ys[b + i] = ay - y
+            xs[a + i] = ax + x
+            ys[a + i] = ay + y
 
 # From the middle of one block to the middle of the next. They overlap as far as the shorter
 # one reaches, and one fades out as the other fades in.
@@ -730,20 +752,21 @@ define fade_over(edit out: list of f32, before: list of f32, now: list of f32, f
     over = min(was, half)
     flat = (was - over) // 2
     shift = (was - half) // 2
-    loop i in 0 until min(flat, many): out[i] = falling(before, first, was, i)
-    loop i in flat until min(flat + over, many):
-        out[i] = falling(before, first, was, i) * slope[over - 1 - (i - flat)] + rising(now, first, half, i - shift) * slope[i - flat]
-    loop i in flat + over until many: out[i] = rising(now, first, half, i - shift)
+    # Each block is its own mirror about a quarter of the way.
+    out_quarter = was // 2
+    in_quarter = half // 2
+    turns = in_quarter + shift
+    faded = min(flat + over, many)
+    loop i in 0 until min(out_quarter, faded): out[i] = 0 - before[first + out_quarter - 1 - i]
+    loop i in out_quarter until faded: out[i] = 0 - before[first + i - out_quarter]
+    loop i in flat until min(turns, faded):
+        out[i] = out[i] * slope[over - 1 + flat - i] + now[first + i - shift + in_quarter] * slope[i - flat]
+    loop i in max(turns, flat) until faded:
+        out[i] = out[i] * slope[over - 1 + flat - i] - now[first + half + in_quarter - 1 + shift - i] * slope[i - flat]
+    loop i in faded until min(turns, many): out[i] = now[first + i - shift + in_quarter]
+    loop i in max(turns, faded) until many: out[i] = 0 - now[first + half + in_quarter - 1 + shift - i]
     # A broken file can give what is no number, and an echo would never be rid of it.
     loop i in 0 until many: if not (out[i] > -100 and out[i] < 100): out[i] = 0
-
-define falling(c: list of f32, first: number, half: number, i: number) -> f32:
-    quarter = half // 2
-    if i < quarter then 0 - c[first + quarter - 1 - i] else 0 - c[first + i - quarter]
-
-define rising(c: list of f32, first: number, half: number, i: number) -> f32:
-    quarter = half // 2
-    if i < quarter then c[first + i + quarter] else 0 - c[first + half + quarter - 1 - i]
 
 # ----- Tests (`orbit test` runs these) -----
 
