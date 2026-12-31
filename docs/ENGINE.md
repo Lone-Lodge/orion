@@ -181,7 +181,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `mouse = locked` | the mouse turns the view; without it, it is `free` to point with |
 | `modes = [...]` | what one does for a while, each with actions and a mouse of its own |
 | `kept_as = "Coins"` | the game is kept by that name when one leaves it, and goes on the next time |
-| `menu_words = swedish()` `menu_look = night()` | the words and the look of the menu |
+| `menu_words = swedish()` `menu_look = night()` | the words and the look of the menu. Escape opens it, Start on a pad, and for whoever plays with fingers a small button |
 | `steps_a_second = 60` | how often the systems run |
 | `materials()` | what the things of the scene can be made of |
 | `before_start()` | done once, before there is a window. It takes the place of a kit's own: with `use town` say `build_with(..)` in it too |
@@ -258,7 +258,7 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 | `models/` | `model = "lantern"` in a scene looks like `models/lantern.glb`. A `.gltf` or an `.obj` that is put there is made into one, and with Blender on the computer a `.blend`, `.fbx`, `.stl` or `.ply` |
 | `sounds/` | `.wav` and `.ogg`, when the game has its own. An `.mp3`, `.flac` or `.m4a` is made into an `.ogg` with Blender |
 | `game.config` | the window, the sound and other settings the game begins with. `first = "menu"` shows the menu while the world is made |
-| `Orbit.toml` | the name and version, which Orion it is for, what goes along, how a phone holds it |
+| `Orbit.toml` | the name and version, which Orion it is for, what goes along, how a phone holds it, and under `[allow]` what the orbs of others may reach |
 
 With an `Orbit.toml` there, `use heroes` takes in `heroes.or` from the same folder:
 

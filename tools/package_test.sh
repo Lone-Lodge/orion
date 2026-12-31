@@ -117,4 +117,7 @@ cp Orbit.lock.kept Orbit.lock
 printf 'dash = "git:--upload-pack=x"\n' >> Orbit.toml
 "$ORBIT" get 2>&1 | grep -qF "is no address of a package" || fail "an address that git takes for an option"
 
+cp Orbit.toml.kept Orbit.toml; printf 'compiler = "git:%s"\n' "$(np "$BPKG")" >> Orbit.toml
+"$ORBIT" get 2>&1 | grep -qF "which is a setting" || fail "a package in place of the compiler"
+
 echo "  packages: get/lock/transitive/update all hold (41 -> 41 -> 42)"
