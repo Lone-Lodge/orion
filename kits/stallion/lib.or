@@ -31,8 +31,8 @@ public type RideAsked: way: Vec3, fast: f32
 
 # A leg: where the hoof is on the ground or on its way, where it was lifted and will come down,
 # and how far it is through its step, 0 to 1. `carries` is how much weight is on it, 0 to 1, and `bends` how
-# far it is folded.
-public type HorseLeg: hoof: Vec3, from: Vec3, to: Vec3, part: f32, down: truth, carries: f32, bends: f32, rests: f32 = 0
+# far it is folded. `swings` is how far through the air it has come, 0 to 1.
+public type HorseLeg: hoof: Vec3, from: Vec3, to: Vec3, part: f32, down: truth, carries: f32, bends: f32, rests: f32 = 0, swings: f32 = 0
 
 # `at` is the place on the ground under the middle of it, `ahead` which way it looks and `speed` metres a
 # second. `beat` counts strides, `gait` goes from 0 for a walk over 1 for a trot and 2 for a canter to 3 for a
@@ -185,13 +185,16 @@ public define move_stallion(edit s: Stallion, f: Flesh, asked: RideAsked, ground
         rests = add(s.at, turn(turned, vec3(home.x * (1 - 0.14 * min(s.gait, 2)), 0, home.z + reaches)))
         if l.down:
             off = distance(vec3(l.hoof.x, 0, l.hoof.z), vec3(rests.x, 0, rests.z))
-            if p >= g.duty and s.beat is not begun and (v > 0.12 or off > 0.05):
+            if p >= g.duty and p < g.duty + max(0.1, 2 * dt / stride) and s.beat is not begun and (v > 0.12 or off > 0.05):
                 l.down = false
                 l.from = l.hoof
         if not l.down:
-            u = (p - g.duty) / (1 - g.duty)
-            if p < g.duty:
+            # When it is held back hard its strides grow longer while a hoof is on its way. That hoof goes on all the same, or it hangs far behind.
+            u = max((p - g.duty) / (1 - g.duty), min(l.swings + dt / longest_swing, 1))
+            l.swings = u
+            if p < g.duty or u >= 1:
                 l.down = true
+                l.swings = 0
                 l.part = 0
                 if i < length(s.off_ground): s.off_ground[i] = vec3(0, 0, 0)
                 l.hoof = vec3(l.to.x, ground(l.to), l.to.z)
@@ -199,7 +202,7 @@ public define move_stallion(edit s: Stallion, f: Flesh, asked: RideAsked, ground
                 # The blow goes up the leg.
                 strike(edit s.tone, l.hoof, vec3(0, 0 - 0.10 - 0.035 * v, 0), 1.35)
             else:
-                goes_on = (1 - p) * stride + g.duty * stride * 0.5
+                goes_on = min((1 - p) * stride, (1 - u) * longest_swing) + g.duty * stride * 0.5
                 there = add(rests, scale(velocity, goes_on))
                 l.to = vec3(there.x, ground(there), there.z)
                 l.part = u
@@ -214,6 +217,9 @@ public define move_stallion(edit s: Stallion, f: Flesh, asked: RideAsked, ground
     hold(edit s, f, dt)
     s.wants = wants_of(s, f)
     flex(edit s.tone, f, s.held, s.wants, dt)
+
+# So long a hoof is in the air at the most, in seconds.
+longest_swing = 0.5
 
 # So far from its middle its feet are, fore and hind.
 feet_apart = 0.62
@@ -326,6 +332,7 @@ define flies(edit s: Stallion, f: Flesh, ground: function(Vec3) -> f32, heading:
         s.off_ground[i] = vec3(0, 0, 0)
         l.from = vec3(l.hoof.x, ground(l.hoof), l.hoof.z)
         l.part = part
+        l.swings = if stands or s.speed < 0.3 then 0 else part
         if stands or s.speed < 0.3:
             l.down = true
             l.hoof = l.from
@@ -772,6 +779,24 @@ define test_its_back_goes_as_the_hill():
     back = turn(saddle_of(s, f).turned, vec3(0, 0, 1))
     require back.y > 0.15 and back.y < 0.35
     loop l in s.legs: if l.down: require abs(l.hoof.y - hill(l.hoof)) < 0.01
+
+# How far a hoof gets from where it would stand at the most, from a gallop until it stands.
+define left_behind(nimble: f32, fast: f32) -> f32:
+    f = horse_flesh()
+    edit s = new_stallion(f, vec3(0, 0, 0), vec3(0, 0, 1))
+    s.nimble = nimble
+    edit most: f32 = 0
+    loop i in 0 until 420:
+        move_stallion(edit s, f, RideAsked{way: vec3(0, 0, 1), fast: if i < 240 then fast else 0}, level, 1 / 60)
+        loop k, l in s.legs:
+            home = add(s.at, home_of(f, k))
+            if i >= 240: most = max(most, home.z - l.hoof.z)
+    most
+
+define test_no_leg_is_left_behind_when_it_stops():
+    loop nimble in [1.0, 1.7]:
+        loop fast in [4.4, 10.5]:
+            require left_behind(nimble, fast) < 1.02
 
 define test_it_steps_round_and_does_not_spin():
     f = horse_flesh()
