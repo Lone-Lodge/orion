@@ -21,11 +21,33 @@ choose brought(job):
 | `leave_answers(on)`, `leaves_answers()` | nothing is done meanwhile, and `wait_for` leaves its answer to be taken, for who only goes through something |
 | `wait_for(job)` | the answer, for who cannot go on without it |
 | `can_wait()`, `wait_until_done(job)` | can one wait here, which a page cannot, and do it; then `brought` has the answer |
+| `worker(first)` | a thread of its own with a value of its own, see below |
+| `ask_worker(w, work, given)`, `tell_worker(w, work, given)` | has it do `work(edit its value, given)`, with an answer or without |
 | `helpers()` | how many jobs there are hands for, 0 where there are none |
 
 `loop parallel` is for what has to be done before the next line. This is for what may come a
 few pictures later: `make_aside` in `roam` makes a country that way.
 What belongs on the graphics card is made with the orb `soon`, which lays it there too.
+
+## A worker
+
+What goes on all the time and needs much of its own, as physics does, is not to be copied there and back each time. A worker
+keeps it, on a thread of its own, and only what is asked and answered goes between them:
+
+```orion
+w = worker(Town{houses: many})
+job = ask_worker(w, (edit t: Town, seconds: f32) -> number: lived(edit t, seconds), 1 / 60)
+```
+
+- It does what it is asked **in that order**, so the same questions give the same answers every time.
+- A `loop parallel` in a worker **has all the cores**, beside those of the program. When the program begins a loop, the helpers
+  go there first: the picture waits for that one.
+- Nobody else can reach what it has, so there is nothing to lock and no two that write the same.
+- **Copies of a `Worker` are the same worker.** It goes, with all it had, when nobody holds it any more.
+- Eight have a thread each, and more than that share them. A worker cannot ask another.
+- **In a page** it is a worker of the browser, on one core, and `wait_for` cannot wait for it: ask with `brought`.
+
+[`physics`](../physics) is one: `physics_thread`.
 
 ## Watch out for
 

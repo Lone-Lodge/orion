@@ -48,6 +48,7 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 | layers | `things_layer` `fallen_layer` `figures_layer` `camera_layer` `climbed_layer` `all_but` `new_body_layers` `layers_of` |
 | joints | `pin` `hinge` `slide` `weld` `wheel` `rope` `rod` `spring` |
 | a step of time | `new_space` `simulate` `next_step` |
+| the same on a thread of its own, for many bodies | `physics_thread` `step_physics` `body_at`, see [docs/threaded.md](docs/threaded.md) |
 | what is where | `meetings` `ray` `near_by` |
 
 `hull` and `polygon` take points and answer `none` when they all lie in a line or a

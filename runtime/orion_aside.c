@@ -547,11 +547,21 @@ static void job_take(const letter *answer) {
 }
 
 enum { JOB_NONE, JOB_ASKED, JOB_BEGUN, JOB_DONE };
-/* `own` is for the one helper that remembers: all such jobs are done by the same, in the order they were asked for, and what one
- * leaves in its slots the next one finds there. */
-typedef struct { letter asked, answer; int state, own; long long turn; } job;
+/* `own` is for a helper that remembers: all jobs with the same `own` are done by the same, in the order they were asked for, and
+ * what one leaves in its slots the next one finds there. 1 is for whoever asks (`aside_in_order`), and from 2 on they are workers.
+ * Nobody waits for what comes of a `quiet` one. */
+typedef struct { letter asked, answer; int state, own, quiet; long long turn; } job;
 static job *jobs = NULL;
 static long long jobs_room = 0, jobs_turn = 0;
+
+/* Workers (`worker` in orbs/aside): each keeps something of its own in a slot, and does what it is asked to with that. Their loops
+ * run on all cores, beside those of the program. When there are more of them than threads some share one. A worker has the number
+ * `n << WORKER_BITS | which thread`. */
+#define WORKER_BITS 8
+#define OWN_MOST (WORKERS_MOST + 2)
+#define own_of(worker) ((int)((worker) & ((1 << WORKER_BITS) - 1)))
+static int own_users[OWN_MOST];
+static long long workers = 0;
 
 static long long job_slot(int own) {
     long long at = 0;
@@ -564,6 +574,7 @@ static long long job_slot(int own) {
     }
     jobs[at].state = JOB_ASKED;
     jobs[at].own = own;
+    jobs[at].quiet = 0;
     jobs[at].turn = jobs_turn++;
     return at;
 }
@@ -576,30 +587,55 @@ static long long job_next(int own) {
     return found;
 }
 
+static void job_came(long long at, letter answer) {
+    if (jobs[at].quiet) {
+        free(answer.words);
+        memset(&jobs[at], 0, sizeof jobs[at]);
+        return;
+    }
+    jobs[at].answer = answer;
+    jobs[at].state = JOB_DONE;
+}
+static void job_do_here(long long at) {
+    letter asked = jobs[at].asked;
+    jobs[at].asked.words = NULL;
+    letter answer = job_do(asked.words);
+    free(asked.words);
+    job_came(at, answer);
+}
+
 #if defined(__wasm__)
 /* In a page a worker does it, with the same program and a memory of its own. */
 #define aside_threads() 0
 #else
 #define ASIDE_MOST 4
 static thread_lock aside_lock = THREAD_LOCK_NEW;
-static thread_signal aside_asked = THREAD_SIGNAL_NEW, aside_own_asked = THREAD_SIGNAL_NEW, aside_done = THREAD_SIGNAL_NEW;
-static int aside_helpers = -1, aside_closing = 0, aside_own_there = 0;
+static thread_signal aside_asked = THREAD_SIGNAL_NEW, aside_done = THREAD_SIGNAL_NEW;
+static int aside_helpers = -1, aside_closing = 0;
+/* Those that remember, by `own`. */
+static struct { int there, closing; thread_signal asked; } owns[OWN_MOST];
 
 static void aside_main(int own) {
-    static heap_part parts[ASIDE_MOST + 1];
+    static heap_part parts[ASIDE_MOST + OWN_MOST];
     static int taken = 0;
     orion_stack_guard();
     look_at_me();
-    aside_here = par_inside = 1;
+    aside_here = 1;
+    /* A worker has the other cores for its loops. The others do what can wait, on one. */
+    par_inside = own < 2;
+    if (own > 1) loop_asker = own - 1;
     lock_take(&aside_lock);
-    heap_part *mine = &parts[taken++];
-    for (int c = 0; c < HEAP_CLASSES; c++) mine->open[c] = &heap_shut;
+    heap_part *mine = &parts[own ? ASIDE_MOST + own - 1 : taken++];
+    if (!mine->open[0]) {
+        mine->lock = (thread_lock)THREAD_LOCK_NEW;
+        for (int c = 0; c < HEAP_CLASSES; c++) mine->open[c] = &heap_shut;
+    }
     heap_own = mine;
     for (;;) {
         long long at = job_next(own);
         if (at < 0) {
-            if (aside_closing) break;
-            signal_wait(own ? &aside_own_asked : &aside_asked, &aside_lock);
+            if (aside_closing || owns[own].closing) break;
+            signal_wait(own ? &owns[own].asked : &aside_asked, &aside_lock);
             continue;
         }
         jobs[at].state = JOB_BEGUN;
@@ -608,15 +644,14 @@ static void aside_main(int own) {
         letter answer = job_do(asked.words);
         free(asked.words);
         lock_take(&aside_lock);
-        jobs[at].answer = answer;
-        jobs[at].state = JOB_DONE;
+        job_came(at, answer);
         signal_send(&aside_done);
     }
     sheets.turn++;
     sheets_tidy(sheets.turn, 0);
     slots_let_go();
     heap_tidy(&heap_waiting, 0x7fffffffffffffffLL);
-    if (own) aside_own_there = 0;
+    if (own) owns[own].there = owns[own].closing = 0;
     else aside_helpers--;
     signal_send(&aside_done);
     lock_give(&aside_lock);
@@ -624,10 +659,10 @@ static void aside_main(int own) {
 
 #if defined(_WIN32)
 static DWORD WINAPI aside_entry(LPVOID none) { (void)none; aside_main(0); return 0; }
-static DWORD WINAPI aside_own_entry(LPVOID none) { (void)none; aside_main(1); return 0; }
+static DWORD WINAPI aside_own_entry(LPVOID own) { aside_main((int)(intptr_t)own); return 0; }
 #else
 static void *aside_entry(void *none) { aside_main(0); return none; }
-static void *aside_own_entry(void *none) { aside_main(1); return none; }
+static void *aside_own_entry(void *own) { aside_main((int)(intptr_t)own); return NULL; }
 #endif
 
 /* How many helpers there are, after the first job. One core is left to the program. */
@@ -638,7 +673,7 @@ static int aside_threads(void) {
         if (want < 1) want = 1;
         if (want > ASIDE_MOST) want = ASIDE_MOST;
         heap_parts = 1;
-        while (aside_helpers < want && thread_start(aside_entry)) aside_helpers++;
+        while (aside_helpers < want && thread_start(aside_entry, NULL)) aside_helpers++;
     }
     return aside_helpers;
 }
@@ -668,7 +703,14 @@ long long aside_can_wait(void) {
 static long long job_number(long long at) { return jobs[at].turn << JOB_BITS | at; }
 static long long job_at(long long number) {
     long long at = number & ((1LL << JOB_BITS) - 1);
-    if (number < 0 || at >= jobs_room || jobs[at].state == JOB_NONE || jobs[at].turn != number >> JOB_BITS)
+#if !defined(__wasm__)
+    lock_take(&aside_lock);
+#endif
+    int is_there = number >= 0 && at < jobs_room && jobs[at].state != JOB_NONE && jobs[at].turn == number >> JOB_BITS;
+#if !defined(__wasm__)
+    lock_give(&aside_lock);
+#endif
+    if (!is_there)
         stop_with("aside: what came of this job has been taken already; keep the answer and let go of the job");
     return at;
 }
@@ -697,12 +739,15 @@ static letter job_letter(void *work, letter *sheets_in) {
     return letter_write((long long)(uintptr_t)work, 1, sheets_in);
 }
 
-static long long job_begin(void *work, int own) {
+static long long job_begin(void *work, int own, int quiet) {
 #if defined(__wasm__)
     letter had = {NULL, 0, 0}, asked = job_letter(work, &had);
-    long long at = job_slot(own);
+    long long at = job_slot(own), number = job_number(at);
     jobs[at].asked = asked;
+    jobs[at].quiet = quiet;
     if (host_aside_begin((int)at, (int)jobs[at].turn, own, asked.words, (int)asked.count, had.words, (int)had.count)) jobs[at].state = JOB_BEGUN;
+    /* What a worker has is changed in the order that was asked for, also where the program is its own worker. */
+    else if (own > 1) job_do_here(at);
     free(had.words);
 #else
     if (aside_here) return -1;
@@ -710,25 +755,58 @@ static long long job_begin(void *work, int own) {
     letter had = {NULL, 0, 0}, asked = job_letter(work, &had);
     free(had.words);
     lock_take(&aside_lock);
-    long long at = job_slot(own);
+    /* One that is on its way out is waited for, before it sees this job: the next has the same part of the heap. */
+    while (owns[own].closing) signal_wait(&aside_done, &aside_lock);
+    long long at = job_slot(own), number = job_number(at);
     jobs[at].asked = asked;
-    if (own && helpers && !aside_own_there) aside_own_there = thread_start(aside_own_entry);
-    jobs[at].own = own && aside_own_there;
-    if (helpers) signal_send(jobs[at].own ? &aside_own_asked : &aside_asked);
+    jobs[at].quiet = quiet;
+    if (own && helpers) {
+        if (!owns[own].there) {
+            owns[own].asked = (thread_signal)THREAD_SIGNAL_NEW;
+            owns[own].there = thread_start(aside_own_entry, (void *)(intptr_t)own);
+        }
+        if (owns[own].there) signal_send(&owns[own].asked);
+        else if (own == 1) jobs[at].own = 0;
+        else stop_with("aside: there is no thread for one more worker");
+    }
+    if (helpers && !jobs[at].own) signal_send(&aside_asked);
     lock_give(&aside_lock);
+    if (!helpers && own > 1) job_do_here(at);
 #endif
-    return job_number(at);
+    return number;
 }
 
 /* Begins the job `work`, and answers with its number. */
-long long aside_begin(void *work) { return job_begin(work, 0); }
-long long aside_begin_own(void *work) { return job_begin(work, 1); }
+long long aside_begin(void *work) { return job_begin(work, 0, 0); }
+long long aside_begin_own(void *work) { return job_begin(work, 1, 0); }
+long long aside_worker_number(const void *worker) { return -*(const long long *)worker; }
+/* The same by a worker, and what nobody waits for the answer of. */
+long long aside_begin_by(const void *worker, void *work, long long quiet) {
+    if (aside_here) stop_with("aside: only the program itself can ask a worker, and not work that is done aside");
+    return job_begin(work, own_of(aside_worker_number(worker)), quiet != 0);
+}
 
-static void job_do_here(long long at) {
-    jobs[at].answer = job_do(jobs[at].asked.words);
-    free(jobs[at].asked.words);
-    jobs[at].asked.words = NULL;
-    jobs[at].state = JOB_DONE;
+/* A value that stands for a new worker, whose number comes first in it. When nobody holds that any more, its thread ends when it
+ * has done what it was asked to, and what it kept is let go of. So whoever asks holds it until it is asked. */
+void *aside_worker(void) {
+    int own = 2;
+    if (aside_here) stop_with("aside: only the program itself can have workers, and not work that is done aside");
+    for (int k = 3; k < OWN_MOST; k++) if (own_users[k] < own_users[own]) own = k;
+    own_users[own]++;
+    return orion_stand_for(-(++workers << WORKER_BITS | own), 0);
+}
+static void worker_gone(long long worker) {
+    int own = own_of(worker), last = --own_users[own] == 0;
+#if defined(__wasm__)
+    if (last) host_aside_forget(-own);
+#else
+    lock_take(&aside_lock);
+    if (last && owns[own].there) {
+        owns[own].closing = 1;
+        signal_send(&owns[own].asked);
+    }
+    lock_give(&aside_lock);
+#endif
 }
 
 /* Is the job done? Without helpers it is done here, when somebody asks. */
@@ -757,7 +835,10 @@ long long aside_finish(long long number) {
         return at;
     }
 #endif
-    if (jobs[at].state != JOB_DONE) job_do_here(at);
+    if (jobs[at].state != JOB_DONE) {
+        if (jobs[at].own > 1) stop_with("aside: a page cannot wait for a worker; ask with `brought` in a later picture");
+        job_do_here(at);
+    }
     return at;
 }
 
@@ -856,7 +937,9 @@ const long long *aside_crate_next(void) {
 }
 /* The worker did not manage it: it is done here, when somebody asks. */
 void aside_lost(int at, int turn) {
-    if (at < jobs_room && jobs[at].state == JOB_BEGUN && jobs[at].turn == turn) jobs[at].state = JOB_ASKED;
+    if (at >= jobs_room || jobs[at].state != JOB_BEGUN || jobs[at].turn != turn) return;
+    jobs[at].state = JOB_ASKED;
+    if (jobs[at].own > 1) job_do_here(at);
 }
 int aside_came(int at, int turn, long long *words, int count) {
     /* It may have been done here meanwhile. */
@@ -865,8 +948,7 @@ int aside_came(int at, int turn, long long *words, int count) {
         return 0;
     }
     free(jobs[at].asked.words);
-    jobs[at].answer = (letter){words, count, count};
-    jobs[at].state = JOB_DONE;
+    job_came(at, (letter){words, count, count});
     return 1;
 }
 #else
@@ -875,9 +957,14 @@ static void aside_end(void) {
     if (aside_helpers > 0) {
         lock_take(&aside_lock);
         aside_closing = 1;
-        while (aside_helpers || aside_own_there) {
+        for (;;) {
+            int there = aside_helpers;
+            for (int own = 1; own < OWN_MOST; own++) {
+                there += owns[own].there;
+                if (owns[own].there) signal_send(&owns[own].asked);
+            }
+            if (!there) break;
             signal_send(&aside_asked);
-            signal_send(&aside_own_asked);
             signal_wait(&aside_done, &aside_lock);
         }
         lock_give(&aside_lock);

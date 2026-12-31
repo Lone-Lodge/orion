@@ -119,11 +119,16 @@ static inline void look_away(void) {
     __asm__ volatile("yield");
 #endif
 }
-/* 1 while the turns of a parallel loop run on several threads. Only changed
- * while there is one, so a program without them pays for one load. */
+/* How many parallel loops there are whose turns run on several threads. A thread that is in none
+ * of them goes on as if there were none, so a program without them pays for one load. */
 int volatile orion_par_live = 0;
-/* This thread does work aside, and takes no part in the program's loops. In a page the
- * whole worker does. */
+/* This thread is in such a loop now. */
+static ORION_TLS int loop_inside = 0;
+/* Whose loop it is, or whose it would be: 0 the program's, and one for each worker. */
+#define WORKERS_MOST 8
+#define LOOP_ASKERS (WORKERS_MOST + 1)
+static ORION_TLS int loop_asker = 0;
+/* This thread does work aside. In a page the whole worker does. */
 static ORION_TLS int aside_here = 0;
 #if defined(__wasm__)
 /* A web page has one thread. */
@@ -133,7 +138,7 @@ typedef int thread_lock;
 static void lock_take(thread_lock *lock) { (void)lock; }
 static void lock_give(thread_lock *lock) { (void)lock; }
 #elif defined(_WIN32)
-#define THREADS_LIVE (orion_par_live && !aside_here)
+#define THREADS_LIVE (__atomic_load_n(&orion_par_live, __ATOMIC_RELAXED) && loop_inside)
 struct _RTL_SRWLOCK; /* windows.h comes further down */
 __declspec(dllimport) void __stdcall AcquireSRWLockExclusive(struct _RTL_SRWLOCK *lock);
 __declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(struct _RTL_SRWLOCK *lock);
@@ -142,7 +147,7 @@ typedef void *thread_lock;
 static void lock_take(thread_lock *lock) { AcquireSRWLockExclusive((struct _RTL_SRWLOCK *)lock); }
 static void lock_give(thread_lock *lock) { ReleaseSRWLockExclusive((struct _RTL_SRWLOCK *)lock); }
 #else
-#define THREADS_LIVE (orion_par_live && !aside_here)
+#define THREADS_LIVE (__atomic_load_n(&orion_par_live, __ATOMIC_RELAXED) && loop_inside)
 #include <pthread.h>
 typedef pthread_mutex_t thread_lock;
 #define THREAD_LOCK_NEW PTHREAD_MUTEX_INITIALIZER
@@ -477,15 +482,16 @@ enum { SLOT_WHOLE, SLOT_REAL, SLOT_POINTER, SLOT_GONE };
 typedef struct { void *table; unsigned char *kinds; long long cap; } slot_store;
 static unsigned char *program_kinds = NULL;
 static long long program_kinds_cap = 0;
-/* A helper that does work aside has slots of its own. */
+/* A helper that does work aside has slots of its own, and lends them to those that take turns in its loops. */
 #if defined(__wasm__)
 #define slot_kinds program_kinds
 #define slot_kinds_cap program_kinds_cap
 #else
-static ORION_TLS slot_store slots_aside;
-#define orion_slots (*(aside_here ? &slots_aside.table : &orion_slots))
-#define slot_kinds (*(aside_here ? &slots_aside.kinds : &program_kinds))
-#define slot_kinds_cap (*(aside_here ? &slots_aside.cap : &program_kinds_cap))
+static ORION_TLS slot_store slots_own, *slots_lent = NULL;
+#define slots_aside (slots_lent ? slots_lent : &slots_own)
+#define orion_slots (*(aside_here ? &slots_aside->table : &orion_slots))
+#define slot_kinds (*(aside_here ? &slots_aside->kinds : &program_kinds))
+#define slot_kinds_cap (*(aside_here ? &slots_aside->cap : &program_kinds_cap))
 #endif
 
 /* A compiler that stays and compiles again what was changed (`orion --stay`) says who writes,
@@ -1993,7 +1999,8 @@ long long host_os(void) { return 1; }
  * runs where and when is not promised; at least two run at the same time where
  * the system has threads, so one turn may wait for another.
  *
- * There is ONE loop at a time: a loop inside a turn runs in place. */
+ * A loop inside a turn runs in place. The program has one loop at a time, and so has each
+ * worker (orion_aside.c). They share the helpers, and the program's goes first. */
 typedef long long (*par_turn)(void *what, long long from, long long end);
 static ORION_TLS int par_inside = 0;
 
@@ -2017,10 +2024,11 @@ typedef CONDITION_VARIABLE thread_signal;
 #define THREAD_SIGNAL_NEW CONDITION_VARIABLE_INIT
 static void signal_wait(thread_signal *s, thread_lock *lock) { SleepConditionVariableSRW(s, (PSRWLOCK)lock, INFINITE, 0); }
 static void signal_send(thread_signal *s) { WakeConditionVariable(s); }
+static void signals_send(thread_signal *s) { WakeAllConditionVariable(s); }
 static void helper_main(void);
 static DWORD WINAPI helper_entry(LPVOID none) { (void)none; helper_main(); return 0; }
-static int thread_start(DWORD (WINAPI *entry)(LPVOID)) {
-    HANDLE thread = CreateThread(NULL, PAR_STACK, entry, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+static int thread_start(DWORD (WINAPI *entry)(LPVOID), void *with) {
+    HANDLE thread = CreateThread(NULL, PAR_STACK, entry, with, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (thread) CloseHandle(thread);
     return thread != NULL;
 }
@@ -2046,15 +2054,16 @@ typedef pthread_cond_t thread_signal;
 #define THREAD_SIGNAL_NEW PTHREAD_COND_INITIALIZER
 static void signal_wait(thread_signal *s, thread_lock *lock) { pthread_cond_wait(s, lock); }
 static void signal_send(thread_signal *s) { pthread_cond_signal(s); }
+static void signals_send(thread_signal *s) { pthread_cond_broadcast(s); }
 static void helper_main(void);
 static void *helper_entry(void *none) { helper_main(); return none; }
-static int thread_start(void *(*entry)(void *)) {
+static int thread_start(void *(*entry)(void *), void *with) {
     pthread_t thread;
     pthread_attr_t how;
     if (NO_THREADS || pthread_attr_init(&how) != 0) return 0;
     pthread_attr_setstacksize(&how, PAR_STACK);
     pthread_attr_setdetachstate(&how, PTHREAD_CREATE_DETACHED);
-    int ok = pthread_create(&thread, &how, entry, NULL) == 0;
+    int ok = pthread_create(&thread, &how, entry, with) == 0;
     pthread_attr_destroy(&how);
     return ok;
 }
@@ -2082,31 +2091,49 @@ static long long nanoseconds(void) {
 typedef struct { long long next, end; char alone[48]; } par_stretch;
 static par_stretch par_stretches[PAR_HELPERS + 1];
 
-/* The loop that runs now. A helper joins by counting itself in `busy` and then looking whether
+/* A loop that runs now. A helper joins by counting itself in `busy` and then looking whether
  * the loop is `open`; who asked shuts it first and then waits until nobody is busy. So none
  * of them needs the lock, which is only for falling asleep and waking. */
-static struct {
+typedef struct {
     par_turn turn;
     void *what;
     long long step, sum;
-    long long number;  /* which loop this is */
+    long long number;  /* which loop this is, of this asker's */
     int open;          /* a helper may still join */
     int busy;          /* helpers that have */
+    int waited;        /* who asked sleeps until the helpers are done */
+    unsigned short heap_number;
+    heap_part *part;   /* what the asker lends to those that help */
+    slot_store *slots;
+    int job;
+    par_stretch stretches[PAR_HELPERS + 1];
 } par_loop;
+static par_loop par_loops[LOOP_ASKERS];
+static unsigned int par_open = 0; /* a bit for each that is open */
 static thread_lock par_lock = THREAD_LOCK_NEW;
 static thread_signal par_begun = THREAD_SIGNAL_NEW, par_ended = THREAD_SIGNAL_NEW;
 static int par_helpers = -1; /* -1 until the first loop */
 static int par_met = 0;      /* helpers that have come so far, each with its number */
 static int par_asleep = 0;   /* helpers waiting for a loop */
 static int par_called = 0;   /* one of them is on its way up */
-static int par_waited = 0;   /* who asked sleeps until the helpers are done */
+static ORION_TLS int job_inside; /* orion_aside.c */
 
 /* Loops often come close upon each other, and to fall asleep and be woken takes longer than
  * many of them do. So who waits looks out for a while before it sleeps: longer when that
  * was worth it the last time, and shorter each time that it was not. */
 #define PAR_LOOKS 1000 /* some 40 microseconds */
 #define PAR_MOST_LOOKS (PAR_LOOKS * 8)
-static int loop_begun(long long seen) { return __atomic_load_n(&par_loop.open, __ATOMIC_SEQ_CST) && __atomic_load_n(&par_loop.number, __ATOMIC_RELAXED) != seen; }
+static int loop_is_new(int asker, const long long *seen) {
+    par_loop *loop = &par_loops[asker];
+    return __atomic_load_n(&loop->open, __ATOMIC_SEQ_CST) && __atomic_load_n(&loop->number, __ATOMIC_RELAXED) != seen[asker];
+}
+/* Whose loop a helper is to join, or -1. */
+static int loop_begun(const long long *seen) {
+    unsigned int open = __atomic_load_n(&par_open, __ATOMIC_SEQ_CST);
+    for (int asker = 0; open; asker++, open >>= 1)
+        if (open & 1 && loop_is_new(asker, seen)) return asker;
+    return -1;
+}
 
 /* Wake one helper, who wakes the next if there are turns left when it gets
  * here. Waking costs more than a short loop does. */
@@ -2120,42 +2147,57 @@ static void helper_call(void) {
     lock_give(&par_lock);
 }
 
-/* Take turns, a few at a time, until none is left. */
-static long long turns_take(int me) {
+/* Is there a turn that nobody has taken? */
+static int turns_left(par_loop *loop) {
+    for (int k = 0; k <= par_helpers; k++)
+        if (__atomic_load_n(&loop->stretches[k].next, __ATOMIC_RELAXED) < loop->stretches[k].end) return 1;
+    return 0;
+}
+
+/* Take turns, a few at a time, until none is left. A helper goes from a worker's loop when the
+ * program begins one that it has not `seen`, for the picture waits for that. */
+static long long turns_take(par_loop *loop, int me, const long long *seen, int *called) {
     long long sum = 0;
-    for (int k = 0; k <= par_helpers; k++) {
-        par_stretch *s = &par_stretches[(me + k) % (par_helpers + 1)];
+    for (int k = 0; k <= par_helpers && !*called; k++) {
+        par_stretch *s = &loop->stretches[(me + k) % (par_helpers + 1)];
         while (__atomic_load_n(&s->next, __ATOMIC_RELAXED) < s->end) {
-            long long i = __atomic_fetch_add(&s->next, par_loop.step, __ATOMIC_RELAXED);
+            if (seen && loop_is_new(0, seen)) { *called = 1; break; }
+            long long i = __atomic_fetch_add(&s->next, loop->step, __ATOMIC_RELAXED);
             if (i >= s->end) break;
-            sum += par_loop.turn(par_loop.what, i, s->end - i < par_loop.step ? s->end : i + par_loop.step);
+            sum += loop->turn(loop->what, i, s->end - i < loop->step ? s->end : i + loop->step);
         }
     }
     heap_thread_done();
     return sum;
 }
 
-/* Is there a turn that nobody has taken? */
-static int turns_left(void) {
-    for (int k = 0; k <= par_helpers; k++)
-        if (__atomic_load_n(&par_stretches[k].next, __ATOMIC_RELAXED) < par_stretches[k].end) return 1;
-    return 0;
+/* A helper is in the loop of `asker` as the asker itself is: its values, its slots. */
+static void loop_enter(int asker) {
+    par_loop *loop = &par_loops[asker];
+    loop_asker = asker;
+    heap_own = loop->part;
+    slots_lent = loop->slots;
+    aside_here = asker > 0;
+    job_inside = loop->job;
+    heap_loop = loop->heap_number;
+    loop_inside = 1;
 }
+static void loop_leave(void) { loop_inside = 0; }
 
 static void helper_main(void) {
-    long long seen = 0;
+    long long seen[LOOP_ASKERS] = {0};
     int me = __atomic_add_fetch(&par_met, 1, __ATOMIC_RELAXED), looks = PAR_LOOKS;
     orion_stack_guard();
     look_at_me();
     par_inside = 1;
     for (;;) {
-        int look = 0, slept = 0;
-        while (look < looks && !loop_begun(seen)) { look_away(); look++; }
+        int look = 0, slept = 0, asker;
+        while ((asker = loop_begun(seen)) < 0 && look < looks) { look_away(); look++; }
         looks = look < looks ? PAR_MOST_LOOKS : looks > PAR_LOOKS / 4 ? looks / 2 : looks;
-        if (!loop_begun(seen)) {
+        if (asker < 0) {
             lock_take(&par_lock);
             __atomic_add_fetch(&par_asleep, 1, __ATOMIC_SEQ_CST);
-            while (!loop_begun(seen)) {
+            while ((asker = loop_begun(seen)) < 0) {
                 signal_wait(&par_begun, &par_lock);
                 par_called = 0;
             }
@@ -2164,55 +2206,82 @@ static void helper_main(void) {
             lock_give(&par_lock);
             slept = 1;
         }
-        __atomic_add_fetch(&par_loop.busy, 1, __ATOMIC_SEQ_CST);
-        if (loop_begun(seen)) {
-            seen = par_loop.number;
-            if (turns_left()) {
+        par_loop *loop = &par_loops[asker];
+        __atomic_add_fetch(&loop->busy, 1, __ATOMIC_SEQ_CST);
+        if (loop_is_new(asker, seen)) {
+            int called = 0;
+            seen[asker] = loop->number;
+            if (turns_left(loop)) {
                 if (slept) helper_call();
-                long long sum = turns_take(me);
-                __atomic_add_fetch(&par_loop.sum, sum, __ATOMIC_RELAXED);
+                loop_enter(asker);
+                long long sum = turns_take(loop, me, asker ? seen : NULL, &called);
+                loop_leave();
+                __atomic_add_fetch(&loop->sum, sum, __ATOMIC_RELAXED);
+                if (called) seen[asker] = 0; /* it comes back */
             }
         }
-        if (__atomic_sub_fetch(&par_loop.busy, 1, __ATOMIC_SEQ_CST) == 0 && __atomic_load_n(&par_waited, __ATOMIC_SEQ_CST)) {
+        if (__atomic_sub_fetch(&loop->busy, 1, __ATOMIC_SEQ_CST) == 0 && __atomic_load_n(&loop->waited, __ATOMIC_SEQ_CST)) {
             lock_take(&par_lock);
-            signal_send(&par_ended);
+            signals_send(&par_ended);
             lock_give(&par_lock);
         }
     }
 }
 
-static long long par_turns(par_turn turn, void *what, long long count) {
-    if (par_inside || count < 2) return turns_in_place(turn, what, count);
+/* The helpers there are, one for each core but the one that asks. */
+static int helpers_there(void) {
+    int there = __atomic_load_n(&par_helpers, __ATOMIC_ACQUIRE);
+    if (there >= 0) return there;
+    static thread_lock lock = THREAD_LOCK_NEW;
+    lock_take(&lock);
     if (par_helpers < 0) {
         long long want = core_count() - 1;
-        par_helpers = 0;
-        while (par_helpers < PAR_HELPERS && (par_helpers < 1 || par_helpers < want) && thread_start(helper_entry)) par_helpers++;
+        there = 0;
+        while (there < PAR_HELPERS && (there < 1 || there < want) && thread_start(helper_entry, NULL)) there++;
+        __atomic_store_n(&par_helpers, there, __ATOMIC_RELEASE);
     }
-    if (par_helpers == 0) return turns_in_place(turn, what, count);
-    heap_loop_begins();
-    long long step = count / ((par_helpers + 1) * 8);
-    par_loop.turn = turn;
-    par_loop.what = what;
-    par_loop.step = step > 1 ? step : 1;
-    par_loop.sum = 0;
-    for (long long k = 0; k <= par_helpers; k++)
-        par_stretches[k] = (par_stretch){ .next = count * k / (par_helpers + 1), .end = count * (k + 1) / (par_helpers + 1) };
-    orion_par_live = par_inside = 1;
-    __atomic_store_n(&par_loop.number, par_loop.number + 1, __ATOMIC_RELAXED);
-    __atomic_store_n(&par_loop.open, 1, __ATOMIC_SEQ_CST);
+    lock_give(&lock);
+    return par_helpers;
+}
+
+static long long par_turns(par_turn turn, void *what, long long count) {
+    if (par_inside || count < 2) return turns_in_place(turn, what, count);
+    int helpers = helpers_there();
+    if (helpers == 0) return turns_in_place(turn, what, count);
+    par_loop *loop = &par_loops[loop_asker];
+    long long step = count / ((helpers + 1) * 8);
+    loop->turn = turn;
+    loop->what = what;
+    loop->step = step > 1 ? step : 1;
+    loop->sum = 0;
+    loop->part = heap_own;
+    loop->slots = aside_here ? slots_aside : NULL;
+    loop->job = job_inside;
+    heap_loop = loop->heap_number = heap_loop_begins();
+    for (long long k = 0; k <= helpers; k++)
+        loop->stretches[k] = (par_stretch){ .next = count * k / (helpers + 1), .end = count * (k + 1) / (helpers + 1) };
+    __atomic_add_fetch(&orion_par_live, 1, __ATOMIC_SEQ_CST);
+    loop_inside = par_inside = 1;
+    __atomic_store_n(&loop->number, loop->number + 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&loop->open, 1, __ATOMIC_SEQ_CST);
+    __atomic_or_fetch(&par_open, 1u << loop_asker, __ATOMIC_SEQ_CST);
     helper_call();
-    long long sum = turns_take(0);
-    __atomic_store_n(&par_loop.open, 0, __ATOMIC_SEQ_CST);
-    for (int look = 0; look < PAR_LOOKS && __atomic_load_n(&par_loop.busy, __ATOMIC_SEQ_CST); look++) look_away();
-    if (__atomic_load_n(&par_loop.busy, __ATOMIC_SEQ_CST)) {
+    int called = 0;
+    long long sum = turns_take(loop, 0, NULL, &called);
+    __atomic_and_fetch(&par_open, ~(1u << loop_asker), __ATOMIC_SEQ_CST);
+    __atomic_store_n(&loop->open, 0, __ATOMIC_SEQ_CST);
+    for (int look = 0; look < PAR_LOOKS && __atomic_load_n(&loop->busy, __ATOMIC_SEQ_CST); look++) look_away();
+    if (__atomic_load_n(&loop->busy, __ATOMIC_SEQ_CST)) {
         lock_take(&par_lock);
-        __atomic_store_n(&par_waited, 1, __ATOMIC_SEQ_CST);
-        while (__atomic_load_n(&par_loop.busy, __ATOMIC_SEQ_CST)) signal_wait(&par_ended, &par_lock);
-        __atomic_store_n(&par_waited, 0, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&loop->waited, 1, __ATOMIC_SEQ_CST);
+        while (__atomic_load_n(&loop->busy, __ATOMIC_SEQ_CST)) signal_wait(&par_ended, &par_lock);
+        __atomic_store_n(&loop->waited, 0, __ATOMIC_SEQ_CST);
         lock_give(&par_lock);
     }
-    sum += par_loop.sum;
-    orion_par_live = par_inside = 0;
+    sum += loop->sum;
+    loop_inside = par_inside = 0;
+    __atomic_sub_fetch(&orion_par_live, 1, __ATOMIC_SEQ_CST);
+    heap_loop = 0;
     heap_loop_ended();
     return sum;
 }
@@ -2528,7 +2597,7 @@ long long orion_par_short(void *closure, long long low, long long high) { return
 #define PAR_LITTLE 50000.0 /* nanoseconds. Shared by four, a loop of 60 takes 36 */
 long long orion_par_short(void *closure, long long low, long long high) {
     /* By the code of the turn: how long one of them took. */
-    static struct { long long code; double turn; } known[256];
+    static ORION_TLS struct { long long code; double turn; } known[256];
     long long count = high > low ? high - low : 0;
     if (par_inside || count < 2) return orion_par_range(closure, low, high);
     long long code = orion_rt_slot(closure, 0);
@@ -4752,7 +4821,7 @@ long long save_put_late(const char *name, const char *bytes) {
     size_t size = (size_t)orion_tlen_c(bytes), n = strlen(name) + 1;
     char *copy = (char *)malloc(size + 1);
     save_late *one = copy ? (save_late *)malloc(sizeof *one + n) : NULL;
-    if (!late_threads && one && thread_start(late_entry)) {
+    if (!late_threads && one && thread_start(late_entry, NULL)) {
         late_threads = 1;
         atexit(save_settle);
     }

@@ -92,14 +92,21 @@ static unsigned char class_of[HEAP_SMALL / 16 + 1];
 static heap_block heap_shut = {BLOCK_FREE, 0, 0, 0, 0, 0, BLOCK_SIZE, 0, 0};
 /* Whose the blocks with small cells are. The program has one of these, and so has each
  * helper that does work aside (orion_aside.c): it makes values that only it reaches, so
- * neither has to wait for the other but when a whole block is taken or given back. */
+ * neither has to wait for the other but when a whole block is taken or given back.
+ * What is after `waiting` is for the parallel loops of whoever has the part. */
 typedef struct {
     heap_block *open[HEAP_CLASSES];   /* where cells are taken */
     unsigned int roomy[HEAP_CLASSES]; /* others with free cells */
     heap_head *waiting;               /* values to be taken apart */
+    thread_lock lock;
+    heap_head **lapsed;               /* from before the loop, and perhaps not held any more */
+    size_t lapsed_count, lapsed_room;
+    long long *records;               /* see record_for_loop */
+    size_t records_count, records_room;
 } heap_part;
-static heap_part heap_program;
+static heap_part heap_program = {.lock = THREAD_LOCK_NEW};
 static heap_head *heap_ended = NULL; /* see orion_ended */
+static void worker_gone(long long number); /* orion_aside.c */
 #if defined(__wasm__)
 #define HERE (&heap_program)
 #else
@@ -118,7 +125,8 @@ static void heap_out_of_memory(void) {
 }
 
 /* Blocks and counts are shared only while the turns of a parallel loop run on
- * several threads.
+ * several threads, and then only by those that are in that loop. Another may run at
+ * the same time, for a worker (orion_aside.c): it has another part of the heap.
  *
  * A value made in the loop is counted in one atomic step, or a plain one where
  * a single thread can reach it. A value from before the loop is often read by
@@ -126,9 +134,8 @@ static void heap_out_of_memory(void) {
  * each thread notes what it added and took away by itself, the counts are
  * settled when the thread is done, and such a value is given back after the
  * loop at the earliest. */
-static thread_lock heap_lock = THREAD_LOCK_NEW;
-static void heap_enter(void) { if (THREADS_LIVE) lock_take(&heap_lock); }
-static void heap_leave(void) { if (THREADS_LIVE) lock_give(&heap_lock); }
+static void heap_enter(void) { if (THREADS_LIVE) lock_take(&HERE->lock); }
+static void heap_leave(void) { if (THREADS_LIVE) lock_give(&HERE->lock); }
 
 /* Whole blocks are taken by one at a time, helpers and all. */
 #if defined(__wasm__)
@@ -140,12 +147,9 @@ static thread_lock blocks_lock = THREAD_LOCK_NEW;
 #define blocks_leave() if (several) lock_give(&blocks_lock)
 #endif
 
-#define HEAP_LAPSED 0xffff      /* `far` of a value that is in heap_lapsed */
+#define HEAP_LAPSED 0xffff      /* `far` of a value that is in `lapsed` */
 #define OWN_NOTES 256
-static unsigned short heap_loop = 0; /* the number of the loop that runs, or 0 */
-static unsigned short heap_loops = 0;
-static heap_head **heap_lapsed = NULL; /* from before it, and perhaps not held any more */
-static size_t lapsed_count = 0, lapsed_room = 0;
+static ORION_TLS unsigned short heap_loop = 0; /* the number of the loop this thread is in, or 0 */
 static ORION_TLS struct { heap_head *cell; long long change; } own_notes[OWN_NOTES];
 
 static void note_settle(int at) {
@@ -157,12 +161,13 @@ static void note_settle(int at) {
     __atomic_add_fetch(&cell->count, (unsigned int)change, __ATOMIC_RELAXED);
     if (change > 0 || __atomic_exchange_n(&cell->far, HEAP_LAPSED, __ATOMIC_RELAXED) == HEAP_LAPSED) return;
     heap_enter();
-    if (lapsed_count == lapsed_room) {
-        lapsed_room = lapsed_room ? lapsed_room * 2 : 64;
-        heap_lapsed = (heap_head **)realloc(heap_lapsed, lapsed_room * sizeof *heap_lapsed);
-        if (!heap_lapsed) heap_out_of_memory();
+    heap_part *part = HERE;
+    if (part->lapsed_count == part->lapsed_room) {
+        part->lapsed_room = part->lapsed_room ? part->lapsed_room * 2 : 64;
+        part->lapsed = (heap_head **)realloc(part->lapsed, part->lapsed_room * sizeof *part->lapsed);
+        if (!part->lapsed) heap_out_of_memory();
     }
-    heap_lapsed[lapsed_count++] = cell;
+    part->lapsed[part->lapsed_count++] = cell;
     heap_leave();
 }
 
@@ -577,7 +582,9 @@ static void cell_give(heap_head *cell) {
  * own chain of waiting values, so that it seldom has to stand in line for the
  * lock. */
 static ORION_TLS heap_head *own_waiting = NULL;
-static ORION_TLS struct { heap_head *first; int count, took; } own_cells[HEAP_CLASSES];
+/* Of each part by itself: a cell goes back where it came from. */
+static ORION_TLS struct { heap_head *first; int count, took; } own_cells_of[LOOP_ASKERS][HEAP_CLASSES];
+#define own_cells (own_cells_of[loop_asker])
 
 static heap_head **own_next(heap_head *cell) { return (heap_head **)(cell + 1); }
 static int own_batch(int class) { int n = (int)(65536 / class_size[class]); return n > 256 ? 256 : n; }
@@ -786,6 +793,11 @@ static inline void heap_tidy(heap_head **waiting, long long words) {
         } else if (cell->kind == KIND_ENDS) {
             *waiting = waiting_after(cell);
             words--;
+            if (at[0] < 0) {
+                worker_gone(-at[0]);
+                cell_free(cell);
+                continue;
+            }
             heap_enter();
             *(heap_head **)(at + 2) = heap_ended;
             heap_ended = cell;
@@ -963,21 +975,23 @@ static void heap_thread_done(void) {
     }
 }
 
-static void heap_loop_begins(void) {
+/* Answers with the number of the loop: whoever takes turns in it has that in `heap_loop`. */
+static unsigned short heap_loop_begins(void) {
+    static unsigned int loops = 0;
     if (!heap_base) heap_open();
-    heap_loop = heap_loops = heap_loops + 1 < HEAP_LAPSED ? heap_loops + 1 : 1;
+    return (unsigned short)(__atomic_fetch_add(&loops, 1, __ATOMIC_RELAXED) % (HEAP_LAPSED - 1) + 1);
 }
 
 static void loop_records_done(void);
 
-/* Every thread is done, and there is only one again. */
+/* Every thread is done, and the one that asked is alone again. */
 static void heap_loop_ended(void) {
-    heap_loop = 0;
-    for (size_t i = 0; i < lapsed_count; i++) {
-        heap_lapsed[i]->far = 0;
-        if (heap_lapsed[i]->count == 0) value_done(heap_lapsed[i], &heap_waiting);
+    heap_part *part = HERE;
+    for (size_t i = 0; i < part->lapsed_count; i++) {
+        part->lapsed[i]->far = 0;
+        if (part->lapsed[i]->count == 0) value_done(part->lapsed[i], &part->waiting);
     }
-    lapsed_count = 0;
+    part->lapsed_count = 0;
     loop_records_done();
 }
 
@@ -1009,7 +1023,7 @@ static void *owned_new(long long size, long long kind) {
 }
 
 /* A value that stands for `what`, a number for something outside the heap, as a list on the graphics
- * card. When nobody holds it any longer `orion_ended` tells so. `on` is a value it cannot do without, or 0. */
+ * card, or one below 0 for a worker (orion_aside.c). When nobody holds it any longer `orion_ended` tells so, and the worker is told at once. `on` is a value it cannot do without, or 0. */
 void *orion_stand_for(long long what, long long on) {
     long long *it = (long long *)orion_new(24, KIND_ENDS);
     it[0] = what;
@@ -1249,22 +1263,22 @@ void orion_keep_last_at_known(void *list, long long at, long long word) {
 
 /* While several threads run, another may be reading the list as it is. What is
  * read then is kept until they are done. */
-static long long *loop_records = NULL;
-static size_t loop_records_count = 0, loop_records_room = 0;
 static long long record_for_loop(long long word) {
     orion_hold(word);
     heap_enter();
-    if (loop_records_count == loop_records_room) {
-        loop_records_room = loop_records_room ? loop_records_room * 2 : 64;
-        loop_records = (long long *)realloc(loop_records, loop_records_room * sizeof *loop_records);
-        if (!loop_records) heap_out_of_memory();
+    heap_part *part = HERE;
+    if (part->records_count == part->records_room) {
+        part->records_room = part->records_room ? part->records_room * 2 : 64;
+        part->records = (long long *)realloc(part->records, part->records_room * sizeof *part->records);
+        if (!part->records) heap_out_of_memory();
     }
-    loop_records[loop_records_count++] = word;
+    part->records[part->records_count++] = word;
     heap_leave();
     return word;
 }
 static void loop_records_done(void) {
-    while (loop_records_count) orion_drop(loop_records[--loop_records_count]);
+    heap_part *part = HERE;
+    while (part->records_count) orion_drop(part->records[--part->records_count]);
 }
 
 /* The list with a word for each item, where it lies. */
