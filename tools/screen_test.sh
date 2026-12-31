@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `effects`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `preview`, `side_view`, `views`, `studio`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `effects`, `glb`, `extras`, `villagers`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `preview`, `side_view`, `views`, `studio`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 #
@@ -18,6 +18,7 @@ effects 100 effects: burnt
 glb 100 glb: drawn
 models 100 models: come
 extras 100 extras: drawn
+villagers 100 villagers: followed
 cloth 100 cloth: hung
 adventure 100 adventure: drawn
 mannequin 100 mannequin: drawn
@@ -228,7 +229,7 @@ fi
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
     for name in $ALL; do
-        case "$name" in ghost|flaws|models|slow_start|slow_change|sight) continue ;; esac
+        case "$name" in ghost|flaws|models|villagers|slow_start|slow_change|sight) continue ;; esac
         asked "$name" || continue
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
@@ -244,7 +245,7 @@ else
         judge "page, refused" "$work/refused_after.txt" "refused: gone on"
     fi
     while read -r name _ last; do
-        ! asked "$name" || [ "$name" = ghost ] || [ "$name" = flaws ] || [ "$name" = models ] || judge "page, $name" "$work/$name.page.txt" "$last"
+        ! asked "$name" || [ "$name" = ghost ] || [ "$name" = flaws ] || [ "$name" = models ] || [ "$name" = villagers ] || judge "page, $name" "$work/$name.page.txt" "$last"
     done <<< "$DRAWN"
     ! asked aside || judge "page, aside" "$work/aside.page.txt" "aside: brought"
     ! asked rest || judge "page, rest" "$work/rest.page.txt" "rest: rested"
