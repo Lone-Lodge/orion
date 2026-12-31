@@ -272,7 +272,7 @@ check "shutdown answered"               '"id":5,"result":null'
 # Completion is declaration-based: names from this file, from the orbs, and the
 # keywords. It does NOT claim to know which would type-check at the cursor.
 check "completion: own declaration"     '"label":"area","kind":3,"detail":"this file"'
-check "completion: a stdlib orb name"   '"detail":"orb text"'
+check "completion: a stdlib orb name"   '"detail":"orb core"'
 check "completion: a keyword"           '"label":"loop","kind":14'
 # Type-aware: after `p.` where p is a Point, the FIELDS of Point and the
 # functions whose first parameter is a Point - `x.f()` is `f(x)`, so both are
