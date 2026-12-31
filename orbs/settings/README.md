@@ -41,6 +41,10 @@ steering:
     stays = true                   # "fast" is pressed once, and not held
     thumbs = false                 # nobody goes anywhere: no thumb stick on a phone
     touch = true                   # made for fingers as well: a thumb stick, round buttons, and prompts to press. Else a finger is a mouse
+opening:                           # what comes before the menu, see `loading`
+    marks = ["My studio", "orion"] # names in turn, with `marks/My studio.png` and `marks/My studio.tune` when they are there
+    asks = ["language", "loud"]    # settings that are asked the very first time
+    waits = true                   # the game's name over the world until a key is pressed
 own = {"eased shake": "0.5"}       # how much of shake, flash and pad, from 0 to 1
 language = "sv"
 ```
@@ -85,9 +89,9 @@ often as one likes: each begins from what the engine has.
 
 | | |
 |---|---|
-| types | `Settings` `OnScreen` `Drawn` `Heard` `Steered` |
+| types | `Settings` `OnScreen` `Drawn` `Heard` `Steered` `OpeningSaid` |
 | put together | `no_settings` `settings_over` |
-| read | `much_wanted` `screen_of` `size_said` `picture_said` `effort_of` `sound_of` `steering_of` |
+| read | `much_wanted` `opening_said` `screen_of` `size_said` `picture_said` `effort_of` `sound_of` `steering_of` |
 | put to use | `show_by` `set_screen` `render_by` `set_render` `set_help` `set_speakers` `set_steering` `set_comfort` |
 | is it right | `wrong_in` |
 

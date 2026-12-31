@@ -3,15 +3,17 @@
 #
 #   LoadingScreen  orion_loading
 #   Loading  new_loading  load_again  loading_turn  is_loading  covers  draw_loading  draw_ground  loading_look
+#   OpeningMark  Opening  new_opening  opening_turn  is_shown_out  mark_now  draw_opening      # the names a game begins with
 #
 # `engine` has it round every game: nothing needs to be said. See README.md.
 
 use gpu
-use images (read_jpg)
+use images (read_jpg, read_png)
 use log (log_warn)
 use math
 use pending
 use shader
+use typeface (font_body)
 use ui
 use window (Screen)
 
@@ -23,8 +25,8 @@ external define gpu_meter(wanted: int) -> int
 public type LoadingScreen: picture: text, ground: Vec3, ink: Vec3, accent: Vec3, tips: list of text, mark: truth, draw: function(Loading, Screen) -> truth
 
 # How far it has come. `share` goes from 0 to 1, `open` from 0 to 1 as the game comes into sight. `time` is how long it has
-# taken, in seconds, and `title` the name of the game, for a `draw` of your own.
-public type Loading: share: f32, open: f32, time: f32, title: text, screen: LoadingScreen, is_on: truth, is_quiet: truth, seen: number, most: number, last: number, still: number, still_for: f32, same_for: f32, waited: f32, ui: Ui, looks: list of Look, given: list of Given
+# taken, in seconds, and `title` the name of the game, for a `draw` of your own. While `holds` it stays though all is there, which `is_there` says.
+public type Loading: share: f32, open: f32, time: f32, title: text, screen: LoadingScreen, is_on: truth, is_quiet: truth, seen: number, most: number, last: number, still: number, still_for: f32, same_for: f32, waited: f32, ui: Ui, looks: list of Look, given: list of Given, holds: truth = false, is_there: truth = false
 
 # Orion's own.
 public define orion_loading() -> LoadingScreen:
@@ -99,9 +101,11 @@ public define loading_turn(edit l: Loading, given_step: f32) -> truth:
     l.share = max(l.share, l.share + (goal - l.share) * min(1, step * 5))
     is_settled = l.still >= settled_after or (l.still_for >= settled_seconds and l.still >= 24)
     is_stuck = left > 0 and (l.same_for > stuck_after or l.waited > longest)
-    if is_stuck: log_warn("the game begins though {left} things have not come")
+    if is_stuck and not l.is_there: log_warn("the game begins though {left} things have not come")
     if is_settled or is_stuck:
         l.share = 1
+        l.is_there = true
+        if l.holds: return true
         l.open = 0.01
         return false
     true
@@ -271,7 +275,142 @@ public define draw_ground(edit l: Loading, s: Screen, ground: f32, mark: f32, sm
     page = MarkPage{wide: s.width, tall: s.height, middle: vec2(place.x, place.y), unit: place.z, much: ground, mark: mark, share: l.share, turn: l.time / one_round % 1, picture_wide: under.width, picture_tall: under.height, ground: l.screen.ground, ink: l.screen.ink, accent: l.screen.accent, star: clamp(l.time / 0.8, 0, 1), hair: if small then 0 else clamp((l.time - long_wait) / 1.5, 0, 1)}
     draw(l.looks[0], 6, if l.screen.mark and mark > 0 then 2 else 1, [one(page), under])
 
+# ----- The marks a game begins with -----
+
+# One name: "orion" is Orion's own mark. Another has its `picture`, a .png, or is written out. `sound` is a text of the orb `sound` with a
+# sound called `mark` in it.
+public type OpeningMark: name: text, picture: text = "", sound: text = ""
+
+# They stand one after the other while the world is made ready, and never longer than that: when all is there the one that stands goes, and those left are
+# passed over. `is_new` is for who has never seen them: each can be passed by a press all the same, but not in the same moment as it comes. `says` is a line under
+# the first of them, and `letters` what names are written in.
+public type Opening: marks: list of OpeningMark, says: text, letters: text, is_new: truth, at: number = 0, since: f32 = 0, leaves: f32 = 0, sheets: list of Given = [], ui: Ui
+
+mark_comes = 0.45
+mark_stays = 2
+mark_least = 0.9
+mark_leaves = 0.35
+
+public define new_opening(marks: list of OpeningMark, screen: LoadingScreen, says: text = "", letters: text = "", is_new: truth = false) -> Opening:
+    example is_shown_out(new_opening([], orion_loading()))
+    edit ui = new_ui(theme: Theme{..loading_theme(screen), titles: if letters is "carved" then "" else "plain", centred_titles: true})
+    add_font(edit ui, "plain", font_body())
+    Opening{marks: marks, says: says, letters: letters, is_new: is_new, ui: ui}
+
+# Whether all of them have been.
+public define is_shown_out(o: Opening) -> truth:
+    example not is_shown_out(new_opening([OpeningMark{name: "orion"}], orion_loading()))
+    o.at >= length(o.marks)
+
+# Once a picture. `is_pressed` is whether somebody pressed anything, and `is_there` whether the world is ready.
+public define opening_turn(edit o: Opening, step: f32, is_pressed: truth, is_there: truth):
+    # no example: changes what it is given - proven by test_the_marks_come_one_after_the_other
+    if is_shown_out(o): return
+    # A picture that took long has not been seen for as long.
+    by = min(step, 0.25)
+    if o.leaves > 0:
+        o.leaves += by
+        if o.leaves < mark_leaves: return
+        o.at += 1
+        # The makers of what the card is helped by are to be seen whatever happens.
+        if is_there: loop while not is_shown_out(o) and not (o.marks[o.at].name is "orion" and length(makers()) > 0): o.at += 1
+        o.since = 0
+        o.leaves = 0
+        return
+    o.since += by
+    if o.since >= mark_stays or is_pressed and o.since >= (if o.is_new then mark_least else 0) or is_there and o.since >= mark_least: o.leaves = 0.001
+
+# How much of the one that stands there is seen, 0 to 1.
+public define mark_now(o: Opening) -> f32:
+    example mark_now(new_opening([OpeningMark{name: "orion"}], orion_loading())) is 0
+    x = clamp(o.since / mark_comes, 0, 1) * (1 - clamp(o.leaves / mark_leaves, 0, 1))
+    x * x * (3 - 2 * x)
+
+define mark_words(o: Opening, l: Loading, s: Screen) -> Part<number>:
+    m = o.marks[o.at]
+    ink = l.screen.ink
+    accent = l.screen.accent
+    much = mark_now(o)
+    in_ink = (part: Part<number>, a: f32) -> Part<number>: tinted(centred(part), vec4(ink.x, ink.y, ink.z, a * much))
+    room = s.width / a_point(s)
+    wide = min(860, room - 40)
+    edit under: list of Part<number> = []
+    if o.at is 0 and o.says is not "": under = append(under, in_ink(sized(words(o.says), 15), 0.66))
+    if m.name is "orion":
+        rows = (if length(makers()) > 0 then [in_ink(sized(words(join(makers(), "   ")), 14), 0.85)] else []) + under
+        return screen([pinned(Edge.bottom, column(rows, wide: wide), margin: s.height * 0.16 / a_point(s))])
+    # A line that goes on growing for as long as it stands, so that nothing on the screen ever stands still.
+    grown = 1 - exp(0 - o.since * 1.6)
+    line = row([space(), tinted(patch(max(1, 240 * grown), 1.5), vec4(accent.x, accent.y, accent.z, 0.9 * much)), space()], gap: 0)
+    seen: list of Part<number> = if length(o.sheets) > 0 and o.sheets[0].width > 1:
+        grows = min(wide * 0.7 / o.sheets[0].width, s.height * 0.42 / a_point(s) / o.sheets[0].height)
+        [row([space(), tinted(image(o.sheets[0], o.sheets[0].width * grows, o.sheets[0].height * grows), vec4(1, 1, 1, much)), space()], gap: 0)]
+    else: [in_ink(sized(title(m.name), min(54, wide / max(1, length(m.name)) * 1.5)), 1), gap(6), line]
+    screen([pinned(Edge.centre, column(seen, wide: wide))] + (if length(under) > 0 then [pinned(Edge.bottom, column(under, wide: wide), margin: s.height * 0.1 / a_point(s))] else []))
+
+# The one that stands there, on the loading screen's ground.
+# no example: needs a graphics card - proven by tests/screen/opening.or
+public define draw_opening(edit o: Opening, edit l: Loading, s: Screen):
+    if is_shown_out(o): return
+    m = o.marks[o.at]
+    _ = gpu_meter(2)
+    # Its picture is read when it is its turn, and let go of after.
+    if o.since is 0 or length(o.sheets) is 0:
+        o.sheets = [picture(1, 1, [0])]
+        if m.picture is not "":
+            choose read_png(m.picture):
+                ok(it) then:
+                    o.sheets = [picture(it.width, it.height, it.pixels)]
+                error(why) then log_warn("the mark `{m.name}` cannot be read: {why}")
+    draw_ground(edit l, s, 1, if m.name is "orion" then mark_now(o) else 0, false)
+    o.ui.size = fit_of(s)
+    _ = ask(edit o.ui, Screen{..s, events: [], down: []}, mark_words(o, l, s))
+    draw_ui(edit o.ui, s)
+
 # ----- Tests (`orbit test` runs these) -----
+
+define two_marks(is_new: truth) -> Opening: new_opening([OpeningMark{name: "Lantern Works"}, OpeningMark{name: "orion"}], orion_loading(), is_new: is_new)
+
+define test_the_marks_come_one_after_the_other():
+    edit o = two_marks(false)
+    edit seconds: f32 = 0
+    loop while o.at is 0:
+        opening_turn(edit o, 0.05, false, false)
+        seconds += 0.05
+    require seconds > mark_stays and seconds < mark_stays + mark_leaves + 0.2 and o.at is 1
+    loop while not is_shown_out(o):
+        opening_turn(edit o, 0.05, false, false)
+        seconds += 0.05
+    require seconds < 2 * (mark_stays + mark_leaves + 0.2)
+
+define test_a_press_passes_a_mark():
+    edit seen = two_marks(false)
+    opening_turn(edit seen, 0.05, true, false)
+    require seen.leaves > 0
+    edit fresh = two_marks(true)
+    opening_turn(edit fresh, 0.05, true, false)
+    require fresh.leaves is 0
+    loop _i in 0 until 20: opening_turn(edit fresh, 0.05, false, false)
+    opening_turn(edit fresh, 0.05, true, false)
+    require fresh.leaves > 0
+
+# A world that is there at once is not kept waiting by names.
+define test_the_marks_make_no_start_longer():
+    edit o = two_marks(true)
+    edit seconds: f32 = 0
+    loop while not is_shown_out(o):
+        opening_turn(edit o, 0.05, false, true)
+        seconds += 0.05
+    require seconds < mark_least + mark_leaves + 0.2
+
+define test_the_screen_holds_while_the_marks_stand():
+    pending_from()
+    edit l = Loading{..new_loading("", orion_loading()), holds: true}
+    loop _i in 0 until 60: require loading_turn(edit l, 1 / 60)
+    require l.is_there and is_loading(l)
+    l.holds = false
+    require not loading_turn(edit l, 1 / 60) and not is_loading(l)
+    pending_from()
 
 define test_it_waits_until_all_is_there():
     pending_from()
