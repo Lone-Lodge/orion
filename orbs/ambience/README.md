@@ -29,7 +29,7 @@ chooses it. The list says how far in one is.
 ## Sounds of the game's own
 
 ```orion
-# the real thing instead of what the engine makes, from the orb wilds
+# the real thing instead of what the engine makes, from the orb `nature_sounds`
 ambience_sounds({"wind": wild_wind(), "birds": wild_birds()})
 ambience_sounds({"market": looped(recording_in(embed "sounds/market.wav"))})
 ```

@@ -215,7 +215,7 @@ An orb or a kit can bring components and systems of its own, in a file in its fo
 | [`ai`](../orbs/ai) | `mind`: figures that see, remember, choose and act, by the `.minds`. `walk_speed`, and `GoTo` finds the way round what is `solid` |
 | [`flat`](../orbs/flat) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
 | [`wildlife`](../kits/wildlife) | `animal = "wolf"`, `"stag"` or `"hind"`: a body on four legs that goes where the thing goes, bites and flinches; `lies_dead = 8` lets it lie on its side when the thing is destroyed |
-| [`talents`](../orbs/talents) | trees of what one can learn by the `.talents`, with experience, levels and points |
+| [`talents`](../orbs/gameplay) | trees of what one can learn by the `.talents`, with experience, levels and points |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`terrace`](../kits/terrace) | stone with grass on it in any size, ramps, gates, arches, and hills far off |
 | [`foliage`](../orbs/foliage) | `plant` in the scene grows |

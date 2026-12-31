@@ -17,7 +17,7 @@ goes round trees by itself, leaps trunks and fences when it is in haste, and fol
 **Beside the town lies another**, of logs on high walls along a river, still in its winter: ride round the lake from the gate.
 
 **X gets off the horse and on again**, from either side, standing or in a run: who gets off in a trot runs on. Far from it X whistles, and it comes. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
-[`swordplay`](../../orbs/swordplay), and what his spells look like is `warden.effects`. Ward is a shield of fire (`firewall.or`): it burns low, and flares up where it is struck.
+[`swordplay`](../../orbs/gameplay), and what his spells look like is `warden.effects`. Ward is a shield of fire (`firewall.or`): it burns low, and flares up where it is struck.
 
 **One fights from the saddle too**, with the same keys: a blow goes to the side somebody is on, stays lifted until the horse has come up to them, and does the more the
 faster it goes. Who stands before a gallop is ridden down. The horse is frightened by blows and rears in the end, and who is struck hard, or while it rears, is
@@ -51,7 +51,7 @@ In another glade, on the other side of the path, hangs a giant of red threads: i
 corner and the map tell where to go. It is written in [`darkwood.quests`](darkwood.quests) and [`darkwood.talks`](darkwood.talks), and ends in two ways. What the warden can learn
 is [`darkwood.talents`](darkwood.talents), and what he can carry [`darkwood.goods`](darkwood.goods).
 
-**The map is the world itself** ([`chart.or`](chart.or), by the orb [`world_map`](../../orbs/world_map)): a drawn sheet from afar, and a small model when one scrolls nearer. Pull it, turn it with the right
+**The map is the world itself** ([`chart.or`](chart.or), by the orb [`world_map`](../../orbs/terrain)): a drawn sheet from afar, and a small model when one scrolls nearer. Pull it, turn it with the right
 button, and press a place one has found to travel there, but not out of a fight. The round one in the corner is the same map, turned as one looks.
 
 **Who falls carries something**: F searches the fallen, and picks the bitterroot that stands pale beside the road. In the bag one eats, drinks, sharpens the blade, and makes draughts and

@@ -105,7 +105,7 @@ asked for every picture.
 from slow to fast becomes one that the game drives.
 
 `keyed_sound(violin(), notes, count, 0.35)` plays notes on a recorded instrument. Eight of them, and how to make your own,
-are in [`orchestra`](../../orchestra/README.md).
+are in [`orchestra`](../../instruments/README.md).
 
 `play` gives each ear its own side of a stereo recording. `play_at` mixes them, for there it
 comes from a place.

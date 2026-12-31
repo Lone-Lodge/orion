@@ -1,0 +1,456 @@
+# world_map - a map made of the world itself, so that it is always right. From afar it is a drawn sheet, and as one comes nearer the hills,
+# the woods and the houses rise out of the paper until it is a small model of the land. The little map in the corner is the same, seen close.
+#
+#   MapSpot  MapLand  map_land          the land as the map has it, out of a function that tells of every place
+#   on_map                              things of the world as they stand on it, as the houses of a town
+#   MapEye  map_eye  map_moved          who looks at it, and how the hand moves it
+#   map_picture                         draws it
+#   map_place  map_under                where a place in the world is in the picture, and what lies under the hand
+#
+# See README.md.
+
+use gpu
+use materials
+use math
+use render
+
+# What there is at a place: how `high` the ground is, how deep the `water` over it, and from 0 to 1 how much of a `path`, of `wood`, of `snow` (it lies in patches, and with 1 on nearly all of it) and of `stone`.
+public type MapSpot: high: f32, water: f32 = 0, path: f32 = 0, wood: f32 = 0, snow: f32 = 0, stone: f32 = 0
+
+# The same on the card. `whole` goes from 1 to 0 at the edge of what is known.
+type MapCell: high: f32, water: f32, path: f32, wood: f32, snow: f32, stone: f32, whole: f32, spare: f32
+
+# The land on the card, from the corner `low` to `high`, x and z. `highs` is how high it is, for whoever puts a sign there: `across` places in each row.
+public type MapLand: low: Vec2, high: Vec2, across: number, down: number, cell: f32, highs: list of f32, cells: Given, ground: Model, tree: Model, trees: Given, looks: MapLooks
+type MapLooks: ground: Look, trees: Look, worn: Look, worn_whole: Look, plain: Look
+
+# What all of it is told in each picture. `rise` is 0 for a drawn sheet and 1 for a model, `up` the way in the world that is up in the picture, and `far` how far off the eye is.
+type MapNow: low: Vec2, cell: Vec2, across: f32, down: f32, rise: f32, time: f32, up: Vec2, far: f32, spare: f32
+
+unit = Vec3{x: 1, y: 1, z: 1}
+# Half as high as what is seen, for each metre the eye is off.
+map_lens = 0.31
+# The eye itself never stands farther off than this, for `render` draws nothing beyond 900 metres: from there on it sees wider.
+farthest_eye = 700.0
+# The ground has a corner at every other of the places it is told of.
+corners_by = 2
+# Never quite flat, so that what lies on something else is still over it.
+flattest = 0.02
+
+define eased(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define world_map_chance(n: number, turn: number) -> f32:
+    h = wrapped((n * 73856093 + turn * 19349663 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65536
+
+# --- Made once ---
+
+# The land between two corners, `low` and `high` as x and z. `spot` tells of each place, and `trees` is where trees stand, as many as there are: the map takes
+# some of them. The ground is told of at every `cell` metres. It takes a second or so, so make it with `soon`.
+# no example: needs a graphics card - proven by tests/screen/world_map.or
+public define map_land(low: Vec2, high: Vec2, spot: function(f32, f32) -> MapSpot, trees: list of Vec3, cell: f32 = 1.5) -> MapLand:
+    across = to_whole((high.x - low.x) / cell) // corners_by * corners_by + 1
+    down = to_whole((high.y - low.y) / cell) // corners_by * corners_by + 1
+    edit cells: list of MapCell = []
+    loop j in 0 until down:
+        loop i in 0 until across:
+            x = low.x + i * cell
+            z = low.y + j * cell
+            s = spot(x, z)
+            whole = whole_at(low, high, x, z)
+            cells = append(cells, MapCell{high: (s.high + s.water) * whole, water: s.water, path: s.path, wood: s.wood, snow: s.snow, stone: s.stone, whole: whole, spare: 0})
+    highs = loop c in cells: collect c.high
+    edit stands: list of Copy = []
+    loop n, p in trees:
+        if world_map_chance(n, 1) > 0.52: continue
+        whole = whole_at(low, high, p.x, p.z)
+        if whole < 0.55: continue
+        size = 0.95 + 0.55 * world_map_chance(n, 2)
+        tone = 0.75 + 0.5 * world_map_chance(n, 3)
+        # `paint.z` is when it goes away, as the eye does.
+        stands = append(stands, Copy{at: vec3(p.x, high_in(highs, across, down, low, cell, p.x, p.z), p.z), turned: quat_none(), size: vec3(size, size * (0.85 + 0.4 * world_map_chance(n, 4)), size), paint: vec3(tone * 0.6, 0.5, 0.05 + 0.9 * world_map_chance(n, 5))})
+    if length(stands) is 0: stands = [copy(vec3(0, -9000, 0), unit, unit)]
+    MapLand{low: low, high: high, across: across, down: down, cell: cell, highs: highs, cells: keep_data(cells), ground: model(ground_mesh(highs, across, down, low, cell)), tree: model(fir()), trees: keep_data(stands), looks: MapLooks{
+        ground: own_form(shader_of(stand_land), shader_of(paint_land)), trees: own_form(shader_of(stand_tree_on_map), shader_of(paint_tree)),
+        worn: own_form(shader_of(stand_thing_cut), shader_of(paint_worn_thing)), worn_whole: own_form(shader_of(stand_thing), shader_of(paint_worn_thing)), plain: own_form(shader_of(stand_thing), shader_of(paint_plain_thing))}}
+
+# 1 on what is known, and 0 outside. The edge is as uneven as a coast.
+define whole_at(low: Vec2, high: Vec2, x: f32, z: f32) -> f32:
+    inside = min(min(x - low.x, high.x - x), min(z - low.y, high.y - z))
+    eased(4, 46, inside - 34 * noise(vec3(x * 0.022, 3, z * 0.022)) + 10 * (noise(vec3(x * 0.11, 5, z * 0.11)) - 0.5))
+
+define high_in(highs: list of f32, across: number, down: number, low: Vec2, cell: f32, x: f32, z: f32) -> f32:
+    u = clamp((x - low.x) / cell, 0, across - 1.001)
+    v = clamp((z - low.y) / cell, 0, down - 1.001)
+    i = to_whole(floor(u))
+    j = to_whole(floor(v))
+    a = highs[j * across + i] + (highs[j * across + i + 1] - highs[j * across + i]) * (u - i)
+    b = highs[(j + 1) * across + i] + (highs[(j + 1) * across + i + 1] - highs[(j + 1) * across + i]) * (u - i)
+    a + (b - a) * (v - j)
+
+# How high the ground of the map is at a place, and 0 outside of it.
+public define map_high(l: MapLand, x: f32, z: f32) -> f32:
+    # no example: needs a graphics card - proven by tests/screen/world_map.or
+    if x < l.low.x or z < l.low.y or x > l.high.x or z > l.high.y then 0 else high_in(l.highs, l.across, l.down, l.low, l.cell, x, z)
+
+# The ground, and bare paper far out round it.
+define ground_mesh(highs: list of f32, across: number, down: number, low: Vec2, cell: f32) -> Mesh:
+    edit m = new_mesh()
+    wide = (across - 1) // corners_by + 1
+    tall = (down - 1) // corners_by + 1
+    step = cell * corners_by
+    laid = (i: number, j: number) -> f32: highs[clamp(j, 0, tall - 1) * corners_by * across + clamp(i, 0, wide - 1) * corners_by]
+    loop j in -1 to tall:
+        loop i in -1 to wide:
+            outer = i < 0 or j < 0 or i is wide or j is tall
+            x = low.x + clamp(i, 0, wide - 1) * step + (if i < 0 then -4000 else if i is wide then 4000 else 0)
+            z = low.y + clamp(j, 0, tall - 1) * step + (if j < 0 then -4000 else if j is tall then 4000 else 0)
+            facing = if outer then vec3(0, 1, 0) else norm(vec3(laid(i - 1, j) - laid(i + 1, j), 2 * step, laid(i, j - 1) - laid(i, j + 1)))
+            m.corners = append(m.corners, Corner{at: vec3(x, if outer then 0 else laid(i, j), z), facing: facing, on: vec2(facing.x, facing.z)})
+    loop j in 0 to tall:
+        loop i in 0 to wide:
+            a = j * (wide + 2) + i
+            b = a + wide + 2
+            m.faces = append(append(m.faces, Face{a: a, b: b, c: a + 1}), Face{a: a + 1, b: b, c: b + 1})
+    m
+
+# A fir as one carves it for a toy: five ragged skirts on a stem, 11 metres high.
+define fir() -> Mesh:
+    edit m = lathe([vec2(0.36, 0), vec2(0.3, 1.8)], 5)
+    loop k in 0 until 5:
+        foot = 1.3 + k * 1.65
+        edit skirt = lathe([vec2(2.35 - k * 0.42, foot), vec2(0, foot + 3.1 - k * 0.12)], 10)
+        # Every other twig is shorter and hangs less.
+        loop i, c in skirt.corners where c.at.y < foot + 0.1:
+            short = to_whole(floor((atan2(c.at.x, c.at.z) / 6.2831853 + 1) * 10 + 0.5) + k) % 2 is 1
+            if short: skirt.corners[i].at = vec3(c.at.x * 0.68, c.at.y + 0.5, c.at.z * 0.68)
+        join_mesh(edit m, skirt)
+    m
+
+# --- What stands on it ---
+
+# Things of the world as they stand on the map: what is `wearing` materials keeps them, and the rest has its paint. A look of its own is left out, so
+# give it what is still and solid, as houses and walls.
+# no example: needs a graphics card - proven by tests/screen/world_map.or
+public define on_map(l: MapLand, c: Copies) -> Copies:
+    cut = choose c.model.cut:
+        some(_) then true
+        none then false
+    worn = has(c.more, "tints")
+    # So that nothing is taken for unseen while it lies flat on the paper.
+    Copies{..c, model: Model{..c.model, reach: c.model.reach + 30}, look: some(if worn and cut then l.looks.worn else if worn then l.looks.worn_whole else l.looks.plain), depth: none, went: none, from: 0, until: 100000, within: vec4(0, 0, 0, 0), balls: [], idle: [], shade: true}
+
+# --- Who looks ---
+
+# `at` is the place in the middle, x and z, `far` how many metres off the eye is, and `turned` how the sheet lies: 0 has z upwards.
+# `tilt` is how steeply one looks down in radians, where 0 leaves it to the map: it leans more the nearer one is.
+public type MapEye: at: Vec2, far: f32, turned: f32 = 0, tilt: f32 = 0
+
+# As near and as far as one can go.
+public map_near = 70.0
+public map_far = 1250.0
+
+# How much it has risen out of the paper, from 0 to 1.
+public define map_rise(far: f32) -> f32:
+    example map_rise(1200) is 0
+    example map_rise(200) is 1
+    1 - eased(340, 760, far)
+
+define tilt_of(e: MapEye) -> f32: if e.tilt > 0 then e.tilt else 1.5 - 0.72 * map_rise(e.far) - 0.16 * (1 - eased(80, 300, e.far))
+
+# The eye over the map.
+# no example: needs a graphics card - proven by test_a_place_is_found_in_the_picture
+public define map_eye(l: MapLand, e: MapEye) -> Eye: eye_over(e, map_high(l, e.at.x, e.at.y))
+
+define eye_over(e: MapEye, high: f32) -> Eye:
+    rise = max(map_rise(e.far), flattest)
+    off = min(e.far, farthest_eye)
+    Eye{..eye_round(vec3(e.at.x, high * rise, e.at.y), 3.1415927 + e.turned, tilt_of(e), off), fov: 2 * atan2(map_lens * e.far / off, 1), near: off * 0.05}
+
+# What the hand does to it: `pull` is how far it was pulled in heights of the picture, `nearer` how many notches of a wheel, and `turn` in radians.
+# What lies under `on`, a place in a picture so many times as `wide` as it is high, stays there as one goes nearer.
+public define map_moved(l: MapLand, e: MapEye, pull: Vec2, nearer: f32, turn: f32, on: Vec2 = Vec2{x: 0.5, y: 0.5}, wide: f32 = 1.6) -> MapEye:
+    # no example: needs a graphics card - proven by test_the_hand_moves_it
+    moved = moved_in(e, l.low, l.high, pull, nearer, turn)
+    if nearer is 0: return moved
+    kept_under(e, moved, l.low, l.high, map_high(l, e.at.x, e.at.y), wide, on)
+
+define moved_in(e: MapEye, low: Vec2, high: Vec2, pull: Vec2, nearer: f32, turn: f32) -> MapEye:
+    metres = 2 * map_lens * e.far
+    # A sheet that leans is pulled farther for each pixel upwards.
+    u = up_of(e.turned)
+    r = right_of(e.turned)
+    side = 0 - pull.x * metres
+    ahead = pull.y * metres / max(sin(tilt_of(e)), 0.4)
+    MapEye{at: vec2(clamp(e.at.x + r.x * side + u.x * ahead, low.x, high.x), clamp(e.at.y + r.y * side + u.y * ahead, low.y, high.y)), far: clamp(e.far * pow(0.86, nearer), map_near, map_far), turned: e.turned + turn, tilt: e.tilt}
+
+define kept_under(e: MapEye, moved: MapEye, low: Vec2, high: Vec2, tall: f32, wide: f32, on: Vec2) -> MapEye:
+    was = place_under(eye_over(MapEye{..moved, far: e.far}, tall), wide, on)
+    now = place_under(eye_over(moved, tall), wide, on)
+    MapEye{..moved, at: vec2(clamp(moved.at.x + was.x - now.x, low.x, high.x), clamp(moved.at.y + was.y - now.y, low.y, high.y))}
+
+define up_of(turned: f32) -> Vec2: vec2(sin(turned), cos(turned))
+define right_of(turned: f32) -> Vec2: vec2(0 - cos(turned), sin(turned))
+
+# On the way from one to the other, `part` of it: for a map that glides.
+public define map_between(a: MapEye, b: MapEye, part: f32) -> MapEye:
+    example map_between(MapEye{at: vec2(0, 0), far: 100}, MapEye{at: vec2(10, 0), far: 100}, 0.5).at.x is 5
+    MapEye{at: vec2(a.at.x + (b.at.x - a.at.x) * part, a.at.y + (b.at.y - a.at.y) * part), far: a.far * pow(b.far / a.far, part), turned: a.turned + (b.turned - a.turned) * part, tilt: b.tilt}
+
+# Where a place in the world is in a picture so many times as wide as it is high: x and y from 0 to 1 from the upper left corner, or none when it is outside.
+# `high` is metres over the ground of the map.
+public define map_place(l: MapLand, e: MapEye, wide: f32, x: f32, z: f32, high: f32 = 0) -> maybe Vec2:
+    # no example: needs a graphics card - proven by test_a_place_is_found_in_the_picture
+    place_seen(map_eye(l, e), wide, vec3(x, (map_high(l, x, z) + high) * max(map_rise(e.far), flattest), z))
+
+define place_seen(eye: Eye, wide: f32, p: Vec3) -> maybe Vec2:
+    ahead = norm(sub(eye.at, eye.from))
+    right = norm(cross(ahead, vec3(0, 1, 0)))
+    up = cross(right, ahead)
+    way = sub(p, eye.from)
+    deep = dot(way, ahead)
+    if deep < 1: return none
+    half = tan(eye.fov / 2) * deep
+    out = vec2(0.5 + dot(way, right) / (half * wide) / 2, 0.5 - dot(way, up) / half / 2)
+    if out.x < 0 or out.y < 0 or out.x > 1 or out.y > 1 then none else some(out)
+
+# What place in the world lies under a place in the picture.
+public define map_under(l: MapLand, e: MapEye, wide: f32, on: Vec2) -> Vec2:
+    # no example: needs a graphics card - proven by test_a_place_is_found_in_the_picture
+    place_under(map_eye(l, e), wide, on)
+
+define place_under(eye: Eye, wide: f32, on: Vec2) -> Vec2:
+    ahead = norm(sub(eye.at, eye.from))
+    right = norm(cross(ahead, vec3(0, 1, 0)))
+    up = cross(right, ahead)
+    half = tan(eye.fov / 2)
+    way = add(ahead, add(scale(right, (on.x * 2 - 1) * half * wide), scale(up, (1 - on.y * 2) * half)))
+    far = (eye.at.y - eye.from.y) / min(way.y, -0.01)
+    vec2(eye.from.x + way.x * far, eye.from.z + way.z * far)
+
+# --- Drawn ---
+
+# A renderer for maps, kept from picture to picture. `fine` is how many pixels are drawn for each that is seen, as in `new_render`.
+# no example: needs a graphics card - proven by tests/screen/world_map.or
+public define map_render(fine: f32 = 1.4) -> Render: new_render(fine, Effort{..simple(), open: true})
+
+# The picture of the map, `width` x `height` pixels. Call it before the game's own picture is begun, and show what it answers with `image` of `ui`.
+# `things` have been through `on_map`.
+# no example: needs a graphics card - proven by tests/screen/world_map.or
+public define map_picture(edit r: Render, l: MapLand, e: MapEye, width: number, height: number, time: f32, things: list of Copies = []) -> maybe Given:
+    u = up_of(e.turned)
+    now = one(MapNow{low: l.low, cell: vec2(l.cell, 0), across: l.across, down: l.down, rise: max(map_rise(e.far), flattest), time: time, up: u, far: e.far, spare: 0})
+    told: table of Given = {"now": now, "cells": l.cells}
+    there = keep_data([copy(vec3(0, 0, 0), unit, unit)])
+    edit all = [Copies{..copies(Model{..l.ground, reach: 9000}, there, map_matte), look: some(l.looks.ground), more: told}, Copies{..copies(Model{..l.tree, reach: 40}, l.trees, map_matte), look: some(l.looks.trees), more: {"now": now}}]
+    loop c in things:
+        edit more = c.more
+        more["now"] = now
+        all = append(all, Copies{..c, more: more})
+    light = Daylight{..day(10), sun: norm(add(vec3(0 - u.x * 0.2, 0.95, 0 - u.y * 0.2), scale(vec3(right_of(e.turned).x, 0, right_of(e.turned).y), -0.85))), sunlight: vec3(2.7, 2.4, 1.95), above: vec3(0.34, 0.40, 0.50), horizon: vec3(0.36, 0.36, 0.36), below: vec3(0.2, 0.18, 0.14), clouds: 0, stars: 0, bright: 1, fog: 100000, haze: 0, reach: clamp(e.far * 0.9, 60, 700)}
+    picture_of(edit r, View{width: width, height: height, dense: 1, time: time, step: 0, eye: map_eye(l, e), light: light, lamps: []}, all)
+
+map_matte = Material{rough: 0.95, metal: 0, glow: 0, grain: 0, fine: 1}
+
+# --- On the card ---
+
+define pressed(s: Surface, now: MapNow, air: Air, lift: f32) -> Surface:
+    put_on_map(s, vec3(s.place.x, s.place.y * now.rise + lift, s.place.z), norm(vec3(s.facing.x * now.rise, s.facing.y, s.facing.z * now.rise)), air)
+
+define put_on_map(s: Surface, place: Vec3, facing: Vec3, air: Air) -> Surface:
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    Surface{..s, at: at, place: place, facing: facing, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w)}
+
+define stand_land(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air, now: MapNow) -> Surface: pressed(stand_whole(corner, item, corners, faces, items, air), now, air, 0)
+
+# What lies flat is still over the paper.
+define stand_thing(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air, now: MapNow) -> Surface: thing_pressed(stand_whole(corner, item, corners, faces, items, air), now, air)
+define stand_thing_cut(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, parts: list of CutPiece, air: Air, now: MapNow) -> Surface: thing_pressed(stand_cut(corner, item, corners, faces, items, parts, air), now, air)
+
+# `own` is where it is in the world, which it has its material by.
+define thing_pressed(s: Surface, now: MapNow, air: Air) -> Surface: Surface{..pressed(s, now, air, 1.2 * (1 - now.rise)), own: s.place}
+
+# A tree lies on the paper as it is drawn, and stands up as one comes near. From afar there are fewer of them, and larger.
+define stand_tree_on_map(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air, now: MapNow) -> Surface:
+    s = stand_whole(corner, item, corners, faces, items, air)
+    it = items[item]
+    flat = 1 - now.rise
+    stays = clamp((1.02 - 0.72 * flat - own_paint(it).z) * 9, 0, 1)
+    size = stays * (1 + 1.15 * flat)
+    lies = flat * 1.45
+    right = vec3(0 - now.up.y, 0, now.up.x)
+    # Along the paper, up from it, and the way the picture goes upwards.
+    x = dot(s.own, right)
+    z = s.own.x * now.up.x + s.own.z * now.up.y
+    y = s.own.y
+    up = y * cos(lies) - z * sin(lies)
+    along = y * sin(lies) + z * cos(lies)
+    fx = dot(s.facing, right)
+    fz = s.facing.x * now.up.x + s.facing.z * now.up.y
+    fup = s.facing.y * cos(lies) - fz * sin(lies)
+    falong = s.facing.y * sin(lies) + fz * cos(lies)
+    place = vec3(it.at.x + (right.x * x + now.up.x * along) * size, it.at.y * now.rise + (up + 2.6 * flat) * size, it.at.z + (right.z * x + now.up.y * along) * size)
+    Surface{..put_on_map(s, place, norm(vec3(right.x * fx + now.up.x * falong, fup, right.z * fx + now.up.y * falong)), air), on: vec2(y, 0)}
+
+define world_map_soft(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+type Told: a: Vec4, b: Vec4
+
+define cell_told(c: MapCell) -> Told: Told{a: vec4(c.high, c.water, c.path, c.wood), b: vec4(c.snow, c.stone, c.whole, 0)}
+define mix_told(a: Told, b: Told, t: f32) -> Told: Told{a: mix4(a.a, b.a, t), b: mix4(a.b, b.b, t)}
+define mix4(a: Vec4, b: Vec4, t: f32) -> Vec4: vec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t)
+
+define told_at(p: Vec3, now: MapNow, cells: list of MapCell) -> Told:
+    u = clamp((p.x - now.low.x) / now.cell.x, 0, now.across - 1.001)
+    v = clamp((p.z - now.low.y) / now.cell.x, 0, now.down - 1.001)
+    n = to_whole(floor(v)) * to_whole(now.across) + to_whole(floor(u))
+    m = n + to_whole(now.across)
+    mix_told(mix_told(cell_told(cells[n]), cell_told(cells[n + 1]), u - floor(u)), mix_told(cell_told(cells[m]), cell_told(cells[m + 1]), u - floor(u)), v - floor(v))
+
+# The sheet: old paper with stains, fibres and a net of thin lines.
+define paper_at(p: Vec3, wide: f32) -> Vec3:
+    stains = noise(vec3(p.x * 0.006, 1, p.z * 0.006)) * 0.6 + noise(vec3(p.x * 0.021, 2, p.z * 0.021)) * 0.4
+    fibres = noise(vec3(p.x * 0.5, 3, p.z * 0.13)) - 0.5
+    fine = noise(vec3(p.x * 0.23, 4, p.z * 0.9)) - 0.5
+    base = mix(vec3(0.36, 0.285, 0.185), vec3(0.62, 0.53, 0.385), world_map_soft(0.2, 0.75, stains))
+    net = max(thin_line(p.x / 200, wide / 200, 1), thin_line(p.z / 200, wide / 200, 1))
+    scale(base, (1 + 0.09 * (fibres + fine)) * (1 - 0.16 * net))
+
+# 1 on a line at every whole number, `thick` pixels wide.
+define thin_line(x: f32, pixel: f32, thick: f32) -> f32:
+    # Where it is level there is no line.
+    if pixel < 0.0000001: return 0
+    off = abs(x - floor(x + 0.5))
+    (1 - world_map_soft(pixel * thick * 0.5, pixel * (thick * 0.5 + 1), off)) * (1 - world_map_soft(0.2, 0.5, pixel))
+
+ink = Vec3{x: 0.075, y: 0.045, z: 0.025}
+
+define paint_land(s: Surface, air: Air, now: MapNow, cells: list of MapCell, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    p = s.place
+    wide = max(magnitude(vec3(change_across(p.x), 0, change_across(p.z))), magnitude(vec3(change_down(p.x), 0, change_down(p.z))))
+    t = told_at(p, now, cells)
+    whole = t.b.z
+    paper = paper_at(p, wide)
+    # As the land really leans, however flat it lies.
+    steep = sqrt(s.on.x * s.on.x + s.on.y * s.on.y)
+    right = vec2(0 - now.up.y, now.up.x)
+    side = 0 - (s.on.x * right.x + s.on.y * right.y) + 0.5 * (s.on.x * now.up.x + s.on.y * now.up.y)
+    lumps = noise(vec3(p.x * 0.045, 7, p.z * 0.045)) * 0.6 + noise(vec3(p.x * 0.19, 8, p.z * 0.19)) * 0.4
+    water = world_map_soft(0.02, 0.22, t.a.y)
+    shore = world_map_soft(0.0, 0.08, t.a.y) * (1 - world_map_soft(0.35, 0.9, t.a.y))
+    path = world_map_soft(0.3, 0.6, t.a.z)
+    stone = max(t.b.y, world_map_soft(0.46, 0.72, steep + 0.16 * (lumps - 0.5)))
+    # Water is drawn with lines that follow the shore and slowly wander.
+    swirl = t.a.y * 0.9 + 3.4 * noise(vec3(p.x * 0.03, now.time * 0.025, p.z * 0.03)) + 0.8 * noise(vec3(p.x * 0.11, 9 + now.time * 0.05, p.z * 0.11))
+    lines = thin_line(swirl * 2.2, max(abs(change_across(swirl)), abs(change_down(swirl))) * 2.2, 1.2)
+
+    # As it is drawn: washes of colour on the paper, and ink.
+    green = mix(vec3(0.30, 0.33, 0.165), vec3(0.42, 0.40, 0.215), lumps)
+    edit sheet = mix(paper, times(paper, scale(green, 2.1)), 0.85 * whole)
+    sheet = mix(sheet, times(paper, vec3(0.40, 0.50, 0.33)), 0.7 * t.a.w * whole * (0.7 + 0.5 * lumps))
+    sheet = mix(sheet, scale(paper, 1.12), max(t.b.x * 0.5, stone * 0.8) * whole)
+    sheet = scale(sheet, clamp(1 + 0.95 * side * whole, 0.45, 1.3))
+    apart = 6.0
+    each = thin_line(t.a.x / apart, max(abs(change_across(t.a.x)), abs(change_down(t.a.x))) / apart, 0.7) * world_map_soft(0.4, 0.9, whole)
+    sheet = mix(sheet, ink, each * 0.26)
+    sheet = mix(sheet, mix(scale(vec3(0.16, 0.25, 0.28), 0.9), vec3(0.32, 0.42, 0.42), lines * 0.8), water * 0.92 * whole)
+    sheet = mix(sheet, ink, shore * 0.6 * whole)
+    sheet = mix(sheet, vec3(0.70, 0.58, 0.38), path * whole)
+    sheet = mix(sheet, ink, world_map_soft(0.06, 0.24, t.a.z) * (1 - world_map_soft(0.3, 0.6, t.a.z)) * 0.55 * whole)
+    # The edge of what is known is a wash that has dried.
+    sheet = mix(sheet, scale(ink, 2.4), 0.42 * world_map_soft(0.02, 0.12, whole) * (1 - world_map_soft(0.12, 0.42, whole)))
+
+    # As a model: turf, stone, trodden earth and water.
+    turf = mix(vec3(0.042, 0.062, 0.022), vec3(0.092, 0.098, 0.038), lumps)
+    fine = noise(vec3(p.x * 0.9, 11, p.z * 0.9))
+    edit land = scale(mix(turf, vec3(0.05, 0.062, 0.026), t.a.w * 0.75), 0.8 + 0.4 * fine)
+    land = mix(land, scale(mix(vec3(0.15, 0.135, 0.115), vec3(0.27, 0.25, 0.215), lumps), 0.75 + 0.5 * fine), stone)
+    land = mix(land, vec3(0.55, 0.58, 0.62), min(t.b.x * 4, 1) * world_map_soft(0.8 - 0.6 * t.b.x, 0.95 - 0.6 * t.b.x, lumps + 0.3 * (fine - 0.5)) * (1 - world_map_soft(0.35, 0.6, steep)))
+    land = mix(land, scale(vec3(0.30, 0.215, 0.125), 0.8 + 0.4 * fine), path)
+    land = mix(land, mix(vec3(0.022, 0.062, 0.074), vec3(0.10, 0.18, 0.19), lines * 0.75), water)
+    land = mix(land, vec3(0.32, 0.38, 0.36), shore * 0.35)
+    land = mix(paper, land, world_map_soft(0.03, 0.4, whole))
+    k = Skin{colour: land, facing: norm(s.facing), rough: 1 - 0.55 * water, metal: 0, glow: 0}
+    light = lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open)
+    finished(mix(as_sheet(sheet), light, risen(now)), p, air)
+
+# The light of a sheet that lies on a table.
+define as_sheet(colour: Vec3) -> Vec3: times(colour, vec3(1.0, 0.97, 0.9))
+define risen(now: MapNow) -> f32: world_map_soft(0.05, 0.75, now.rise)
+
+define paint_tree(s: Surface, air: Air, now: MapNow, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    facing = norm(s.facing)
+    stem = s.on.x < 1.45
+    high = clamp(s.on.x / 11, 0, 1)
+    tone = 0.55 + 0.9 * s.paint.x
+    needles = scale(mix(vec3(0.018, 0.036, 0.018), vec3(0.055, 0.086, 0.038), high), tone)
+    k = Skin{colour: if stem then vec3(0.09, 0.06, 0.035) else needles, facing: facing, rough: 0.95, metal: 0, glow: 0}
+    light = lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open)
+    # Drawn with a pen: dark round the edge and down one side.
+    back = norm(sub(air.eye, s.place))
+    edge = 1 - world_map_soft(0.3, 0.42, dot(facing, back))
+    dark = max(edge, 0.62 * world_map_soft(0.05, 0.15, facing.z * now.up.x - facing.x * now.up.y))
+    drawn = mix(scale(vec3(0.27, 0.275, 0.15), 0.7 + 0.5 * tone), ink, dark)
+    finished(mix(as_sheet(drawn), light, risen(now)), s.place, air)
+
+# What stands on the map with the materials it has in the world.
+define paint_worn_thing(s: Surface, air: Air, now: MapNow, tints: Layers, bumps: Layers, heights: Layers, coverings: list of Covering, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    w = worn_by(s, air, tints, bumps, heights, coverings)
+    colour = mix(w.skin.colour, w.clear.colour, w.over)
+    thing_seen(Skin{colour: colour, facing: norm(s.facing), rough: 0.9, metal: 0, glow: 0}, s, now, air, lamps, near_shade, far_shade, lamp_shade, open)
+
+define paint_plain_thing(s: Surface, air: Air, now: MapNow, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    thing_seen(Skin{colour: s.paint, facing: norm(s.facing), rough: 0.9, metal: 0, glow: 0}, s, now, air, lamps, near_shade, far_shade, lamp_shade, open)
+
+define thing_seen(k: Skin, s: Surface, now: MapNow, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    light = lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open)
+    grey = dot(k.colour, vec3(0.35, 0.5, 0.15))
+    drawn = mix(scale(vec3(0.50, 0.36, 0.23), 0.35 + 2.2 * grey), scale(k.colour, 1.7), 0.35)
+    finished(mix(as_sheet(drawn), light, risen(now)), s.place, air)
+
+# --- Tests ---
+
+define test_a_place_is_found_in_the_picture():
+    loop far in [120.0, 500, 1100]:
+        loop turned in [0.0, 0.7, -2]:
+            e = MapEye{at: vec2(20, -100), far: far, turned: turned}
+            eye = eye_over(e, 12)
+            choose place_seen(eye, 1.6, eye.at):
+                some(on) then require abs(on.x - 0.5) < 0.001 and abs(on.y - 0.5) < 0.001
+                none then require false
+            # What lies under a place in the picture is seen there.
+            under = place_under(eye, 1.6, vec2(0.3, 0.6))
+            choose place_seen(eye, 1.6, vec3(under.x, eye.at.y, under.y)):
+                some(on) then require abs(on.x - 0.3) < 0.002 and abs(on.y - 0.6) < 0.002
+                none then require false
+
+define test_the_hand_moves_it():
+    low = vec2(-500, -500)
+    high = vec2(500, 500)
+    e = MapEye{at: vec2(0, 0), far: 1000}
+    # The sheet follows the hand: what was in the middle is where the hand has gone.
+    moved = moved_in(e, low, high, vec2(0.1, 0.05), 0, 0)
+    choose place_seen(eye_over(moved, 0), 1, vec3(0, 0, 0)):
+        some(on) then require abs(on.x - 0.6) < 0.01 and abs(on.y - 0.55) < 0.01
+        none then require false
+    require moved_in(e, low, high, vec2(0, 0), 3, 0).far < 700 and moved_in(e, low, high, vec2(0, 0), 99, 0).far is map_near
+    require moved_in(e, low, high, vec2(40, 40), 0, 0).at.y is 500
+    # One goes nearer to what the hand is on.
+    near = kept_under(e, moved_in(e, low, high, vec2(0, 0), 3, 0), low, high, 0, 1, vec2(0.7, 0.4))
+    was = place_under(eye_over(e, 0), 1, vec2(0.7, 0.4))
+    choose place_seen(eye_over(near, 0), 1, vec3(was.x, 0, was.y)):
+        some(on) then require abs(on.x - 0.7) < 0.01 and abs(on.y - 0.4) < 0.01
+        none then require false
+
+define test_towns_lie_upwards():
+    up = up_of(0)
+    right = right_of(0)
+    require abs(up.y - 1) < 0.001 and abs(right.x + 1) < 0.001
+    choose place_seen(eye_over(MapEye{at: vec2(0, 0), far: 900}, 0), 1, vec3(-50, 0, 100)):
+        some(on) then require on.x > 0.5 and on.y < 0.5
+        none then require false

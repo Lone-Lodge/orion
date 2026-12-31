@@ -2,7 +2,7 @@
 
 How a game talks with other programs and services while it goes on: a line that stays open, and
 requests over HTTPS. [`viewers`](../../streaming/docs/viewers.md), [`discord`](../../streaming/docs/discord.md), [`share`](../../streaming/docs/share.md),
-[`tally`](../../tally), [`fault`](../../profiling/docs/fault.md) and [`modstore`](../../mods/docs/modstore.md) stand on it. A program that uses none of them has nothing
+[`tally`](../../analytics/README.md), [`fault`](../../profiling/docs/fault.md) and [`modstore`](../../mods/docs/modstore.md) stand on it. A program that uses none of them has nothing
 of it inside.
 
 ```orion

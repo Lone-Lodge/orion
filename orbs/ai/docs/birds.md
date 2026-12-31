@@ -22,4 +22,4 @@ all = append(all, copies(bird, data(bird_copies(b, eye.from)), matte))    # bird
 ## What it does not do
 
 - Sit in trees or on roofs. The ground is whatever the function answers.
-- Sing: that is `wild_birds` in [`wilds`](../../wilds).
+- Sing: that is `wild_birds` in [`wilds`](../../nature_sounds/docs/wilds.md).
