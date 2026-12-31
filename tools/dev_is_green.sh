@@ -17,17 +17,9 @@ red() {
 }
 title="${1:-}" text="${2:-}"
 if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true ]; then
-    left="Linux Windows"
-    for commit in $(gh api "repos/$GITHUB_REPOSITORY/commits?sha=dev&per_page=40" --jq '.[].sha'); do
-        for system in $left; do
-            case "$(bash "$(dirname "$0")/prove.sh" answer "$commit" "whole on $system")" in
-                success) left="${left/$system/}" ;;
-                failure) red "$system, $commit" ;;
-            esac
-        done
-        [ -n "${left// /}" ] || { echo "dev is green on both"; exit 0; }
-    done
-    echo "dev is not red; no answer in its last 40 commits from:$left"
+    said="$(bash "$(dirname "$0")/prove.sh" said | grep '^Gates on ')"
+    case "$said" in *": red at "*) red "$(printf '%s\n' "$said" | grep -m 1 ': red at ')" ;; esac
+    echo "${said:-no gates have been run on dev yet}"
     exit 0
 fi
 runs="repos/$GITHUB_REPOSITORY/actions/workflows/green.yml/runs?branch=dev&event=push&per_page=20"

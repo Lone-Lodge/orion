@@ -76,11 +76,11 @@ check() {
 
 # GitHub holds a merge back in an open repository. In a private one it may not, so it is done here.
 proved() {
-    local sha="$1" need="gates on Linux"
+    local need="bash tools/prove.sh" said
     [ "$(gh api "repos/$REPO" --jq .private)" = true ] || return 0
-    ! tags "$3" | grep -qx '#Slow' || need="whole on Linux"
-    [ "$(bash tools/prove.sh answer "$sha" "$need")" = success ] || [ "$(bash tools/prove.sh answer "$sha" "whole on Linux")" = success ] ||
-        die "no green \"$need\" for ${sha:0:8}: bash tools/prove.sh$([ "$need" = "gates on Linux" ] || echo " all")"
+    said="$(printf '%s\n' "$3" | grep "^Gates on Linux: green at $1, ")"
+    ! tags "$3" | grep -qx '#Slow' || { need="$need all"; said="$(printf '%s\n' "$said" | grep ', every gate, ')"; }
+    [ -n "$said" ] || die "its text has no \"Gates on Linux: green\" for ${1:0:8}: $need"
     GITHUB_REPOSITORY="$REPO" bash tools/dev_is_green.sh "$2" "$3" || exit 1
 }
 

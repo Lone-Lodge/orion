@@ -9,8 +9,8 @@ cat > "$work/gh" <<'END'
 #!/usr/bin/env bash
 case "$2" in
     repos/a/b) echo "${PRIVATE:-false}" ;;
-    */commits\?*) printf '3\n2\n1\n' ;;
-    */status*) run="${2%/status*}"; case "$4" in *Linux*) at=1 ;; *) at=2 ;; esac; cut -d, -f$at "$RUNS/${run##*/}" ;;
+    */issues\?*) echo 9 ;;
+    */issues/9) printf '%s\n' "$SAID" ;;
     *green.yml/runs*) printf '3\n2\n1\n' ;;
     *) run="${2%/jobs*}"; tr ',' '\n' < "$RUNS/${run##*/}"; [ ! -s "$RUNS/${run##*/}" ] || echo ;;
 esac
@@ -36,11 +36,14 @@ asked out "a word" "success,none yet" $bad $good
 asked out "a word" success $bad $good
 asked in "a word" "" $good $bad
 asked out "a word" "none yet,failure" $good $good
-# In a private repository each system has its own last word, and one that said nothing holds nobody back.
-export PRIVATE=true
-asked in "a word" success, ,success failure,failure
-asked out "a word" success, ,failure success,success
-asked in "!Update Mend dev: a word" success, ,failure success,success
-asked in "a word" , , ,
+# In a private repository each system has its own last word, whatever GitHub's machines said before.
+export PRIVATE=true SAID="Gates on Linux: green at 1a, every gate, 9 s"
+asked in "a word" $bad $bad $bad
+SAID="$SAID
+Gates on Windows: red at 2b, what is touched, 9 s, green at 1a"
+asked out "a word" $good $good $good
+asked in "!Update Mend dev: a word" $good $good $good
+SAID=""
+asked in "a word" $bad $bad $bad
 [ $fail = 0 ] && echo "dev_is_green: ok"
 exit $fail
