@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 work=$(mktemp -d); trap 'cd /; rm -rf "$work"' EXIT
 cd "$work" || exit 1
 cat > tells.or <<'END'
-use os
+use files
 
 define main() -> number:
     if length(arguments) > 1:

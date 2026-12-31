@@ -3,7 +3,7 @@
 People and animals that move. Say where somebody wants to go, and it walks, runs, turns and
 stops as its legs allow. Rules put the feet where they stand, and how people hold the rest of
 their body comes from recordings and drawings. On top
-of [`world`](../../world) and [`physics`](../../physics/docs/physics.md).
+of [`world`](../../world/docs/world.md) and [`physics`](../../physics/docs/physics.md).
 
 ```orion
 type Game: who: World, bodies: Column<Body>, space: Space, crowd: Crowd

@@ -398,7 +398,7 @@ long long *entropy_bytes(long long n) {
     return out;
 }
 
-/* ---- a line to a host (orbs/wire) ----
+/* ---- a line to a host (orbs/net) ----
  * A page has no sockets, only a WebSocket, or a way of its own to carry letters: that is
  * for the page. The sockets of a program answer that they could not. */
 int IMPORT(host_wire_open)(const char *address, size_t n);

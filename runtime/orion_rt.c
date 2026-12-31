@@ -2959,7 +2959,7 @@ long long orion_stderr_line(const char *s) {
 #if !defined(__wasm__)
 /* ---- Async: stackful coroutines + a cooperative scheduler ------------
  *
- * `orbs/async` and `orbs/scheduler` both said the same thing in a comment: a
+ * `orbs/tasks` and `orbs/scheduler` both said the same thing in a comment: a
  * real scheduler needs "libco (or Windows fibers) for stack switching" and that
  * was "future work". Until then a task could not SUSPEND: the effect machinery
  * is a plain call to the handler, which cannot park a continuation and come
@@ -4158,7 +4158,7 @@ long long orion_ms_resume(long long v) {
          * Doing better needs a context switcher of our own, or per-resume stack
          * COPIES with every frame pointer relocated. Neither is something to
          * half-build, so this says no instead of corrupting the process. */
-        fprintf(stderr, "orion: resume_with called twice for one `ask` - the continuation is one-shot (see orbs/async)\n");
+        fprintf(stderr, "orion: resume_with called twice for one `ask` - the continuation is one-shot (see orbs/tasks)\n");
         return -1;
     }
     m->resume_in = v;
@@ -4462,7 +4462,7 @@ long long sock_local_port(long long sock) {
     return (long long)ntohs(a.sin_port);
 }
 
-/* What orbs/wire stands on. A page has these too, there with nothing behind the sockets,
+/* What orbs/net stands on. A page has these too, there with nothing behind the sockets,
  * while a program that uses `net` is refused when it is built for one. `wire_door` is for
  * whoever can reach this computer. */
 long long tcp_set_timeout(long long sock, long long ms);
@@ -4571,7 +4571,7 @@ const char *page_wire_next(long long line) { (void)line; return orion_text_empty
 
 #endif
 
-/* ---- Values as bytes (orbs/config) ------------------------------------------
+/* ---- Values as bytes (orbs/data) ------------------------------------------
  * A packed value is a text of bytes: the mark, a hash of the shape of its type, a
  * hash of what follows, and then the fields one after the other, least byte first
  * and with nothing between. The compiler writes a function for each type that puts
@@ -4607,7 +4607,7 @@ const char *config_why(void) {
     softly.why = NULL;
     return said;
 }
-/* What was refused since `config_softly`, for orbs/mirror, or "". */
+/* What was refused since `config_softly`, for orbs/data, or "". */
 const char *config_refusal(void) {
     if (softly.on) softly.on--;
     return softly.why ? config_why() : orion_text_empty();

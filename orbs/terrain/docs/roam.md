@@ -19,7 +19,7 @@ loop slot in trees.shown: draw_wood(trees.things[slot])
   is going, so what lies there is made before they come.
 - **Not on a phone either.** `make_in_pieces` makes a large thing piece by piece, over several
   pictures when the machine is slow.
-- **Best on other cores.** `make_aside` sends the most urgent squares away (orbs/aside) and
+- **Best on other cores.** `make_aside` sends the most urgent squares away (orbs/tasks) and
   takes in those that are done, also in a web page. Use it where `helpers() > 0`, and with
   `waits` for a picture that may take its time.
 - **Never more than there is room for.** `room` things are kept. The one that nobody has

@@ -3,7 +3,7 @@
 What one can do to another, and what then happens: fire that spreads and is put out, a
 shock that jumps between those who are wet, a barrel that goes off, a troll that is slowed.
 All of it is rules in a text, that a person or an AI puts together, and none of it is code.
-On top of [`world`](../../world) and [`config`](../../config).
+On top of [`world`](../../world/docs/world.md) and [`config`](../../data/docs/config.md).
 
 ## In a game of components
 

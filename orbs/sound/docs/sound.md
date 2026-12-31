@@ -92,7 +92,7 @@ _ = play_at(edit s, recorded(door), at)
 ```
 
 `recording_in` takes the bytes of an .ogg file (Vorbis) or a .wav, wherever they came from
-([`assets`](../assets/README.md) reads them while the game goes on), at any rate. A file that is
+([`assets`](../assets/docs/assets.md) reads them while the game goes on), at any rate. A file that is
 wrong is silent, and the log says why; `read_squeezed` and `read_wav` hand you the reason instead. A recording is a sound as all others: put it through a filter, an `echo` or `later`,
 play it where something is. `recorded(door, 0.8)` is slower and deeper, `looped` goes round
 without a gap, and `looped_by(engine, sound_dial("speed", 1))` lets the game change its speed.
@@ -165,7 +165,7 @@ make_way(edit s, "music", "speech", 0.3)           # down to 0.3 while anybody s
 
 A group is a name given when a sound is played. One that makes way goes down by how loud the other is heard,
 quickly down and slowly back, and `group_now` says where it is. What is at 0
-is not made at all, so it takes no time. A [`settings`](../../settings/README.md) file says it for each group.
+is not made at all, so it takes no time. A [`settings`](../../ui/docs/settings.md) file says it for each group.
 
 ## In headphones
 

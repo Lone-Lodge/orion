@@ -1,4 +1,4 @@
-/* fault.c - what orbs/fault remembers of a game while it goes, and what it writes down when
+/* fault.c - what orbs/profiling remembers of a game while it goes, and what it writes down when
  * the game stops by a mistake. Linked in only when a program uses it.
  *
  * Two pieces of the past are held, each a whole game and the steps that came after it, so
