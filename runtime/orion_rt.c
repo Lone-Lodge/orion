@@ -4472,7 +4472,7 @@ static unsigned long long pack_hash(const char *bytes, size_t n) {
     return hash ^ hash >> 32;
 }
 
-static void pack_bytes(const void *from, size_t n) {
+static void pack_room(size_t n) {
     if (packing.room - packing.used < n) {
         size_t room = (packing.room + n) * 2 + 256;
         char *wider = (char *)realloc(packing.bytes, room);
@@ -4480,6 +4480,10 @@ static void pack_bytes(const void *from, size_t n) {
         packing.bytes = wider;
         packing.room = room;
     }
+}
+
+static void pack_bytes(const void *from, size_t n) {
+    pack_room(n);
     memcpy(packing.bytes + packing.used, from, n);
     packing.used += n;
 }
@@ -4515,10 +4519,18 @@ long long config_begin(const char *shape) {
     pack_bytes(head, 16);
     return 0;
 }
-long long config_put(long long word, long long width) { pack_bytes(&word, (size_t)width); return 0; }
+/* Most of what is packed is one number after another, so each is written as a whole word and the next begins inside it. */
+long long config_put(long long word, long long width) {
+    pack_room(8);
+    memcpy(packing.bytes + packing.used, &word, 8);
+    packing.used += (size_t)width;
+    return 0;
+}
 long long config_put_real(double value, long long width) {
     float narrow = (float)value;
-    if (width == 4) pack_bytes(&narrow, 4); else pack_bytes(&value, 8);
+    pack_room(8);
+    if (width == 4) memcpy(packing.bytes + packing.used, &narrow, 4); else memcpy(packing.bytes + packing.used, &value, 8);
+    packing.used += width == 4 ? 4 : 8;
     return 0;
 }
 long long config_put_text(const char *text) {
@@ -4526,6 +4538,46 @@ long long config_put_text(const char *text) {
     pack_bytes(&n, 4);
     pack_bytes(text, (size_t)n);
     return 0;
+}
+/* A list whose items are numbers, or records of nothing else, in one go where it lies as `widths` says (flat_widths in
+ * orbs/orion_ast_to_ir): the same bytes as one by one. 0 when it does not, and then nothing is written. */
+typedef struct { int from, bytes; } pack_run;
+static int pack_lies(long long shape, int at, const char **widths, pack_run *runs, int n) {
+    if (shape >= SHAPE_RECORD) {
+        const long long *fields = record_shape(shape) + 2;
+        for (long long i = 0; i < fields[-1] && n >= 0; i++) n = pack_lies(fields[i * 2], at + (int)fields[i * 2 + 1], widths, runs, n);
+        return n;
+    }
+    char wants = *(*widths);
+    if (!wants) return -1;
+    (*widths)++;
+    int bytes = wants == 'r' ? 4 : wants - '0';
+    if ((wants == 'r') != (shape == SHAPE_F32) || bytes > shape_bytes(shape)) return -1;
+    if (n && runs[n - 1].from + runs[n - 1].bytes == at) runs[n - 1].bytes += bytes;
+    else runs[n++] = (pack_run){at, bytes};
+    return n;
+}
+long long config_put_list(void *items, const char *widths) {
+    const long long *list = (const long long *)items;
+    long long shape = list_shape(list), n = list[1], step = shape_bytes(shape), each = 0;
+    pack_run runs[40];
+    int many = 0;
+    if (n) {
+        if ((*widths == ':') != (shape >= SHAPE_RECORD)) return 0;
+        if (*widths == ':') widths++;
+        many = pack_lies(shape, 0, &widths, runs, 0);
+        if (many < 0 || *widths) return 0;
+    }
+    for (int k = 0; k < many; k++) each += runs[k].bytes;
+    config_put(n, 4);
+    const char *from = (const char *)(list + 2);
+    if (many == 1 && each == step) { pack_bytes(from, (size_t)(n * step)); return 1; }
+    pack_room((size_t)(n * each));
+    char *to = packing.bytes + packing.used;
+    for (long long i = 0; i < n; i++, from += step)
+        for (int k = 0; k < many; k++) { memcpy(to, from + runs[k].from, (size_t)runs[k].bytes); to += runs[k].bytes; }
+    packing.used += (size_t)(n * each);
+    return 1;
 }
 const char *config_end(void) {
     unsigned long long hash = pack_hash(packing.bytes + PACK_HEAD, packing.used - PACK_HEAD);
