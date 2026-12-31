@@ -251,7 +251,7 @@ static const char *const level_words[] = {"error", "warn", "info", "debug", "ans
 static struct { char name[32]; int most; } layers[64];
 static int layer_count, layers_read;
 
-/* The layer of a line is the orb or the file it stands in: `orbs/path/lib.or:87:4` is `path`. */
+/* The layer of a line is the orb or the file it stands in: `orbs/ai/path.or:87:4` is `path`. */
 static void layer_of(const char *place, char *out, size_t room) {
     size_t end = 0, from = 0, n;
     while (place[end] && place[end] != ':') end++;

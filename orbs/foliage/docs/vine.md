@@ -23,7 +23,7 @@ define main():
 ```
 
 - **`met`** answers what a look meets: a `SurfaceHit` with the place, the way it faces and how far off, or none. `ray` of
-  [`physics`](../../physics) and `seen_ground` of [`terrain`](../../terrain) are what a game has already. Let it look a metre and
+  [`physics`](../../physics/docs/physics.md) and `seen_ground` of [`terrain`](../../terrain/docs/terrain.md) are what a game has already. Let it look a metre and
   a half, so that a root on the ground finds the wall beside it.
 - **`likes`** is how well it likes a place, from 0 to 1, and that is where the rules go: 0 on glass and doors, a little on
   the ground, most in the shade or by water. Where it likes it less there are fewer stems, fewer leaves and shorter ones.

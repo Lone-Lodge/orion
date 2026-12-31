@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # reached.sh [file...] - does the compiler still take each of these programs and orbs?
 #
+# The orb itself is read whole, and what it or the program uses of the others, as `orbit build` does.
 # Read and checked, not linked or run: that is what a changed name or type breaks far away,
 # and it costs seconds where a build costs minutes. A gate of `tools/gates.sh --touched`,
 # which names them in REACHED. SLICE=2/3: the second third of them.
@@ -18,8 +19,6 @@ one() {
         cp -R "$dir" "$out"; mkdir -p "$out/build"; file="$out/${1##*/}"
         for part in name title game.config; do echo "# $part" > "$out/build/orbit.$part"; done
     fi
-    # An orb is read whole, a program with what it uses of each orb, as `orbit build` does.
-    case "$1" in orbs/*|kits/*) lib="" ;; esac
     "$ROOT/dist/orion.exe" "$file" "$out.ll" "$ROOT/orbs" "$ROOT/kits" $lib > "$out.log" 2>&1 || said "$1" "$out.log"
     rm -rf "$out" "$out.ll"
 }

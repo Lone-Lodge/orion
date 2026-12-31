@@ -52,7 +52,7 @@ $name"*) return 0 ;; esac; done
     # Whether an orb was changed that says how things look. Most of what flickered came with one of these.
     draws() {
         local name
-        for name in render gpu shader vista weather heaven foliage water beams flat shine tiles flaws engine; do
+        for name in render gpu shader terrain weather heaven foliage water flat flaws engine; do
             case " $ONLY" in *" $name "*) return 0 ;; esac
         done
         case "$files" in *games/bramblewick/*) return 0 ;; esac

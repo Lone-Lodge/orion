@@ -25,15 +25,28 @@ printf 'use pond\nuse shore\ndefine main() -> number: if is_carp(carp()) then de
 sed -i.old '/^use text$/d' orbs/pond/water.or; rm orbs/pond/water.or.old
 build listed.or || fail "a list after use in one file hides the rest of that orb from the file beside it"
 printf 'use text (starts_with)\ndefine main() -> number: length(lower("a"))\n' > alone.or
-build alone.or && fail "a list after use no longer says what a program asks for"
+# What nobody else can mean is found beside the list, also in a program.
+build alone.or || fail "a list after use hides the rest of that orb"
 [ "$("$ROOT/dist/orion.exe" asked.or orbs orbs "$ROOT/orbs" | tr -d '\r' | grep -x 'ORB pond')" ] || fail "a name in the second file does not find the orb"
 build begun.or || fail "a program without main is not begun"
+# What an orb puts into a program means its own, also where the program calls something of its own the same.
+printf 'use pond\nuse shore\ndefine deep_of(a: text, b: text) -> text: a + b\ndefine said() -> text: deep_of("a", "b")\n' > alike.or
+build alike.or || fail "a name of the program stands before what an orb puts into it"
 build orbs/pond/fish.or && build orbs/pond/water.or || fail "an orb cannot be read by one of its files"
 # A choice of a type that the list after `use` leaves out does not stand before a function of that name.
 printf 'public type Bait: still(number, number), gone\n' > orbs/pond/bait.or
 printf 'public define still(a: number, b: number) -> number: a + b\n' > orbs/shore/calm.or
 printf 'use pond (carp)\nuse shore\ndefine main() -> number: still(2, 3) + length([carp()])\n' > chosen.or
 build chosen.or || fail "a choice that nobody asked for stands before a function"
+# Nor does it in a file that has no `use` for that orb, though a file beside it has, and a function asked for by name is
+# that also where two types have the choice.
+printf 'public define calm() -> number: still(2, 3)\n' > orbs/shore/sea.or; printf 'use pond (carp)\npublic define lone() -> Fish: carp()\n' > orbs/shore/lone.or
+printf 'use shore\nuse pond\ndefine main() -> number: calm() + length([lone()])\n' > calm.or
+build calm.or || fail "a choice stands before a function in a file that never asked for its orb"
+mkdir orbs/hill; sed 's/pond/hill/' orbs/pond/Orb.toml > orbs/hill/Orb.toml; printf 'public type Mood: still(number, number), glad\n' > orbs/hill/mood.or
+printf 'use shore (still)\nuse pond\nuse hill\ndefine main() -> number: still(2, 3) + length([Bait.gone]) + length([Mood.glad])\n' > named.or
+build named.or || fail "a function asked for by name is taken for a choice that two types have"
+rm -r orbs/shore/sea.or orbs/shore/lone.or orbs/hill
 rm orbs/pond/bait.or orbs/shore/calm.or
 # Two orbs that use each other: the one that is read by itself is the one the other uses.
 printf 'use shore\npublic define pool() -> Fish: named(carp())\ndefine test_pool(): require pool().name is "carp"\n' > orbs/pond/pool.or

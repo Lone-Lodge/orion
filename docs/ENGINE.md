@@ -193,7 +193,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `own_picture(edit r, g, seen)` | what is drawn in place of the scene: `some(OwnPicture{seen: view, copies: rows})` for a world with a sky and fog of its own, as `games/darkwood` does |
 | `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |
 
-[`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`flat`](../orbs/flat/README.md), all but
+[`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`flat`](../orbs/flat/docs/flat.md), all but
 `materials` and `editor_tools` are the same.
 
 `orbit test` asks every `example` and every `define test_` in all files of the game, in the game as it is. There is nothing to list or set up, and all
@@ -210,27 +210,22 @@ An orb or a kit can bring components and systems of its own, in a file in its fo
 
 | | what it brings |
 |---|---|
-| [`adventure`](../orbs/adventure) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own, or `walk_on_land` with [`outdoors`](../orbs/weather) for ice, water, trunks and steps; `lets_through` and `layer` say who goes through what; `door`, that opens for who comes, and `loose`, what is shoved, carried and thrown |
-| [`ability`](../orbs/ability) | `states` and `team`: health, damage, states and abilities by the `.rules` beside the program |
-| [`mind`](../orbs/mind) | `mind`: figures that see, remember, choose and act, by the `.minds`; takes in `ability` and `path` |
-| [`character`](../orbs/character) | `character = 1.75`: somebody on two legs who goes where the thing goes, whoever moves it, on feet that do not slide; `ragdoll = 8` lets the body fall when the thing is destroyed |
+| [`character`](../orbs/character) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own, or `walk_on_land` with [`weather`](../orbs/weather) for ice, water, trunks and steps; `lets_through` and `layer` say who goes through what; `door`, that opens for who comes, and `loose`, what is shoved, carried and thrown. `character = 1.75`: somebody on two legs who goes where the thing goes, whoever moves it, on feet that do not slide; `ragdoll = 8` lets the body fall when the thing is destroyed |
+| [`gameplay`](../orbs/gameplay) | `states` and `team`: health, damage, states and abilities by the `.rules` beside the program; `carries`, `pickup` and `holds_goods`: bags, what lies about and chests, by the `.goods`; quests by the `.quests`, that follow the facts of the game; `talks`: somebody to talk with, by the `.talks` |
+| [`ai`](../orbs/ai) | `mind`: figures that see, remember, choose and act, by the `.minds`. `walk_speed`, and `GoTo` finds the way round what is `solid` |
+| [`flat`](../orbs/flat) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
 | [`wildlife`](../kits/wildlife) | `animal = "wolf"`, `"stag"` or `"hind"`: a body on four legs that goes where the thing goes, bites and flinches; `lies_dead = 8` lets it lie on its side when the thing is destroyed |
-| [`path`](../orbs/path) | `walk_speed`, and `GoTo` finds the way round what is `solid` |
-| [`inventory`](../orbs/inventory) | `carries`, `pickup` and `holds_goods`: bags, what lies about and chests, by the `.goods` |
 | [`talents`](../orbs/talents) | trees of what one can learn by the `.talents`, with experience, levels and points |
-| [`quest`](../orbs/quest) | quests by the `.quests`, that follow the facts of the game |
-| [`dialogue`](../orbs/dialogue) | `talks`: somebody to talk with, by the `.talks` |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`terrace`](../kits/terrace) | stone with grass on it in any size, ramps, gates, arches, and hills far off |
-| [`garden`](../orbs/foliage) | `plant` in the scene grows |
+| [`foliage`](../orbs/foliage) | `plant` in the scene grows |
 | [`effects`](../orbs/effects) | `effect` in the scene burns, smokes or sprays |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |
-| [`tiles`](../orbs/tiles) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
 | [`arches`](../kits/arches) | how that looks: light stone, moss, old arches and the Orion figure. `stands` is a part of it |
 | [`lampwood`](../kits/lampwood) | or a wood at night, with `lamp` |
 
 With these orbs the ring of the editor has the states, minds, goods and talks of the game for the thing one points at, and F3 shows what the nearest figure is, wants and has
-just been through (F4: the next). An orb of your own puts what it has there with a `define state_deeds(g: Game) -> list of PlayDeed` as `ability` does. A finished game has neither.
+just been through (F4: the next). An orb of your own puts what it has there with a `define state_deeds(g: Game) -> list of PlayDeed` as `gameplay` does. A finished game has neither.
 
 What a kit draws by itself the editor knows nothing of, so a press on it goes through to what stands behind. A system in the kit says while
 `in_editor()` what room each thing takes, and then it can be picked, framed and pulled: `takes_room(it.look, middle, size, turned)`.
@@ -258,7 +253,7 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 |---|---|
 | `game.or` | a line of `use` for each part of the game; called what the game is called |
 | `coins.or` `heroes.or` ... | the parts, each with its components, events and systems |
-| `beasts.rules` `beasts.minds` | health, states and abilities, and what figures want, with `use mind`; `.goods`, `.quests`, `.talents` and `.talks` in the same way. All files of a sort are read together, and again when they are saved while the game runs |
+| `beasts.rules` `beasts.minds` | health, states and abilities, and what figures want, with `use ai`; `.goods`, `.quests`, `.talents` and `.talks` in the same way. All files of a sort are read together, and again when they are saved while the game runs |
 | `scenes/` | places, as `.scene` |
 | `ui/` | what is on the screen, as `.ui`. `ui/coins.ui` goes with `coins.or`: without `use coins` neither is there |
 | `models/` | `model = "lantern"` in a scene looks like `models/lantern.glb`. A `.gltf` or an `.obj` that is put there is made into one, and with Blender on the computer a `.blend`, `.fbx`, `.stl` or `.ply` |

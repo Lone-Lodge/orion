@@ -27,7 +27,7 @@ more ways.
 `people_habits()` is 101 recordings of real people, six minutes of them and twelve with the mirrored:
 standing, walking, running, starting, stopping, turning, backwards and sideways. They lie in the
 program as `people.moves`, one megabyte, and are learnt the first time somebody asks. Who is steered
-in [`adventure`](../../adventure) moves by them already. [`tools/people`](../../../tools/people) chooses, mends and packs them.
+in [`adventure`](../../character/docs/adventure.md) moves by them already. [`tools/people`](../../../tools/people) chooses, mends and packs them.
 
 They come from Carnegie Mellon University, free for all use, games that are sold too. It asks
 to be named, so put this where your game thanks people:
@@ -48,7 +48,7 @@ to be named, so put this where your game thanks people:
 | `carry` | walking with something in the arms |
 
 `mime_ends` lets it rise and go on. `take_begins_at` says where to stand first, so that the hips come down on the very
-seat. The easy way is `act` in [`adventure`](../../adventure), which walks there by itself.
+seat. The easy way is `act` in [`adventure`](../../character/docs/adventure.md), which walks there by itself.
 
 A `MoveRecording` of your own does so too when it has a name and is learnt by `learn_acts`: from pose `from` to `to` it goes
 round for as long as it stays, and `arms: true` is for the arms alone.

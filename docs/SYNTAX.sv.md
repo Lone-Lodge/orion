@@ -575,7 +575,7 @@ värde, till exempel `button{press: jump}`, hämtar ingen orb: skriv `use` för 
 inte redan använder den.
 
 Om två orbar exporterar samma namn gissar Orion inte. Säg vilken med `use scene (Scene)`.
-En sådan lista är också en gräns: annat ur `scene` syns inte, om inte `use scene` också står där.
+Listan säger bara vem som menas. Annat ur `scene` hittas som om den inte fanns.
 
 Ett anrop i ett **interpolationshål** räknas. Lexern ger en enda strängtoken för
 `"{min(3, 7)}"`, så hålets namn syntes inte förut: samma rad med och utan hål gav två

@@ -1,7 +1,7 @@
 # acre
 
 The land of a scene, shaped with the tool **Build** in the editor while the game goes on. Hills, rivers, lakes and woods are drawn beside walls and
-houses, with the pens of [`terrain`](../terrain), and all that is built follows: a house goes up with the hill under it, and a road goes on a bridge
+houses, with the pens of [`terrain`](../terrain/docs/terrain.md), and all that is built follows: a house goes up with the hill under it, and a road goes on a bridge
 over a new river.
 
 ```orion

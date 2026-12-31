@@ -19,7 +19,7 @@ choose film_eye(edit c, t, names, actors, clear, s.step):
 ```
 
 The orb draws nothing and moves nobody. It says how it is to be, and the game does it with
-[`motion`](../../motion/docs/motion.md), [`render`](../../render), [`camera`](camera.md) and [`sound`](../../sound).
+[`motion`](../../motion/docs/motion.md), [`render`](../../render/docs/render.md), [`camera`](camera.md) and [`sound`](../../sound/docs/sound.md).
 
 ## The text
 
