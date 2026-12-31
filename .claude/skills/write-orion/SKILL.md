@@ -37,7 +37,7 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
      `# expect: <text the compiler prints>`. `bash tools/gates.sh negative`
    - **Orb function**: an `example f(2) is 4` line under a `public` signature (the
      gate calls it from outside), and
-     `define test_*` in the same `lib.or`, asserting with `require`, for what one
+     `define test_*` in the same file, asserting with `require`, for what one
      line cannot show. Run them: `ONLY="<orb>" bash tools/gates.sh example orb_test`
 5. Exported functions changed: the function lists kept by hand in the orb's
    `README.md` and `lib.or` header. Exported types changed: `bash tools/orb_shapes.sh`,
