@@ -59,6 +59,7 @@ side_view 100 side_view: drawn
 views 100 views: drawn
 effect_window 100 effect_window: drawn
 overture 100 overture: painted
+opening 100 opening: shown
 upscale 100 upscale: made sharp"
 ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window sight rest aside soon refused slow_start slow_change"
 if [ "${1:-}" = --about ]; then
