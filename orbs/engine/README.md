@@ -106,7 +106,7 @@ begin from, and `in_editor()` and `editor_holds()` tell the game when its own ar
 
 In games made by `orbit new`, change `[package].title` in Orbit.toml and rebuild.
 The window, menu and generated package use it, or `[package].name` when omitted.
-Keep `name` stable. It names the entry file and the preferences folder.
+Keep `name` stable. It names the packaged program, and the folder with the player's settings where the game says no `kept_as`.
 Orbit prepares `build/orbit.title`, `build/orbit.name` and `build/orbit.game.config`
 for the entry file to embed. Edit the original optional game.config, never these copies.
 

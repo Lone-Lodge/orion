@@ -1,6 +1,6 @@
-# Darkwood
+# Orion Tech Demo
 
-An old wood with deer and wolves, a battle of 325 in a glade, and a town at dusk: the world the engine is tried on, with as much in the
+Darkwood: an old wood with deer and wolves, a battle of 325 in a glade, and a town at dusk: the world the engine is tried on, with as much in the
 picture as the large games of today have.
 
 ```sh
