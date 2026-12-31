@@ -4,7 +4,7 @@ Five primitives, no framework. The same model for an app, the game engine,
 a tool. (The frontier calls this direction "component model"; we get it from
 things the language already has.)
 
-1. **The unit is the orb.** Local (`path:`) or remote (`git:` + Orbit.lock).
+1. **The unit is the orb.** Local (`path:`) or remote (`git:` + Orbit.lock, which holds its commit and a fingerprint of its files).
    Foundational orbs live in the orion repo; an app's own blocks live with
    the app, or in their own repos when shared.
 2. **A plugin is a record of functions.** Traits are dictionaries here - a
