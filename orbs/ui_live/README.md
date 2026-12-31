@@ -17,3 +17,4 @@ A tool writes in the file with these; the line is the one the running program kn
 - `ui_values(path, line)` is what the part has, each a `UiValue` with `name`, `value` and `sort`, which is `""` for code. `ui_may_have(kind, outermost)` is what can plainly be said of such a part.
 - `ui_write(path, line, name, value)` writes one of them, over the one that is there or as a new line, and `""` takes it away. The answer is the whole file as it was, for `ui_put_back(path, whole)`, and `""` when nothing was written. What was there is seen at once, what is new with the next version of the program.
 - `ui_kinds()`, `ui_can_have(kind)`, `ui_edges()` and `ui_said(line)` are what a file can say, for the compiler and tools alike.
+- `ui_but_plain(source)` is the file without its plain values: while it is the same, `orbit run` leaves the running program alone.
