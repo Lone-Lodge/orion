@@ -3,6 +3,8 @@
 #   Way  path_at  path_way  off_path      where the path goes, by how far along z
 #   land_at  open_at  wood_open           how high the ground is, and how free of trees
 #   vale_materials  vale_ground           the ground as it is drawn, in one model
+#   river_place  river_turned  river_own   where the town by the river stands, and a place as it is seen from there
+#   river_near  lake_water                how far off it is, and the water of its lake and its river
 #   glades  in_glade  beside_path         where it opens
 #   wood_places                           where trees stand far off
 #   brook  brook_over                    a brook over the path, and how deep it is at a place
@@ -16,7 +18,7 @@
 #
 # The town is `burgh` in `fair`, and its square lies round 0. The path comes from z = `far_end` and goes in through the gate at `gate`.
 
-use fair (town_high, town_middle, town_round)
+use fair (in_river, river_far, river_high, river_low, river_water, town_high, town_middle, town_round)
 use gpu
 use material
 use math
@@ -72,6 +74,8 @@ public define off_path(p: Vec3) -> f32:
 public define land_at(p: Vec3) -> f32:
     example land_at(vec3(5, 0, 5)) is 0
     if from_town(p.x, p.z) < town_round + 0.6: return town_high(p.x, p.z)
+    by = river_own(p)
+    if river_near(p) is 0: return river_high(by.x, by.z)
     j = place_in(rows, p.z)
     down = clamp((p.z - rows[j]) / (rows[j + 1] - rows[j]), 0, 1)
     off = p.x - path_x(rows[j]) * (1 - down) - path_x(rows[j + 1]) * down
@@ -118,7 +122,60 @@ define shaped(p: Vec3) -> f32:
     in_valley = by_the_brook(p, off, wild) + ridge_at(p.z, off)
     # Up behind the town too, as its upper streets lie higher.
     outside = eased(town_round + 0.6, town_round + 27, town)
-    in_valley * outside + town_high(0, 30) * eased(19, 32, p.z) * (1 - outside)
+    land = in_valley * outside + town_high(0, 30) * eased(19, 32, p.z) * (1 - outside)
+    land * eased(0, 28, min(river_near(p), river_way(p) * 1.6)) + lake_bed(p)
+
+# --- The town by the river ---
+
+# `riverside` in `fair` stands beside the walled town, with a lake between them. Its river comes towards the lake, so the sun of the afternoon is on its gables.
+public river_place = Vec3{x: 160, y: 0, z: 10}
+public river_turned = 1.5707963
+
+# A place in the frame of the town by the river.
+public define river_own(p: Vec3) -> Vec3:
+    example river_own(river_place) is vec3(0, 0, 0)
+    vec3(river_place.z - p.z, p.y, p.x - river_place.x)
+
+# How many metres it is to its ground, and 0 on it.
+public define river_near(p: Vec3) -> f32:
+    example river_near(river_place) is 0
+    q = river_own(p)
+    x = max(max(river_low.x - q.x, q.x - river_far.x), 0)
+    z = max(max(river_low.y - q.z, q.z - river_far.y), 0)
+    sqrt(x * x + z * z)
+
+# The lake: 0 in its middle and 1 at its shore.
+define in_lake(p: Vec3) -> f32:
+    q = river_own(p)
+    x = q.x / 34
+    z = (q.z + 84) / 20
+    sqrt(x * x + z * z) + 0.12 * (noise(vec3(p.x * 0.07, 6, p.z * 0.07)) - 0.5)
+
+# How far down the ground goes under the lake and before the mouth of the river.
+define lake_bed(p: Vec3) -> f32:
+    q = river_own(p)
+    if q.z > river_low.y or q.z < -118: return 0
+    mouth = if q.z > -80 then 1 - eased(6.5, 9.5, abs(q.x)) else 0
+    0 - 7.2 * max(eased(1.2, 0.4, in_lake(p)), mouth)
+
+# How many metres it is to the way from the gate of the town round the lake.
+define river_way(p: Vec3) -> f32:
+    if p.x < 0 or p.x > 116 or p.z > 6 or p.z < -64: return 1000
+    min(min(from_line(p, vec3(3, 0, -47), vec3(46, 0, -48)), from_line(p, vec3(46, 0, -48), vec3(84, 0, -38))), from_line(p, vec3(84, 0, -38), vec3(100, 0, -20)))
+
+# 1 where no trees stand for the lake, the town by it and the way there.
+define river_open(p: Vec3) -> f32:
+    if p.x < 0: return 0
+    max(max(1 - eased(5, 14, river_near(p)), 1 - eased(1.2, 1.5, in_lake(p))), 1 - eased(3, 6, river_way(p)))
+
+# How deep the water stands there, and 0 on land.
+public define lake_water(p: Vec3) -> f32:
+    example lake_water(vec3(0, 0, -200)) is 0
+    if p.x < 50: return 0
+    q = river_own(p)
+    if river_near(p) is 0 and not in_river(q.x, q.z): return 0
+    if q.z < -118 or river_near(p) > 60: return 0
+    max(river_water - land_at(p), 0)
 
 # --- The brook ---
 
@@ -396,6 +453,7 @@ define brook_open(p: Vec3) -> f32:
 public define open_at(p: Vec3) -> f32:
     example open_at(vec3(0, 0, 0)) is 1
     if on_crag(p, 0.2): return 1
+    if river_open(p) > 0.5: return 1
     town = from_town(p.x, p.z)
     aside = abs(off_path(p))
     free = if p.z < 0 and p.z > far_end - 20 then 1 - eased(2.4, 4.6, aside) else 0
@@ -411,6 +469,7 @@ public define wood_open(x: f32, z: f32) -> f32:
     example wood_open(0, 0) is 1
     p = vec3(x, 0, z)
     if on_crag(p, -0.2): return 1
+    if river_open(p) > 0.9: return 1
     town = from_town(x, z)
     free = if z < 0 and z > far_end - 20 then 1 - eased(1.4, 4.4, abs(off_path(p))) else 0
     seen = seen_from_there(p)
@@ -513,7 +572,7 @@ laid_high = heights_laid()
 # Each of these lists is what a function answers: then it is made once, and not anew for every place somebody asks about.
 define asides_out() -> list of f32: [0.0, 0.4, 0.75, 1.1, 1.6, 2.2, 3, 4] + (loop n in 1 to 48: collect 4 + n * 1.2) + [66, 74, 96, 126, 165, 215, 280, 360, 470]
 
-define columns_across() -> list of f32: (loop i in 1 until length(asides): collect 0 - asides[length(asides) - i]) + asides
+define columns_across() -> list of f32: (loop i in 1 until length(asides): collect 0 - asides[length(asides) - i]) + (loop a in asides where a < 64: collect a) + (loop n in 0 until 48: collect 64 + n * 3.5) + [245.0, 280, 360, 470]
 
 define heights_laid() -> list of f32:
     loop z in rows:
@@ -530,13 +589,19 @@ define rows_along() -> list of f32:
     loop:
         if z > 480: break
         out = append(out, z)
-        z += if z < far_end - 30 then 12 else if abs(z - brook_at) < 8 then 0.5 else if z < 60 then 1.25 else 9
+        z += if z < far_end - 30 then 12 else if abs(z - brook_at) < 8 then 0.5 else if z < 100 then 1.25 else 9
     out
 
 # How much the path is worn there: most where hooves and wheels go, less between them, and out to an edge that is nowhere straight.
 define worn_at(p: Vec3) -> f32:
     aside = abs(off_path(p)) + (noise(vec3(p.x * 0.7, 3, p.z * 0.7)) - 0.5) * 1.1 + (noise(vec3(p.x * 0.21, 5, p.z * 0.21)) - 0.5) * 0.9
     (1 - eased(1, 2.1, aside)) * (0.62 + 0.38 * eased(0.1, 0.5, abs(off_path(p))))
+
+# How far the ground is drawn below the town by the river, which has its own.
+define sunk_by_river(p: Vec3) -> f32:
+    q = river_own(p)
+    inside = min(min(q.x - river_low.x, river_far.x - q.x), min(q.z - river_low.y, river_far.y - q.z))
+    if inside <= 0 then 0 else if inside < 5 and not in_river(q.x, q.z) then 0.2 else 9
 
 # The whole ground, one model.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -548,9 +613,9 @@ public define vale_ground(m: Materials) -> Copies:
             p = vec3(path_x(z) + off, 0, z)
             town = from_town(p.x, z)
             # In the town it lies under the ground of `burgh`.
-            y = laid_high[j * across + i] - (if town < town_round then 0.7 else 0)
+            y = laid_high[j * across + i] - (if town < town_round then 0.7 else sunk_by_river(p))
             # It never snows in the cave, and nothing grows there: it is trodden earth all over.
-            trod = max(max(if z < 0 then worn_at(p) else 0, 1 - eased(46, 58, town)), dry_at(p))
+            trod = max(max(max(if z < 0 then worn_at(p) else 0, 1 - eased(46, 58, town)), dry_at(p)), 1 - eased(0.9, 2.2, river_way(p) + noise(vec3(p.x * 0.7, 3, p.z * 0.7)) - 0.5))
             g.corners = append(g.corners, Corner{at: vec3(p.x, y, z), facing: slope_at(p), on: vec2(trod, 0)})
     trods = loop c in g.corners: collect c.on.x
     loop j in 0 until length(rows) - 1:
@@ -1006,3 +1071,18 @@ define test_lanterns_hang_over_the_side_of_the_path():
     loop at in way_lanterns():
         aside = abs(off_path(at))
         require aside > 1.5 and aside < 4 and at.y - land_at(at) > 1.8
+
+define test_one_can_go_from_the_gate_to_the_town_by_the_river():
+    way = [vec3(3, 0, -47), vec3(46, 0, -48), vec3(84, 0, -38), vec3(100, 0, -20), vec3(120, 0, -10)]
+    loop i in 0 until length(way) - 1:
+        edit was = land_at(way[i])
+        loop k in 1 to 80:
+            p = mix(way[i], way[i + 1], k / 80)
+            require lake_water(p) is 0
+            now = land_at(p)
+            require abs(now - was) < 0.6
+            was = now
+
+define test_the_lake_has_water_and_the_town_beside_it_none():
+    require lake_water(add(river_place, vec3(-84, 0, 0))) > 1.5 and lake_water(river_place) > 1
+    require lake_water(add(river_place, vec3(0, 0, 20))) is 0 and lake_water(town_middle) is 0
