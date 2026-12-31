@@ -32,7 +32,7 @@ the button in the header folds it away. What is in the hand stays there.
 - **Layouts**, the grid at the top, or Space: `Four views`, `Animate`, and how you set the desk yourself, kept under a name for every game.
 - **Windows**: pull a tab out of the window, or press the arrow beside its cross, and the tool has a window of its own, also on another screen. More tabs can be
   put in it. Close it and they go back. Layouts keep them too. On Windows and Linux; a page and, so far, a Mac have one window.
-- **Values**: what it is made of. A change is in the game at once and in the scene's file.
+- **Values**: what the chosen thing is made of. They come with it and go with it, over the side of the picture where the thing is not. A tool made with `of_chosen: true` does so too. A change is in the game at once and in the scene's file.
 - **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
 - **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.
 - **Console**: what was said, the newest first, and a line for commands: `things`, `dial wind 5`, `change hall.lamp light.reach 9`.
@@ -57,10 +57,10 @@ something also lies close to the side of what it comes near, as a chest to a wal
 
 Press with **Shift**, in the picture or in the tree, to choose several, or pull with Shift for a frame round them. For a finger there is a tick under the tree: while it is lit each press takes one more.
 
-**A press on a thing in the picture** opens a ring round the hand with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the tools
+**A press on a thing in the picture** chooses it. **Space** or the **right button** on it opens a ring round the hand with what can be done with it: copy, turn, raise, sink, hide, lock, remove, and what the tools
 have for just that thing, as another style for a wall. **Ask AI** in it is a field right there, where "this" is the thing. The ring is in nobody's way: a pull in the middle takes the thing
 along, and it goes when the hand does. How far it has gone is by the hand, and digits typed while one pulls say just how far: metres along an arrow, degrees round a
-ring, how long a side is to be. Esc puts it back. The right button without a pull opens it for all that are chosen.
+ring, how long a side is to be. Esc puts it back. With several chosen the ring is for all of them.
 
 **Space** opens a ring round the mouse, in every game: point at what you want, or **write what it is called** and press Enter. Over a thing it has what is done with that, and over the ground all
 there is to take: the empty hand, the pens of what the game builds with, the brush, things to put right there, and the editor's own. "Everything" goes from the one to the other, and what is written is looked for in both,
@@ -84,8 +84,8 @@ is copied is the thing as text, so it can be pasted in another game or in a mail
 **F** to go to it, **End** for down on what is under, **H** to hide it, arrows and page up and down for a bit at a time, and **Esc** to let
 go of it. The tool Keys, in the list of tools, has them all. With nothing chosen they are the game's. **Ctrl P** is Play and Pause.
 
-At first there are the scene, the values of what is chosen and the library. A tool whose pen or brush is in the hand stands there as long as it is held, and the others are a word away in the ring. The arrow
-beside the search in the header lists them all, to put there or away, with a way back to how it was at first, and the layout **All tools** has every one. A side that is folded has a flap at its edge that opens it.
+At first there are the scene, the values of what is chosen and the library. A tool whose pen or brush is in the hand stands there as long as it is held, and the others are a word away in the ring. The button
+to the right in the header lists them all, to put there or away, and folds the sides. The one beside it has the layouts: **As it was at first**, and **All tools** with every one. A side that is folded has a flap at its edge that opens it.
 
 What is written in the ring searches: things, dials and tools, all in one place. `Put away Console` and `Show Console` are found there too.
 Under `orbit run`, `learn flora.pine` opens the documentation in the browser at that name. The edges
