@@ -28,8 +28,8 @@ draw_scene(edit render, view, land + things + [grass, sky] + draw_sea(edit sheet
   rights itself, and a long one rides over what a short one rolls in. The bow of a boat is its own z.
 - **`let_blow`** changes the wind and the swell, and the sea follows in some twenty seconds.
 - **`painted_water`** is the painted look for a shader of one's own, from a harbour to high above a continent:
-  [`vista`](../../vista) moves its water with `rolled_over`, and [`mini`](../../mini) paints it.
-- A figure of [`hero`](../../hero) wades, swims and dives in it: tell it `water_over(.., sea_high(sea, at))`.
+  [`vista`](../../terrain/docs/vista.md) moves its water with `rolled_over`, and [`mini`](../../people/docs/mini.md) paints it.
+- A figure of [`hero`](../../character/docs/hero.md) wades, swims and dives in it: tell it `water_over(.., sea_high(sea, at))`.
 
 | | |
 |---|---|

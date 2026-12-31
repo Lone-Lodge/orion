@@ -40,6 +40,6 @@ inPage(process.argv[2], { width: 320, height: 200 }, async (page, find) => {
   says('an ask nobody knows is said to be so', /dance/.test(odd.fault), JSON.stringify(odd));
   says('what the program measures can be asked for', / seconds, \d+ pictures/.test(recorded.text), JSON.stringify(recorded));
   // This one is not built to be worked on, so the page itself tells what each look takes on the card.
-  says('what is worst is told, with where it is written', /\n1\. [\d.]+ ms \| card \| .* \| orbs\/\w+\/lib\.or:\d+/.test(worst.text), JSON.stringify(worst));
+  says('what is worst is told, with where it is written', /\n1\. [\d.]+ ms \| card \| .* \| orbs\/\w+\/\w+\.or:\d+/.test(worst.text), JSON.stringify(worst));
   if (process.env.KEEP) require('fs').writeFileSync(process.env.KEEP, JSON.stringify({ told, answer }));
 }).catch((e) => says('it goes on to the end', false, e.message));

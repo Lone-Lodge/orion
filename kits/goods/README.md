@@ -1,11 +1,11 @@
 # goods
 
 Barrels, crates, firewood, benches, sacks, a ladder, and pots and tubs with flowers. They are made of the parts of
-[`rules`](../../orbs/rules), so what is built has them as it has its windows, in the same weather and drawn the same way.
-[`dress`](../../orbs/dress) puts them where somebody would have.
+[`rules`](../../orbs/building), so what is built has them as it has its windows, in the same weather and drawn the same way.
+[`dress`](../../orbs/building) puts them where somebody would have.
 
 ```orion
-use dress
+use building
 use goods
 
 placed = dressed(setting, goods(), goods_rules("lived in"), 0.8, 1)

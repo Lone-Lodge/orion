@@ -33,7 +33,7 @@ bash "$ROOT/tools/whisper_build.sh" || fail "could not build libwhisper.a"
 
 rm -rf "$WORK"; mkdir -p "$WORK"
 cat > "$WORK/probe.or" <<'EOF'
-use whisper
+use sound
 use text
 use os
 
