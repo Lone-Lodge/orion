@@ -19,3 +19,4 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 | [`fracture`](docs/fracture.md) | walls and houses that break as they are built |
 | [`pile`](docs/pile.md) | what carries what, and what hangs in the air |
 | [`firm`](docs/firm.md) | the things of a scene can be stood on and walked into |
+| [`drawn`](docs/drawn.md) | a mesh as drawn, a whole town, can be walked into |

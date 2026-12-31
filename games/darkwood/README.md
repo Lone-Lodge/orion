@@ -6,6 +6,7 @@ picture as the large games of today have.
 ```sh
 orbit run                                        # in a window
 orbit run -- still 1280 720 build/seen_ film4    # a picture: film1 to film7, ride1 to ride5, warden1 to warden5
+orbit run walks.or                               # over every open place of both towns, on foot and riding: is one stopped by nothing?
 orbit package darkwood.or windows                # one .exe
 ```
 
