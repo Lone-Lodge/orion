@@ -324,6 +324,9 @@ static double pace_ms(void) {
 #endif
 }
 
+/* Finer than whole milliseconds: on a screen with 165 pictures a second they are 6.06 apart. */
+double wnd_clock(void) { return pace_ms(); }
+
 static void pace_sleep(double ms) {
 #ifdef _WIN32
     static HANDLE timer;

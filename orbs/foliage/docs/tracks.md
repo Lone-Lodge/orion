@@ -16,7 +16,8 @@ With the figure of [`adventure`](../../adventure), `leaves_tracks` says the two 
 
 - **Grass lies down the way one went** and rises again in two minutes. A print is there for seven. `tracks_on(edit t, dt, 10)`
   is ten times as fast, for falling snow.
-- **Snow, sand and bare earth take prints**, with a low rim, and grass and stone take none.
+- **Snow, sand and bare earth take prints**, with a low rim, and grass and bare stone take none. Snow on a stone does,
+  and a print is only on the floor one went on, and not on what is under or over it.
 - **A wave takes them**: `wash_tracks` smooths a place, and `wash_where` all prints where water stands now.
 - **Bushes give way**: `nudges_in(t)` goes to `standing` in [`flora`](flora.md) or `woods_in` in [`woodland`](woodland.md).
 

@@ -16,7 +16,7 @@ loop e in s.events:
 
 - `s.width` and `s.height` are pixels, `s.mouse_x` and `s.mouse_y` count from the upper
   left corner, and `s.scale` says how many pixels one of the designer's is.
-- `s.time` is seconds since the start and `s.step` since the last turn.
+- `s.time` is seconds since the start and `s.step` since the last turn, evened out while the pictures come evenly.
 - Nothing is held when another window takes the keys over.
 
 **Events**: `key_down` `key_up` `text` `mouse_down` `mouse_up` `mouse_move` `wheel`

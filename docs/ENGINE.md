@@ -88,6 +88,7 @@ title fallen:
   `-> list of Lamp` lamps, and `-> list of Playing` what is heard all the while.
 - **What is heard once** is an event, `PlaySound{sound: chime(), at: some(at), group: "steps"}`. How a group is mixed is said in the scene, and
   `sounds.mood = "combat"` brings a mood: [`mixer`](../orbs/mixer/README.md).
+- **What is seen once** is an event too: `PlayEffect{name: "sparks", at: p, size: 0.5}`, in a game that says `use effects`.
 - A place with a sound of its own, as a cave or a brook, is `sound_zone = (size: (8, 3, 8), bed: "drips", room: 2.4)` on a thing: [`ambience`](../orbs/ambience/README.md).
 - **How a thing looks** are components too: `edit paint`, `edit coat`, `edit light`, `edit words`, `edit hidden`, and `under` is what it stands under.
 - **What a model from Blender does** is `edit moves`, the name of a movement in its file, and `send(edit world, PlayMove{to: wolf, move: "Attack"})` has it do one once. Recordings in the folder `moves`, `.bvh` or `.glb`, are for every body on two legs: `moves = "sword/Slash"`, and one made by hand in Animate is `moves/name.move`. Several at once: `moves = "dance + wave on left arm at 0.5"`.
@@ -257,7 +258,7 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 | `models/` | `model = "lantern"` in a scene looks like `models/lantern.glb`. A `.gltf` or an `.obj` that is put there is made into one, and with Blender on the computer a `.blend`, `.fbx`, `.stl` or `.ply` |
 | `sounds/` | `.wav` and `.ogg`, when the game has its own. An `.mp3`, `.flac` or `.m4a` is made into an `.ogg` with Blender |
 | `game.config` | the window, the sound and other settings the game begins with. `first = "menu"` shows the menu while the world is made. `touch = true` under `steering` is for a game that is played with fingers as well: a thumb stick and round buttons come, and a prompt such as `[talk] Talk` is itself what one presses |
-| `Orbit.toml` | the name and version, which Orion it is for, what goes along, how a phone holds it |
+| `Orbit.toml` | the name and version, which Orion it is for, what goes along, how a phone holds it, and under `[allow]` what the orbs of others may reach |
 
 With an `Orbit.toml` there, `use heroes` takes in `heroes.or` from the same folder:
 
