@@ -1,0 +1,384 @@
+# volume - fire with a depth of its own: a stream out of a hand, a dome that is held up, a ball. It is no crowd of motes but one body, and each
+# pixel looks into it a step at a time, so that one sees down between its folds.
+#
+#   flare_up            # where something struck it, or stands in its way
+#
+# It is written as the rest is, `volume fire:` in an effect, and set off and kept up with it. See README.md.
+
+use gpu
+use math
+use render
+use shader
+
+# What a volume fills: a stream that widens along its `way`, a dome that is held up towards it, or a ball.
+type Fillings: stream, dome, ball
+
+# As it is written. `thick` is how much of its breadth the wall of a dome is, `flows` how many metres a second it goes, `folds` how many there are
+# across it, and `whirl` how much they are bent. Its colours and how they glow go from what is hottest to what is nearly out.
+type Burning: name: text, fills: Fillings, at: Vec3, wide: f32, thick: f32, flows: f32, folds: f32, whirl: f32, covers: f32, lit: f32, after: f32, lasts: f32, a: Vec3, b: Vec3, c: Vec3, d: Vec3, glows: Vec4
+
+# One that burns now. `let_go` is how long ago nobody kept it up any more, below 0 while somebody does.
+type Lit: recipe: number, nth: number, at: Vec3, way: Vec3, wide: f32, paint: Vec3, much: f32, clock: f32, ends: f32, let_go: f32, told: truth, seed: f32
+
+# The same as the card reads it. From `tail` to `head` of its way there is something of a stream, and `strong` is how much there is of the others.
+type Volume: at: Vec3, wide: f32, ahead: Vec3, long: f32, a: Vec3, thick: f32, b: Vec3, flows: f32, c: Vec3, folds: f32, d: Vec3, whirl: f32, glows: Vec4, covers: f32, head: f32, tail: f32, strong: f32, time: f32, seed: f32, form: i32, hits: i32, lit: f32, spare: f32, spare_2: f32, spare_3: f32
+
+# Where something struck: how `hard`, and how far out from there it has gone since.
+type Struck: at: Vec3, hard: f32, out: f32, age: f32, spare: f32, other: f32
+
+type VolumeSeen: at: Vec4, place: Vec3, across: Vec3, which: f32
+
+# --- Its folds, worked out once ---
+
+# A cube of noise that begins anew at each side of it, laid out in a picture: its layers eight in a row, a pixel wider at each side than they
+# are. Each pixel has two layers in it, so that one look gets what lies between them too.
+folds_wide = 64
+
+define folds_sheet_wide() -> number: 8 * (folds_wide + 2)
+
+define round_again(x: f32, by: f32) -> f32: x - floor(x / by) * by
+
+# Noise where the same comes again after `by`.
+define noise_again(p: Vec3, by: f32, seed: f32) -> f32:
+    i = vec3(floor(p.x), floor(p.y), floor(p.z))
+    f = sub(p, i)
+    u = f.x * f.x * f.x * (f.x * (f.x * 6 - 15) + 10)
+    v = f.y * f.y * f.y * (f.y * (f.y * 6 - 15) + 10)
+    w = f.z * f.z * f.z * (f.z * (f.z * 6 - 15) + 10)
+    edit sum: f32 = 0
+    loop n in 0 until 8:
+        c = vec3(n % 2, n // 2 % 2, n // 4)
+        h = vec3(round_again(i.x + c.x, by) + seed, round_again(i.y + c.y, by) + seed * 1.7, round_again(i.z + c.z, by) + seed * 2.3)
+        # A slope each way at each corner, so that no squares are seen.
+        lean = vec3(strewn(h.x, h.y, h.z) * 2 - 1, strewn(h.y + 41, h.z, h.x + 7) * 2 - 1, strewn(h.z, h.x + 73, h.y + 19) * 2 - 1)
+        part = (if n % 2 is 0 then 1 - u else u) * (if n // 2 % 2 is 0 then 1 - v else v) * (if n // 4 is 0 then 1 - w else w)
+        sum += dot(lean, sub(f, c)) * part
+    sum
+
+# How sharp the crease is that goes through a place, 0 to 1, and beside it a soft swell.
+define folds_there(p: Vec3) -> Vec2:
+    edit sharp: f32 = 0
+    edit soft_one: f32 = 0
+    edit much: f32 = 0.55
+    edit fine: f32 = 4
+    loop k in 0 until 4:
+        n = noise_again(scale(p, fine), fine, 3 + k * 11)
+        sharp += (1 - min(abs(n) * 3.2, 1)) * much
+        if k < 3: soft_one += noise_again(scale(p, fine), fine, 200 + k * 17) * much * 1.5
+        much = much * 0.52
+        fine = fine * 2
+    vec2(clamp(sharp / 1.06, 0, 1), clamp(soft_one + 0.5, 0, 1))
+
+define folds_sheet(s: Sheet) -> Vec4:
+    each = folds_wide + 2
+    x = floor(s.on.x * 8 * each)
+    y = floor(s.on.y * 8 * each)
+    column = floor(x / each)
+    row = floor(y / each)
+    layer = row * 8 + column
+    u = (x - column * each - 0.5) / folds_wide
+    v = (y - row * each - 0.5) / folds_wide
+    here = folds_there(vec3(u, v, layer / folds_wide))
+    next = folds_there(vec3(u, v, round_again(layer + 1, folds_wide) / folds_wide))
+    vec4(here.x, next.x, here.y, next.y)
+
+# The crease and the swell at a place, that come again after 1.
+define folds_at(p: Vec3, folds: Picture) -> Vec2:
+    x = p.x - floor(p.x)
+    y = p.y - floor(p.y)
+    z = (p.z - floor(p.z)) * folds_wide
+    layer = min(floor(z), folds_wide - 1)
+    row = floor(layer / 8)
+    column = layer - row * 8
+    each = folds_wide + 2
+    c = colour_at(folds, (column * each + 1 + x * folds_wide) / (8 * each), (row * each + 1 + y * folds_wide) / (8 * each))
+    part = z - layer
+    vec2(c.x + (c.y - c.x) * part, c.z + (c.w - c.z) * part)
+
+# --- What a pixel sees ---
+
+# A square that all of it is behind, or one before the whole picture when the eye is in it.
+define volume_corner(corner: number, item: number, volumes: list of Volume, air: Air) -> VolumeSeen:
+    v = volumes[item]
+    to = square_corner(corner)
+    middle = if v.form is 0 then add(v.at, scale(v.ahead, v.long * 0.5)) else v.at
+    round_it = if v.form is 0 then sqrt(v.long * v.long * 0.25 + v.wide * v.wide) * 1.12 else v.wide * 1.3
+    out = sub(middle, air.eye)
+    away = magnitude(out)
+    inside = away < round_it * 1.05 + 0.3
+    ahead = if inside then air.ahead else scale(out, 1 / away)
+    right = norm(cross(ahead, vec3(0, 1, 0.001)))
+    up = cross(right, ahead)
+    near = if inside then 0.35 else away - round_it
+    size = if inside then 1.6 else near * round_it / sqrt(max(away * away - round_it * round_it, 0.0001))
+    place = add(air.eye, add(scale(ahead, near), add(scale(right, to.x * size), scale(up, to.y * size))))
+    at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
+    VolumeSeen{at: at, place: place, across: vec3(at.x, at.y, at.w), which: item}
+
+define stream_open(v: Volume, s: f32) -> f32: 0.03 + (v.wide - 0.03) * soft(-0.25, 0.8, s) * clamp(s * 1.6, 0, 1)
+
+# How wide a stream is at `s` of its way: a root as wide as a hand, then it opens, and it is round at its end.
+define stream_wide(v: Volume, s: f32) -> f32:
+    open = stream_open(v, s)
+    top = clamp((s - v.head + 0.3) / 0.3, 0, 1)
+    open * sqrt(max(1 - top * top, 0))
+
+# How far outside it a place is, below 0 inside, and how large it is there.
+define outside_of(v: Volume, p: Vec3, q: Vec3) -> Vec2:
+    if v.form is 0:
+        s = q.z / v.long
+        wide = stream_wide(v, s)
+        aside = sqrt(q.x * q.x + q.y * q.y)
+        ends = max((v.tail - s) * v.long, (s - v.head) * v.long)
+        return vec2(max((aside - wide * 1.12) * 0.8, ends), max(wide, 0.05))
+    far = magnitude(p)
+    if v.form is 1: return vec2(abs(far - v.wide) - v.thick * v.wide, v.thick * v.wide)
+    vec2(far - v.wide, v.wide)
+
+define colour_of(v: Volume, heat: f32) -> Vec3:
+    t = (1 - clamp(heat, 0, 1)) * 3
+    if t < 1 then mix(v.a, v.b, t) else if t < 2 then mix(v.b, v.c, t - 1) else mix(v.c, v.d, t - 2)
+
+define ramp(v: Volume, heat: f32) -> Vec3:
+    t = (1 - clamp(heat, 0, 1)) * 3
+    if t < 1 then scale(mix(v.a, v.b, t), blend(v.glows.x, v.glows.y, t)) else if t < 2 then scale(mix(v.b, v.c, t - 1), blend(v.glows.y, v.glows.z, t - 1)) else scale(mix(v.c, v.d, t - 2), blend(v.glows.z, v.glows.w, t - 2))
+
+# How hot a stream is at a place, and how sharp the string of fire that goes through it. Its folds grow as it widens and go on outward, and are
+# drawn out along it near the hand.
+define stream_heat(v: Volume, q: Vec3, folds: Picture) -> Vec2:
+    s = q.z / v.long
+    wide = max(stream_wide(v, s), 0.03)
+    open = stream_open(v, s)
+    along = pow(max(s, 0), 0.5) * v.long / v.wide * 1.5
+    f = v.folds * 0.0625
+    # It is drawn out where it goes fast, and rolls where it has been slowed.
+    n = vec3(q.x / open, q.y / open, along - v.time * v.flows / v.long * 1.7)
+    slow = folds_at(add(scale(n, f * 0.5), vec3(v.seed, v.time * 0.05, 0)), folds)
+    turned = folds_at(add(scale(n, f * 0.62), vec3(0.4, v.seed, v.time * 0.07)), folds)
+    bent = scale(vec3(slow.y - 0.5, turned.y - 0.5, slow.x - turned.x), v.whirl * f * 2)
+    large = folds_at(add(add(scale(n, f), bent), vec3(0, v.seed, 0)), folds)
+    small = folds_at(add(add(scale(aslant(n), f * 2.3), scale(bent, 1.8)), vec3(0, large.y * 0.15, v.time * 0.1)), folds)
+    aside = (q.x * q.x + q.y * q.y) / (wide * wide)
+    # Whole at the root, torn at the end.
+    torn = 0.25 + 0.95 * soft(0.02, 0.6, s)
+    cools = soft(v.head - 0.6, v.head + 0.02, s) * 0.55 + soft(v.tail + 0.3, v.tail - 0.02, s) * 0.9
+    lumps = (0.62 - large.x) * 0.9 + (slow.y - 0.5) * 1.5 + (0.5 - small.x) * 0.35
+    vec2(0.92 - aside * 0.95 + lumps * torn * 1.25 - cools, clamp(large.x * 0.75 + small.x * 0.45, 0, 1))
+
+# How hot the wall of a dome is, and how sharp the string of fire there: fire that flows over it from where it is struck and up, in two turns that take
+# over from each other. `wall` is 0 in the middle of its thickness and 1 at its sides.
+define dome_heat(v: Volume, p: Vec3, wall: f32, from: Vec3, folds: Picture) -> Vec2:
+    out = scale(p, 1 / max(magnitude(p), 0.001))
+    away = sub(out, from)
+    goes = add(sub(away, scale(out, dot(away, out))), vec3(0, 0.5, 0))
+    f = v.folds * 0.0625
+    slow = folds_at(add(scale(out, f), vec3(v.seed, 0 - v.time * 0.09, v.time * 0.05)), folds)
+    bent = scale(vec3(slow.y - 0.5, slow.x - 0.5, 0.5 - slow.y), v.whirl * f * 1.4)
+    turns = v.time * 0.8
+    edit sharp: f32 = 0
+    edit even: f32 = 0
+    loop k in 0 until 2:
+        t = turns + k * 0.5
+        part = t - floor(t)
+        weight = 1 - abs(part * 2 - 1)
+        n = add(sub(scale(out, f * 1.6), scale(goes, (part - 0.5) * v.flows * f * 0.8)), add(bent, vec3(floor(t) * 0.37 + k * 0.21, v.seed, wall * 0.03)))
+        large = folds_at(n, folds)
+        small = folds_at(add(scale(aslant(n), 2.3), scale(bent, 1.2)), folds)
+        sharp += clamp(large.x * 0.75 + small.x * 0.45, 0, 1) * weight
+        even += large.y * weight
+    # It opens towards who holds it, and is ragged there.
+    held = dot(out, v.ahead)
+    edge = soft(-0.12, 0.36, held + (even - 0.5) * 1.1 + (sharp - 0.4) * 0.4)
+    near = exp(0 - dot(away, away) * 1.6)
+    vec2((0.34 + (even - 0.5) * 0.9 + near * 0.35 - wall * wall * 0.35) * edge - (1 - edge) * 0.4, sharp)
+
+define volume_paint(s: VolumeSeen, volumes: list of Volume, hits: list of Struck, folds: Picture, depths: Picture, mist_picture: Picture, air: Air, lamps: list of Lamp) -> Vec4:
+    v = volumes[to_whole(floor(s.which + 0.5))]
+    way = norm(sub(s.place, air.eye))
+    solid = far_behind(s.across, depths, air) / max(dot(way, air.ahead), 0.05)
+    # The place of the eye and the way it looks, as the volume lies.
+    middle = if v.form is 0 then add(v.at, scale(v.ahead, v.long * 0.5)) else v.at
+    round_it = if v.form is 0 then sqrt(v.long * v.long * 0.25 + v.wide * v.wide) * 1.12 else v.wide * 1.3
+    to = sub(middle, air.eye)
+    along = dot(to, way)
+    aside = dot(to, to) - along * along
+    half = sqrt(max(round_it * round_it - aside, 0))
+    ends = min(along + half, solid)
+    if half <= 0 or ends <= 0.05: return vec4(0, 0, 0, 0)
+    side = norm(cross(v.ahead, if abs(v.ahead.y) > 0.95 then vec3(1, 0, 0) else vec3(0, 1, 0)))
+    top = cross(side, v.ahead)
+    from = sub(air.eye, v.at)
+    # Each pixel begins a little on from the next, and elsewhere in the next picture, so that no layers are seen.
+    x = floor((s.across.x / s.across.z * 0.5 + 0.5) * depths.width)
+    y = floor((0.5 - s.across.y / s.across.z * 0.5) * depths.height)
+    dice = part_of(52.9829189 * part_of(0.06711056 * x + 0.00583715 * y) + part_of(air.time * 37.082))
+    steps = if v.form is 1 then 0.2 else if v.form is 0 then 0.06 else 0.05
+    edit t = max(along - half, 0.05)
+    edit left: f32 = 1
+    edit light = vec3(0, 0, 0)
+    edit body = vec3(0, 0, 0)
+    edit first = true
+    # From where the fire flows: where it was last struck, or its middle.
+    edit struck_from = v.ahead
+    if v.form is 1 and v.hits > 0:
+        h = hits[0]
+        there = norm(sub(h.at, v.at))
+        struck_from = norm(mix(v.ahead, there, clamp(h.hard * (1 - h.age * 0.6), 0, 1)))
+    loop _i in 0 until 72:
+        if t >= ends or left < 0.02: break
+        p = add(from, scale(way, t))
+        q = vec3(dot(p, side), dot(p, top), dot(p, v.ahead))
+        there = outside_of(v, p, q)
+        step = max(there.y * steps, 0.012)
+        if there.x > 0:
+            t += max(there.x, step)
+            continue
+        if first:
+            first = false
+            t += step * (0.36 + dice * 0.28)
+            continue
+        edit heat: f32 = 0
+        edit sharp: f32 = 0
+        if v.form is 0:
+            both = stream_heat(v, q, folds)
+            heat = both.x
+            sharp = both.y
+        else if v.form is 1:
+            both = dome_heat(v, p, (magnitude(p) - v.wide) / there.y, struck_from, folds)
+            heat = both.x
+            sharp = both.y
+        else:
+            f = v.folds * 0.125
+            n = scale(p, f / v.wide)
+            slow = folds_at(add(scale(n, 0.5), vec3(v.seed, 0 - v.time * 0.1, 0)), folds)
+            large = folds_at(add(n, add(vec3(0, 0 - v.time * v.flows * f / v.wide, 0), scale(vec3(slow.y - 0.5, slow.x - 0.5, 0.5 - slow.y), v.whirl * f))), folds)
+            sharp = large.x
+            heat = 1.2 - dot(p, p) / (v.wide * v.wide) * 1.3 + (large.x - 0.5) * 1.3 + (slow.y - 0.5) * 0.8
+        # Pressed together against what stands in its way it burns hotter, and where it is struck hottest of all.
+        gap = solid - t
+        heat += exp(0 - gap / (there.y * 0.5 + 0.03)) * 0.4 * clamp(heat + 0.5, 0, 1)
+        edit flash: f32 = 0
+        loop k in 0 until v.hits:
+            h = hits[k]
+            off = magnitude(sub(add(p, v.at), h.at))
+            ring = (off - h.out) / (0.06 + h.out * 0.16)
+            flash += h.hard * (exp(0 - off * off * 7) * exp(0 - h.age * 3.2) * 1.5 + exp(0 - ring * ring) * exp(0 - h.age * 4) * 0.7)
+        # One that burns low is torn open first where it is thin.
+        heat = heat * v.strong - (1 - v.strong) * 0.22 * (1 - clamp(flash, 0, 1)) + flash * v.strong
+        if heat > 0.02:
+            # Dense at once, so that one sees its folds and not a mean of all that is in it.
+            # The wall of a dome that is towards the eye is thinner, so that who holds it is seen.
+            hither = if v.form is 1 then 1 - 0.68 * soft(-0.1, 0.55, 0 - dot(p, way) / v.wide) * (1 - clamp(flash, 0, 1)) else 1
+            dense = clamp(heat * 3, 0, 1) * step / there.y * hither
+            passes = exp(0 - dense * v.covers * 7)
+            gives = left * (if v.covers > 0.01 then (1 - passes) / v.covers else dense * 7)
+            hot = heat * 0.62 + (sharp - 0.52) * 0.95 * clamp(heat * 3, 0, 1)
+            light = add(light, scale(ramp(v, hot), gives * (1 + flash * 1.6)))
+            if v.lit > 0: body = add(body, scale(colour_of(v, hot), left * (1 - passes) * (0.55 + 0.9 * clamp(heat, 0, 1) * (1 - sharp * 0.5))))
+            left = left * passes
+        t += step
+    if left > 0.995 and strength_of(light) < 0.002: return vec4(0, 0, 0, 0)
+    veil = through_mist(add(air.eye, scale(way, min(along, ends))), air, mist_picture)
+    if v.lit <= 0: return laid(vec3(0, 0, 0), 1 - left, scale(light, veil / air.bright))
+    # What is cold is seen by the light that falls on it: mist, dust, water.
+    at = add(air.eye, scale(way, min(along, ends)))
+    falls_on = add(add(scale(mix(air.horizon, air.above, 0.5), 0.9), scale(air.below, 0.3)), add(scale(air.sunlight, 0.25), lamps_on(at, lamps)))
+    seen = finished(times(scale(body, v.lit / max(1 - left, 0.01)), falls_on), at, air)
+    laid(scale(vec3(seen.x, seen.y, seen.z), veil), 1 - left, scale(light, veil / air.bright))
+
+# --- For the program ---
+
+# Something struck at `at`, or presses against it there: volumes near it burn hottest there, and a ring goes out over them. `hard` is 1 for a blow. Say it once
+# for a blow, and for each picture for what goes on pressing, with a small `hard`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define flare_up(edit fx: Vfx, at: Vec3, hard: f32 = 1):
+    if not is_somewhere(vec3(hard, 0, 0)) or not is_somewhere(at): return
+    fx.struck = [Struck{at: at, hard: hard, out: 0, age: 0, spare: 0, other: 0}] + keep(fx.struck, (h: Struck) -> truth: distance(h.at, at) > 0.25 or h.hard > hard * 1.5)
+    if length(fx.struck) > most_struck: fx.struck = first_of(fx.struck, most_struck)
+
+most_struck = 4
+
+define first_of(xs: list of Struck, count: number) -> list of Struck: loop i, x in xs where i < count: collect x
+
+# What an effect that goes on says of its volumes in this picture.
+define light_volumes(edit fx: Vfx, g: Going, step: f32):
+    loop k, b in fx.recipes[g.recipe].volumes:
+        at = add(g.at, scale(b.at, g.wide))
+        if g.held:
+            edit best = -1
+            edit near: f32 = 3
+            loop i, l in fx.lit:
+                if l.recipe is g.recipe and l.nth is k and l.let_go < 0 and not l.told and distance(l.at, at) < near:
+                    best = i
+                    near = distance(l.at, at)
+            if best >= 0:
+                fx.lit[best] = Lit{..fx.lit[best], at: at, way: g.way, wide: g.wide, paint: g.paint, much: g.much, told: true}
+                continue
+        else if not (g.clock <= b.after and b.after < g.clock + step): continue
+        fx.seed = fx.seed % 1000 + 7.31
+        fx.lit = append(fx.lit, Lit{recipe: g.recipe, nth: k, at: at, way: g.way, wide: g.wide, paint: g.paint, much: g.much, clock: 0, ends: if g.held then 1000000 else b.lasts, let_go: -1, told: true, seed: chance(fx.seed, 3)})
+
+# How long a dome or a ball takes to be there and to go.
+comes_in = 0.22
+goes_in = 0.4
+
+define volume_long(l: Lit) -> f32: max(magnitude(l.way), 0.2)
+
+# A picture on. What nobody keeps up any more lets go: a stream leaves the hand and goes on, the others burn out.
+define volumes_go_on(edit fx: Vfx, step: f32):
+    edit left: list of Lit = []
+    loop l in fx.lit:
+        edit now = Lit{..l, clock: l.clock + step, told: false}
+        if l.let_go >= 0: now.let_go = l.let_go + step
+        else if not l.told and l.ends > 100000 or now.clock >= l.ends: now.let_go = 0
+        # One that is set off is not told of again.
+        b = fx.recipes[l.recipe].volumes[l.nth]
+        long = if b.fills is Fillings.stream then volume_long(l) / max(b.flows, 0.1) * 1.3 else goes_in
+        if now.let_go < long: left = append(left, now)
+    fx.lit = left
+    edit hits: list of Struck = []
+    loop h in fx.struck: if h.age < 1.4: hits = append(hits, Struck{..h, age: h.age + step, out: h.out + step * 5 / (1 + h.age * 3)})
+    fx.struck = hits
+
+define volumes_now(fx: Vfx) -> list of Volume:
+    edit out: list of Volume = []
+    loop l in fx.lit:
+        b = fx.recipes[l.recipe].volumes[l.nth]
+        ahead = if magnitude(l.way) < 0.0001 then vec3(0, 1, 0) else norm(l.way)
+        form = choose b.fills:
+            stream then 0
+            dome then 1
+            ball then 2
+        long = volume_long(l)
+        gone = max(l.let_go, 0)
+        comes = clamp(l.clock / comes_in, 0, 1)
+        asked = 0.4 + 0.6 * min(l.much, 1.2)
+        strong = if form is 0 then 1 else asked * comes * (2 - comes) * (1 - clamp(gone / goes_in, 0, 1))
+        # It shoots out and is slowed by the air.
+        head = min(1 - exp(0 - l.clock * b.flows / long * 1.6), 1) + 0.02
+        # A dome that comes grows out of the hand, and one that goes opens a little.
+        wide = b.wide * l.wide * (if form is 0 then 1 else 0.55 + 0.45 * comes * (2 - comes) + 0.12 * gone / goes_in)
+        near = length(keep(fx.struck, (h: Struck) -> truth: distance(h.at, l.at) < (if form is 0 then long else wide) * 1.6))
+        out = append(out, Volume{at: l.at, wide: wide, ahead: ahead, long: long, a: times(b.a, l.paint), thick: b.thick, b: times(b.b, l.paint), flows: b.flows, c: times(b.c, l.paint), folds: b.folds, d: times(b.d, l.paint), whirl: b.whirl,
+            glows: scale4(b.glows, min(l.much, 2)), covers: b.covers, head: head, tail: gone * b.flows / long - 0.02, strong: strong, time: l.clock + l.seed * 20, seed: l.seed, form: form as i32, hits: (if near > 0 then length(fx.struck) else 0) as i32, lit: b.lit, spare: 0, spare_2: 0, spare_3: 0})
+    out
+
+define volumes_seen(edit fx: Vfx) -> list of Copies:
+    all = volumes_now(fx)
+    if length(all) is 0: return []
+    edit struck = fx.struck
+    if length(struck) is 0: struck = [Struck{at: vec3(0, 0, 0), hard: 0, out: 0, age: 9, spare: 0, other: 0}]
+    [Copies{..copies(fx.quad, data(all), matte), look: some(fx.works.volumes), more: {"volumes": data(all), "hits": data(struck), "folds": fx.folds}, shade: false, until: 1000}]
+
+define test_noise_begins_again_where_it_ends():
+    loop k in 0 until 5:
+        a = folds_there(vec3(0, 0.13 * k, 0.4))
+        b = folds_there(vec3(1, 0.13 * k, 0.4))
+        require abs(a.x - b.x) < 0.001 and abs(a.y - b.y) < 0.001
+
+define test_a_volume_is_read():
+    r = recipe_in("effect shield:\n    volume wall:\n        fills = dome\n        wide = 2\n        glows = [4, 0]\n    lamp light:\n        ahead = 0.8")
+    require length(r.volumes) is 1 and r.volumes[0].wide is 2 and r.volumes[0].fills is Fillings.dome
+    require r.volumes[0].glows.x is 4 and r.volumes[0].glows.w is 0 and r.shines[0].ahead > 0.7
+    require contains(wrong_with("effect a:\n    lamp b:\n        folds = 3"), "folds")
+    require contains(wrong_with("effect a:\n    volume b:\n        ahead = 3"), "ahead")

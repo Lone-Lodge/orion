@@ -5,7 +5,7 @@ picture as the large games of today have.
 
 ```sh
 orbit run                                        # in a window
-orbit run -- still 1280 720 build/seen_ film4    # a picture: film1 to film7, ride1 to ride4, warden1, warden2
+orbit run -- still 1280 720 build/seen_ film4    # a picture: film1 to film7, ride1 to ride4, warden1, warden2, magic1 to magic5
 orbit package darkwood.or windows                # one .exe
 ```
 
@@ -13,7 +13,7 @@ orbit package darkwood.or windows                # one .exe
 goes round trees by itself. It is evening when one comes down to the town.
 
 **X gets off the horse and on again**: it stands where it was left. 5 is on foot by the battle. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
-[`swordplay`](../../orbs/swordplay), and what his spells look like is `warden.effects`.
+[`swordplay`](../../orbs/swordplay), and what his spells look like is `warden.effects`. Ward is a shield of fire (`firewall.or`): it burns low, and flares up where it is struck.
 
 | Key | Pad | |
 | --- | --- | --- |
