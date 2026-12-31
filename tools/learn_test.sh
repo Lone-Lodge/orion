@@ -5,8 +5,9 @@
 #   bash tools/learn_test.sh quick      # the programs of the orbs, and some of the language's tests
 #
 # Every program in orbs/*/examples becomes a page's own, and one that only prints says the same as
-# natively. The language's tests give the answer in their name by the same road. Not when `quick`:
-# the compiler itself as WebAssembly, and a program it compiles there.
+# natively. The language's tests give the answer in their name by the same road. Not when `quick`, but
+# for a change of the compiler: the compiler itself as WebAssembly, a program it compiles there, and
+# whether twice as much takes twice as long (tools/grows.mjs).
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
