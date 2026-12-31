@@ -2,7 +2,7 @@
 #
 #   orion_self <input.or> [output.ll] [orb-root...]
 #
-# It follows `use NAME` lines to NAME/lib.or under a set of search roots,
+# It follows `use NAME` lines to the folder NAME under a set of search roots,
 # recursively, and compiles everything as one program - which is what replaced
 # tools/bundle_orbs.sh. Unresolved names are skipped: builtins live in the
 # compiler, not in orb files. In a project `use NAME` is also its own file NAME.or
@@ -60,12 +60,72 @@ define drv_uses_of(src: text) -> [text]:
             names = append(names, name)
     names
 
-# True when the entry file IS the orb named. Pulling an orb in on top of
-# itself would define every one of its functions twice, and orbs/iter is
-# exactly the file that would hit it. Both separators, because the path
-# reaches here as the platform wrote it.
-define drv_entry_is_orb(entry_path: text, orb: text) -> truth:
-    contains(entry_path, "/{orb}/lib.or") or contains(entry_path, "{orb}" + "\\" + "lib.or")
+# Is the program that is asked for a file of an orb? What `orbit test` makes for a while beside one is a program.
+define drv_is_orb_file(entry_path: text) -> truth:
+    any(drv_orb_files(drv_dirname(entry_path), ""), (file: text) -> truth: drv_last_of(file) is drv_last_of(entry_path))
+
+# What stands last in a path, on every system.
+define drv_last_of(path: text) -> text:
+    dir = drv_dirname(path)
+    if dir is "." and byte_at(path, 0) is not '.' then path else text_of(bytes_part(bytes_of(path), bytes_count(dir) + 1, bytes_count(path)))
+
+# --- What an orb is ---
+#
+# A folder with an `Orb.toml`, or with nothing but a `lib.or`. Every `.or` file in it is a part of the orb whatever it is
+# called, and they see each other as one file would. A file that begins `with engine` is not: it is what a program without
+# `main` that uses `engine` is given besides. `with no main` is how a program begins that does not say it itself.
+
+# What begins `with its orb` is what `orbit test` lays there for a while: one more file of the orb, whose `ask_its_tests` is
+# the program.
+define drv_asks_its_orb(src: text) -> truth: drv_with(src) is "its orb"
+
+define drv_is_orb(folder: text) -> truth: any(drv_split(orion_dir_list(folder)), (file: text) -> truth: file is "Orb.toml" or file is "lib.or")
+
+# The files of an orb that begin `with` this, or with "" those that are the orb itself: in the same order everywhere.
+define drv_orb_files(folder: text, wanted: text) -> [text]:
+    loop file in drv_orb_sources(folder) where drv_with(file.src) is wanted: collect file.path
+
+define drv_orb_sources(folder: text) -> list of Source:
+    loop path in drv_orb_paths(folder): collect Source{name: "", path: path, src: file_read(path)}
+
+define drv_orb_paths(folder: text) -> [text]:
+    there = drv_split(orion_dir_list(folder))
+    if not drv_list_has(there, "Orb.toml") and not drv_list_has(there, "lib.or"): return part([""], 0, 0)
+    loop file in sorted(there) where drv_ends(file, ".or") and not drv_starts(file, "_"): collect "{folder}/{file}"
+
+# What the first line that is no remark says after `with`, or "".
+define drv_with(src: text) -> text:
+    edit from = 0
+    loop while from < bytes_count(src):
+        edit upto = from
+        loop while upto < bytes_count(src) and byte_at(src, upto) is not 10: upto += 1
+        first = byte_at(src, from)
+        if first is not 35 and first is not 10 and first is not 13:
+            return if first is 119 and upto > from + 5 and text_of(bytes_part(bytes_of(src), from, from + 5)) is "with " then text_of(bytes_part(bytes_of(src), from + 5, if byte_at(src, upto - 1) is 13 then upto - 1 else upto)) else ""
+        from = upto + 1
+    ""
+
+# The text without a first line `with its orb`, which is for the driver alone; no line moves.
+define drv_bare(src: text) -> text: if drv_asks_its_orb(src) then drv_without_first(src) else src
+
+define drv_without_first(src: text) -> text:
+    lines = drv_split(src)
+    join([""] + part(lines, 1, length(lines)), "\n")
+
+# What a program is given of an orb: the files that begin `with` this, without that line.
+define drv_brings(name: text, wanted: text, roots: [text]) -> text:
+    path = drv_resolve_path(name, roots)
+    if path is "": return ""
+    edit out = part([""], 0, 0)
+    package = package_of(path)
+    allowed = if package is "" then out else allowed_in(file_read("{project_of(path)}Orbit.toml"), package)
+    loop file in drv_orb_files(drv_dirname(path), wanted):
+        # It becomes a part of the program, which may do anything, so what an orb may reach does not hold it.
+        if package is not "" and not drv_list_has(allowed, "native"):
+            compile_error("orion: ERROR at {file}:1:0 - `{package}` puts lines of its own into the program, so nobody can tell what it reaches. {drv_allow_it(package, allowed + ["native"])}")
+            return ""
+        loop line in drv_split(file_read(file)) where line is not "with {wanted}": out = out + [line, "\n"]
+    orion_text_join(out)
 
 define drv_list_has(items: [text], needle: text) -> truth:
     n = length(items)
@@ -75,18 +135,18 @@ define drv_list_has(items: [text], needle: text) -> truth:
             found = true
     found
 
-# The file of an orb, "" when there is none. An error message needs the path: without it a
+# The first file of an orb, "" when there is none. An error message needs the path: without it a
 # diagnostic can only name a line in the concatenated program, i.e. a line in no file
 # that exists on disk.
 define drv_resolve_path(name: text, roots: [text]) -> text:
     loop root in roots:
-        path = "{root}{name}/lib.or"
-        if file_read(path) is not "": return path
+        files = drv_orb_files("{root}{name}", "")
+        if length(files) > 0: return files[0]
     # A kit is a game's own choice: it is there for whoever writes `use`, never by itself,
     # and an orb with the same name goes first.
     loop root in roots:
-        path = "{drv_kits_beside(root)}{name}/lib.or"
-        if file_read(path) is not "": return path
+        files = drv_orb_files("{drv_kits_beside(root)}{name}", "")
+        if length(files) > 0: return files[0]
     ""
 
 # The project's own file `name.or`, beside the program that `use name` is written for, or "". Only
@@ -348,7 +408,7 @@ define drv_index_all(roots: [text]):
     # root `src/orbs/`, which no project has, so the index came up empty and
     # every one of the thousand `use` lines in the corpus was load-bearing.
     #
-    # A root that itself holds a `lib.or` is an ORB, not a root - `orbit`
+    # A root that is itself an orb is an ORB, not a root - `orbit`
     # passes both the orbs it resolved and their parents, and listing the
     # inside of one orb indexes nothing but its own files.
     #
@@ -360,7 +420,7 @@ define drv_index_all(roots: [text]):
     near_n = if slot_has("drv:near") then slot_get_number("drv:near") else length(roots)
     loop ri in 0 until near_n:
         root = roots[ri]
-        if file_read("{root}lib.or") is "":
+        if not drv_is_orb(root):
             drv_index_root(root, orion_dir_subdirs(root))
 
 # One root: the newline-joined subdirectory names, walked byte by byte. No
@@ -387,8 +447,11 @@ define drv_index_root(root: text, listing: text):
 # Record every `public define NAME` in one orb. A second orb claiming a name
 # marks it "?" - ambiguous, and the caller must say which.
 define drv_index_orb(root: text, orb: text):
-    loop line in drv_lines(host_lines_of("{root}{orb}/lib.or", "p")):
-        drv_note_export(line, orb)
+    loop path in drv_orb_paths("{root}{orb}"):
+        # Only these lines are fetched: a `with` before them all says the file is not the orb itself.
+        found = drv_lines(host_lines_of(path, "pw"))
+        if any(found, (line: text) -> truth: drv_starts(line, "with ")): continue
+        loop line in found: drv_note_export(line, orb)
 
 # The lines of `src` whose first byte is one of `heads`, each up to its first
 # `(`: the names these lines declare or use stand before it.
@@ -740,14 +803,20 @@ define drv_next_top(tokens: [table], from: number, upto: number) -> number:
             return ti
     upto
 
+# The orbs that one file has a `use` line for.
+define drv_used_in(tokens: [table], from: number, upto: number) -> [text]:
+    loop ti in from until upto - 1 where get(tokens[ti], "value") is "use" and get(tokens[ti], "kind") is "ident" and get_int(tokens[ti], "col") is 0: collect get(tokens[ti + 1], "value")
+
 # Queue what orb `owner` reaches for and nobody loaded. Loading the source is
 # only half of it - a name still has to be VISIBLE, and visibility comes from a
 # `use`. The import is recorded where the resolver looks.
-define drv_queue_reaches(queue: [text], loaded_names: [text], reaches: [text], owner: text, entry_path: text) -> [text]:
+# `said` is what this file has a `use` for: the list after one tells what that file asks for, and does not keep the rest of
+# the orb from a file beside it that has none.
+define drv_queue_reaches(queue: [text], loaded_names: [text], reaches: [text], owner: text, said: [text]) -> [text]:
     edit q = part(queue, 0, length(queue))
     loop orb in reaches:
-        is_self = if owner is "" then drv_entry_is_orb(entry_path, orb) else orb is owner
-        if not is_self:
+        if orb is not owner:
+            if not drv_list_has(said, orb): slot_set("drv:wholeuse:{slot_get_number(\"drv:cnum\")}:{owner}:{orb}", 1)
             slot_set("drv:autouse:{slot_get_number(\"drv:cnum\")}:{owner}:{orb}", 1)
             if not drv_list_has(loaded_names, orb):
                 q = append(q, orb)
@@ -763,13 +832,13 @@ define drv_add_chunk(edit tokens: [table], owner: text, chunk: [table]):
 
 # --- A program that does not say how it begins ---
 #
-# An orb may have a `start.or` beside its `lib.or`: what a program that uses it is given when it has no `main`.
+# An orb may have a file that begins `with no main`: what a program that uses it is given when it has no `main`.
 # It goes last in the program, so no line of it moves, and what the program says itself is left out of it:
 # a type, a function or a value there is what holds where the program says nothing.
 
 define drv_begun(files: list of Source, entry_path: text, roots: [text]) -> text:
     src = files[length(files) - 1].src
-    if drv_ends(entry_path, "lib.or"): return src
+    if drv_is_orb_file(entry_path) or drv_asks_its_orb(src): return src
     edit mine: table of truth = {}
     edit uses = part([""], 0, 0)
     loop f in files:
@@ -777,26 +846,23 @@ define drv_begun(files: list of Source, entry_path: text, roots: [text]) -> text
         loop name in drv_uses_of(f.src): if not drv_list_has(uses, name): uses = append(uses, name)
     # What `orbit test` makes of a program without `main` has one that runs its tests, and is given all the rest.
     if has(mine, "main") and (not drv_is_tests(entry_path) or has(mine, "__app_main")): return src
-    # First what the orbs that are features of their own bring (`systems.or`), then how it all begins: of those that say
+    # First what the orbs that are features of their own bring (`with engine`), then how it all begins: of those that say
     # it, the one that no other stands on.
     edit given = ""
     # A feature that uses another feature has it whole.
     edit i = 0
     loop while i < length(uses):
-        path = drv_resolve_path(uses[i], roots)
-        brings = if path is "" then "" else file_read("{drv_dirname(path)}/systems.or")
+        brings = drv_brings(uses[i], "engine", roots)
         given = given + brings
         loop name in drv_uses_of(brings): if not drv_list_has(uses, name): uses = append(uses, name)
         i += 1
     edit begins = ""
     edit stood_on = part([""], 0, 0)
     loop name in uses:
-        path = drv_resolve_path(name, roots)
-        start = if path is "" then "" else file_read("{drv_dirname(path)}/start.or")
+        start = drv_brings(name, "no main", roots)
         if start is not "": stood_on = stood_on + drv_uses_of(start)
     loop name in uses:
-        path = drv_resolve_path(name, roots)
-        if path is not "" and begins is "" and not drv_list_has(stood_on, name): begins = file_read("{drv_dirname(path)}/start.or")
+        if begins is "" and not drv_list_has(stood_on, name): begins = drv_brings(name, "no main", roots)
     if begins is "": return src
     first = if given is "" then src else drv_filled(src, given, mine, drv_dirname(entry_path))
     loop line in drv_split(given): mine[drv_top_name(line)] = true
@@ -975,7 +1041,7 @@ type Piece: from: number, upto: number, name: text, given: truth
 # Is `name` the file of the toolchain itself, where `orbit check` and the tests see it all?
 define drv_is_given(name: text, src: text) -> truth:
     dir: text = slot_get("drv:lib", "")
-    dir is not "" and not drv_list_has(drv_always_used(), name) and (file_read("{dir}/{name}/lib.or") is src or file_read("{drv_kits_beside("{dir}/")}{name}/lib.or") is src)
+    dir is not "" and not drv_list_has(drv_always_used(), name) and any(["{dir}/", drv_kits_beside("{dir}/")], (root: text) -> truth: any(drv_orb_files("{root}{name}", ""), (file: text) -> truth: file_read(file) is src))
 
 define drv_pieces(tokens: [table], from: number, upto: number, given: truth) -> list of Piece:
     edit out: list of Piece = []
@@ -1079,7 +1145,7 @@ define drv_reached(tokens: [table], given: list of truth, ends: [number], entry_
     drv_only_used(all, append(pieces, Piece{from: ends[length(ends) - 1], upto: length(all), name: "", given: false}))
 
 # The whole program as tokens: every orb it needs, then the entry itself.
-public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [table]:
+public define drv_collect(asked_src: text, roots: [text], entry_path: text) -> [table]:
     drv_build_export_index(roots)
     # Everything below is per COMPILE, not per process. One test runner
     # compiles two hundred files in a single process, and a `drvseen:` or
@@ -1091,14 +1157,17 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
     slot_set("reach:strangers", drv_no_strangers())
     slot_set("drv:covers", if slot_has("drv:web") then covers_pages() else covers_wanted())
     drv_see_features()
+    nothing = part([""], 0, 0)
+    # A file of an orb is that orb, read whole and under its own name: those it uses may use it too, and must not get it twice.
+    asks = drv_asks_its_orb(asked_src)
+    orb = if asks or drv_is_orb_file(entry_path) then drv_last_of(drv_dirname(entry_path)) else ""
+    entry_src = if asks then "use {orb}\n\ndefine main(): ask_its_tests()\n" else if orb is not "" then "" else asked_src
+    its_own = if orb is "" then nothing else drv_orb_files(drv_dirname(entry_path), "") + (if asks then [entry_path] else nothing)
     drv_note_defines(entry_src, "")
-    edit queue = drv_uses_of(entry_src)
-    # An orb never implicitly uses ITSELF - that is a cycle, and orbs/iter is
-    # where `each` lives, so it is exactly the file that would hit it.
+    edit queue = if orb is "" then drv_uses_of(entry_src) else [orb]
     loop implicit in drv_always_used():
         already = drv_list_has(queue, implicit)
-        is_self = drv_entry_is_orb(entry_path, implicit)
-        if (not already) and (not is_self):
+        if not already:
             queue = append(queue, implicit)
     edit loaded_names = []
     entry_tokens = self_lex_at(entry_src, ENTRY_LINE + 1)
@@ -1130,10 +1199,10 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
                 if asked >= length(owners):
                     break
                 from = if asked is 0 then 0 else ends[asked - 1]
-                queue = drv_queue_reaches(queue, loaded_names, drv_reaches(tokens, from, ends[asked], owners[asked]), owners[asked], entry_path)
+                queue = drv_queue_reaches(queue, loaded_names, drv_reaches(tokens, from, ends[asked], owners[asked]), owners[asked], drv_used_in(tokens, from, ends[asked]))
                 asked = asked + 1
             if not entry_asked:
-                queue = drv_queue_reaches(queue, loaded_names, drv_reaches(entry_tokens, 0, length(entry_tokens), ""), "", entry_path)
+                queue = drv_queue_reaches(queue, loaded_names, drv_reaches(entry_tokens, 0, length(entry_tokens), ""), "", drv_used_in(entry_tokens, 0, length(entry_tokens)))
                 entry_asked = true
         if qi >= length(queue) and wants_tools and drv_list_has(loaded_names, "gpu"):
             wants_tools = false
@@ -1151,40 +1220,40 @@ public define drv_collect(entry_src: text, roots: [text], entry_path: text) -> [
             continue
         loaded_names = append(loaded_names, name)
         orb_path = drv_resolve_path(name, roots)
-        own = drv_own_file(name, entry_path)
+        own = if orb is "" then drv_own_file(name, entry_path) else ""
         # An orb may use the other one too, and a name means one thing in the whole program.
         if own is not "" and orb_path is not "":
             compile_error("orion: ERROR at {own}:1:0 - `{name}` is an orb as well; give this file another name")
-        path = if own is not "" then own else orb_path
         if own is not "": slot_set("drv:own:{slot_get_number("drv:cnum")}:{name}", 1)
-        src = if path is "" then "" else if own is not "" then drv_read(path) else file_read(path)
-        if src is "":
-            continue
-        drv_map_chunk(map_n, line_at, path)
-        map_n = map_n + 1
-        first_line = line_at + 1
-        line_at = line_at + drv_count_lines(src) + 2
-        orb_count = orb_count + 1
-        orb_bytes = orb_bytes + bytes_count(src)
-        # Stamp each chunk with its origin. The program is ONE concatenated
-        # text by the time the lexer sees it, so without this marker every
-        # function in the build looks like it came from the same place - which
-        # is exactly why the namespace was flat and two orbs could not both
-        # have a private helper of the same name.
-        drv_add_chunk(edit tokens, name, self_lex_at(src, first_line))
-        drv_note_defines(src, name)
-        owners = append(owners, name)
-        ends = append(ends, length(tokens))
-        given = append(given, drv_is_given(name, src))
-        if package_of(path) is not "" and package_of(path) is not package_of(entry_path):
-            drv_note_stranger(name, path, roots, part(tokens, if length(ends) < 2 then 0 else ends[length(ends) - 2], length(tokens)))
-        if slot_has("drv:stays"): files = append(files, File{owner: name, path: path, src: src, base: line_at - drv_count_lines(src) - 2})
-        deps = drv_uses_of(src)
-        n_deps = length(deps)
-        loop di in 0 until n_deps:
-            queue = append(queue, deps[di])
+        its_files = if name is orb then its_own else if own is not "" then [own] else if orb_path is "" then nothing else drv_orb_files(drv_dirname(orb_path), "")
+        loop path in its_files:
+            src = if name is orb and drv_last_of(path) is drv_last_of(entry_path) then drv_bare(asked_src) else if own is not "" then drv_read(path) else file_read(path)
+            if src is "": continue
+            drv_map_chunk(map_n, line_at, path)
+            map_n = map_n + 1
+            first_line = line_at + 1
+            line_at = line_at + drv_count_lines(src) + 2
+            orb_count = orb_count + 1
+            orb_bytes = orb_bytes + bytes_count(src)
+            # Stamp each chunk with its origin. The program is ONE concatenated
+            # text by the time the lexer sees it, so without this marker every
+            # function in the build looks like it came from the same place - which
+            # is exactly why the namespace was flat and two orbs could not both
+            # have a private helper of the same name.
+            drv_add_chunk(edit tokens, name, self_lex_at(src, first_line))
+            drv_note_defines(src, name)
+            owners = append(owners, name)
+            ends = append(ends, length(tokens))
+            given = append(given, name is not orb and drv_is_given(name, src))
+            if package_of(path) is not "" and package_of(path) is not package_of(entry_path):
+                drv_note_stranger(name, path, roots, part(tokens, if length(ends) < 2 then 0 else ends[length(ends) - 2], length(tokens)))
+            if slot_has("drv:stays"): files = append(files, File{owner: name, path: path, src: src, base: line_at - drv_count_lines(src) - 2})
+            deps = drv_uses_of(src)
+            n_deps = length(deps)
+            loop di in 0 until n_deps:
+                queue = append(queue, deps[di])
     if slot_has("drv:orbs"):
-        loop name in loaded_names: print_line("ORB {name}")
+        loop name in loaded_names where name is not "": print_line("ORB {name}")
     okb = orb_bytes // 1024
     if not drv_want_quiet():
         print_line(drv_dim("  orbs {orb_count} ({okb} KB)"))
@@ -1208,13 +1277,19 @@ define drv_no_strangers() -> list of Stranger: part([Stranger{orb: "", package: 
 
 define drv_note_stranger(orb: text, path: text, roots: [text], tokens: [table]):
     package = package_of(path)
+    held: list of Stranger = slot_get("reach:strangers")
+    allowed = allowed_in(file_read("{project_of(path)}Orbit.toml"), package)
+    named = drv_named_at_top(tokens)
+    drv_unchecked_in(orb, package, path, allowed, tokens, 0)
+    # One more file of the same orb.
+    last = length(held) - 1
+    if last >= 0 and held[last].orb is orb:
+        slot_set("reach:strangers", part(held, 0, last) + [Stranger{..held[last], named: held[last].named + named}])
+        return
     # Its name would stand for ours in the whole program, in Orion's own orbs too.
     ours = drv_resolve_path(orb, keep(roots, (root: text) -> truth: package_of(root) is "" and not drv_ends(replace(root, "\\", "/"), "orbs_pkg/")))
     if ours is not "": compile_error("orion: ERROR at {path}:1:0 - `{orb}` from the package `{package}` has the name of another orb, {ours}")
-    allowed = allowed_in(file_read("{project_of(path)}Orbit.toml"), package)
-    held: list of Stranger = slot_get("reach:strangers")
-    slot_set("reach:strangers", append(held, Stranger{orb: orb, package: package, path: path, allowed: allowed, named: drv_named_at_top(tokens)}))
-    drv_unchecked_in(orb, package, path, allowed, tokens, 0)
+    slot_set("reach:strangers", append(held, Stranger{orb: orb, package: package, path: path, allowed: allowed, named: named}))
 
 # What is written in it that no walk through its calls would find. In a text it stands between braces, and has no line.
 define drv_unchecked_in(orb: text, package: text, path: text, allowed: [text], tokens: [table], line: number):
@@ -1667,7 +1742,7 @@ define drv_changed(entry_path: text) -> [table]:
         now = append(now, File{owner: f.owner, path: f.path, src: src, base: base})
         if strays_told(get_list(self_parse(tokens), "decls")): return nothing
         drv_note_defines(src, f.owner)
-        queue = drv_queue_reaches([], slot_get("drv:loaded"), drv_reaches(tokens, 0, length(tokens) - 1, f.owner), f.owner, entry_path)
+        queue = drv_queue_reaches([], slot_get("drv:loaded"), drv_reaches(tokens, 0, length(tokens) - 1, f.owner), f.owner, drv_used_in(tokens, 0, length(tokens) - 1))
         if length(queue) > 0:
             not_again("`{queue[0]}` is used now")
             return nothing

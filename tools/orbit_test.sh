@@ -88,13 +88,13 @@ refused bare "no Orbit.toml in this directory" get
 refused bare "no Orbit.toml in this directory" update
 refused game "unknown orb \`nobody_made_it\`" add nobody_made_it
 does game "added \`json\`" add json
-does game "added \`png\`" add png
+does game "added \`images\`" add images
 holds "$work/game/src/main.or" 'use json  # '
-holds "$work/game/src/main.or" 'use png  # '
-does game "already an orb" add png
-[ "$(grep -c '^use png' "$work/game/src/main.or")" = 1 ] || { echo "  FAIL orbit add: the same orb twice"; bad=1; }
-does game "removed \`png\`" remove png
-refused game "there is no \`use png\`" remove png
+holds "$work/game/src/main.or" 'use images  # '
+does game "already an orb" add images
+[ "$(grep -c '^use images' "$work/game/src/main.or")" = 1 ] || { echo "  FAIL orbit add: the same orb twice"; bad=1; }
+does game "removed \`images\`" remove images
+refused game "there is no \`use images\`" remove images
 
 # ----- Files that are not there, or are no programs -----
 for command in run build check web debug phone package; do refused bare "no such file" "$command" gone.or; done

@@ -25,7 +25,7 @@ the button in the header folds it away. What is in the hand stays there.
 - **Mixer**, from the orb [`mixer`](../mixer/README.md): how loud each group of sounds is and what it goes through, and moods as combat or under water.
 - **Sound places**, from the orb [`ambience`](../ambience/README.md): a box pulled over the ground, with a sound, a ring and a mood of its own.
 - **Cost**, from the orb [`cost`](../cost/README.md): what each part of the game takes of a picture, on the card and in the program.
-- **Timeline**, from the orb [`travel`](../travel/README.md): draw a way in the picture for the chosen thing, and pull its stops to when it is to be there.
+- **Timeline**, from the orb [`travel`](../camera/docs/travel.md): draw a way in the picture for the chosen thing, and pull its stops to when it is to be there.
 - **Ask AI**, from the orb [`helper`](../helper/README.md): write what you wish for, and an AI changes the scene while you watch.
 - **Views**: `From above`, `From the front`, `From the side` and `Free view` are pictures of the scene beside the game's. Press and pull things in any of them;
   the right button and the wheel turn and move that view. They cost nothing while they are away, and rest while nothing moves.
@@ -100,7 +100,7 @@ The game has the room between the tools, and no more of it is drawn.
 ## What one can do, a line each
 
 A **deed** is one thing to do. It stands by its icon in the ring round a thing it fits, in the ring that Space opens and in the search, and the game shows what would
-come of it while one only points at it. A press writes it in the scene, as one change to undo. This is all it takes, in a game or in an orb's `systems.or`:
+come of it while one only points at it. A press writes it in the scene, as one change to undo. This is all it takes, in a game or in a file of an orb that begins `with engine`:
 
 ```orion
 use engine
@@ -168,7 +168,7 @@ define wolves_did(before: Worked<OrionGame, Has<Own> >, did: Did<Pressed>) -> Wo
 ```
 
 It shows anything [`ui`](../ui/README.md) has, with words of its own type, and knows of no other tool. An orb can bring one in
-its `systems.or`, as [`nursery`](../nursery/README.md) does.
+its file that begins `with engine`, as [`nursery`](../nursery/README.md) does.
 
 | `Worked` | what a tool may look at and change |
 |---|---|

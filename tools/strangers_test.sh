@@ -111,6 +111,19 @@ try "a table that forgets what it holds" "" "$NOBODY" "define forgets(t: table) 
 $GO forgets({\"a\": \"hello there {n}\"})[\"a\"][0]"
 try "a file outside it taken in" "native" "lies outside the orb" "$GO n + length(embed \"../../Orbit.toml\")"
 try "that in a text" "native" "lies outside the orb" "$GO n + length(\"{embed \"../../Orbit.toml\"}\")"
+echo "define more(n: number) -> number: n + length(read_file(\"x\"))" > orbs_pkg/weblib/more.or
+try "a file read in another of its files" "" "$FILES" "$GO more(n)"
+try "that when it may" "files" "" "$GO more(n)"
+[ "$(grep -c 'name of another orb' <<< "$said")" = 0 ] || fail "an orb of two files is taken for two orbs"
+echo "define more(n: number) -> number: slot_get(\"other\")" > orbs_pkg/weblib/more.or
+try "a slot of another in its second file" "" "$NOBODY" "$GO more(n)"
+echo "define more(n: number) -> number: n" > orbs_pkg/weblib/more.or
+try "a sum in two files" "" "" "$GO more(n)"
+rm orbs_pkg/weblib/more.or
+printf 'with no main\ndefine main() -> number: length(read_file("x"))\n' > orbs_pkg/weblib/begin.or
+try "a beginning put into the program" "" "$NOBODY" "$GO n" "use weblib
+define other() -> number: 1"
+rm orbs_pkg/weblib/begin.or
 mkdir -p orbs_pkg/json; echo 'public define json_kind(n: number) -> number: n' > orbs_pkg/json/lib.or
 try "an orb with the name of one of ours" "" "has the name of another orb" "use json
 $GO json_kind(n)"
