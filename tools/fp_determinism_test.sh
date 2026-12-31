@@ -63,7 +63,7 @@ ORION_SRC
 
 fail=0
 
-"$ORION" "$SRC" "$LL" "$ROOT/orbs" --quiet >/dev/null 2>&1 || {
+"$ORION" "$SRC" "$LL" "--lib=$ROOT/orbs" "$ROOT/orbs" --quiet >/dev/null 2>&1 || {
     echo "  fp: FAIL - the probe did not compile"
     exit 1
 }

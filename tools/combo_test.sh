@@ -168,7 +168,7 @@ check_pair() {
     # made EVERY pair "fail" there with command-not-found.
     TO="$(command -v timeout || command -v gtimeout || true)"
     code=0
-    ${TO:+"$TO" 60} "$ORION" "$src" "$WORK/$name.ll" "$ROOT/orbs" > "$WORK/$name.log" 2>&1 || code=$?
+    ${TO:+"$TO" 60} "$ORION" "$src" "$WORK/$name.ll" "--lib=$ROOT/orbs" "$ROOT/orbs" > "$WORK/$name.log" 2>&1 || code=$?
     if [ "$code" -ne 0 ]; then
         # Print what the log actually holds: signal names on macOS
         # ("Abort trap: 6") match no error-grep, and an empty tail with

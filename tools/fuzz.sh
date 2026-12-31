@@ -117,11 +117,11 @@ for i in $(seq "$ITERS"); do
     mutate "$seed_file" "$case_file"
 
     TO="$(command -v timeout || command -v gtimeout || true)"
-    out=$(${TO:+"$TO" "$TIMEOUT"} "$ORION" "$case_file" "$WORK/out.ll" "$ROOT/orbs" 2>&1)
+    out=$(${TO:+"$TO" "$TIMEOUT"} "$ORION" "$case_file" "$WORK/out.ll" "--lib=$ROOT/orbs" "$ROOT/orbs" 2>&1)
     code=$?
     # A damaged name may be one the engine has, and then all of the engine is read with it. That is slow and no hang.
     if [ "$code" = "124" ]; then
-        out=$("$TO" $((TIMEOUT * 9)) "$ORION" "$case_file" "$WORK/out.ll" "$ROOT/orbs" 2>&1)
+        out=$("$TO" $((TIMEOUT * 9)) "$ORION" "$case_file" "$WORK/out.ll" "--lib=$ROOT/orbs" "$ROOT/orbs" 2>&1)
         code=$?
     fi
 
