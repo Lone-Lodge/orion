@@ -1,6 +1,6 @@
 # miniature
 
-Small pictures of what a pen builds, for a button to take it by. Nobody draws them: a pen of [`rules`](../rules) lays a short line
+Small pictures of what a pen builds, for a button to take it by. Nobody draws them: a pen of [`rules`](../building/docs/rules.md) lays a short line
 on a bit of flat ground, the rules build it, and that is what is seen. A pen that puts something on a wall or a house shows only
 what it put there, and one that bites shows what is left.
 
@@ -8,7 +8,7 @@ The tool Build in [`editor`](../editor) has them for every pen by itself, throug
 
 ```orion
 use miniature
-use rules
+use building
 
 define main():
     pens = [pen("Wall", "Build", PenWay.draws, drawn(0, "wall", []))]

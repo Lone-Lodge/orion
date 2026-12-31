@@ -1,0 +1,101 @@
+# --- People in the scene, for a game of components ---
+# `character = 1.8` is somebody 1.8 metres tall who stands where the thing stands and goes where it goes, in the colour of `paint`.
+# The compiler puts this in a program that uses `character` and has no `main`.
+with engine
+use engine
+use models (move_once)
+use people
+use math
+use motion
+use motion (ActsNow, acts_nothing, acts_on, all_over, is_acting, move_held, stood_at)
+use option
+use ai (walk_speed)
+use physics
+use render (Copies)
+use world
+
+component character: f32
+# How many seconds its body lies there when the thing is no more: it falls as it went, over what is `solid`.
+component ragdoll: f32
+
+# Everybody as they are, and as they were a step ago.
+singleton Characters: crowd: Crowd = new_crowd(), was: Crowd = new_crowd(), scene: text = "", falls: Column<f32> = new_column(), fallen: Fallen = Fallen{}, lay: Fallen = Fallen{}, tried: number = -1, tries: ActsNow = acts_nothing()
+
+system characters_begin(edit characters: Characters, place: Place, who: World, solids: all(at, turned, extent, solid), now) after walkers_walk:
+    if characters.scene is not place.scene: characters = Characters{scene: place.scene}
+    characters.was = characters.crowd
+    characters.lay = characters.fallen
+    lies_on(edit characters.fallen, now.seconds)
+    # A place that nobody had has turn 0.
+    loop slot, turn in characters.falls.turns:
+        if turn > 0 and characters.falls.items[slot] > 0 and turn is not who.turns[slot]:
+            it = Walked{figure: characters.crowd.figures.items[slot], feet: characters.crowd.feet.items[slot]}
+            near = loop s in rows_in(solids) where s.solid and distance(s.at, it.figure.at) < magnitude(s.extent) / 2 + 4: collect Body{..fixed(box(s.extent), s.at), turned: quat_about(vec3(0, 1, 0), s.turned * 6.2831855)}
+            falls_down(edit characters.fallen, it, near + ground_under(it.figure.at, near), characters.falls.items[slot])
+            characters.falls.items[slot] = 0
+
+# Is nothing `solid` under the feet? Then it was the land, and that is flat enough where somebody lies.
+define ground_under(at: Vec3, near: list of Body) -> list of Body:
+    if any(near, (b: Body) -> truth: abs(b.at.y + b.shape.size.y / 2 - at.y) < 0.3 and abs(b.at.x - at.x) < b.shape.size.x / 2 and abs(b.at.z - at.z) < b.shape.size.z / 2): return []
+    [fixed(box(vec3(12, 2, 12)), vec3(at.x, at.y - 1, at.z))]
+
+system characters_go(at, turned, character, maybe paint, maybe ragdoll, me, edit characters: Characters, ways: Ways, who: World, now) after characters_begin:
+    if now.seconds <= 0: return
+    ground = (p: Vec3) -> f32: if ways.land.laid > 0 and ways.land.map.made then height_at(ways.land.map, p, at.y) else at.y
+    there = has_part(characters.crowd.figures, who, me)
+    before = if there and has_part(characters.crowd.feet, who, me) then Walked{figure: characters.crowd.figures.items[me.slot], feet: characters.crowd.feet.items[me.slot]} else stands_at(character, at, turned, unwrap_or(paint, vec3(0.74, 0.725, 0.69)))
+    now_is = goes_with(before, at, turned, ground, now.seconds)
+    put(edit characters.crowd.figures, who, me, now_is.figure)
+    put(edit characters.crowd.feet, who, me, now_is.feet)
+    put(edit characters.falls, who, me, unwrap_or(ragdoll, 0))
+
+# So that the editor's hand finds all of it, and not only its feet.
+system characters_have_room(look, at, turned, character): if in_editor(): takes_room(look, add(at, vec3(0, character / 2, 0)), vec3(character * 0.35, character, character * 0.3), quat_about(vec3(0, 1, 0), turned * TAU))
+
+# What it does is as `moves` says, as for a model: "wave, idle", out of the files in the folder `moves`.
+system characters_play_move(it: PlayMove, _character, maybe moves, me, edit world): add_components(edit world, me, Entity{moves: some(move_once(unwrap_or(moves, ""), it.move))})
+
+system characters_learn(_character, moves) when moves changes: want_moves(moves)
+
+# In the editor a movement is seen while it is pointed at, on the one it is for.
+system characters_try(look, _character, maybe moves, me, edit characters: Characters, now):
+    if not in_editor(): return
+    says = told_to_do(look)
+    if says is not unwrap_or(moves, ""):
+        if characters.tried is not me.slot: characters.tries = acts_nothing()
+        characters.tried = me.slot
+        want_moves(says)
+        characters.tries = acts_on(characters.tries, says, now.seconds)
+    else if characters.tried is me.slot: characters.tried = -1
+
+system characters_seen(characters: Characters, who: World, doing: all(character, moves, moves_now), now) -> list of Copies:
+    if length(characters.crowd.figures.items) is 0 and population(characters.fallen.who) is 0: return []
+    # The same body on the card as the one who is steered has.
+    if not slot_has("adventure:models"): slot_set("adventure:models", [mannes_on_card(orion_body())])
+    models: list of Mannes = slot_get("adventure:models")
+    tried = if in_editor() then characters.tried else -1
+    acts = (loop it in rows_in(doing) where is_acting(it.moves_now) and it.id.slot is not tried: collect (to_whole(it.id.slot), it.moves_now)) + (if tried >= 0 and is_acting(characters.tries) then [(tried, characters.tries)] else [])
+    drawn_mannes(models[0], stands_between(do_moves(stands_in(characters.was, new_column(), who), characters.was, acts, now.seconds), do_moves(stands_in(characters.crowd, new_column(), who), characters.crowd, acts, 0), now.part) +
+        stands_between(stands_in(characters.lay.crowd, characters.lay.bodies, characters.lay.who), stands_in(characters.fallen.crowd, characters.fallen.bodies, characters.fallen.who), now.part))
+
+define stands_in(crowd: Crowd, bodies: Column<Body>, who: World) -> list of Stand: crowd_stands(crowd, who, skeletons(crowd, bodies, who), none)
+
+# Those who do something over how they go, as it was `ago` seconds back. Who stands does it with the legs too.
+define do_moves(all: list of Stand, crowd: Crowd, acts: list of (number, ActsNow), ago: f32) -> list of Stand:
+    if length(acts) is 0: return all
+    loop s in all: collect does_now(s, crowd.figures.items[s.place], acts, ago)
+
+define does_now(s: Stand, f: Figure, acts: list of (number, ActsNow), ago: f32) -> Stand:
+    loop one in acts:
+        place, a = one
+        if place is not s.place: continue
+        held = (o: ActsNow) -> maybe Pose:
+            choose move_held(o.name, max(o.into - ago, 0), f.build, once: o.once, in_place: true):
+                some(other) then some(stood_at(other, f))
+                none then none
+        return Stand{..s, pose: all_over(s.pose, a, 1, clamp(1 - magnitude(f.speed) / 0.6, 0, 1), held)}
+    s
+
+define stands_between(before: list of Stand, after: list of Stand, part: f32) -> list of Stand:
+    if part >= 1 or length(before) is not length(after): return after
+    loop i, s in after: collect if distance(before[i].pose.at, s.pose.at) > 1 then s else Stand{..s, pose: mix_pose(before[i].pose, s.pose, part)}

@@ -5,7 +5,7 @@ While you work on it, it never has to be started again.
 
 ```orion
 define main():
-    play(
+    play_game(
         title: "The bay",
         scene: embed "bay.scene" as Scene<Parts>,
         file: "bay.scene",
@@ -48,7 +48,7 @@ orbit run --page bay.or      # in a web page, at http://127.0.0.1:4180
 
 - **Turn and measure it.** F2, or the button `Tools`, finds every [`dial`](../dial/README.md) in the code, what takes time and
   the log, and compares the values of a dial in turns: [`palette`](../palette/README.md).
-- **Look inside it.** With `play_open` from [`inspect`](../inspect/README.md) in place of `play`, F1
+- **Look inside it.** With `play_open` from [`inspect`](../inspect/README.md) in place of `play_game`, F1
   shows its things as a tree, to press, move and change.
 
 None of this is in a game that is built to be handed over.
@@ -71,6 +71,6 @@ what is only to be looked at, and say `no_picture()` from `gpu`. `orbit ask pict
 
 | | |
 |---|---|
-| the game | `play` |
+| the game | `play_game` |
 | with something around it | `play_with` `Play` `Around` `Sight`, as [`inspect`](../inspect/README.md) does |
 | for a loop of your own | `pace_of` |

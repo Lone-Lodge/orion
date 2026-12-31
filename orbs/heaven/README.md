@@ -1,6 +1,6 @@
 # heaven
 
-The sky for a world drawn with [`render`](../render/README.md): air that scatters the light of the
+The sky for a world drawn with [`render`](../render/docs/render.md): air that scatters the light of the
 sun, clouds with volume that go with the wind, their shadows on the land, beams of sun between
 them, sunrise, dusk, moon and stars.
 

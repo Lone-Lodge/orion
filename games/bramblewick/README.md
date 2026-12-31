@@ -17,9 +17,9 @@ A **Person** is put out with a press, and a way that is drawn is the round they 
 **A person can keep guard**, chosen in the same ring: "Keeps watch" calls out and does not let one out of sight, "Gives chase" runs after one and puts one out where one came in, and
 "Calls the others" brings them. They are not sure at once, lose one who hides (C crouches), look where they saw one last and go back. The white line on the ground is what a chosen guard sees.
 On foot, V shows what all of them see, and what the one that one looks at knows and does. R has that one do it another way, at once and with all it remembers, and it stays so when one goes back to building.
-What they want is text, `guards.minds` and `guards.rules`, for the orbs [`mind`](../../orbs/mind) and [`ability`](../../orbs/ability). `guarding.or` is how they go. They keep to the ground, and do not climb stairs or towers.
+What they want is text, `guards.minds` and `guards.rules`, for the orbs [`mind`](../../orbs/ai) and [`ability`](../../orbs/gameplay). `guarding.or` is how they go. They keep to the ground, and do not climb stairs or towers.
 
-It is the orb [`story`](../../orbs/story), and `telling.or` is what the castle adds to it.
+It is the orb [`story`](../../orbs/gameplay), and `telling.or` is what the castle adds to it.
 
 **Castles are given away and got** on the page "Mods" in the menu, the orb [`modmenu`](../../orbs/modmenu): the castle as it stands becomes a .zip for a friend, and
 those of others are under "New". A castle is `castles/<name>.castle` in the mod. `castle_faults` and `sharing.or` say no to all that could not be built, whoever has made it.
@@ -42,9 +42,9 @@ Pictures without a window: `bramblewick still views` (day, dusk and night), `sti
 `bramblewick count` says how long a pull takes.
 
 The castle is the kit [`castle`](../../kits/castle), the houses are [`town`](../../kits/town), and all that is drawn by
-hand goes through [`handwork`](../../orbs/handwork) and [`toolbelt`](../../orbs/toolbelt).
+hand goes through [`handwork`](../../orbs/building) and [`toolbelt`](../../orbs/toolbelt).
 
-Small birds look for food in the yard, by the gate, in the garden and by the water. They fly up for who comes, and leave at night and in hard rain (the orb [`birds`](../../orbs/birds)).
+Small birds look for food in the yard, by the gate, in the garden and by the water. They fly up for who comes, and leave at night and in hard rain (the orb [`birds`](../../orbs/ai)).
 
 ## The page
 

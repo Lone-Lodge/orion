@@ -9,7 +9,7 @@ my_game/
     moves/sword.glb       moves = "sword/Slash", one of several in the file
 ```
 
-[`engine`](../../engine/README.md) reads the folder and [`adventure`](../../adventure/README.md) has the one who walks do it, so in a game there is nothing to
+[`engine`](../../engine/README.md) reads the folder and [`adventure`](../../character/docs/adventure.md) has the one who walks do it, so in a game there is nothing to
 call. `moves = "wave"` on the thing in the scene does it over and over, and once is an event:
 
 ```orion
