@@ -602,7 +602,7 @@ export async function mount(box, shell = {}) {
   // `f(2) is 4`: proven each time Orion is tested, and here anybody may ask it something else.
   function claim(orb, text) {
     // The compiler in the page has only Orion's own orbs. `orbit test` asks these.
-    if (own.some((one) => one.orb === orb)) return { row: el('pre', { className: 'learn-claim' }, painted(text)), ask: () => {} };
+    if (own.some((one) => one.orb === orb)) return { row: el('div', { className: 'learn-claim' }, el('pre', {}, painted(text))), ask: () => {} };
     const input = el('input', { value: text, spellcheck: false, 'aria-label': 'An example to change' }), answer = el('output', { className: 'learn-mono' });
     let clock = 0, turn = 0;
     const ask = async () => {

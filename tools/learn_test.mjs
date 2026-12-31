@@ -5,7 +5,7 @@ import { orbSource } from './orb_source.mjs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { atStart, isDone, numbersIn, numbersOf, seenAt, shapeOf, tunable, withNumber } from '../docs/learn/numbers.js';
+import { atStart, isDone, numbersIn, numbersOf, seenAt, shapeOf, tunable, withNumber, wrongPoints } from '../docs/learn/numbers.js';
 import { hasPicture, newOrion } from '../docs/learn/run.js';
 
 const ROOT = path.resolve(import.meta.dirname, '..'), OUT = path.join(ROOT, 'dist/learn'), quick = process.argv[2] === 'quick';
@@ -89,6 +89,17 @@ if (!quick) {
   // What is on the screen lies in `ui/` beside the program, and is found there.
   const shown = whole.compile('event Bought\nsingleton Purse: coins: number = 0\n\ndefine main():\n    print_line("hi")\n', { 'ui/shop.ui': new TextEncoder().encode('title shop:\n    sais = purse.coins\n') });
   if (!/ui\/shop\.ui:2.*sais/s.test(shown.said)) wrong.push(`the compiler in a page did not read ui/shop.ui: ${shown.said}`);
+}
+// What an example's page points at is there still, or `orbit learn` stops.
+for (const orb of fs.readdirSync(path.join(ROOT, 'orbs'))) {
+  const dir = `orbs/${orb}/examples`;
+  if (!fs.existsSync(path.join(ROOT, dir))) continue;
+  for (const json of fs.readdirSync(path.join(ROOT, dir)).filter((it) => it.endsWith('.json'))) {
+    const name = json.slice(0, -5), text = read(`${dir}/${name}.or`), ui = `ui/${name}.ui`;
+    const beside = [...text.matchAll(/\bembed "([^"]+)"/g)].map((it) => it[1]).concat(fs.existsSync(path.join(ROOT, dir, ui)) ? [ui] : []);
+    const lost = wrongPoints(text, JSON.parse(read(`${dir}/${json}`)), Object.fromEntries(beside.map((it) => [it, read(`${dir}/${it}`)])));
+    for (const it of lost) wrong.push(`${dir}/${json}: ${it}`);
+  }
 }
 // What there is to try can be done, and is seen to be.
 for (const file of examples) {
