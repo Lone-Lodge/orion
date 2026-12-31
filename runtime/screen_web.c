@@ -287,6 +287,7 @@ i64 gpu_prompt(i64 how) { return 0; }
 /* The browser shows them in step. */
 i64 gpu_in_step(i64 on) { return 0; }
 i64 gpu_memory(i64 all) { return 0; }
+i64 gpu_own_memory(void) { return 0; }
 i64 gpu_filtering(i64 most) { page_card_filtering((int)most); return 1; }
 i64 gpu_smooth(i64 id) { page_card_smooth(row_of(id)); return 0; }
 i64 gpu_takes(i64 format) { return page_card_takes((int)format); }

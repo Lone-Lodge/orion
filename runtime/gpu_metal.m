@@ -343,6 +343,7 @@ i64 gpu_prompt(i64 how) { return 0; }
 /* Always shown in step here. */
 i64 gpu_in_step(i64 on) { return 0; }
 i64 gpu_memory(i64 all) { return 0; }
+i64 gpu_own_memory(void) { return 0; }
 i64 gpu_filtering(i64 most) { return 0; } /* the shaders say it themselves here */
 i64 gpu_smooth(i64 id) {
     thing_at(id).smooth = YES;

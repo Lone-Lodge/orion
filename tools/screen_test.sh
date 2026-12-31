@@ -58,7 +58,7 @@ views 100 views: drawn
 effect_window 100 effect_window: drawn
 overture 100 overture: painted
 upscale 100 upscale: made sharp"
-ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window rest aside soon refused slow_start"
+ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window sight rest aside soon refused slow_start"
 if [ "${1:-}" = --about ]; then
     shift
     for word in "$@"; do
@@ -165,7 +165,19 @@ else
         grep -q "was lost, the program begins anew" "$work/lost.txt" || { echo "  window, card lost: FAIL it did not begin anew"; fail=1; }
         grep -v "was lost, the program begins anew" "$work/lost.txt" > "$work/lost_after.txt"
         judge "window, card lost" "$work/lost_after.txt" "seen:"
+        # The window's surface is lost, as when the screens change: it is made anew, and the same program goes on.
+        mkdir -p "$work/gone"
+        cc -shared -fPIC -o "$work/gone/libvulkan.so.1" tests/screen/lost_surface.c || exit 1
+        REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/gone" limit 60 "$work/window" > "$work/gone.txt" 2>&1
+        grep -q "surface made anew" "$work/gone.txt" || { echo "  window, surface lost: FAIL no new one was asked for"; fail=1; }
+        grep -v "surface made anew" "$work/gone.txt" > "$work/gone_after.txt"
+        judge "window, surface lost" "$work/gone_after.txt" "seen:"
     fi
+fi
+
+if asked sight && ! grep -q SKIP "$work/card.txt" && { [ "$(uname -s)" != Linux ] || [ -n "${DISPLAY:-}" ]; }; then
+    limit 60 "$work/sight" > "$work/sight.txt" 2>&1
+    judge sight "$work/sight.txt" "sight: seen"
 fi
 
 # A driver that takes long for each shader: what is shown while a game is made ready goes on moving. A card in software
@@ -202,7 +214,7 @@ fi
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
     for name in $ALL; do
-        case "$name" in ghost|flaws|models|slow_start) continue ;; esac
+        case "$name" in ghost|flaws|models|slow_start|sight) continue ;; esac
         asked "$name" || continue
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
