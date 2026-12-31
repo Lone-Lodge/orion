@@ -1,0 +1,174 @@
+# drawn - what is drawn is what one walks into: a mesh of a whole town as boxes no larger than what is seen.
+#
+#   DrawnFirm   drawn_firm   drawn_boxes   is_drawn_near
+#
+#   firm = drawn_firm(town, low, high, ground)       once, when the town is made
+#   drawn_boxes(firm, at, 6)                         the bodies about a figure, for `things_under`
+#   is_drawn_near(firm, p, 0.3)                      whether something stands that near, for a horse that is to go round it
+#
+# Only what stands between the knee and the breast of a figure counts: a step is stepped on, and an awning is gone under.
+
+use iter (all, any)
+use math
+use physics (Body, box, fixed)
+use shape (Mesh, box_mesh, join_mesh, new_mesh, place_mesh)
+
+# Squares of `cell` metres from `low`, `across` in a row: how low and how high something is drawn in each. `tops` is under `lows` where there is nothing.
+public type DrawnFirm: low: Vec3, cell: f32, across: number, deep: number, lows: list of f32, tops: list of f32
+
+# From how high over the ground, and to how high, something is in the way.
+knee = 0.35
+breast = 1.5
+
+# `ground` says how high one stands there. The smaller a `cell`, the closer the boxes lie to what is seen.
+public define drawn_firm(m: Mesh, low: Vec3, high: Vec3, ground: function(Vec3) -> f32, cell: f32 = 0.125) -> DrawnFirm:
+    example is_drawn_near(drawn_firm(box_mesh(vec3(1, 4, 1)), vec3(-2, 0, -2), vec3(2, 0, 2), (_p: Vec3) -> f32: 0), vec3(0.4, 0, 0.5), 0.1)
+    across = to_whole(ceil((high.x - low.x) / cell))
+    deep = to_whole(ceil((high.z - low.z) / cell))
+    edit lows: list of f32 = loop _i in 0 until across * deep: collect 1000000
+    edit tops: list of f32 = loop _i in 0 until across * deep: collect -1000000
+    # What is over the head everywhere, as most of a house is, needs no more than this one look.
+    edit highest: f32 = -1000000
+    loop v in 0 to to_whole(high.z - low.z): loop u in 0 to to_whole(high.x - low.x): highest = max(highest, ground(vec3(low.x + u, 0, low.z + v)))
+    # The ground in the middle of each square, asked for once.
+    edit grounds: list of f32 = loop _i in 0 until across * deep: collect not_asked
+    loop f in m.faces:
+        a = m.corners[f.a].at
+        b = m.corners[f.b].at
+        c = m.corners[f.c].at
+        if max(a.x, max(b.x, c.x)) < low.x or max(a.z, max(b.z, c.z)) < low.z or min(a.x, min(b.x, c.x)) > high.x or min(a.z, min(b.z, c.z)) > high.z: continue
+        if min(a.y, min(b.y, c.y)) > highest + breast + 0.5: continue
+        ga = ground_in(edit grounds, a, low, cell, across, deep, ground)
+        gb = ground_in(edit grounds, b, low, cell, across, deep, ground)
+        gc = ground_in(edit grounds, c, low, cell, across, deep, ground)
+        # What lies in no part of the band is left at once, and of a tall wall only what is in it is gone through.
+        from_y = min(ga, min(gb, gc)) + knee
+        to_y = max(ga, max(gb, gc)) + breast
+        if max(a.y, max(b.y, c.y)) < from_y or min(a.y, min(b.y, c.y)) > to_y: continue
+        # One no wider than a square is in those of its corners, as far as it is in the band.
+        if max(a.x, max(b.x, c.x)) - min(a.x, min(b.x, c.x)) < cell and max(a.z, max(b.z, c.z)) - min(a.z, min(b.z, c.z)) < cell:
+            bottom = max(min(a.y, min(b.y, c.y)), from_y)
+            top = min(max(a.y, max(b.y, c.y)), to_y)
+            loop p in [a, b, c]:
+                u = to_whole(floor((p.x - low.x) / cell))
+                v = to_whole(floor((p.z - low.z) / cell))
+                if u < 0 or v < 0 or u >= across or v >= deep: continue
+                n = v * across + u
+                lows[n] = min(lows[n], bottom)
+                tops[n] = max(tops[n], top)
+            continue
+        ab = sub(b, a)
+        ac = sub(c, a)
+        many = to_whole(ceil(max(magnitude(ab), max(magnitude(ac), distance(b, c))) / cell * 1.5)) + 1
+        loop i in 0 to many:
+            y = a.y + ab.y * i / many
+            edit first = 0
+            edit last = many - i
+            rise = ac.y / many
+            if abs(rise) > 0.0001:
+                one = (from_y - y) / rise
+                other = (to_y - y) / rise
+                first = clamp(to_whole(floor(min(one, other))), 0, many - i + 1)
+                last = clamp(to_whole(ceil(max(one, other))), -1, many - i)
+            loop j in first to last:
+                p = add(a, add(scale(ab, i / many), scale(ac, j / many)))
+                u = to_whole(floor((p.x - low.x) / cell))
+                v = to_whole(floor((p.z - low.z) / cell))
+                if u < 0 or v < 0 or u >= across or v >= deep: continue
+                over = p.y - ground_in(edit grounds, p, low, cell, across, deep, ground)
+                if over < knee or over > breast: continue
+                n = v * across + u
+                lows[n] = min(lows[n], p.y)
+                tops[n] = max(tops[n], p.y)
+    DrawnFirm{low: low, cell: cell, across: across, deep: deep, lows: lows, tops: tops}
+
+not_asked = -1000000.0
+
+define ground_in(edit grounds: list of f32, p: Vec3, low: Vec3, cell: f32, across: number, deep: number, ground: function(Vec3) -> f32) -> f32:
+    n = clamp(to_whole(floor((p.z - low.z) / cell)), 0, deep - 1) * across + clamp(to_whole(floor((p.x - low.x) / cell)), 0, across - 1)
+    if grounds[n] is not_asked: grounds[n] = ground(vec3(low.x + (n % across + 0.5) * cell, 0, low.z + (n // across + 0.5) * cell))
+    grounds[n]
+
+define square_at(d: DrawnFirm, u: number, v: number) -> truth:
+    u >= 0 and v >= 0 and u < d.across and v < d.deep and d.tops[v * d.across + u] >= d.lows[v * d.across + u]
+
+# Is anything drawn within `room` metres of `p`, seen from above?
+public define is_drawn_near(d: DrawnFirm, p: Vec3, room: f32) -> truth:
+    example not is_drawn_near(drawn_firm(box_mesh(vec3(1, 4, 1)), vec3(-2, 0, -2), vec3(2, 0, 2), (_p: Vec3) -> f32: 0), vec3(1.2, 0, 0), 0.3)
+    x = (p.x - d.low.x) / d.cell
+    z = (p.z - d.low.z) / d.cell
+    r = room / d.cell
+    loop v in to_whole(floor(z - r)) to to_whole(floor(z + r)):
+        loop u in to_whole(floor(x - r)) to to_whole(floor(x + r)):
+            if not square_at(d, u, v): continue
+            away = vec2(x - clamp(x, u, u + 1), z - clamp(z, v, v + 1))
+            if away.x * away.x + away.y * away.y <= r * r: return true
+    false
+
+# How much two squares side by side may differ in height and still be one box.
+alike = 0.15
+
+# Boxes of what is drawn within `far` metres of `p`. What begins by the knee goes on down to the ground: a chest stands on something.
+# no example: many bodies - proven by test_a_box_is_as_large_as_what_is_drawn
+public define drawn_boxes(d: DrawnFirm, p: Vec3, far: f32) -> list of Body:
+    u0 = clamp(to_whole(floor((p.x - far - d.low.x) / d.cell)), 0, d.across)
+    u1 = clamp(to_whole(ceil((p.x + far - d.low.x) / d.cell)), 0, d.across)
+    v0 = clamp(to_whole(floor((p.z - far - d.low.z) / d.cell)), 0, d.deep)
+    v1 = clamp(to_whole(ceil((p.z + far - d.low.z) / d.cell)), 0, d.deep)
+    wide = u1 - u0
+    edit out: list of Body = []
+    if wide <= 0 or v1 <= v0: return out
+    edit taken: list of truth = loop _i in 0 until wide * (v1 - v0): collect false
+    fits = (u: number, v: number, low: f32, top: f32) -> truth: square_at(d, u, v) and abs(d.tops[v * d.across + u] - top) < alike and abs(d.lows[v * d.across + u] - low) < alike
+    row_fits = (v: number, from: number, to: number, low: f32, top: f32) -> truth: all(loop k in from until to: collect k, (k: number) -> truth: fits(k, v, low, top))
+    loop v in v0 until v1:
+        loop u in u0 until u1:
+            if taken[(v - v0) * wide + u - u0] or not square_at(d, u, v): continue
+            low = d.lows[v * d.across + u]
+            top = d.tops[v * d.across + u]
+            edit right = u + 1
+            loop while right < u1 and not taken[(v - v0) * wide + right - u0] and fits(right, v, low, top): right += 1
+            edit down = v + 1
+            loop while down < v1 and row_fits(down, u, right, low, top): down += 1
+            loop q in v until down:
+                loop k in u until right: taken[(q - v0) * wide + k - u0] = true
+            size = vec3((right - u) * d.cell, max(top - low, 0) + 0.05 + knee, (down - v) * d.cell)
+            out = append(out, fixed(box(size), vec3(d.low.x + (u + right) / 2 * d.cell, top - size.y / 2, d.low.z + (v + down) / 2 * d.cell)))
+    out
+
+define level(_p: Vec3) -> f32: 0
+
+define test_a_box_is_as_large_as_what_is_drawn():
+    d = drawn_firm(box_mesh(vec3(2, 1.8, 1)), vec3(-3, 0, -3), vec3(3, 0, 3), level)
+    all = drawn_boxes(d, vec3(0, 0, 0), 3)
+    # `box_mesh` has its middle in the middle, so it ends 0.9 over the ground.
+    loop b in all: require b.at.y + b.shape.size.y > 0.75 and b.at.y + b.shape.size.y < 0.95
+    require length(all) > 0 and length(all) < 9
+    require is_drawn_near(d, vec3(1.2, 0, 0), 0.25) and not is_drawn_near(d, vec3(1.35, 0, 0), 0.2)
+
+define test_what_is_over_the_head_or_under_the_knee_is_free():
+    level_at = (y: f32) -> DrawnFirm: drawn_firm(box_mesh(vec3(2, 0.2, 2)), vec3(-3, 0, -3), vec3(3, 0, 3), (_p: Vec3) -> f32: 0 - y)
+    require length(drawn_boxes(level_at(0.1), vec3(0, 0, 0), 3)) is 0
+    require length(drawn_boxes(level_at(1.9), vec3(0, 0, 0), 3)) is 0
+    # A table is not gone through.
+    require is_drawn_near(level_at(0.8), vec3(0, 0, 0), 0.1)
+
+# A post, a cart and a leaning beam: every place is asked for both ways, against the forms themselves.
+define test_nothing_unseen_stops_one_and_nothing_seen_lets_one_through():
+    edit m = new_mesh()
+    join_mesh(edit m, place_mesh(box_mesh(vec3(0.2, 3, 0.2)), mat_place(vec3(-2, 1.5, -2), quat_none(), vec3(1, 1, 1))))
+    askew = quat_about(vec3(0, 1, 0), 0.6)
+    join_mesh(edit m, place_mesh(box_mesh(vec3(2.4, 1, 1.2)), mat_place(vec3(1, 0.5, 1), askew, vec3(1, 1, 1))))
+    d = drawn_firm(m, vec3(-4, 0, -4), vec3(4, 0, 4), level)
+    all = drawn_boxes(d, vec3(0, 0, 0), 4)
+    loop i in 0 to 80:
+        loop k in 0 to 80:
+            p = vec3(i * 0.1 - 4, 0, k * 0.1 - 4)
+            own = turn(quat_back(askew), vec3(p.x - 1, 0, p.z - 1))
+            # How far it is to the side of what is drawn there, less than 0 inside it.
+            cart = max(abs(own.x) - 1.2, abs(own.z) - 0.6)
+            post = max(abs(p.x + 2) - 0.1, abs(p.z + 2) - 0.1)
+            far = min(cart, post)
+            meets = any(all, (b: Body) -> truth: abs(p.x - b.at.x) <= b.shape.size.x and abs(p.z - b.at.z) <= b.shape.size.z)
+            if far > 0.18: require not meets
+            if abs(far) < 0.01: require meets or is_drawn_near(d, p, 0.03)

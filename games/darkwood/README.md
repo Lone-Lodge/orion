@@ -5,12 +5,15 @@ picture as the large games of today have.
 
 ```sh
 orbit run                                        # in a window
-orbit run -- still 1280 720 build/seen_ film4    # a picture: film1 to film7, ride1 to ride4, warden1, warden2, magic1 to magic5
+orbit run -- still 1280 720 build/seen_ film4    # a picture: film1 to film7, ride1 to ride5, warden1 to warden5, magic1 to magic5
+orbit run walks.or                               # over every open place of both towns, on foot and riding: is one stopped by nothing?
 orbit package darkwood.or windows                # one .exe
 ```
 
 **One rides as one wants**: W A S D and the mouse, and Shift gallops. The horse
 goes round trees by itself. It is evening when one comes down to the town.
+
+**Beside the town lies another**, of logs on high walls along a river, still in its winter: ride round the lake from the gate.
 
 **X gets off the horse and on again**: it stands where it was left. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
 [`swordplay`](../../orbs/swordplay), and what his spells look like is `warden.effects`. Ward is a shield of fire (`firewall.or`): it burns low, and flares up where it is struck.
@@ -51,7 +54,7 @@ on the look-out, wind and crows over the snow, and many voices in the market. Th
 what happens is in [`heard.or`](heard.or): the horse and its harness, wolves that howl far off, owls and crows, the battle, the smith, and a band in the inn. The music
 ([`darkwood.tune`](darkwood.tune)) is calm, tells of danger, and rises when there are blows near.
 
-With `Travel by keys` on, under Settings and Gameplay, 1 to 5 go to a place at once and **6 shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
+With `Travel by keys` on, under Settings and Gameplay, 1 to 5 and 8 go to a place at once and **6 shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
 
 The world is the kit [`wildwood`](../../kits/wildwood). It takes a strong card.
 
