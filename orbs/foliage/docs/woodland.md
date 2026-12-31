@@ -1,7 +1,7 @@
 # woodland
 
-The trees of a [`terrain`](../../terrain) as plants of [`flora`](flora.md): real leaves, that go with
-the wind and the year. [`vista`](../../vista) draws the rest of the country.
+The trees of a [`terrain`](../../terrain/docs/terrain.md) as plants of [`flora`](flora.md): real leaves, that go with
+the wind and the year. [`vista`](../../terrain/docs/vista.md) draws the rest of the country.
 
 ```orion
 kinds = tree_kinds()
@@ -20,7 +20,7 @@ draw_scene(edit r, view, scenery(v) + woods_in(edit woods, eye.from, wind))
   swing back a little, and those that are gone sink away. What the land has from the beginning
   stands there at once.
 - **One walks round a trunk and through a bush.** `trunks_near` answers with bodies for `physics` near a place, as `things_under` in
-  [`adventure`](../../adventure) wants them, and `woods_in(.., nudges: nudges_in(t))` lets the leaves go aside.
+  [`adventure`](../../character/docs/adventure.md) wants them, and `woods_in(.., nudges: nudges_in(t))` lets the leaves go aside.
 - **The hand does not wait.** Where trees stand is found out on another core, a few squares of 64
   metres at a time, those nearest the middle first.
 

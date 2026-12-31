@@ -4,7 +4,7 @@ Pale stone with grass on top, in any size, for a course to run and jump on: terr
 hills in the haze behind them. It is what `orbit new <name> 3d` is built of, and nothing of it is a picture or a model file.
 
 `use terrace` in a game without `main` is all it takes. The scene says how large each part is, and it is firm for one who
-[`walks`](../../orbs/adventure):
+[`walks`](../../orbs/character):
 
 ```
 thing ledge:

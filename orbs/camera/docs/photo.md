@@ -23,7 +23,7 @@ define main():
 ```
 
 - **`begin_photo`** starts where the game's eye is, and **`end_photo`** gives the game its own eye, sharpness and hour back.
-  In between, all that `view` and `day` in [`render`](../../render) say is as the photo wants it: a game need not know.
+  In between, all that `view` and `day` in [`render`](../../render/docs/render.md) say is as the photo wants it: a game need not know.
 - **`photo_view`** is the panel, and what is done in it goes to **`photo_did`**. What `rest_of` in [`ui`](../../ui) leaves goes
   to **`photo_turn`**.
 - **What is asked for comes gliding**: `Photo.asked` is where the dials stand, `Photo.now` what is seen.

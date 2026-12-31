@@ -1,0 +1,265 @@
+# birds - small birds that peck on the ground, fly up when somebody comes, circle and come down again.
+#
+#   Birds  Bird  new_birds           a few round each place
+#   birds_on                         goes on `dt` seconds, away from what frightens them
+#   birds_scared                     where some flew up just now, for the sound of it: `wing_flutter`
+#   bird_mesh  bird_copies  bird_paint    to draw them, all in one list
+#
+#   edit b = new_birds([vec3(0, 0, 8)])
+#   birds_on(edit b, dt, [hero.at], ground)
+#   loop at in birds_scared(b): _ = play_at(edit speakers, wing_flutter(turn), at)
+#   draw_scene(edit r, view, append(all, copies(model(bird_mesh()), data(bird_copies(b, eye.from)), matte)))
+#
+# It is only data and reckons from its own numbers, so it goes the same way each time. See README.md.
+
+use math
+use render (Copy)
+use shape (Mesh, lathe)
+use sound (Sound, blend, beat, low_pass, louder, noise_sound, shaped, swell)
+
+# What a bird is about. `waits` is one that has seen somebody and flies in a moment, no two at once.
+public type BirdDoes: pecks, waits, flies, lands, is_gone
+
+# `at` is where it is, `spot` where it stands when it is down, `ahead` which way it looks, `beats` where its wings are in a beat and `left` how long
+# it goes on with what it does. `turn` counts what it has chosen, so that the next is another.
+public type Bird: home: number, seed: number, at: Vec3, spot: Vec3, speed: Vec3, ahead: Vec3, does: BirdDoes, beats: f32, left: f32, turn: number
+
+# `out` is whether they are out at all: they are not in the night, nor in hard rain.
+public type Birds: homes: list of Vec3, all: list of Bird, out: truth, scared: list of Vec3
+
+# A few on the ground round each of the places.
+public define new_birds(homes: list of Vec3, each: number = 5) -> Birds:
+    example length(new_birds([vec3(0, 0, 0)], 4).all) is 4
+    edit all: list of Bird = []
+    loop h, home in homes:
+        loop k in 0 until each:
+            seed = h * 97 + k * 13 + 1
+            spot = birds_spot_for(home, seed, 0)
+            all = append(all, Bird{home: h, seed: seed, at: spot, spot: spot, speed: vec3(0, 0, 0), ahead: way_for(seed, 0), does: pecks, beats: 0, left: chance(seed, 0, 5) * 3, turn: 0})
+    Birds{homes: homes, all: all, out: true, scared: []}
+
+# A number from 0 to 1 that belongs to a bird, its choice and what it is for.
+define chance(seed: number, turn: number, what: number) -> f32:
+    x = sin(seed * 12.9898 + turn * 78.233 + what * 37.719) * 43758.547
+    x - floor(x)
+
+define birds_spot_for(home: Vec3, seed: number, turn: number) -> Vec3:
+    a = chance(seed, turn, 1) * 6.2831853
+    r = 0.6 + 2.4 * sqrt(chance(seed, turn, 2))
+    vec3(home.x + cos(a) * r, home.y, home.z + sin(a) * r)
+
+define way_for(seed: number, turn: number) -> Vec3:
+    a = chance(seed, turn, 3) * 6.2831853
+    vec3(cos(a), 0, sin(a))
+
+# How near somebody may come, how far off they have to be before a bird comes down again, and how high it circles.
+flees_at = 5.5
+comes_at = 13
+circles = 11
+
+define nearest(who: list of Vec3, at: Vec3) -> f32:
+    edit least: f32 = 1000000
+    loop p in who: least = min(least, distance(p, at))
+    least
+
+# Goes on `dt` seconds. `scares` is where those are who frighten them, and `ground` how high it is firm at a place.
+# no example: changes what it is given - proven by test_they_fly_from_who_comes_and_come_back
+public define birds_on(edit b: Birds, dt: f32, scares: list of Vec3, ground: function(Vec3) -> f32):
+    b.scared = []
+    if dt <= 0: return
+    edit flown: list of number = []
+    loop i in 0 until length(b.all):
+        edit one = b.all[i]
+        home = b.homes[one.home]
+        one.left -= dt
+        choose one.does:
+            pecks then:
+                one.at = vec3(one.at.x, ground(one.at), one.at.z)
+                if not b.out or nearest(scares, one.at) < flees_at:
+                    one.does = waits
+                    one.left = chance(one.seed, one.turn, 4) * 0.45
+                else if one.left < 0:
+                    # A hop to another place near by, or another way to look.
+                    one.turn += 1
+                    one.left = 0.5 + chance(one.seed, one.turn, 5) * 2.5
+                    one.ahead = way_for(one.seed, one.turn)
+                    to = add(one.at, scale(one.ahead, 0.25))
+                    if chance(one.seed, one.turn, 6) < 0.6 and distance(vec3(to.x, 0, to.z), vec3(home.x, 0, home.z)) < 3.5: one.spot = to
+                off = sub(one.spot, one.at)
+                flat = vec3(off.x, 0, off.z)
+                far = magnitude(flat)
+                if far > 0.01: one.at = add(one.at, scale(flat, min(1, dt * 1.6 / far)))
+            waits then
+                if one.left < 0:
+                    if not has(flown, one.home):
+                        flown = append(flown, one.home)
+                        b.scared = append(b.scared, one.at)
+                    away = birds_away_from(scares, one.at, one.ahead)
+                    one.does = flies
+                    one.ahead = away
+                    one.speed = add(scale(away, 2.5), vec3(0, 4, 0))
+                    one.left = 7 + chance(one.seed, one.turn, 7) * 6
+                    one.turn += 1
+            flies then:
+                # Round over its home, each on its way and at its height; or far off, when it is not to be out.
+                lane = 5 + 5 * chance(one.seed, 0, 8)
+                off = vec3(one.at.x - home.x, 0, one.at.z - home.z)
+                a = atan2(off.z, off.x) + 0.7
+                goal = if b.out then vec3(home.x + cos(a) * lane, home.y + circles + 3 * chance(one.seed, 0, 9), home.z + sin(a) * lane) else add(home, vec3(cos(one.seed) * 90, 45, sin(one.seed) * 90))
+                birds_steer(edit one, goal, 6.5, dt)
+                if not b.out and distance(one.at, home) > 70: one.does = is_gone
+                else if b.out and one.left < 0:
+                    spot = birds_spot_for(home, one.seed, one.turn)
+                    one.left = 1.5
+                    if nearest(scares, home) > comes_at:
+                        one.spot = vec3(spot.x, ground(spot), spot.z)
+                        one.does = lands
+            lands then:
+                far = distance(one.at, one.spot)
+                birds_steer(edit one, one.spot, clamp(far * 1.3, 0.8, 6), dt)
+                if nearest(scares, one.spot) < flees_at + 1:
+                    one.does = flies
+                    one.left = 5
+                else if far < 0.25:
+                    one.does = pecks
+                    one.at = one.spot
+                    one.speed = vec3(0, 0, 0)
+                    one.left = 1
+            is_gone then
+                if b.out:
+                    one.does = flies
+                    one.left = 4 + chance(one.seed, one.turn, 7) * 5
+        # Fast when it climbs, and it glides on its way down.
+        if one.does is flies or one.does is lands: one.beats += dt * (if one.speed.y > 0.3 then 9 else if one.does is lands and distance(one.at, one.spot) < 2 then 8 else 4.5)
+        b.all[i] = one
+
+define birds_away_from(scares: list of Vec3, at: Vec3, ahead: Vec3) -> Vec3:
+    edit least: f32 = 1000000
+    edit best = ahead
+    loop p in scares:
+        off = vec3(at.x - p.x, 0, at.z - p.z)
+        far = magnitude(off)
+        if far < least and far > 0.01:
+            least = far
+            best = scale(off, 1 / far)
+    best
+
+define birds_steer(edit one: Bird, goal: Vec3, fast: f32, dt: f32):
+    off = sub(goal, one.at)
+    far = magnitude(off)
+    if far < 0.001: return
+    # It turns softly, and faster the nearer it is to where it is to sit.
+    turn_by = 1 - exp(0 - dt * (if one.does is lands then 5 else 1.8))
+    one.speed = mix(one.speed, scale(off, fast / far), turn_by)
+    one.at = add(one.at, scale(one.speed, dt))
+    flat = vec3(one.speed.x, 0, one.speed.z)
+    if magnitude(flat) > 0.3: one.ahead = norm(flat)
+
+# Where some flew up in the latest step, once for each flock.
+public define birds_scared(b: Birds) -> list of Vec3:
+    example length(birds_scared(new_birds([vec3(0, 0, 0)]))) is 0
+    b.scared
+
+# --- To see ---
+
+# The body with its tail, one metre from tip to tip: up is the beak, and `bird_copies` lays it down. Flat it is a wing as well.
+public define bird_mesh() -> Mesh:
+    example length(bird_mesh().faces) > 60
+    lathe([vec2(0, -0.6), vec2(0.07, -0.58), vec2(0.05, -0.32), vec2(0.17, -0.1), vec2(0.18, 0.08), vec2(0.1, 0.2), vec2(0.115, 0.29), vec2(0.06, 0.35), vec2(0.015, 0.37), vec2(0, 0.43)], 8)
+
+# No two of a flock are quite the same brown.
+public define bird_paint(seed: number) -> Vec3:
+    example bird_paint(1) is not bird_paint(2)
+    scale(mix(vec3(0.17, 0.12, 0.08), vec3(0.27, 0.22, 0.17), chance(seed, 0, 10)), 0.8 + 0.4 * chance(seed, 0, 11))
+
+# As long as a sparrow, and a little more, so that it is seen.
+long_as = 0.24
+
+define turned_as(one: Bird) -> Quat:
+    # z is ahead, and up when it climbs.
+    yaw = quat_about(vec3(0, 1, 0), atan2(one.ahead.x, one.ahead.z))
+    pitch = if one.does is pecks or one.does is waits then peck_of(one) else 0 - clamp(one.speed.y * 0.12, -0.5, 0.8)
+    quat_times(yaw, quat_about(vec3(1, 0, 0), pitch))
+
+# Its beak goes to the ground a few times while it stands.
+define peck_of(one: Bird) -> f32:
+    if one.does is waits: return -0.5
+    if chance(one.seed, one.turn, 12) < 0.45: return -0.25
+    -0.2 + 0.9 * max(0, sin(one.left * 11))
+
+define is_seen(one: Bird) -> truth: one.does is not is_gone
+
+define birds_middle_of(one: Bird) -> Vec3: add(one.at, vec3(0, long_as * 0.3, 0))
+
+# All that is seen of them within `far` metres of an eye: a body and two wings for each, of the same mesh. The wings beat in the air, and lie
+# along its back when it stands.
+public define bird_copies(b: Birds, eye: Vec3, far: f32 = 90) -> list of Copy:
+    example length(bird_copies(new_birds([vec3(0, 0, 0)], 3), vec3(0, 5, 0))) is 9
+    example length(bird_copies(new_birds([vec3(0, 0, 0)], 3), vec3(0, 500, 0))) is 0
+    lies = quat_about(vec3(1, 0, 0), 1.5707963)
+    edit out: list of Copy = []
+    loop one in b.all where is_seen(one) and distance(one.at, eye) < far:
+        turned = turned_as(one)
+        own = bird_paint(one.seed)
+        out = append(out, Copy{at: birds_middle_of(one), turned: quat_times(turned, lies), size: vec3(long_as, long_as, long_as), paint: own})
+        stands = one.does is pecks or one.does is waits
+        up = sin(one.beats * 6.2831853) * (if one.speed.y > 0 then 0.95 else 0.45) + 0.15
+        loop side in [1, -1]:
+            root = vec3(side * long_as * 0.1, long_as * 0.08, long_as * 0.06)
+            # Which way the tip of it is, seen from the bird.
+            tip = if stands then norm(vec3(side * 0.12, 0.05, -1)) else norm(vec3(side * cos(up), sin(up), -0.12))
+            span = long_as * (if stands then 0.6 else 1.05)
+            # Up in the mesh is along the wing, and z in it is the thin way.
+            lean = if stands then quat_times(quat_about(vec3(0, 1, 0), side * 0.12), quat_about(vec3(1, 0, 0), -1.5707963)) else quat_times(quat_about(vec3(0, 0, 1), side * (up - 1.5707963)), quat_about(vec3(1, 0, 0), -0.12))
+            out = append(out, Copy{at: add(birds_middle_of(one), turn(turned, add(root, scale(tip, span * 0.45)))), turned: quat_times(turned, lean), size: if stands then vec3(long_as * 0.35, span, long_as * 0.5) else flat_wing(span), paint: scale(own, 0.75)})
+    out
+
+# As broad as it is thin: 0.36 of the mesh is its thickest.
+define flat_wing(span: f32) -> Vec3: vec3(long_as * 0.08, span, long_as * 1.2)
+
+# --- To hear ---
+
+# A flock that flies up: many small wings, fast at first and then gone. `turn` makes the next another one.
+public define wing_flutter(turn: number) -> Sound:
+    example wing_flutter(1) is not wing_flutter(2)
+    puffs = loop k in 0 until 3: collect louder(shaped(low_pass(noise_sound(turn * 7 + k), 1500 + k * 500), beat(0.062 + 0.009 * k, 0.012, 0.03)), 0.5)
+    shaped(blend(puffs), swell(0.03, 0.9))
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_they_fly_from_who_comes_and_come_back():
+    flat = (_p: Vec3) -> f32: 2
+    edit b = new_birds([vec3(0, 2, 0)], 6)
+    loop _i in 0 until 300: birds_on(edit b, 1 / 60, [vec3(30, 2, 0)], flat)
+    loop one in b.all: require one.does is pecks and one.at.y is 2 and distance(one.at, vec3(0, 2, 0)) < 4
+    # Somebody comes near, and all of them are up in a second, once heard.
+    edit heard = 0
+    loop _i in 0 until 180:
+        birds_on(edit b, 1 / 60, [vec3(1, 2, 0)], flat)
+        heard += length(birds_scared(b))
+    require heard >= 1 and heard <= 6
+    loop one in b.all: require one.at.y > 5
+    # And as long as they stay, nobody comes down.
+    loop _i in 0 until 1500: birds_on(edit b, 1 / 60, [vec3(1, 2, 0)], flat)
+    loop one in b.all: require one.at.y > 5 and distance(one.at, vec3(0, 2, 0)) < 40
+    loop _i in 0 until 1800: birds_on(edit b, 1 / 60, [vec3(40, 2, 0)], flat)
+    loop one in b.all: require one.does is pecks and one.at.y is 2
+
+define test_nobody_is_out_at_night():
+    flat = (_p: Vec3) -> f32: 0
+    edit b = new_birds([vec3(0, 0, 0)], 3)
+    b.out = false
+    loop _i in 0 until 1800: birds_on(edit b, 1 / 60, [], flat)
+    require length(bird_copies(b, vec3(0, 2, 0), 1000)) is 0
+    b.out = true
+    loop _i in 0 until 2700: birds_on(edit b, 1 / 60, [], flat)
+    loop one in b.all: require one.does is pecks
+
+# A step is never a leap, however it flies.
+define test_none_of_them_leaps():
+    flat = (_p: Vec3) -> f32: 0
+    edit b = new_birds([vec3(0, 0, 0)], 5)
+    loop i in 0 until 2400:
+        was = loop one in b.all: collect one.at
+        birds_on(edit b, 1 / 60, if i % 1200 < 300 then [vec3(0.5, 0, 0)] else [], flat)
+        loop n, one in b.all: require distance(one.at, was[n]) < 0.3

@@ -25,7 +25,7 @@ rm -rf "$WORK"; mkdir -p "$WORK"
 fail() { echo "mic_test: FAIL - $1"; exit 1; }
 
 cat > "$WORK/probe.or" <<'EOF'
-use mic
+use sound
 
 define main() -> number:
     if not mic_open(16000):

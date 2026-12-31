@@ -47,7 +47,7 @@ A program that shows what an orb is for lies in `orbs/<orb>/examples/<name>.or`:
 comment, below it what to try, then the code. `orbit map <orb>` lists it, `orbit learn` shows it
 in a browser, where it can be changed and run, and `tools/learn_test.sh` runs it. Beside one with a
 picture may lie `<name>.jpg`, shown until it draws, and `<name>.json`, which says what in the picture
-belongs to which line and `dial`: see `orbs/vfx/examples`.
+belongs to which line and `dial`: see `orbs/effects/examples`.
 
 ## The shape of a change
 

@@ -1,6 +1,6 @@
 # How the mannequin is made
 
-`orbs/mannequin/orion.manne` and `orion.png` come from here. Nobody needs to run it to use them.
+`orbs/people/orion.manne` and `orion.png` come from here. Nobody needs to run it to use them.
 
 ```sh
 python3 -m venv /tmp/v && . /tmp/v/bin/activate && pip install bpy scipy scikit-image pillow
