@@ -7,7 +7,7 @@ stars, and is itself again when one goes on. Nothing is loaded and nothing is le
 to begin a new one, see [Orion Engine](../../docs/ENGINE.md). `first = "menu"` in `game.config` shows it before the game, while the world is
 made ready: see [`loading`](../loading/README.md).
 
-In a program of one's own that draws with [`render`](../render):
+In a program of one's own that draws with [`render`](../render/docs/render.md):
 
 ```orion
 use overture

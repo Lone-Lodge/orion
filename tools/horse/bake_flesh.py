@@ -1,4 +1,4 @@
-"""How a body with muscles is made coarser and written, for `read_flesh` in `orbs/flesh`."""
+"""How a body with muscles is made coarser and written, for `read_flesh` in `orbs/people`."""
 import struct
 import numpy as np
 from scipy.spatial import cKDTree

@@ -88,7 +88,7 @@ genom muren, och husets dörr hamnar mot stigen: det sköter reglerna.
 ![Figuren står på stigen utanför porten](first_game/2.jpg)
 
 ```orion
-use adventure  # den som går, och vad som är fast under den
+use character  # den som går, och vad som är fast under den
 ```
 
 I världen får marken veta att den går att stå på, och så kommer figuren:
@@ -106,7 +106,7 @@ thing vandraren:
     player = 1
 ```
 
-`walks` och `solid` är **komponenter**: något en sak kan ha. De kommer med `adventure`, och det gör också
+`walks` och `solid` är **komponenter**: något en sak kan ha. De kommer med `character`, och det gör också
 den kod som ser till att den som har `walks` går. Så hänger allt ihop: en sak har komponenter, och för
 varje komponent finns det kod som gör något med alla som har den.
 
@@ -243,11 +243,11 @@ en fil för varje del. [Motorns sida](ENGINE.md) berättar hur delarna pratar me
 | att trycka på en sak i spelet, flytta den och få det sparat | F1 medan det går: [`editor`](../orbs/editor/README.md) |
 | menyer, knappar och annat på skärmen | [`ui`](../orbs/ui/README.md) |
 | fler hus, murar, vägar och torg | [`town`](../kits/town/README.md) |
-| egna regler: ett staket, ett annat tak | [`rules`](../orbs/rules/README.md) |
-| kullar, stränder och skogar | [`terrain`](../orbs/terrain/README.md) |
-| murar som går sönder | [`fracture`](../orbs/fracture/README.md) |
-| eld, rök och damm | [`vfx`](../orbs/vfx/README.md) |
-| folk som ser, minns och hjälper till | [`mind`](../orbs/mind/README.md) |
+| egna regler: ett staket, ett annat tak | [`rules`](../orbs/building/docs/rules.md) |
+| kullar, stränder och skogar | [`terrain`](../orbs/terrain/docs/terrain.md) |
+| murar som går sönder | [`fracture`](../orbs/physics/docs/fracture.md) |
+| eld, rök och damm | [`vfx`](../orbs/effects/docs/vfx.md) |
+| folk som ser, minns och hjälper till | [`mind`](../orbs/ai/docs/mind.md) |
 | en klocka, en vinst och en förlust | [`examples/ten_coins`](../examples/ten_coins) |
-| att bära och kasta, eller se med figurens ögon | [`adventure`](../orbs/adventure/README.md) |
+| att bära och kasta, eller se med figurens ögon | [`adventure`](../orbs/character/docs/adventure.md) |
 | språket, ord för ord | [Orions syntax](SYNTAX.sv.md) |

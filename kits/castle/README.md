@@ -2,11 +2,11 @@
 
 Draw a line, and there is a castle, stone by stone: round towers under pointed roofs, a hall with
 tall windows and buttresses, walls with teeth, a gatehouse, and a viaduct over the water. Rules for
-[`rules`](../../orbs/rules), so all of it follows while the game runs.
+[`rules`](../../orbs/building), so all of it follows while the game runs.
 
 ```orion
 use castle
-use rules
+use building
 
 edit lines = [
     draw_castle(1, "hall", [vec3(-14, 0, 0), vec3(8, 0, 0)]),
@@ -33,11 +33,11 @@ It is a kit: `use castle` brings it in, and it never comes by itself.
 
 ## By hand
 
-`castle_pens()` and `castle_puts` are what [`handwork`](../../orbs/handwork) needs: Tower, Turret, Hall, Wall,
+`castle_pens()` and `castle_puts` are what [`handwork`](../../orbs/building) needs: Tower, Turret, Hall, Wall,
 Gatehouse and Bridge are drawn, Gate opens a wall where it is pressed, and Ruin lets fall what it is rubbed over.
 `games/bramblewick` is a whole game's use of them.
 `castle_frame` is a line as beams, and `castle_foot` where it stands: what is shown before the press.
-What is drawn with `bare` from [`rules`](../../orbs/rules) has only its walls and roof, and `fit` puts windows, doors, dormers, lamps and banners on
+What is drawn with `bare` from [`rules`](../../orbs/building) has only its walls and roof, and `fit` puts windows, doors, dormers, lamps and banners on
 it: `castle_fittings` says what each kind takes, `castle_parts`, `castle_looks` and `castle_samples` what can be painted. A look may be a colour, `(1, 0.7, 0.3)`, and with
 `styled(line, "roof surface", "rough 0.2, metal 1")` the roof is of gold: such a piece says so in `wears`, and `castle_surface` reads it for what draws. The
 same goes for "stone surface" and "paint surface". A road that

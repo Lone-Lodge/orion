@@ -25,7 +25,7 @@ it.
 
 ## Watch out for
 
-Today a socket is closed by `close`. Pair it with `defer close(c)` so an early
+Today a socket is closed by `close_socket`. Pair it with `defer close_socket(c)` so an early
 return cannot leak it. The planned model makes the resource scope-owned - a
 handler owns the socket, closing happens on scope exit - see "Resurser och
 samtidighet" in `docs/SYNTAX-INVENTORY.md`.

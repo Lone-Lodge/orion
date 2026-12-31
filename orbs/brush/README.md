@@ -15,7 +15,7 @@ thing wall:
 ```
 
 `wide` is from the middle of a spot to its edge, in metres, and `colour` gives any mark another colour. An AI writes the same lines.
-The marks themselves are those of [`marks`](../marks/README.md), so they get into the light, the shine and the unevenness of what they lie on.
+The marks themselves are those of [`marks`](../render/docs/marks.md), so they get into the light, the shine and the unevenness of what they lie on.
 
 | | |
 |---|---|

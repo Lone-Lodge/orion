@@ -1,0 +1,799 @@
+# rules - draw a line, and rules of your own build what stands along it: a wall, a fence, a pipe,
+# the hull of a ship.
+#
+#   lines    drawn  tidy_draw  pull  line_near  Carry  carry_line  carried  copied
+#   by hand  Pen  PenWay  pen  pen_on  line_with  styled  line_look  bare  is_bare  line_shaped  shape_of  Handle  handle_on  by_handle  in_style_of  fit  unfit  fitting_place
+#   build    build  rebuild  rebuild_held  rebuild_some  rebuild_near  pieces  swung  why
+#   build elsewhere  Unbuilt  to_rebuild  built_of  with_built
+#   rules    with_rule  grow_rules
+#   for a rule of your own
+#            new_part  cut  bays  floors  shown  dice  tint  numbered  fitted  bend
+#            level_at  corners_of  spline_of  bounds_of
+#
+# Everything is a `BuildPart`: a box with a kind. A rule takes a part of one kind and says
+# which parts it becomes. A part whose kind has no rule is finished, and is seen.
+# The same lines give the same stones on every machine. See README.md.
+
+# A line somebody has drawn. `kind` is what stands along it, a word that has a rule. `id` is
+# the line's own number: it stays when the line is changed, and the chance in it follows it.
+# A `stiff` one is straight between its corners and is moved in one piece; others are soft.
+# `foot` is how high it stands when that is not on the ground, but on another line, and `lift` how much
+# higher than where it would stand somebody has put it. `seed` is what the chance in it follows: its number,
+# or that of the line it was copied from. `style` says how its parts look, `{"roof": "slate"}`, in words that
+# its rules know, and `shape` how much there is of what they let a hand pull, `{"roof": 1.2}`. `fittings` are what is put on it by hand.
+public type Line: id: number, kind: text, points: list of Vec3, high: f32, wide: f32, stiff: truth, foot: maybe f32, lift: f32, seed: number, style: table of text, shape: table of f32, fittings: list of Fitting
+
+# Something put on a line by hand, as a door or a lamp: what its rules make of the kind. x and z of `at` are
+# in the world, and y is counted from what the line stands on. The kind "gone" is a bite taken out of
+# anything, `wide` across: what was there is gone, and what stood on it too. `sized` is how wide and how high
+# a hand has pulled it, 0 for what is as usual.
+public type Fitting: kind: text, at: Vec3, wide: f32, sized: maybe Vec2
+
+# What a hand does with a pen: draws a line from one end to the other, goes round something, heaves up a rise
+# where it is drawn and pulls the one that is there up, down and out, strokes over
+# the ground, sets one thing where it is let go, sets one wherever it passes, or bites away what it passes.
+public type PenWay: draws, goes_round, heaves, strokes, sets, dots, bites
+
+# Something a hand can choose to draw or put out: what makes it shows itself with these. `line` is what a line
+# of it is like before it has a place, and for what is put on others only its `wide` counts. `loose` is how far
+# from a straight way a hand may go and still have drawn one, and `ends` keeps only the first place and the last.
+public type Pen: name: text, group: text, way: PenWay, line: Line, loose: f32, ends: truth
+
+# What else of a line a hand can take hold of than its corners, its height and its width: a sign at `at` that is
+# pulled along `way`, and gives `each` more of `name` in its `shape` for every metre, from `least` to `most`. With
+# a `fitting`, that number among those of the line, it gives that one its size: `what` is "wide" or "high". Two
+# with the same name in the same place are one sign that is pulled both ways.
+public type Handle: name: text, what: text, fitting: number, at: Vec3, way: Vec3, now: f32, each: f32, least: f32, most: f32
+
+# Where to things are carried: turned about a place by `turned` of a whole turn, and moved `by`.
+public type Carry: by: Vec3, about: Vec3, turned: f32
+
+# What a finished part looks like. Each is a mesh one wide in every direction, from
+# `form_mesh`, sized by the part.
+public type Form: block, stone, wedge, pillar, cone, flag
+
+# A box with its middle in `at`. x is along it, y up and z out towards the one who looks
+# at its front. A `bent` part lies along the line: its x is how far along the line it
+# is, and it is bent to the line when it is finished. What it `wears` is a surface of its own, in the words of its kit.
+public type BuildPart: kind: text, at: Vec3, turned: Quat, size: Vec3, form: Form, paint: Vec3, seed: number, bent: truth, wears: text = ""
+
+public type Rule: kind: text, makes: function(BuildPart) -> list of BuildPart
+
+# What the rules know about the line they build and what is near it.
+public type Site: line: Line, corners: list of Vec3, spline: Spline, levels: list of f32, near: list of Line, ground: function(Vec3) -> f32
+
+# What a line became. `near` is what else it was built from: it is built again when the
+# line or one of those has changed. `plain` says that it is made to be seen from far away.
+public type Built: line: Line, near: list of Line, all: Grown, plain: truth
+
+# Every part there has been. `from` is the place of the part that each was made from, or
+# -1, and `done` says that it became others and is not seen.
+public type Grown: parts: list of BuildPart, from: list of number, done: list of truth
+
+# A finished part as a graphics card takes it: thirteen numbers of 32 bits.
+public type ShownPart: at: Vec3, turned: Quat, size: Vec3, paint: Vec3
+
+# A group of things on the ground, and how far out from the middle it goes.
+public type LineBeside: at: Vec3, wide: f32
+
+# --- Lines ---
+
+# A new line.
+public define drawn(id: number, kind: text, points: list of Vec3, high: f32 = 3, wide: f32 = 0.9, stiff: truth = false) -> Line:
+    example drawn(1, "fence", [vec3(0, 0, 0), vec3(9, 0, 0)], 1.2).high is 1.2
+    Line{id: id, kind: kind, points: points, high: high, wide: wide, stiff: stiff, foot: none, lift: 0, seed: id, style: {}, shape: {}, fittings: []}
+
+# The line without the trembling of the hand that drew it. One that nearly comes back
+# to where it began does.
+public define tidy_draw(line: Line) -> Line:
+    example length(tidy_draw(drawn(1, "wall", [vec3(0, 0, 0), vec3(4, 0, 0.1), vec3(9, 0, 0)])).points) is 2
+    example is_ring(tidy_draw(drawn(1, "wall", [vec3(0, 0, 0), vec3(9, 0, 0), vec3(9, 0, 9), vec3(0.5, 0, 1)])).points)
+    edit points = corners_of(line)
+    count = length(points)
+    if count > 3 and distance(points[0], points[count - 1]) < 2: points = append(part(points, 0, count - 1), points[0])
+    Line{..line, points: points}
+
+# The line taken hold of in `from` and pulled to `to`: what is near follows, and what is
+# further away than `soft` stays. A stiff one comes along as it is.
+public define pull(line: Line, from: Vec3, to: Vec3, soft: f32) -> Line:
+    example pull(drawn(1, "house", [vec3(0, 0, 0), vec3(5, 0, 0)], 3, 5, true), vec3(1, 0, 0), vec3(1, 0, 3), 6).points is [vec3(0, 0, 3), vec3(5, 0, 3)]
+    way = sub(to, from)
+    if line.stiff:
+        moved = loop p in line.points: collect add(p, way)
+        return Line{..line, points: moved, fittings: loop f in line.fittings: collect Fitting{..f, at: add(f.at, vec3(way.x, 0, way.z))}}
+    # The soft line has places enough to bend in.
+    follow = (p: Vec3) -> Vec3: add(p, scale(way, pulled_along(distance(p, from) / soft)))
+    bent = loop p in spline_of(line).points: collect follow(p)
+    # What is on it follows the line under it, and not its own height.
+    fittings = loop f in line.fittings:
+        under = follow(vec3(f.at.x, from.y, f.at.z))
+        collect Fitting{..f, at: vec3(under.x, f.at.y, under.z)}
+    Line{..line, points: tidy_line(bent, 0.15), fittings: fittings}
+
+define pulled_along(off: f32) -> f32:
+    left = if off < 1 then 1 - off * off else 0
+    left * left
+
+# The `id` of the line that lies nearest to `p`, no further than `within` from its
+# edge, or -1.
+public define line_near(lines: list of Line, p: Vec3, within: f32) -> number:
+    example line_near([drawn(7, "wall", [vec3(0, 0, 0), vec3(9, 0, 0)])], vec3(4, 0, 1), 2) is 7
+    example line_near([], vec3(0, 0, 0), 2) is -1
+    edit best = -1
+    edit least = within
+    loop line in lines:
+        if length(line.points) > 0:
+            s = spline_of(line)
+            at = vec3(p.x, 0, p.z)
+            off = distance(spline_at(s, spline_near(s, at)).at, at) - line.wide * 0.5
+            if off < least:
+                least = off
+                best = line.id
+    best
+
+# --- By hand ---
+
+# The line with another look for one of its parts: "roof", "walls", whatever its rules ask `line_look` for.
+public define styled(line: Line, what: text, look: text) -> Line:
+    example styled(drawn(1, "house", []), "roof", "slate").style is {"roof": "slate"}
+    edit out = line
+    out.style[what] = look
+    out
+
+# How a part of the line is to look, for a rule to ask, and `otherwise` where nobody has said.
+public define line_look(line: Line, what: text, otherwise: text) -> text:
+    example line_look(drawn(1, "house", []), "roof", "tiles") is "tiles"
+    if has(line.style, what) then line.style[what] else otherwise
+
+# The line as only its walls and roof: windows, doors, chimneys and whatever else its rules put there by themselves are left to
+# the hand, which puts them where it wants them with `fit`. A kit asks `is_bare`.
+public define bare(line: Line) -> Line:
+    example is_bare(bare(drawn(1, "house", [])))
+    styled(line, "details", "by hand")
+
+public define is_bare(line: Line) -> truth:
+    example not is_bare(drawn(1, "house", []))
+    line_look(line, "details", "") is "by hand"
+
+# The line with so much of what its rules let a hand pull: "roof", "jut", whatever they ask `shape_of` for.
+public define line_shaped(line: Line, what: text, much: f32) -> Line:
+    example line_shaped(drawn(1, "house", []), "jut", 0.5).shape is {"jut": 0.5}
+    edit out = line
+    out.shape[what] = much
+    out
+
+# How much there is of it, for a rule to ask, and `otherwise` where nobody has pulled.
+public define shape_of(line: Line, what: text, otherwise: f32) -> f32:
+    example shape_of(drawn(1, "house", []), "jut", 0.25) is 0.25
+    if has(line.shape, what) then line.shape[what] else otherwise
+
+# The line when one of its handles is pulled `by`.
+public define by_handle(line: Line, h: Handle, by: Vec3) -> Line:
+    example shape_of(by_handle(drawn(1, "house", []), handle_on("jut", vec3(0, 0, 0), vec3(1, 0, 0), 1, 0.5, 0, 4), vec3(2, 9, 0)), "jut", 0) is 2
+    much = clamp(h.now + dot(by, h.way) * h.each, h.least, h.most)
+    if h.fitting < 0: return line_shaped(line, h.what, much)
+    edit out = line
+    if h.fitting >= length(out.fittings): return line
+    was = choose out.fittings[h.fitting].sized:
+        some(v) then v
+        none then vec2(0, 0)
+    out.fittings[h.fitting].sized = some(if h.what is "wide" then vec2(much, was.y) else vec2(was.x, much))
+    out
+
+# A handle that pulls `name` in the `shape` of a line.
+public define handle_on(name: text, at: Vec3, way: Vec3, now: f32, each: f32, least: f32, most: f32) -> Handle:
+    example handle_on("jut", vec3(0, 0, 0), vec3(1, 0, 0), 1, 1, 0, 4).fitting is -1
+    Handle{name: name, what: name, fitting: -1, at: at, way: way, now: now, each: each, least: least, most: most}
+
+# A pen that draws, with a line that is like all it draws.
+public define pen(name: text, group: text, way: PenWay, line: Line, loose: f32 = 2, ends: truth = false) -> Pen:
+    example pen("Wall", "Build", PenWay.draws, drawn(0, "wall", [])).line.kind is "wall"
+    Pen{name: name, group: group, way: way, line: line, loose: loose, ends: ends}
+
+# A pen for what is put on lines, as a door or a lamp.
+public define pen_on(name: text, group: text, way: PenWay, kind: text, wide: f32) -> Pen:
+    example pen_on("Door", "Put on", PenWay.sets, "door", 1).line.wide is 1
+    pen(name, group, way, drawn(0, kind, [], 0, wide))
+
+least_stroke = 0.7
+
+# The line a pen has drawn along a way over the ground, or none while it is too short to be one. A short stroke gives the
+# shortest line there is, the way the hand went: seen from near, a hand does not come further.
+public define line_with(p: Pen, id: number, way: list of Vec3) -> maybe Line:
+    example line_with(pen("Wall", "Build", PenWay.draws, drawn(0, "wall", [])), 1, [vec3(0, 0, 0), vec3(0.5, 0, 0)]) is none
+    example line_with(pen("Land", "Land", PenWay.heaves, drawn(0, "ridge", [])), 1, [vec3(0, 0, 0), vec3(1, 0, 0)]) is not none
+    if length(way) is 0: return none
+    edit points = tidy_line(loop q in way: collect vec3(q.x, 0, q.z), p.loose)
+    last = points[length(points) - 1]
+    long = spline_length(straight(points))
+    if p.way is strokes:
+        # Pressed down and lifted again it leaves its mark as well.
+        if long < 1.2: points = [points[0], add(points[0], vec3(1.2, 0, 0))]
+    else:
+        off = sub(last, points[0])
+        if long < 3 and (p.way is goes_round or magnitude(off) < least_stroke): return none
+        if long < 3: return some(Line{..p.line, id: id, seed: id, points: [points[0], add(points[0], scale(norm(off), 3))]})
+        if p.ends: points = [points[0], last]
+        if p.way is goes_round and not is_ring(points): points = append(points, points[0])
+    some(Line{..p.line, id: id, seed: id, points: points})
+
+# The line in the style of another.
+public define in_style_of(line: Line, from: Line) -> Line:
+    example line_look(in_style_of(drawn(1, "wall", []), styled(drawn(2, "house", []), "roof", "slate")), "roof", "") is "slate"
+    # Who puts in the windows is not a look.
+    edit out = Line{..line, style: from.style}
+    if is_bare(line): out = bare(out)
+    else if is_bare(from): out.style = without_key(from.style, "details")
+    out
+
+define without_key(all: table of text, name: text) -> table of text:
+    edit out: table of text = {}
+    loop key, value in all where key is not name: out[key] = value
+    out
+
+# The line with something put on it at a place in the world. What was within half of `wide` from there gives way.
+# no example: takes a page to call - proven by test_what_is_put_on_by_hand
+public define fit(line: Line, kind: text, place: Vec3, wide: f32, ground: function(Vec3) -> f32) -> Line:
+    at = vec3(place.x, place.y - stands_at(line, place, ground), place.z)
+    out = if kind is "gone" then line else unfit(line, place, wide * 0.5, ground)
+    # A hand that rests in the same place takes the same bite.
+    loop f in out.fittings:
+        if f.kind is kind and distance(f.at, at) < wide * 0.15 and f.wide >= wide: return out
+    Line{..out, fittings: append(out.fittings, Fitting{kind: kind, at: at, wide: wide, sized: none})}
+
+# The line without what was put on it within `within` from a place in the world, bites too.
+# no example: takes a page to call - proven by test_what_is_put_on_by_hand
+public define unfit(line: Line, place: Vec3, within: f32, ground: function(Vec3) -> f32) -> Line:
+    Line{..line, fittings: keep(line.fittings, (f): distance(fitting_place(line, f, ground), place) > within)}
+
+# Where in the world something on a line is.
+public define fitting_place(line: Line, f: Fitting, ground: function(Vec3) -> f32) -> Vec3:
+    example fitting_place(drawn(1, "wall", []), Fitting{kind: "lamp", at: vec3(1, 2, 0), wide: 1, sized: none}, (_p): 3) is vec3(1, 5, 0)
+    vec3(f.at.x, f.at.y + stands_at(line, f.at, ground), f.at.z)
+
+define stands_at(line: Line, at: Vec3, ground: function(Vec3) -> f32) -> f32:
+    choose line.foot:
+        some(y) then y
+        none then ground(vec3(at.x, 0, at.z)) + line.lift
+
+# Where a place ends up.
+public define carried(at: Vec3, c: Carry) -> Vec3:
+    example carried(vec3(1, 0, 0), Carry{by: vec3(0, 0, 2), about: vec3(0, 0, 0), turned: 0}) is vec3(1, 0, 2)
+    off = sub(at, c.about)
+    add(add(c.about, if c.turned is 0 then off else turn(part_turn(vec3(0, 1, 0), c.turned), off)), c.by)
+
+# A line with all that is on it moved, turned and lifted. It is never lowered into what it stands on.
+# no example: takes a page to call - proven by test_several_are_carried_together
+public define carry_line(line: Line, c: Carry) -> Line:
+    flat = Carry{..c, by: vec3(c.by.x, 0, c.by.z)}
+    points = loop p in line.points: collect carried(p, flat)
+    fittings = loop f in line.fittings: collect Fitting{..f, at: carried(f.at, flat)}
+    Line{..line, points: points, fittings: fittings, lift: max(0, line.lift + c.by.y)}
+
+# Copies of the lines with these ids, carried to where they are to stand. They get numbers of their own, and
+# look like those they were made from to the last stone.
+# no example: takes a page to call - proven by test_several_are_carried_together
+public define copied(lines: list of Line, ids: list of number, c: Carry) -> list of Line:
+    edit next = 1
+    loop l in lines: next = max(next, l.id + 1)
+    loop l in lines where has(ids, l.id):
+        next += 1
+        collect Line{..carry_line(l, c), id: next - 1, foot: none}
+
+# --- Parts, for whoever writes a rule ---
+
+# no example: a part is not told apart from another - proven by test_a_rule_of_ones_own
+public define new_part(kind: text, at: Vec3, size: Vec3) -> BuildPart:
+    BuildPart{kind: kind, at: at, turned: quat_none(), size: size, form: block, paint: vec3(0.62, 0.59, 0.53), seed: 0, bent: false}
+
+# A smaller box in a box. `low` is its lowest, leftmost, hindmost corner counted from
+# that of `p`.
+public define cut(p: BuildPart, kind: text, low: Vec3, size: Vec3) -> BuildPart:
+    example cut(new_part("a", vec3(1, 1, 1), vec3(2, 2, 2)), "b", vec3(0, 0, 0), vec3(1, 1, 1)).at is vec3(0.5, 0.5, 0.5)
+    middle = add(sub(low, scale(p.size, 0.5)), scale(size, 0.5))
+    BuildPart{..p, kind: kind, at: add(p.at, turn(p.turned, middle)), size: size}
+
+# Side by side along x, as many as fit when each is about `wide`.
+public define bays(p: BuildPart, kind: text, wide: f32) -> list of BuildPart:
+    example length(bays(new_part("a", vec3(0, 0, 0), vec3(9, 1, 1)), "b", 2)) is 5
+    count = fitted(p.size.x, wide)
+    each_wide = p.size.x / count
+    loop k in 0 until count: collect numbered(cut(p, kind, vec3(k * each_wide, 0, 0), vec3(each_wide, p.size.y, p.size.z)), k)
+
+# On top of one another, from the bottom.
+public define floors(p: BuildPart, kind: text, high: f32) -> list of BuildPart:
+    example length(floors(new_part("a", vec3(0, 0, 0), vec3(1, 6, 1)), "b", 2)) is 3
+    count = fitted(p.size.y, high)
+    each_high = p.size.y / count
+    loop k in 0 until count: collect numbered(cut(p, kind, vec3(0, k * each_high, 0), vec3(p.size.x, each_high, p.size.z)), k)
+
+# How many of about this length there is room for, at least one.
+public define fitted(long: f32, about: f32) -> number:
+    example fitted(10, 3) is 3
+    max(1, to_whole(round(long / about)))
+
+# What it looks like when it is finished.
+public define shown(p: BuildPart, form: Form, paint: Vec3) -> BuildPart:
+    example shown(new_part("a", vec3(0, 0, 0), vec3(1, 1, 1)), Form.cone, vec3(1, 0, 0)).paint is vec3(1, 0, 0)
+    BuildPart{..p, form: form, paint: paint}
+
+# The part with chance of its own, as number `k` of those that were made together.
+public define numbered(p: BuildPart, k: number) -> BuildPart:
+    example numbered(new_part("a", vec3(0, 0, 0), vec3(1, 1, 1)), 1).seed is not numbered(new_part("a", vec3(0, 0, 0), vec3(1, 1, 1)), 2).seed
+    BuildPart{..p, seed: stirred(p.seed, k)}
+
+# Chance that is the same every time, from 0 up to 1. Ask with another `n` for another.
+public define dice(p: BuildPart, n: number) -> f32:
+    example dice(new_part("a", vec3(0, 0, 0), vec3(1, 1, 1)), 1) is dice(new_part("b", vec3(0, 0, 0), vec3(1, 1, 1)), 1)
+    chance(p.seed, n)
+
+define chance(seed: number, n: number) -> f32:
+    stirred(seed, n) % 65536 / 65536
+
+define stirred(seed: number, n: number) -> number:
+    a = wrapped((seed + n * 668265263 + 374761393) * 2246822519) & 4294967295
+    b = wrapped((a ^ (a >> 15)) * 3266489917) & 4294967295
+    b ^ (b >> 13)
+
+# A colour, a little lighter or darker by chance: `by` is how much at the most.
+public define tint(paint: Vec3, p: BuildPart, by: f32) -> Vec3:
+    example tint(vec3(1, 1, 1), new_part("a", vec3(0, 0, 0), vec3(1, 1, 1)), 0) is vec3(1, 1, 1)
+    scale(paint, 1 + (dice(p, 91) * 2 - 1) * by)
+
+# --- Building ---
+
+# Puts a rule instead of the one for the same kind, or beside the others.
+public define with_rule(rules: list of Rule, kind: text, makes: function(BuildPart) -> list of BuildPart) -> list of Rule:
+    example length(with_rule([], "a", (p: BuildPart) -> list of BuildPart: [p])) is 1
+    kept = loop r in rules where r.kind is not kind: collect r
+    append(kept, Rule{kind: kind, makes: makes})
+
+# Uses the rules on the parts, and on what they become, until no part has a rule. All of
+# them are in the answer: those that are `done` became others, and the rest are seen.
+public define grow_rules(start: list of BuildPart, rules: list of Rule) -> Grown:
+    example length(grow_rules([new_part("a", vec3(0, 0, 0), vec3(4, 1, 1))], [Rule{kind: "a", makes: (p: BuildPart) -> list of BuildPart: bays(p, "b", 1)}]).parts) is 5
+    edit places: table of number = {}
+    loop i, r in rules: places[r.kind] = i
+    edit all: list of BuildPart = []
+    edit from: list of number = []
+    edit done: list of truth = []
+    loop p in start:
+        all = append(all, p)
+        from = append(from, -1)
+    edit i = 0
+    loop:
+        if i >= length(all): break
+        p = all[i]
+        done = append(done, has(places, p.kind))
+        if done[i]:
+            # A rule that makes its own kind over and over would never end.
+            require length(all) < 2000000
+            makes = rules[places[p.kind]].makes
+            loop q in makes(p):
+                all = append(all, q)
+                from = append(from, i)
+        i += 1
+    Grown{parts: all, from: from, done: done}
+
+# How a part came to be: its kind, the kind it was made from, and so on to the line.
+public define why(b: Built, place: number) -> text:
+    example why(Built{line: drawn(4, "wall", []), near: [], all: grow_rules([new_part("stone", vec3(0, 0, 0), vec3(1, 1, 1))], []), plain: false}, 0) is "stone < line 4"
+    edit out = ""
+    edit i = place
+    loop:
+        if i < 0: break
+        out = out + b.all.parts[i].kind + " < "
+        i = b.all.from[i]
+    out + "line {b.line.id}"
+
+# Builds what the lines say, each with the rules `rules_for` gives it. `ground` answers how high the ground is at a place.
+# no example: takes a page to call - proven by test_only_what_is_near_is_built_again
+public define build(lines: list of Line, ground: function(Vec3) -> f32, rules_for: function(Site) -> list of Rule) -> list of Built:
+    edit none_yet: list of Built = []
+    _ = rebuild(edit none_yet, lines, ground, rules_for)
+    none_yet
+
+# Follows the lines after a change, while the game runs: only a line that has changed,
+# or that is near one that has, is built again. Says how many were. When the ground or
+# the rules have changed, use `build`.
+# no example: changes what it is given - proven by test_only_what_is_near_is_built_again
+public define rebuild(edit built: list of Built, lines: list of Line, ground: function(Vec3) -> f32, rules_for: function(Site) -> list of Rule) -> number:
+    follow_lines(edit built, lines, ground, rules_for, rules_for, vec3(0, 0, 0), -1, length(lines), always_minds)
+
+# As `rebuild`, but no more than `at_most` lines in a call, so that a new wall across many
+# others takes no longer in one step than one of them does. The new ones come first, with
+# no parts until it is their turn; the others stand as they did until then. Says how many
+# were built: call it again until that is 0.
+# no example: changes what it is given - proven by test_a_few_at_a_time_ends_the_same
+public define rebuild_some(edit built: list of Built, lines: list of Line, ground: function(Vec3) -> f32, rules_for: function(Site) -> list of Rule, at_most: number) -> number:
+    edit places: table of number = {}
+    loop i, b in built: places["{b.line.id}"] = i
+    rooms = loop line in lines: collect room_of(line)
+    edit out: list of Built = []
+    edit news: list of number = []
+    edit changed: list of number = []
+    loop n, line in lines:
+        at = get_or(places, "{line.id}", -1)
+        if at < 0 or length(built[at].line.points) is 0 and length(line.points) > 0:
+            news = append(news, n)
+            out = append(out, Built{line: Line{..line, points: []}, near: [], all: grow_rules([], []), plain: false})
+        else:
+            if built[at].line is not line or built[at].near is not near_to(lines, rooms, n): changed = append(changed, n)
+            out = append(out, built[at])
+    todo = part(news + changed, 0, min(at_most, length(news) + length(changed)))
+    loop n in todo: out[n] = build_line(lines[n], near_to(lines, rooms, n), ground, rules_for)
+    built = out
+    length(todo)
+
+# As `rebuild`, for what a hand pulls in every picture: each line that is another itself is built, and of those that only stand
+# near one no more than `at_most`, in turn from number `from`. Says how many are left: call it again, with another `from`, until that is 0.
+# no example: changes what it is given - proven by test_what_a_hand_holds_goes_first
+public define rebuild_held(edit built: list of Built, lines: list of Line, ground: function(Vec3) -> f32, rules_for: function(Site) -> list of Rule, at_most: number, from: number) -> number:
+    edit places: table of number = {}
+    loop i, b in built: places["{b.line.id}"] = i
+    rooms = loop line in lines: collect room_of(line)
+    edit out: list of Built = []
+    edit late: list of number = []
+    loop n, line in lines:
+        at = get_or(places, "{line.id}", -1)
+        near = near_to(lines, rooms, n)
+        if at < 0 or built[at].line is not line: out = append(out, build_line(line, near, ground, rules_for))
+        else:
+            if built[at].near is not near: late = append(late, n)
+            out = append(out, built[at])
+    count = min(at_most, length(late))
+    loop k in 0 until count:
+        n = late[(from + k) % length(late)]
+        out[n] = build_line(lines[n], near_to(lines, rooms, n), ground, rules_for)
+    built = out
+    length(late) - count
+
+# Which of the lines `rebuild` would build again, by their number in `lines`, and what stands near each of them: what
+# another core needs to do it with `built_of` (orbs/aside). `with_built` puts the answer in.
+# no example: needs what `build` has made - proven by test_what_is_built_elsewhere_is_the_same
+public define to_rebuild(built: list of Built, lines: list of Line) -> list of Unbuilt:
+    edit places: table of number = {}
+    loop i, b in built: places["{b.line.id}"] = i
+    rooms = loop line in lines: collect room_of(line)
+    edit out: list of Unbuilt = []
+    loop n, line in lines:
+        at = get_or(places, "{line.id}", -1)
+        near = near_to(lines, rooms, n)
+        if at < 0: out = append(out, Unbuilt{line: line, near: near})
+        else if built[at].line is not line or built[at].near is not near: out = append(out, Unbuilt{line: line, near: near})
+    out
+
+public type Unbuilt: line: Line, near: list of Line
+
+# no example: a page to write out - proven by test_what_is_built_elsewhere_is_the_same
+public define built_of(some_of: list of Unbuilt, ground: function(Vec3) -> f32, rules_for: function(Site) -> list of Rule) -> list of Built:
+    loop u in some_of: collect build_line(u.line, u.near, ground, rules_for)
+
+# What stands, with the `new` in the place of the old and without what is no longer among `lines`. The order is that
+# of the lines.
+# no example: a page to write out - proven by test_what_is_built_elsewhere_is_the_same
+public define with_built(built: list of Built, new: list of Built, lines: list of Line) -> list of Built:
+    edit places: table of number = {}
+    all = built + new
+    loop i, b in all: places["{b.line.id}"] = i
+    loop line in lines where get_or(places, "{line.id}", -1) >= 0: collect all[places["{line.id}"]]
+
+define near_to(lines: list of Line, rooms: list of RulesRoom, n: number) -> list of Line:
+    loop k, other in lines where other.id is not lines[n].id and meet(rooms[n], rooms[k]): collect other
+
+# As `rebuild`, for more than one can see all of: what is within `far` of the eye is made
+# by the rules in `rules_for`, and the rest plainly, by those in `plain_for`. At most
+# `at_most` lines are made finely, the others wait for the next call. Says how many were
+# made at all, so 0 is that there is nothing new to draw. A line is made again when one near it
+# has changed. If the first of two does not care about the second when it is made plainly, let
+# `minds` say so, and nothing is done for that.
+# no example: changes what it is given - proven by test_far_away_is_plain
+public define rebuild_near(edit built: list of Built, lines: list of Line, ground: function(Vec3) -> f32, rules_for: function(Site) -> list of Rule, plain_for: function(Site) -> list of Rule, eye: Vec3, far: f32, at_most: number, minds: function(Line, Line) -> truth = always_minds) -> number:
+    require far >= 0
+    follow_lines(edit built, lines, ground, rules_for, plain_for, eye, far, at_most, minds)
+
+define always_minds(_line: Line, _other: Line) -> truth: true
+
+# With `far` less than 0 all of it is near.
+define follow_lines(edit built: list of Built, lines: list of Line, ground: function(Vec3) -> f32, rules_for: function(Site) -> list of Rule, plain_for: function(Site) -> list of Rule, eye: Vec3, far: f32, at_most: number, minds: function(Line, Line) -> truth) -> number:
+    edit count = 0
+    edit left = at_most
+    edit out: list of Built = []
+    edit places: table of number = {}
+    loop i, b in built: places["{b.line.id}"] = i
+    rooms = loop line in lines: collect room_of(line)
+    loop n, line in lines:
+        at = get_or(places, "{line.id}", -1)
+        was = at >= 0 and built[at].line is line
+        off = far_off(rooms[n], eye)
+        # One that is just on the border does not go to and fro.
+        plain = far >= 0 and off > (if was and not built[at].plain then far * 1.25 else far)
+        rough = plain or left < 1 and not (was and not built[at].plain)
+        near = loop k, other in lines where other.id is not line.id and meet(rooms[n], rooms[k]) and (not rough or minds(line, other)): collect other
+        same = was and built[at].near is near
+        if same and (built[at].plain is plain or left < 1 and not plain):
+            out = append(out, built[at])
+        else:
+            fine = not plain and left > 0
+            if fine: left -= 1
+            out = append(out, Built{..build_line(line, near, ground, if fine then rules_for else plain_for), plain: not fine})
+            count += 1
+    built = out
+    count
+
+define build_line(line: Line, near: list of Line, ground: function(Vec3) -> f32, rules_for: function(Site) -> list of Rule) -> Built:
+    if length(line.points) is 0: return Built{line: line, near: near, all: grow_rules([], []), plain: false}
+    site = survey(line, near, ground)
+    long = spline_length(site.spline)
+    first = BuildPart{..new_part(line.kind, vec3(long * 0.5, line.high * 0.5, 0), vec3(long, line.high, line.wide)), seed: stirred(line.seed, 7), bent: true}
+    edit all = grow_rules([first], rules_for(site))
+    loop i in 0 until length(all.parts):
+        if all.parts[i].bent and not all.done[i]: all.parts[i] = bend(site, all.parts[i])
+    loop f in line.fittings:
+        if f.kind is "gone": bite(edit all, fitting_place(line, f, ground), f.wide * 0.5)
+    Built{line: line, near: near, all: all, plain: false}
+
+# Takes away what is within `half` from a place, and what stands on that. The edge is torn, by where a part
+# stands and not by its height, so that nothing is left hanging over what is gone.
+define bite(edit all: Grown, at: Vec3, half: f32):
+    loop i, p in all.parts:
+        if not all.done[i]:
+            r = half * (0.75 + 0.5 * chance(to_whole(floor(p.at.x / 0.7)) * 1009 + to_whole(floor(p.at.z / 0.7)), 77))
+            off = distance(vec3(p.at.x, 0, p.at.z), vec3(at.x, 0, at.z))
+            if off < r and p.at.y > at.y - sqrt(r * r - off * off): all.done[i] = true
+
+# A part from along the line to its place in the world. `build` does it with what is finished.
+# no example: needs a site - proven by test_a_rule_of_ones_own
+public define bend(site: Site, p: BuildPart) -> BuildPart:
+    half = p.size.x * 0.5
+    a = spline_at(site.spline, p.at.x - half)
+    b = spline_at(site.spline, p.at.x + half)
+    chord = sub(b.at, a.at)
+    way = facing(if magnitude(chord) < 0.01 then a.ahead else chord)
+    middle = mix(a.at, b.at, 0.5)
+    out = turn(way, vec3(0, 0, p.at.z))
+    BuildPart{..p, at: vec3(middle.x + out.x, p.at.y, middle.z + out.z), turned: quat_times(way, p.turned), bent: false}
+
+# Everything finished of one form, as a graphics card takes it.
+public define pieces(built: list of Built, form: Form) -> list of ShownPart:
+    example length(pieces([], Form.block)) is 0
+    edit out: list of ShownPart = []
+    loop b in built:
+        loop i, p in b.all.parts:
+            if p.form is form and not b.all.done[i]: out = append(out, ShownPart{at: p.at, turned: p.turned, size: p.size, paint: p.paint})
+    out
+
+# A piece of the form `flag` as the wind has it now: it hangs from its upper edge, leans with what blows through it and
+# flutters. `wind` is in metres a second where it hangs, and `time` in seconds. As `pieces` gives it, it hangs in still air.
+public define swung(p: ShownPart, wind: Vec3, time: f32) -> ShownPart:
+    example swung(ShownPart{at: vec3(0, 2, 0), turned: quat_none(), size: vec3(0.3, 0.4, 0.01), paint: vec3(1, 0, 0)}, vec3(0, 0, 0), 7).at is vec3(0, 2, 0)
+    blows = magnitude(wind)
+    if blows < 0.01: return p
+    through = dot(wind, turn(p.turned, vec3(0, 0, 1)))
+    # Each in its own time, but those beside one another nearly together, so that a gust is seen to run along them.
+    beat = time * (3 + min(blows, 12) * 0.5) - (p.at.x + p.at.z) * 1.7 + p.paint.x * 2
+    flutter = min(0.4, blows * 0.05)
+    lean = atan2(through, 5) + sin(beat) * flutter + sin(beat * 2.3) * flutter * 0.4
+    twist = sin(beat * 1.3 + 1) * flutter * 0.6
+    hung = quat_times(p.turned, quat_times(part_turn(vec3(1, 0, 0), 0 - lean / 6.2831853), part_turn(vec3(0, 1, 0), twist / 6.2831853)))
+    edge = vec3(0, p.size.y * 0.5, 0)
+    ShownPart{..p, at: sub(add(p.at, turn(p.turned, edge)), turn(hung, edge)), turned: hung}
+
+# The mesh that the pieces of a form are drawn with, one wide in every direction.
+public define form_mesh(form: Form) -> Mesh:
+    example length(form_mesh(Form.block).faces) is 12
+    one = vec3(1, 1, 1)
+    choose form:
+        block then box_mesh(one)
+        stone then stone_mesh(one, 0.07)
+        wedge then wedge_mesh(one)
+        pillar then lathe([vec2(0, -0.5), vec2(0.5, -0.5), vec2(0.5, 0.5), vec2(0, 0.5)], 20)
+        cone then lathe([vec2(0, -0.5), vec2(0.5, -0.5), vec2(0, 0.5)], 20)
+        flag then flag_mesh(one)
+
+# --- What a line knows about its neighbours ---
+
+# How far from a line something can matter to it.
+reach = 4
+
+type RulesRoom: empty: truth, low: Vec3, high: Vec3
+
+define room_of(line: Line) -> RulesRoom:
+    if length(line.points) is 0: return RulesRoom{empty: true, low: vec3(0, 0, 0), high: vec3(0, 0, 0)}
+    low, high = bounds_of(line.points)
+    room = (reach + line.wide) * 0.5
+    RulesRoom{empty: false, low: sub(low, vec3(room, 0, room)), high: add(high, vec3(room, 0, room))}
+
+define meet(a: RulesRoom, b: RulesRoom) -> truth:
+    not a.empty and not b.empty and a.low.x < b.high.x and b.low.x < a.high.x and a.low.z < b.high.z and b.low.z < a.high.z
+
+define far_off(room: RulesRoom, eye: Vec3) -> f32:
+    x = max(0, max(room.low.x - eye.x, eye.x - room.high.x))
+    z = max(0, max(room.low.z - eye.z, eye.z - room.high.z))
+    sqrt(x * x + z * z)
+
+# The lowest and the highest corner of the box around the points.
+public define bounds_of(points: list of Vec3) -> (Vec3, Vec3):
+    example bounds_of([vec3(1, 0, 5), vec3(2, 0, 3)]) is (vec3(1, 0, 3), vec3(2, 0, 5))
+    edit low = points[0]
+    edit high = points[0]
+    loop p in points:
+        low = vec3(min(low.x, p.x), min(low.y, p.y), min(low.z, p.z))
+        high = vec3(max(high.x, p.x), max(high.y, p.y), max(high.z, p.z))
+    (low, high)
+
+# The corners of a line, without the trembling of the hand.
+public define corners_of(line: Line) -> list of Vec3:
+    example length(corners_of(drawn(1, "fence", [vec3(0, 0, 0), vec3(4, 0, 0.1), vec3(9, 0, 0)]))) is 2
+    # Nobody means a corner of something stiff for each time the hand shook.
+    tidy_line(line.points, if line.stiff then 1.2 else 0.35)
+
+# The way a line goes, flat on the ground.
+public define spline_of(line: Line) -> Spline:
+    example spline_length(spline_of(drawn(1, "fence", [vec3(0, 2, 0), vec3(9, 0, 0)]))) is 9
+    flat = loop p in corners_of(line): collect vec3(p.x, 0, p.z)
+    if line.stiff then straight(flat) else spline(flat, 0.5)
+
+# What the rules know when they build line number `n` of these.
+# no example: takes a page to call - proven by test_what_is_put_on_by_hand
+public define site_of(lines: list of Line, n: number, ground: function(Vec3) -> f32) -> Site:
+    rooms = loop line in lines: collect room_of(line)
+    survey(lines[n], near_to(lines, rooms, n), ground)
+
+define survey(line: Line, near: list of Line, ground: function(Vec3) -> f32) -> Site:
+    s = spline_of(line)
+    levels = loop p in s.points: collect ground(p)
+    Site{line: line, corners: corners_of(line), spline: s, levels: levels, near: near, ground: ground}
+
+# How high the ground is at the line, `far` along it.
+# no example: needs a site - proven by test_a_rule_of_ones_own
+public define level_at(site: Site, far: f32) -> f32:
+    # The points lie about evenly, but not quite: `spline_at` would look the place up twice.
+    edit low = 0
+    edit high = length(site.levels) - 1
+    if high < 1 or far <= 0: return site.levels[0]
+    if far >= site.spline.far[high]: return site.levels[high]
+    loop:
+        if high - low < 2: break
+        middle = (low + high) // 2
+        if site.spline.far[middle] <= far:
+            low = middle
+        else:
+            high = middle
+    part = (far - site.spline.far[low]) / (site.spline.far[high] - site.spline.far[low])
+    site.levels[low] + (site.levels[high] - site.levels[low]) * part
+
+# ----- Tests (`orbit test` runs these) -----
+
+define flat_ground(_p: Vec3) -> f32: 0
+
+# A fence that only touches the ground, and one post where another line comes near.
+define fences(site: Site) -> list of Rule:
+    [Rule{kind: "fence", makes: (p: BuildPart) -> list of BuildPart: bays(p, "post", if length(site.near) > 0 then 0.5 else 1)}]
+
+define poles(_site: Site) -> list of Rule: []
+
+define fence(id: number, a: Vec3, b: Vec3) -> Line: drawn(id, "fence", [a, b], 1.2, 0.2)
+
+define test_a_flag_goes_with_the_wind():
+    hangs = ShownPart{at: vec3(0, 2, 0), turned: quat_none(), size: vec3(0.3, 0.4, 0.01), paint: vec3(1, 0, 0)}
+    tip = (p: ShownPart) -> Vec3: add(p.at, turn(p.turned, vec3(0, -0.2, 0)))
+    loop k in 0 until 20:
+        blown = swung(hangs, vec3(0, 0, 8), k * 0.13)
+        # Its upper edge stays where it is tied, and the tip goes the way the wind does.
+        require distance(add(blown.at, turn(blown.turned, vec3(0, 0.2, 0))), vec3(0, 2.2, 0)) < 0.001
+        require tip(blown).z > 0.1 and tip(swung(hangs, vec3(0, 0, -8), k * 0.13)).z < -0.1
+    require distance(tip(swung(hangs, vec3(0, 0, 8), 0.2)), tip(swung(hangs, vec3(0, 0, 8), 0.5))) > 0.01
+
+define test_a_rule_of_ones_own():
+    slope = (p: Vec3) -> f32: p.x * 0.5
+    on_it = (site: Site) -> list of Rule: with_rule([], "fence", (p: BuildPart) -> list of BuildPart: loop b in bays(p, "post", 1): collect BuildPart{..b, at: vec3(b.at.x, level_at(site, b.at.x), 0)})
+    built = build([drawn(1, "fence", [vec3(0, 0, 0), vec3(5, 0, 0), vec3(5, 0, 5)], 3, 0.9, true)], slope, on_it)
+    all = built[0].all.parts
+    require length(all) is 11 and why(built[0], 3) is "post < fence < line 1"
+    # Bent to the line, and no longer along it.
+    require all[10].at.z > 4 and abs(all[10].at.y - 2.5) < 0.01 and abs(all[1].at.y - 0.25) < 0.01
+
+define test_a_short_stroke_gives_the_shortest_line():
+    wall = pen("Wall", "Build", PenWay.draws, drawn(0, "wall", []))
+    points = choose line_with(wall, 1, [vec3(5, 0, 0), vec3(5, 0, 1)]):
+        some(l) then l.points
+        none then []
+    require points is [vec3(5, 0, 0), vec3(5, 0, 3)]
+
+define test_what_is_put_on_by_hand():
+    hill = (_p: Vec3) -> f32: 2
+    wall = drawn(1, "fence", [vec3(0, 0, 0), vec3(20, 0, 0)], 3, 0.4)
+    lit = fit(wall, "lamp", vec3(5, 4, 0), 1, hill)
+    require lit.fittings is [Fitting{kind: "lamp", at: vec3(5, 2, 0), wide: 1, sized: none}]
+    # Another in the same place takes over, and one beside it does not.
+    require length(fit(lit, "door", vec3(5.2, 4, 0), 1, hill).fittings) is 1
+    require length(fit(lit, "lamp", vec3(7, 4, 0), 1, hill).fittings) is 2
+    require length(unfit(lit, vec3(5, 4, 0.1), 0.5, hill).fittings) is 0
+    # It follows a hand that pulls the wall.
+    require abs(pull(lit, vec3(5, 0, 0), vec3(5, 0, 3), 6).fittings[0].at.z - 3) < 0.01
+
+define test_a_bite_takes_what_stood_on_it():
+    stones = (_site: Site) -> list of Rule: [Rule{kind: "fence", makes: (p: BuildPart) -> list of BuildPart: floors(p, "row", 0.5)}, Rule{kind: "row", makes: (p: BuildPart) -> list of BuildPart: bays(p, "stone", 0.5)}]
+    whole = drawn(1, "fence", [vec3(0, 0, 0), vec3(20, 0, 0)], 3, 0.4)
+    torn = pieces(build([fit(whole, "gone", vec3(10, 1.5, 0), 2, flat_ground)], flat_ground, stones), Form.block)
+    require length(torn) < length(pieces(build([whole], flat_ground, stones), Form.block)) - 8
+    edit left = 0
+    loop s in torn:
+        require not (abs(s.at.x - 10) < 0.6 and s.at.y > 1.5)
+        if abs(s.at.x - 10) < 0.6: left += 1
+    # The foot of it stands, and so does what is beside.
+    require left > 0 and length(keep(torn, (s): abs(s.at.x - 4) < 0.6)) >= 12
+
+define test_several_are_carried_together():
+    a = fit(styled(fence(1, vec3(0, 0, 0), vec3(4, 0, 0)), "wood", "grey"), "lamp", vec3(1, 1, 0), 1, flat_ground)
+    lines = [a, fence(2, vec3(0, 0, 9), vec3(4, 0, 9)), fence(5, vec3(9, 0, 0), vec3(9, 0, 4))]
+    new = copied(lines, [1, 5], Carry{by: vec3(0, 2, 30), about: vec3(0, 0, 0), turned: 0})
+    require length(new) is 2 and new[0].id is 6 and new[1].id is 7
+    require new[0].style is a.style and new[0].points[1] is vec3(4, 0, 30) and new[0].fittings[0].at is vec3(1, 1, 30) and new[0].lift is 2
+    # The same chance, and so the same stones.
+    seeds = loop b in build([a, new[0]], flat_ground, fences): collect b.all.parts[1].seed
+    require seeds[0] is seeds[1]
+    # Back again, and no further down than it stood.
+    back = carry_line(new[0], Carry{by: vec3(0, -5, -30), about: vec3(0, 0, 0), turned: 0})
+    require back.points is a.points and back.lift is 0
+    round_it = carry_line(a, Carry{by: vec3(0, 0, 0), about: vec3(2, 0, 0), turned: 0.5})
+    require distance(round_it.points[0], vec3(4, 0, 0)) < 0.001 and distance(round_it.fittings[0].at, vec3(3, 1, 0)) < 0.001
+
+define test_what_is_built_elsewhere_is_the_same():
+    side = (id: number, z: f32, wide: f32) -> Line: drawn(id, "hedge", [vec3(0, 0, z), vec3(wide, 0, z)])
+    before = [side(1, 0, 8), side(2, 3, 8), side(3, 60, 8), side(4, 90, 8)]
+    # The second is longer, the fourth is gone, and there is a new one.
+    after = [side(1, 0, 8), side(2, 3, 12), side(3, 60, 8), side(5, 120, 8)]
+    edit here = build(before, flat_ground, fences)
+    todo = to_rebuild(here, after)
+    require (loop u in todo: collect u.line.id) is [1, 2, 5]
+    there = with_built(here, built_of(todo, flat_ground, fences), after)
+    _ = rebuild(edit here, after, flat_ground, fences)
+    require there is here and length(to_rebuild(there, after)) is 0
+
+define test_only_what_is_near_is_built_again():
+    edit lines = [fence(1, vec3(0, 0, 0), vec3(9, 0, 0)), fence(2, vec3(0, 0, 40), vec3(9, 0, 40)), fence(3, vec3(4, 0, 3), vec3(9, 0, 3))]
+    edit built = build(lines, flat_ground, fences)
+    require rebuild(edit built, lines, flat_ground, fences) is 0
+    lines[0] = fence(1, vec3(0, 0, 0), vec3(10, 0, 0))
+    require rebuild(edit built, lines, flat_ground, fences) is 2 and built is build(lines, flat_ground, fences)
+    require rebuild(edit built, part(lines, 0, 1), flat_ground, fences) is 1 and length(built) is 1
+
+define test_a_few_at_a_time_ends_the_same():
+    edit lines = [fence(1, vec3(0, 0, 0), vec3(9, 0, 0)), fence(2, vec3(0, 0, 40), vec3(9, 0, 40))]
+    edit built = build(lines, flat_ground, fences)
+    before = built
+    lines = lines + [fence(3, vec3(5, 0, 1), vec3(5, 0, 3)), fence(4, vec3(2, 0, 1), vec3(2, 0, 3))]
+    # The new ones first, one by one, and then the one they changed.
+    require rebuild_some(edit built, lines, flat_ground, fences, 1) is 1
+    require length(built[2].all.parts) > 1 and length(built[3].all.parts) is 0 and part(built, 0, 2) is before
+    edit calls = 1
+    loop:
+        if rebuild_some(edit built, lines, flat_ground, fences, 1) is 0: break
+        calls += 1
+    require calls is 3 and built is build(lines, flat_ground, fences)
+
+define test_what_a_hand_holds_goes_first():
+    edit built = build([fence(1, vec3(0, 0, 0), vec3(9, 0, 0)), fence(2, vec3(0, 0, 3), vec3(9, 0, 3)), fence(3, vec3(4, 0, 30), vec3(4, 0, 34))], flat_ground, fences)
+    before = built
+    # One is moved in between the two others, that are built again after it.
+    lines = [built[0].line, built[1].line, fence(3, vec3(4, 0, 1), vec3(4, 0, 2))]
+    require rebuild_held(edit built, lines, flat_ground, fences, 0, 0) is 2
+    require built[2].line is lines[2] and part(built, 0, 2) is part(before, 0, 2)
+    require rebuild_held(edit built, lines, flat_ground, fences, 1, 7) is 1 and rebuild_held(edit built, lines, flat_ground, fences, 1, 8) is 0
+    require built is build(lines, flat_ground, fences)
+
+define test_far_away_is_plain():
+    edit lines = loop i in 0 until 6: collect fence(i + 1, vec3(i * 30, 0, 0), vec3(i * 30 + 7, 0, 0))
+    edit built: list of Built = []
+    eye = vec3(0, 2, 0)
+    minds = (_line: Line, other: Line) -> truth: other.kind is not "fence"
+    # The first are made finely as there is time, and all of them are there from the start.
+    require rebuild_near(edit built, lines, flat_ground, fences, poles, eye, 40, 1, minds) is 6
+    require not built[0].plain and built[1].plain and length(built[5].all.parts) is 1
+    _ = rebuild_near(edit built, lines, flat_ground, fences, poles, eye, 40, 9, minds)
+    require rebuild_near(edit built, lines, flat_ground, fences, poles, eye, 40, 9, minds) is 0 and not built[1].plain
+    # Only what is made finely cares about a new fence beside it.
+    lines = lines + [fence(7, vec3(0, 0, 2), vec3(7, 0, 2)), fence(8, vec3(150, 0, 2), vec3(157, 0, 2))]
+    require rebuild_near(edit built, lines, flat_ground, fences, poles, eye, 40, 9, minds) is 3

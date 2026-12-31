@@ -52,7 +52,7 @@ $name"*) return 0 ;; esac; done
     # Whether an orb was changed that says how things look. Most of what flickered came with one of these.
     draws() {
         local name
-        for name in render gpu shader vista weather heaven foliage water beams flat shine tiles flaws engine; do
+        for name in render gpu shader terrain weather heaven foliage water flat flaws engine; do
             case " $ONLY" in *" $name "*) return 0 ;; esac
         done
         case "$files" in *games/bramblewick/*) return 0 ;; esac
@@ -147,7 +147,7 @@ weight() {
         screen_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 60 ;;
         screen_test:*) [ "$(uname -s)" = Linux ] && echo 340 || echo 70 ;;
         count_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 100 ;;
-        blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 310 || echo 700; } ;;
+        blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 700 || echo 1400; } ;;
         flaws_test) [ "$(uname -s)" = Linux ] && echo 260 || echo 60 ;;
         project_test) echo 150 ;; new_game_test) echo 300 ;; negative_test) echo 270 ;; project_identity_test) echo 330 ;; learn_test) echo 110 ;;
         whole_test:*) echo 210 ;; whole_test) echo 550 ;; games_test) echo 370 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;;

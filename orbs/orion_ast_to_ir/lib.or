@@ -2551,7 +2551,7 @@ define data_word_to_ir(fn_value: IRFn, scope: Scope, callee: text, args: [table]
             ids = append(ids, held.id)
         callee_name = get(args[0], "value")
         checked = callee_name is "config_packed"
-        return call_made(held, if checked then otir_mangle("config", callee_name) else callee_name, ids, if checked then made_of("Result", ["text"]) else if callee_name is "config_end" or callee_name is "config_why" then "text" else "i64")
+        return call_made(held, if checked then otir_mangle(slot_get("expby:{callee_name}", ""), callee_name) else callee_name, ids, if checked then made_of("Result", ["text"]) else if callee_name is "config_end" or callee_name is "config_why" then "text" else "i64")
     if callee is "__real":
         want = get(args[0], "value")
         one = ast_expr_to_ir(fn_value, scope, args[1])
@@ -3461,12 +3461,14 @@ define otir_reex_reaches(f: text, target: text, depth: number) -> truth:
 define refuse_empty_use(node: table):
     target = get(node, "name")
     where = otir_where(dfv_line(node), dfv_col(node))
-    if not slot_has(otir_k1("orbhere", target)):
+    # What the program asks nothing of is not in it: the driver tells what there is.
+    driver = "{slot_get_number("drv:cnum")}:{target}"
+    if not slot_has(otir_k1("orbhere", target)) and not is_orb_here(target):
         compile_error("orion: ERROR at {where} - there is no orb `{target}`")
         return
     wanted: [text] = get_list(node, "only")
     loop name in wanted:
-        edit found = slot_has(otir_k2("pub", target, name)) or slot_has(otir_k1("typename", name)) or slot_has(otir_k1("extname", name)) or slot_has(otir_k2("attop", target, name))
+        edit found = slot_has("drv:gives:{driver} {name}") or slot_has(otir_k2("pub", target, name)) or slot_has(otir_k1("typename", name)) or slot_has(otir_k1("extname", name)) or slot_has(otir_k2("attop", target, name))
         loop i in 0 until slot_int_or_zero(otir_k1("defn", name)):
             if otir_reex_reaches(target, slot_get(otir_k1("defo", name) + ":{i}"), 8):
                 found = true
@@ -3604,6 +3606,9 @@ define const_values(seen: [table]) -> [table]: loop one in seen: collect get_map
 
 # The `NAME = value` that `orb` reads. A name only one orb has is seen from
 # everywhere; of several, its own comes first, then those of the orbs it uses.
+# Is there an orb of this name, whether or not the program uses any of it?
+define is_orb_here(name: text) -> truth: slot_has("drv:here:{slot_get_number("drv:cnum")}:{name}")
+
 define consts_seen_by(orb: text, all: [table]) -> [table]:
     edit out: [table] = []
     # An orb gives many values and is asked about once.
@@ -3788,20 +3793,24 @@ define apart_calls_fn(name: text, count: number, orb: text) -> truth:
             return false
     true
 
-# A list after `use` that leaves out a type leaves out its choices too.
+# A list after `use` that leaves out a type leaves out its choices too, and a file that
+# has no `use` for that orb asks for none of them.
 define is_choice_asked(orb: text, other: text, name: text) -> truth:
-    not is_limited(orb, other) or slot_has(otir_k3("only", orb, other, name)) or slot_has(otir_k3("only", orb, other, slot_get(otir_k2("apartholder", name, other)) as text))
+    unasked = slot_has(otir_k2("onlyn", orb, other)) or slot_has("drv:wholeuse:{slot_get_number(\"drv:cnum\")}:{orb}:{other}")
+    slot_has(otir_k2("alln", orb, other)) or not unasked or slot_has(otir_k3("only", orb, other, name)) or slot_has(otir_k3("only", orb, other, slot_get(otir_k2("apartholder", name, other)) as text))
 
 # A name that the language itself answers to.
 define apart_is_ours(name: text) -> truth:
     is_builtin_name(name) or math_libm_name(name) is not ""
 
 # `scene.Thing`, `scene.load(..)`: the orb is said where the name stands, so that a file can
-# use two orbs that call something the same. A value called `scene` goes before the orb.
+# use two orbs that call something the same. A value called `scene` goes before the orb, when it is the file's own.
 define apart_says_orb(node: table, hidden: [text]) -> truth:
     if get(node, "kind") is not "Ident": return false
     from = get(node, "name")
-    slot_has(otir_k1("orbhere", from)) and otir_sees(slot_get("apart:orb"), from) and not apart_is_bound(from, hidden) and length(apart_owners("const", from)) + length(apart_owners("choice", from)) + length(apart_owners("type", from)) is 0
+    # An orb that nothing is used of was not read, but is an orb all the same.
+    is_said = if slot_has(otir_k1("orbhere", from)) then otir_sees(slot_get("apart:orb"), from) else is_orb_here(from)
+    is_said and (has(node, "is_orb") or not apart_is_bound(from, hidden) and not any(["const", "choice", "type"], (kind: text) -> truth: has(apart_owners(kind, from), slot_get("apart:orb"))))
 
 # What the orb `from` calls `name`, as it is called from here on, or "" when others may not use it.
 define apart_given(kind: text, name: text, from: text) -> text:
@@ -4292,7 +4301,8 @@ define apart_made(d: table, at: number, orb: text) -> [table]:
 #      can shadow an imported name without anyone else noticing;
 #   2. a selective import `use P (name)` - how you say WHICH orb you mean;
 #   3. a plain `use P` where P exports it - the ordinary case;
-#   4. otherwise it is not a user function at all (builtin, extern, runtime),
+#   4. what an orb imported by a list has and the list does not say, when nothing else is meant by the name;
+#   5. otherwise it is not a user function at all (builtin, extern, runtime),
 #      and passes through untouched.
 # Two imports exporting the same name is an ERROR at the call, not a silent
 # pick, and the message names the candidates. That is the whole point: an orb
@@ -4324,13 +4334,14 @@ define otir_resolve(name: text) -> text:
     edit named = 0
     edit listed = ""
     edit met: [text] = []
+    edit unsaid = 0
     ours = own_files_have("fn", name, orb)
     loop i in 0 until n_def:
         p2 = slot_get(otir_k1("defo", name) + ":{i}")
         listed = listed + " `" + p2 + "`"
         if otir_sees(orb, p2):
             by_name = slot_has(otir_k3("only", orb, p2, name))
-            # An import list also LIMITS: a name not on it is not visible.
+            # An import list says what is meant first: a name not on it gives way to all others.
             limited = is_limited(orb, p2)
             if by_name:
                 if named is 0:
@@ -4343,9 +4354,13 @@ define otir_resolve(name: text) -> text:
                     hits = hits + 1
                     pick = p2
                     met = append(met, p2)
+                if limited:
+                    unsaid = unsaid + 1
+                    if hits is 0: pick = p2
     if named is 0 and hits > 1:
         written = written_first(orb, met)
         if length(written) is 1: return slot_get(otir_k2("pub", written[0], name))
+    if hits is 0 and unsaid is 1: hits = 1
     if hits is 1:
         return slot_get(otir_k2("pub", pick, name))
     if hits > 1:
@@ -4653,7 +4668,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     vc_core = spoken_core_enum(scope, callee)
     vc_name = if vc_core is not "" then spoken_declared(callee) else callee
     vc_held = is_callable_here(fn_value, scope, callee)
-    vc_found = if vc_core is not "" then vc_core else if vc_held then "" else find_variant_enum(scope, callee)
+    vc_found = if vc_core is not "" then vc_core else if vc_held or has(node, "calls_fn") then "" else find_variant_enum(scope, callee)
     # A core variant loses to a function of yours, the same way the spoken
     # words do. `orbs/core` is in every program, so `Ok` and `Err` are names
     # nobody asked for; a file that declares its own `define Ok(v)` must keep
@@ -11165,8 +11180,9 @@ define nlam_expr_caps(node: table, bound: [text], caps: [text]) -> [text]:
         worklist = part(worklist, 0, w_n - 1)
         ck = get(cur, "kind")
         if ck is "Ident":
+            # The name of a choice, `Color.red`, is there without that, if no value is called the same.
             cn = get(cur, "name")
-            is_enum = slot_has(otir_k1("typename", cn)) and slot_get(otir_k1("typename", cn)) is "Enum"
+            is_enum = slot_has(otir_k1("typename", cn)) and slot_get(otir_k1("typename", cn)) is "Enum" and not slot_has(otir_k2("bound", slot_get("otir:lamfn"), cn))
             if not is_enum and not nlam_names_has(bound, cn) and not nlam_names_has(out, cn):
                 out = append(out, cn)
         if ck is "Binary":
@@ -13127,7 +13143,10 @@ define loose_drop(node: table, own: text):
     kind = get(node, "kind")
     if kind is "Call" or kind is "MethodCall":
         callee = get(node, if kind is "Call" then "callee" else "method")
-        answer = loose_answer(loose_decl(callee))
+        # `pond.bump(..)` says itself whose it is.
+        from = if kind is "MethodCall" and get(get_map(node, "receiver"), "kind") is "Ident" then get(get_map(node, "receiver"), "name") else ""
+        is_orbs = from is not "" and slot_has(loose_note(from, callee)) and (has(get_map(node, "receiver"), "is_orb") or not slot_has("{own}={from}"))
+        answer = loose_answer(if is_orbs then loose_note(from, callee) else loose_decl(callee))
         # What a function held in a name answers is known further on.
         if slot_has("{own}={callee}"): slot_set("loose:dropped:{otir_where(dfv_line(node), dfv_col(node))}", 1)
         if answer is not "" and not slot_has("{own}={callee}"):
@@ -17489,9 +17508,9 @@ define missing_capability(module: IRModule, name: text, declared: text, seen: te
         return ""
     f = module.functions[slot_get_number(otir_k1("fnat", name))]
     # The tools that `orbit run` lays over a program are not of its own doing.
-    has_tools = slot_has("drv:tools") and starts_with(name, "gpu__show")
+    has_tools = slot_has("drv:tools")
     loop inst in f.instructions:
-        if names_a_function(inst.op) and not (has_tools and starts_with(inst.name, "devtools__devtools")):
+        if names_a_function(inst.op) and not (has_tools and contains(inst.name, "__devtools")):
             missing = missing_capability(module, inst.name, declared, seen)
             if missing is not "":
                 return missing

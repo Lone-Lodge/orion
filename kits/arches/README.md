@@ -23,19 +23,19 @@ part:
     far = 0.2                         # behind the course, and goes by slower
 ```
 
-The game says `use tiles` and `use arches`. Edges, corners, the slab of moss, niches in high walls, flowers and bushes come by themselves, and so do
+The game says `use flat` and `use arches`. Edges, corners, the slab of moss, niches in high walls, flowers and bushes come by themselves, and so do
 the hills, the clouds and the dark plants in the front.
 
 **The parts**: `house` `arch` `column` `ruins` `tree` `bush` `agave` `flowers` `sprout` `plinth` `ring` `star` `crate` `niche` `cloud`. Each is a drawing in
 [`art`](art), 100 to a metre, whose 0, 0 is where it stands. Change one there and it is changed everywhere.
 
-All that a runner of [`tiles`](../../orbs/tiles) `can` has its move here, with dust under it and light after a dash. From high up it rolls.
+All that a runner of [`tiles`](../../orbs/flat) `can` has its move here, with dust under it and light after a dash. From high up it rolls.
 
 Its steps are heard as its feet come down, moss under `#` and stone under `%`: `steps.loud`, `steps.moss` and `steps.stone` of `WalkSteps` say how
-loud and on what, by the names of [`thuds`](../../orbs/thuds).
+loud and on what, by the names of [`thuds`](../../orbs/sound).
 
 `crate = true` is a crate to push. `hero.runs.says = "celebrate"` with `for_long` in seconds makes who runs do one of the moves of
-[`cutout`](../../orbs/cutout).
+[`cutout`](../../orbs/flat).
 
 **In the editor**, F1: Space, *Parts* has every part to put out, and the ring on one has *Large*, *Mirror* and *Far behind*. All of it is seen in
 the game while it is pointed at.
@@ -51,6 +51,6 @@ The ground is `rows` of text in the scene: `#` is stone with moss on it, `%` bar
 | | |
 |---|---|
 | the drawings | `arches_art` `new_arches_art` `ArchesArt` `has_drawing` `stand` |
-| the ground, from a map of [`tiles`](../../orbs/tiles) | `arches_kinds` `goes_deeper` `moss_on` `niches_on` `grown_on` `grown_before` with `nearest` |
+| the ground, from a map of [`tiles`](../../orbs/flat) | `arches_kinds` `goes_deeper` `moss_on` `niches_on` `grown_on` `grown_before` with `nearest` |
 | far away | `far_land` `far_land_layers` `FarLand` `arches_air` `still` |
 | who runs | `Runs` `new_runs` `runs_on` `who_runs` `shade_under` |
