@@ -829,7 +829,9 @@ define goes_as(w: Warden, part: f32) -> maybe HeldHere:
             calm = arms_calm * (1 - smooth((magnitude(flat(w.a.crowd.figures.items[w.a.id.slot].speed)) - 2) / 2))
             loop name in ["fore_l", "fore_r", "hand_l", "hand_r"]:
                 n = node_called(w.told.glb, name)
-                h.stance.places[n].turned = quat_mix(h.stance.places[n].turned, w.told.glb.nodes[n].rest.turned, calm)
+                # And the arm that has a blade in its hand hangs low, however fast he runs.
+                low = if name is "fore_r" or name is "hand_r" then max(calm, 0.6 * w.drawn) else calm
+                h.stance.places[n].turned = quat_mix(h.stance.places[n].turned, w.told.glb.nodes[n].rest.turned, low)
             some(h)
 
 # How far shut a hand at rest is, of a fist.
@@ -1234,9 +1236,13 @@ define hangs(edit w: Warden, edit held: Stance, world: Mat4, dt: f32):
     joint = (name: text) -> Vec3: mat_point(world, axis_at(grips[node_called(g, name)]))
     edit firm = w.round_it
     firm = append(firm, Round{from: joint("hips"), to: joint("chest"), thick: 0.17 * size})
+    # The iron over his shoulder blades, which comes out behind on the side where the arm swings back.
+    firm = append(firm, Round{from: mix(joint("arm_l"), hips, 0.3), to: mix(joint("arm_r"), hips, 0.3), thick: 0.17 * size})
     loop side in ["l", "r"]:
         knee = joint("shin_{side}")
-        firm = firm + [Round{from: joint("thigh_{side}"), to: knee, thick: 0.125 * size}, Round{from: knee, to: joint("foot_{side}"), thick: 0.11 * size}, Round{from: joint("arm_{side}"), to: joint("fore_{side}"), thick: 0.10 * size}]
+        ankle = joint("foot_{side}")
+        toes = joint("toes_{side}")
+        firm = firm + [Round{from: joint("thigh_{side}"), to: knee, thick: 0.125 * size}, Round{from: knee, to: ankle, thick: 0.11 * size}, Round{from: ankle, to: add(toes, scale(sub(toes, ankle), 0.5)), thick: 0.105 * size}, Round{from: joint("arm_{side}"), to: joint("fore_{side}"), thick: 0.10 * size}]
     last = if fresh or length(w.hangs.firm) is not length(firm) or length(w.hangs.tops) is not 3 then Hangs{..w.hangs, tops: tops, firm: firm, body: hips, back: back, hilt: hilt, tip: w.tip} else w.hangs
     # Steps that are always as long: the cloth is as heavy at thirty pictures a second as at a hundred. Between two pictures he goes evenly from where he was.
     passes = min(dt, 0.1)
@@ -1288,6 +1294,10 @@ define hangs_on(edit now: list of Vec3, edit was: list of Vec3, by: HangsBy):
     steep: f32 = if by.rides then 0.18 else 0.45
     aside = norm(cross(back, vec3(0, 1, 0)))
     carried = sub(by.tops[0], now[0])
+    # Where the legs could come out behind: half way down each shin, its ankle and the end of its boot. They are the last that `hangs` tells of.
+    first = length(by.firm) - 8
+    edit flung: list of Vec3 = []
+    if not by.rides: loop k in [first + 1, first + 5]: flung = flung + [mix(by.firm[k].from, by.firm[k].to, 0.5), by.firm[k].to, by.firm[k + 1].to]
     loop s in 0 until 3:
         now[s * strand] = by.tops[s]
         loop i in 1 until strand:
@@ -1338,15 +1348,37 @@ define hangs_on(edit now: list of Vec3, edit was: list of Vec3, by: HangsBy):
                 near_body = level.x * level.x + level.z * level.z < 0.36
                 if near_body and body_back < least and (i < 4 or not by.rides): p = add(p, scale(back, (least - body_back) * 0.6))
                 free = p
-                if i > 1: loop c in by.firm:
+                if i > 1 or not by.rides: loop c in by.firm:
                     p = clear_of(p, c.from, c.to, c.thick)
                     # And half way up to the one above it, so that nothing narrow comes out between them.
                     half = mix(over, p, 0.5)
                     p = add(p, sub(clear_of(half, c.from, c.to, c.thick), half))
+                    # And between two strands, where a boot that is flung up behind would come out.
+                    if s < 2:
+                        beside = n + strand
+                        middle = mix(p, now[beside], 0.5)
+                        out = sub(clear_of(middle, c.from, c.to, c.thick), middle)
+                        p = add(p, out)
+                        now[beside] = add(now[beside], out)
+                # It hangs down behind a leg that is flung back, and never on the near side of it.
+                if i > 1: loop q in flung:
+                    p = add(p, scale(back, behind_leg(p, q, back, aside, size)))
+                    if s < 2:
+                        beside = n + strand
+                        out = behind_leg(mix(p, now[beside], 0.5), q, back, aside, size)
+                        p = add(p, scale(back, out))
+                        now[beside] = add(now[beside], scale(back, out))
                 # Wool does not slide on what it lies on, but goes along with it.
                 if distance(free, p) > 0.0005: was[n] = mix(was[n], sub(p, carried), 0.4)
                 p.y = max(p.y, by.ground + 0.05)
                 now[n] = p
+
+# How much farther back something must be to hang behind the leg at `q`, when it is right behind it and not far over it.
+define behind_leg(p: Vec3, q: Vec3, back: Vec3, aside: Vec3, size: f32) -> f32:
+    thick = 0.13 * size
+    off = sub(p, q)
+    wide = abs(dot(off, aside))
+    if wide > thick or off.y > thick then 0 else max(thick * (1 - 0.5 * wide / thick) - dot(off, back), 0) * 0.85
 
 # Out of a rod from `a` to `b` that is `thick` from its middle.
 define clear_of(p: Vec3, a: Vec3, b: Vec3, thick: f32) -> Vec3:
