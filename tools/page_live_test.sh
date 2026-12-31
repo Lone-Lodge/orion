@@ -45,7 +45,7 @@ define paint(_g: Game, art: Art, _s: Screen) -> Art:
     art
 
 define main():
-    play(title: "Drift", scene: embed "drift.scene" as Scene<Parts>, file: "drift.scene", fresh: () -> Game: Game{at: 0, speed: 1, seen: []}, stand: stand, has_now: has_now, step: step, prepare: prepare, draw: paint)
+    play_game(title: "Drift", scene: embed "drift.scene" as Scene<Parts>, file: "drift.scene", fresh: () -> Game: Game{at: 0, speed: 1, seen: []}, stand: stand, has_now: has_now, step: step, prepare: prepare, draw: paint)
 END
 
 # What `orbit ask` is told may be left out.

@@ -1,9 +1,9 @@
 # water
 
 Water that runs over the ground, finds its way, carries what floats and brings down what does
-not hold. It meets the ground through a function, walls through [`fracture`](../../fracture/README.md)
-and everything loose through [`physics`](../../physics/README.md), and is drawn with
-[`render`](../../render/README.md).
+not hold. It meets the ground through a function, walls through [`fracture`](../../physics/docs/fracture.md)
+and everything loose through [`physics`](../../physics/docs/physics.md), and is drawn with
+[`render`](../../render/docs/render.md).
 
 ```orion
 edit w = new_water(vec3(-32, 0, -32), 128, 128, 0.5, (p: Vec3) -> f32: high_at(land, p))
