@@ -24,6 +24,7 @@ const NATIVE_ONLY = [
   'test_5_udp_any_bytes.or',
   'test_42_async_interleave.or',
   'test_42_a_command_is_fed.or',
+  'test_42_net_sleeper_wakes.or',
   'test_42_async_native.or',
   'test_42_capture_all_of_it.or',
   'test_42_delimited_resume.or',
