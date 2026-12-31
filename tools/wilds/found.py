@@ -10,13 +10,16 @@ from scipy.spatial import cKDTree
 
 class Found:
     """The corners, triangles and pictures of a .glb, with its height along y and its face towards z, as tall as `tall` metres. What is `beside` it, as a sword, is not
-    reckoned with where its middle is and how tall it is. `fine`: what keeps so many times more of its triangles than all else."""
+    reckoned with where its middle is and how tall it is. `fine`: what keeps so many times more of its triangles than all else. `as_bound`: as it was when its own bones were put in,
+    and not in the pose it was left in. `upside_down`: some hang so."""
 
-    def __init__(self, path, tall, without=(), only=(), most=0, beside=(), fine={}):
+    def __init__(self, path, tall, without=(), only=(), most=0, beside=(), fine={}, as_bound=False, upside_down=False):
         import bpy, json, struct
         raw = open(path, "rb").read(); n = struct.unpack("<I", raw[12:16])[0]; self.j, self.bin = json.loads(raw[20:20 + n]), raw[28 + n:]
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.import_scene.gltf(filepath=path)
+        for o in bpy.context.scene.objects:
+            if as_bound and o.type == "ARMATURE": o.data.pose_position = "REST"
         bpy.context.view_layer.update()
         self.sheets, self.names, seen = [], [], {}
         V, F, U, N, M = [], [], [], [], []
@@ -45,11 +48,16 @@ class Found:
             V.append(v); F.append(t + first); U.append(uv.reshape(-1, 2)[li].reshape(-1, 3, 2)); N.append(n[li].reshape(-1, 3, 3)); M.append(np.array(where)[mi]); first += len(v)
         swap = lambda x: np.stack([x[..., 0], x[..., 2], -x[..., 1]], -1)
         v, self.t, self.uv, n, self.m = swap(np.concatenate(V)), np.concatenate(F), np.concatenate(U), swap(np.concatenate(N)), np.concatenate(M)
+        if upside_down: v, n = v * [-1, -1, 1], n * [-1, -1, 1]
         own = v[np.unique(self.t[~np.isin(self.m, [i for i, n in enumerate(self.names) if any(w in n for w in beside)])])]; low, high = own.min(0), own.max(0)
-        self.size = tall / (high[1] - low[1]); self.off = np.array([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2])
+        self.tall = tall; self.size = tall / (high[1] - low[1]); self.off = np.array([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2])
         self.v = (v - self.off) * self.size
         self.n = n / np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-9)
         del self.bin
+
+    def keeps(self, those):
+        """Only the triangles in `those` are left."""
+        self.t, self.uv, self.n, self.m = self.t[those], self.uv[those], self.n[those], self.m[those]
 
     def pictures_of(self, name):
         """Its colours, facings, and how rough and how metal it is: each a picture, or one number where it has none."""
@@ -205,7 +213,7 @@ def boned(f, found, where, wide={}, aims={}):
     the height: across, up and ahead. A bone whose name is not there stays put. `aims` says which way what a hand holds points, for "_l" or "_r":
     the mannequin holds everything straight ahead."""
     from figures import NAMES, UP, INDEX
-    tall = found.v[:, 1].max(); here = f.rest.copy(); limb = lambda n: n[:-2] if n[-2:] in ("_l", "_r") else n
+    tall = found.tall; here = f.rest.copy(); limb = lambda n: n[:-2] if n[-2:] in ("_l", "_r") else n
     for n in NAMES:
         # A name with its side goes before one without: not everybody stands alike on both.
         k = where.get(n, where.get(limb(n)))
