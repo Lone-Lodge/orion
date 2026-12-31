@@ -42,10 +42,19 @@ corner and the map tell where to go. It is written in [`darkwood.quests`](darkwo
 is [`darkwood.talents`](darkwood.talents), and what he can carry [`darkwood.goods`](darkwood.goods).
 
 **What one hears.** Each place has an air of its own, and one goes softly over into the next: the sough of the firs and small birds in the wood, open wind
-on the look-out, crickets at dusk, and many voices in the market. They are boxes in [`start.scene`](scenes/start.scene), and so is the mix: F1 in the game shows both. What moves and
+on the look-out, wind and crows over the snow, and many voices in the market. They are boxes in [`start.scene`](scenes/start.scene), and so is the mix: F1 in the game shows both. What moves and
 what happens is in [`heard.or`](heard.or): the horse and its harness, wolves that howl far off, owls and crows, the battle, the smith, and a band in the inn. The music
 ([`darkwood.tune`](darkwood.tune)) is calm, tells of danger, and rises when there are blows near.
 
 **6 shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
 
 The world is the kit [`wildwood`](../../kits/wildwood). It takes a strong card.
+
+The iron in `iron.ogg` is recorded, all CC0 and by way of the collection FSD50K, and `tools/calls.py` cuts it:
+
+| | recording | by |
+|---|---|---|
+| `anvil` | freesound.org/s/386105, freesound.org/s/386106, freesound.org/s/386100 | ldezem |
+| `swords` | freesound.org/s/326782, freesound.org/s/326795, freesound.org/s/326800, freesound.org/s/326838, freesound.org/s/326841, freesound.org/s/326848, freesound.org/s/326850, freesound.org/s/326851 | JohnBuhr |
+| `harness` | freesound.org/s/127555 | romulofs |
+| `bell` | freesound.org/s/219047 | JarredGibb |

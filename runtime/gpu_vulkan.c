@@ -1186,11 +1186,12 @@ static VkResult work_made(const thing *t, VkPipeline *made) {
 
 /* The driver takes up to a second for a shader it has not seen, and a game has a hundred.
  * They are made on threads of their own while the program goes on, and waited for when they
- * are used. One that nobody has begun by then is made by the one who waits, and one that is `wanted` goes before the rest. */
-struct making { thing of; int bright, begun, done, wanted; VkResult said; VkPipeline made; making *next; };
+ * are used. One that nobody has begun by then is made by the one who waits, and one that is `wanted` goes before the rest.
+ * What a look is not said to be for may still be asked of it, so that is made too, but `later`: one at a time, when the program has begun. */
+struct making { thing of; int bright, begun, done, wanted, later, elsewhere; VkResult said; VkPipeline made; making *next; };
 #define MAKERS 8
 static making *making_first, *making_last;
-static int makers, making_ends;
+static int makers, making_ends, making_later, program_begins;
 #ifdef _WIN32
 static HANDLE maker[MAKERS];
 static SRWLOCK making_lock = SRWLOCK_INIT;
@@ -1248,18 +1249,22 @@ static void *maker_works(void *unused) {
     (void)unused;
     MAKING_LOCK();
     while (!making_ends) {
-        making *it = making_first;
+        making *it = NULL;
+        for (making *other = making_first; other; other = other->next)
+            if (other->wanted && !other->begun) {
+                it = other;
+                break;
+            } else if (!it && (!other->later || (!program_begins && !making_later))) it = other;
         if (!it) {
             MAKING_WAIT();
             continue;
         }
-        for (making *other = it; other; other = other->next)
-            if (other->wanted && !other->begun) {
-                it = other;
-                break;
-            }
         making_leaves(it);
-        if (!it->begun) pipeline_make(it);
+        if (it->begun) continue;
+        int later = it->later && !it->wanted;
+        making_later += later;
+        pipeline_make(it);
+        making_later -= later;
     }
     MAKING_GIVE();
     return 0;
@@ -1304,11 +1309,12 @@ static void makers_end(void) {
     makers = 0;
 }
 
-static making *pipeline_begin(const thing *t, int bright) {
+static making *pipeline_begin(const thing *t, int bright, int later) {
     making *it = calloc(1, sizeof *it);
     if (!it) must(VK_ERROR_OUT_OF_HOST_MEMORY, "keep more");
     it->of = *t;
     it->bright = bright;
+    it->later = later;
     if (!makers) makers_begin();
     MAKING_LOCK();
     if (making_first) making_last->next = it;
@@ -1356,9 +1362,14 @@ i64 gpu_look(const char *corners_text, const char *pixels_text, const void *corn
     call_it(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)(uintptr_t)t->pixel, "%s", t->name);
     call_it(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)(uintptr_t)t->holes, "%s, only where it is empty", t->name);
     /* What is deep is never drawn flat, and what covers all it is drawn on mostly comes first there. */
+    int held = (how & LOOK_HELD) != 0;
     for (int i = 0; i < 4; i++)
-        if (how & LOOK_DEEP ? i < 2 : i > 1 || !(how & LOOK_PLAIN)) t->pipelines[i] = pipeline_begin(t, i);
-    if (how & LOOK_DEEP && how & LOOK_PLAIN && !(how & (LOOK_ON_LIGHT | LOOK_ON_USUAL))) t->pipelines[ON_DEPTH] = pipeline_begin(t, ON_DEPTH);
+        if (how & LOOK_DEEP ? i < 2 : i > 1 || !(how & LOOK_PLAIN)) {
+            int elsewhere = how & (i & 1 ? LOOK_ON_USUAL : LOOK_ON_LIGHT) || (i < 2 && !(how & LOOK_DEEP));
+            t->pipelines[i] = pipeline_begin(t, i, held || elsewhere);
+            t->pipelines[i]->elsewhere = elsewhere;
+        }
+    if (how & LOOK_DEEP && how & LOOK_PLAIN && !(how & (LOOK_ON_LIGHT | LOOK_ON_USUAL))) t->pipelines[ON_DEPTH] = pipeline_begin(t, ON_DEPTH, held);
     return id;
 }
 
@@ -1369,7 +1380,7 @@ i64 gpu_work(const char *text, const void *words, const char *shapes) {
     layout_make(t, shapes);
     t->vertex = module_of(words);
     call_it(VK_OBJECT_TYPE_SHADER_MODULE, (uint64_t)(uintptr_t)t->vertex, "%s", t->name);
-    t->pipelines[0] = pipeline_begin(t, 0);
+    t->pipelines[0] = pipeline_begin(t, 0, 0);
     return id;
 }
 
@@ -1481,13 +1492,15 @@ i64 gpu_clear(double r, double g, double b, double a, i64 once) {
     return 0;
 }
 
-/* Whether all that a look needs is made, so that nobody waits for it. */
+/* Whether a look is made for what it is said to be drawn on, so that nobody waits for it. One that is `held` is made from now on. */
 i64 gpu_made(i64 id) {
     int all = 1;
     MAKING_LOCK();
     for (int i = 0; i < 7; i++) {
         making *it = thing_at(id)->pipelines[i];
-        if (it && !it->done) all = 0;
+        if (!it || it->done || it->elsewhere) continue;
+        all = 0;
+        if (it->later) it->later = 0, MAKING_TELL();
     }
     MAKING_GIVE();
     return all;
@@ -1568,7 +1581,7 @@ static void draw_ready(i64 look, double corners) {
     int alone = thing_at(target)->bright == DEEP_ALONE;
     if (alone && !(t->how & LOOK_DEEP)) must((VkResult)-3, "draw on a picture of depth with a look that is not `deep`");
     int kind = alone ? ON_DEPTH : thing_at(target)->bright + (thing_at(target)->smooth ? 4 : pass_flat ? 2 : 0);
-    if (!t->pipelines[kind]) t->pipelines[kind] = pipeline_begin(t, kind);
+    if (!t->pipelines[kind]) t->pipelines[kind] = pipeline_begin(t, kind, 0);
     pvkCmdBindPipeline(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_of(t->pipelines[kind]));
     pvkCmdBindDescriptorSets(commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, t->layout, 0, 1, &set, 0, NULL);
 }
@@ -1851,6 +1864,7 @@ i64 gpu_begin(i64 w, i64 h) {
 
 /* The picture is done: onto the window with it. */
 static void show_picture(void);
+static void besides_shown(void);
 /* Whether it is time for a picture of something else, and one can be made here: nothing is half drawn, and nothing lent that would be gone after it. */
 static int may_stand_aside(void) { return rehearsing ? !lent_before : target == screen_picture && !has_lent; }
 i64 gpu_may_rest(void) { return may_stand_aside() && ms_now() - shown_at > 20; }
@@ -1873,10 +1887,16 @@ i64 gpu_step_back(i64 w, i64 h) {
     has_lent = aside.has_lent;
     return 0;
 }
-/* Here the screen sets the pace of what is shown. With `ms` it waits so long, or until one more shader is there. */
+/* Here the screen sets the pace of what is shown. With `ms` it waits so long, or until one more shader is there, and below 0 the program has begun. */
 i64 gpu_rest(i64 ms) {
-    if (ms <= 0) return 1;
+    if (!ms) return 1;
     MAKING_LOCK();
+    if (ms < 0) {
+        program_begins = 0;
+        MAKING_TELL();
+        MAKING_GIVE();
+        return 1;
+    }
     MAKING_WAIT_MS(ms);
     MAKING_GIVE();
     return 1;
@@ -1888,7 +1908,7 @@ static int rehearsed_count;
 static int kind_comes(i64 id, int kind) {
     thing *t = thing_at(id);
     if (t->kind != THING_LOOK && t->kind != THING_WORK) return 0;
-    if (!t->pipelines[kind]) t->pipelines[kind] = pipeline_begin(t, kind);
+    if (!t->pipelines[kind]) t->pipelines[kind] = pipeline_begin(t, kind, 0);
     making *it = t->pipelines[kind];
     MAKING_LOCK();
     it->wanted = 1;
@@ -1922,6 +1942,7 @@ i64 gpu_rehearse(i64 on) {
     if (on) rehearsed_count = 0, lent_before = has_lent;
     else has_lent = lent_before, target = screen_picture;
     rehearsing = on != 0;
+    program_begins = 1;
     return 1;
 }
 static int is_let_be;
@@ -1929,6 +1950,7 @@ static int is_let_be;
 i64 gpu_let_be(void) { is_let_be = 1; return 0; }
 i64 gpu_show(void) {
     TIMED(handing, show_picture());
+    besides_shown();
     shown_at = ms_now();
     marked(MARK_SHOWN);
     is_let_be = 0;
@@ -1986,6 +2008,164 @@ static void show_picture(void) {
     r = WAIT(pvkQueuePresentKHR(queue, &show));
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_ERROR_SURFACE_LOST_KHR || (r == VK_SUBOPTIMAL_KHR && !TURNED_BY_SYSTEM)) swap_width = 0;
     else must(r, "show pictures in the window");
+}
+
+/* ---- Windows beside the first ----
+ * Each has pictures of its own and is handed one only when there is something new in it. Nothing here waits: one whose turn it is
+ * not is asked again in the next picture, so that a window on a slower screen does not hold up the game. */
+typedef struct {
+    VkSurfaceKHR surface;
+    VkSwapchainKHR chain;
+    VkImage images[16];
+    VkSemaphore done[16], ready;
+    VkFence fence;
+    VkCommandPool pool;
+    VkCommandBuffer list;
+    uint32_t count, wide, high;
+    VkFormat format;
+    i64 wants;       /* the picture it is to show */
+    int is_bad;
+} side_shown;
+static side_shown besides[SIDES + 1];
+
+static void beside_pictures_end(side_shown *b) {
+    for (uint32_t i = 0; i < b->count; i++) if (b->done[i]) pvkDestroySemaphore(device, b->done[i], NULL), b->done[i] = VK_NULL_HANDLE;
+    if (b->chain) pvkDestroySwapchainKHR(device, b->chain, NULL);
+    b->chain = VK_NULL_HANDLE;
+    b->count = 0;
+}
+
+static void beside_ends(int n) {
+    side_shown *b = &besides[n];
+    if (device && b->surface) {
+        pvkDeviceWaitIdle(device);
+        beside_pictures_end(b);
+        if (b->ready) pvkDestroySemaphore(device, b->ready, NULL);
+        if (b->fence) pvkDestroyFence(device, b->fence, NULL);
+        if (b->pool) pvkDestroyCommandPool(device, b->pool, NULL);
+        pvkDestroySurfaceKHR(instance, b->surface, NULL);
+    }
+    memset(b, 0, sizeof *b);
+}
+
+#ifdef __ANDROID__
+static int beside_begins(side_shown *b, int n) { (void)b, (void)n; return 0; }
+#else
+static int beside_begins(side_shown *b, int n) {
+#ifdef _WIN32
+    PFN_vkCreateWin32SurfaceKHR open = (PFN_vkCreateWin32SurfaceKHR)driver()(instance, "vkCreateWin32SurfaceKHR");
+    VkWin32SurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR, NULL, 0, (HINSTANCE)wnd_handle(0), (HWND)orion_sides[n].handle};
+#else
+    PFN_vkCreateXlibSurfaceKHR open = (PFN_vkCreateXlibSurfaceKHR)driver()(instance, "vkCreateXlibSurfaceKHR");
+    VkXlibSurfaceCreateInfoKHR where = {VK_STRUCTURE_TYPE_XLIB_SURFACE_CREATE_INFO_KHR, NULL, 0, (Display *)wnd_handle(0), (Window)orion_sides[n].handle};
+#endif
+    VkBool32 can = VK_FALSE;
+    if (!open || open(instance, &where, NULL, &b->surface) != VK_SUCCESS) return 0;
+    if (pvkGetPhysicalDeviceSurfaceSupportKHR(physical, family, b->surface, &can) != VK_SUCCESS || !can) return 0;
+    VkSemaphoreCreateInfo sign = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, NULL, 0};
+    VkFenceCreateInfo fence = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, NULL, VK_FENCE_CREATE_SIGNALED_BIT};
+    VkCommandPoolCreateInfo pool = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, family};
+    must(pvkCreateSemaphore(device, &sign, NULL, &b->ready), "show pictures in a window");
+    must(pvkCreateFence(device, &fence, NULL, &b->fence), "show pictures in a window");
+    must(pvkCreateCommandPool(device, &pool, NULL, &b->pool), "show pictures in a window");
+    VkCommandBufferAllocateInfo one = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, b->pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
+    must(pvkAllocateCommandBuffers(device, &one, &b->list), "show pictures in a window");
+    return 1;
+}
+#endif
+
+static int beside_pictures(side_shown *b, int n) {
+    VkSurfaceCapabilitiesKHR can;
+    if (pvkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, b->surface, &can) != VK_SUCCESS) return 0;
+    uint32_t w = can.currentExtent.width == UINT32_MAX ? (uint32_t)orion_sides[n].wide : can.currentExtent.width;
+    uint32_t h = can.currentExtent.height == UINT32_MAX ? (uint32_t)orion_sides[n].high : can.currentExtent.height;
+    if (!w || !h) return 0;
+    if (b->chain && b->wide == w && b->high == h) return 1;
+    pvkDeviceWaitIdle(device);
+    beside_pictures_end(b);
+    VkSurfaceFormatKHR formats[64];
+    uint32_t many = 64;
+    pvkGetPhysicalDeviceSurfaceFormatsKHR(physical, b->surface, &many, formats);
+    VkSurfaceFormatKHR format = formats[0];
+    for (uint32_t i = 0; i < many; i++)
+        if (formats[i].format == VK_FORMAT_B8G8R8A8_UNORM || formats[i].format == VK_FORMAT_R8G8B8A8_UNORM) { format = formats[i]; break; }
+    /* The newest picture and not the next in a line. */
+    VkPresentModeKHR modes[16], best = VK_PRESENT_MODE_FIFO_KHR;
+    many = 16;
+    if (pvkGetPhysicalDeviceSurfacePresentModesKHR(physical, b->surface, &many, modes) >= 0)
+        for (uint32_t i = 0; i < many; i++) if (modes[i] == VK_PRESENT_MODE_MAILBOX_KHR) best = modes[i];
+    VkSwapchainCreateInfoKHR info = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
+    info.surface = b->surface;
+    info.minImageCount = can.minImageCount + 1;
+    if (can.maxImageCount && info.minImageCount > can.maxImageCount) info.minImageCount = can.maxImageCount;
+    info.imageFormat = format.format;
+    info.imageColorSpace = format.colorSpace;
+    info.imageExtent = (VkExtent2D){w, h};
+    info.imageArrayLayers = 1;
+    info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    info.preTransform = can.currentTransform;
+    info.compositeAlpha = can.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR : VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+    info.presentMode = best;
+    info.clipped = VK_TRUE;
+    if (pvkCreateSwapchainKHR(device, &info, NULL, &b->chain) != VK_SUCCESS) return b->chain = VK_NULL_HANDLE, 0;
+    b->count = 16;
+    must(pvkGetSwapchainImagesKHR(device, b->chain, &b->count, b->images), "show pictures in a window");
+    VkSemaphoreCreateInfo sign = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, NULL, 0};
+    for (uint32_t i = 0; i < b->count; i++) must(pvkCreateSemaphore(device, &sign, NULL, &b->done[i]), "show pictures in a window");
+    b->wide = w, b->high = h;
+    return 1;
+}
+
+/* The window `which` is to show `picture` from now on. It has the same content until this is said again. With 0: is it there already? */
+i64 gpu_show_beside(i64 which, i64 picture) {
+    if (which < 1 || which > SIDES || !orion_sides[which].is_open || !surface) return 0;
+    side_shown *b = &besides[which];
+    orion_side_ends = beside_ends;
+    if (!picture) return b->surface && !b->wants && !b->is_bad;
+    if (b->is_bad) return 0;
+    if (!b->surface && !beside_begins(b, (int)which)) return b->is_bad = 1, 0;
+    b->wants = picture;
+    return 1;
+}
+
+static void beside_to(VkCommandBuffer list, VkImage image, VkImageLayout from, VkImageLayout to) {
+    VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+                              from, to, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+    pvkCmdPipelineBarrier(list, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+}
+
+/* After the picture of the first is sent, which what they show was drawn in. */
+static void besides_shown(void) {
+    for (int n = 1; n <= SIDES; n++) {
+        side_shown *b = &besides[n];
+        if (!b->wants || !b->surface || orion_sides[n].hidden) continue;
+        if (!row_is(b->wants)) { b->wants = 0; continue; }
+        if (pvkWaitForFences(device, 1, &b->fence, VK_TRUE, 0) != VK_SUCCESS || !beside_pictures(b, n)) continue;
+        uint32_t which;
+        VkResult r = pvkAcquireNextImageKHR(device, b->chain, 0, b->ready, VK_NULL_HANDLE, &which);
+        if (r == VK_NOT_READY || r == VK_TIMEOUT) continue;
+        if (r == VK_ERROR_OUT_OF_DATE_KHR) b->wide = 0;
+        if (r < 0) continue;
+        thing *t = thing_at(b->wants);
+        pvkResetFences(device, 1, &b->fence);
+        VkCommandBufferBeginInfo begins = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, NULL};
+        must(pvkBeginCommandBuffer(b->list, &begins), "show pictures in a window");
+        beside_to(b->list, b->images[which], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        beside_to(b->list, t->image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+        VkImageBlit part = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)t->width, (int32_t)t->height, 1}},
+                            {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {(int32_t)b->wide, (int32_t)b->high, 1}}};
+        pvkCmdBlitImage(b->list, t->image, VK_IMAGE_LAYOUT_GENERAL, b->images[which], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &part, VK_FILTER_LINEAR);
+        beside_to(b->list, b->images[which], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        beside_to(b->list, t->image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL);
+        must(pvkEndCommandBuffer(b->list), "show pictures in a window");
+        VkPipelineStageFlags stage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        VkSubmitInfo work = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 1, &b->ready, &stage, 1, &b->list, 1, &b->done[which]};
+        must(pvkQueueSubmit(queue, 1, &work, b->fence), "show pictures in a window");
+        VkPresentInfoKHR show = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &b->done[which], 1, &b->chain, &which, NULL};
+        r = pvkQueuePresentKHR(queue, &show);
+        if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) { b->wide = 0; if (r < 0) continue; }
+        b->wants = 0;
+    }
 }
 
 /* ---- Beginning and end ---- */
@@ -2218,6 +2398,7 @@ i64 gpu_close(void) {
         free(m->sets);
         memset(m, 0, sizeof *m);
     }
+    for (int i = 1; i <= SIDES; i++) beside_ends(i);
     for (int i = 0; i < 16; i++)
         if (swap_done[i]) pvkDestroySemaphore(device, swap_done[i], NULL);
     if (swapchain) pvkDestroySwapchainKHR(device, swapchain, NULL);

@@ -25,7 +25,7 @@ draw_scene(edit r, v, square.copies)
 edit m = new_materials(1024, fair_materials(0) + vale_materials(0) + bulwark_materials(0) + town_materials(0))
 load_materials(edit m)
 town = burgh(m, 7)
-draw_scene(edit r, v, [bulwark(ring, m)] + town.copies)
+draw_scene(edit r, v, bulwark(ring, m) + town.copies)
 ```
 
 - **`burgh` is a whole town in two levels**: a street from the gate, a square with a fountain and a market, lanes along the wall, and stairs

@@ -1,7 +1,7 @@
 # detail - a mesh with any number of triangles, cut in pieces to be drawn as finely as it is
 # seen.
 #
-#   Piece  Detail  in_pieces  crown_in_pieces  for_afar  is_fine_for  pieces_for  without_small
+#   DetailPiece  Detail  in_pieces  crown_in_pieces  for_afar  is_fine_for  pieces_for  without_small  in_dots  only_seen
 #   Bend  Halved  halved
 #
 # A piece holds at most 128 triangles. Four pieces that lie together are made into two that
@@ -18,12 +18,12 @@ use shape
 # `made_off` is how far it is from the mesh, in the lengths of the mesh, and `left_off` how
 # far what comes instead of it is, each with a ball to count from: those are the same for
 # all that are changed at once, so that they are. 64 bytes, as a card wants it.
-public type Piece: at: Vec3, reach: f32, made_at: Vec3, made_reach: f32, left_at: Vec3, left_reach: f32, made_off: f32, left_off: f32, count: u32, level: u32
+public type DetailPiece: at: Vec3, reach: f32, made_at: Vec3, made_reach: f32, left_at: Vec3, left_reach: f32, made_off: f32, left_off: f32, count: u32, level: u32
 
 # `faces` holds 128 for each piece; the last ones of a piece that has fewer are only a point.
 # `slides` is where each corner is when what comes instead of its piece takes over, so that one form glides into
 # the next and nobody sees it change. It may be shorter than `corners`: the rest stay where they are.
-public type Detail: corners: list of Corner, faces: list of Face, pieces: list of Piece, slides: list of Vec3
+public type Detail: corners: list of Corner, faces: list of Face, pieces: list of DetailPiece, slides: list of Vec3
 
 public in_a_piece = 128
 
@@ -62,7 +62,7 @@ public define for_afar(d: Detail, off: f32) -> Detail:
     edit new_of: list of i32 = loop _c in d.corners: collect -1 as i32
     slid = length(d.slides)
     loop i, p in d.pieces where p.left_off > off:
-        out.pieces = append(out.pieces, Piece{..p, made_off: if p.made_off <= off then 0 else p.made_off})
+        out.pieces = append(out.pieces, DetailPiece{..p, made_off: if p.made_off <= off then 0 else p.made_off})
         loop f in i * in_a_piece until (i + 1) * in_a_piece:
             t = d.faces[f]
             loop id in [t.a as number, t.b as number, t.c as number]:
@@ -81,7 +81,7 @@ public type Bundle: at: Vec3, reach: f32, far_at: Vec3, far_reach: f32, made_off
 public in_a_bundle = 32
 
 # One for every 32 pieces, and one for those that are left.
-public define bundles_of(pieces: list of Piece) -> list of Bundle:
+public define bundles_of(pieces: list of DetailPiece) -> list of Bundle:
     example length(bundles_of(in_pieces(box_mesh(vec3(1, 1, 1))).pieces)) is 1
     loop n in 0 until (length(pieces) + in_a_bundle - 1) // in_a_bundle:
         mine = part(pieces, n * in_a_bundle, min(n * in_a_bundle + in_a_bundle, length(pieces)))
@@ -125,7 +125,7 @@ define steps_off(off: f32) -> f32:
 # How many of the first pieces are enough there, after `in_bundles(d, off)`.
 public define enough_for(bundled: Detail, off: f32) -> number:
     example enough_for(in_bundles(in_pieces(box_mesh(vec3(1, 1, 1))), 1), 1) is 1
-    length(keep(bundled.pieces, (p: Piece) -> truth: p.left_off > off))
+    length(keep(bundled.pieces, (p: DetailPiece) -> truth: p.left_off > off))
 
 # --- Cutting ---
 
@@ -783,7 +783,7 @@ define add_pieces(edit d: Detail, faces: list of Face, made: maybe Ball, off: f3
         since = choose made:
             some(b) then b
             none then own
-        d.pieces = append(d.pieces, Piece{at: own.at, reach: own.reach, made_at: since.at, made_reach: since.reach, left_at: since.at, left_reach: since.reach, made_off: off, left_off: never, count: count as u32, level: level as u32})
+        d.pieces = append(d.pieces, DetailPiece{at: own.at, reach: own.reach, made_at: since.at, made_reach: since.reach, left_at: since.at, left_reach: since.reach, made_off: off, left_off: never, count: count as u32, level: level as u32})
 
 # Cuts a mesh in pieces and leaves them as they are, for what cannot be made coarser without being seen, as a wall of loose
 # stones: the card still leaves out those that nobody sees. It is fast enough for what somebody builds while the game runs.
@@ -819,6 +819,102 @@ public define without_small(m: Mesh, size: f32) -> Mesh:
         wide = sub(high[r], low[r])
         middle = max(min(wide.x, wide.y), min(max(wide.x, wide.y), wide.z))
         if middle < size: continue
+        loop id in [f.a as number, f.b as number, f.c as number]:
+            if new_of[id] >= 0: continue
+            new_of[id] = length(corners) as i32
+            corners = append(corners, m.corners[id])
+        faces = append(faces, Face{a: new_of[f.a] as u32, b: new_of[f.b] as u32, c: new_of[f.c] as u32})
+    Mesh{corners: corners, faces: faces}
+
+# A mesh with its corners moved to the nearest of places `size` apart, without the faces that are nothing after it and those that came to
+# lie on another. Nothing moves farther than nine tenths of `size`: for what is so far off that this is less than a pixel.
+public define in_dots(m: Mesh, size: f32) -> Mesh:
+    example length(in_dots(box_mesh(vec3(3, 3, 3)), 0.5).faces) is 12
+    example length(in_dots(box_mesh(vec3(3, 0.1, 0.1)), 0.5).faces) is 0
+    edit laid = m
+    laid.corners = loop c in m.corners: collect Corner{..c, at: vec3(round(c.at.x / size) * size, round(c.at.y / size) * size, round(c.at.z / size) * size)}
+    place = places_of(laid.corners)
+    # Those that share their lowest place stand in a row, `next` after `next`.
+    edit first: list of i32 = loop _c in m.corners: collect -1 as i32
+    edit next: list of i32 = loop _f in m.faces: collect -1 as i32
+    edit kept: list of truth = loop _f in m.faces: collect false
+    loop i, f in m.faces:
+        a = place[f.a] as number
+        b = place[f.b] as number
+        c = place[f.c] as number
+        if a is b or b is c or a is c: continue
+        least = min(a, min(b, c))
+        edit k = first[least] as number
+        edit is_new = true
+        loop while k >= 0 and is_new:
+            o = m.faces[k]
+            if place[o.a] + place[o.b] + place[o.c] is a + b + c and max(place[o.a], max(place[o.b], place[o.c])) is max(a, max(b, c)): is_new = false
+            k = next[k] as number
+        if not is_new: continue
+        kept[i] = true
+        next[i] = first[least]
+        first[least] = i as i32
+    faces_of(laid, kept)
+
+# A mesh without the faces nobody sees from outside and from afar: what is inside a house, under it, or against the wall of another.
+# `size` is how large a dot is there, in the lengths of the mesh. It is looked at from all round, from low down to high up, and a
+# face smaller than a dot stays when it is no more than two dots behind the first thing seen. For what one can never be in the middle of when it is drawn.
+public define only_seen(m: Mesh, size: f32) -> Mesh:
+    example length(only_seen(box_mesh(vec3(3, 3, 3)), 0.1).faces) is 10
+    edit seen: list of truth = loop _f in m.faces: collect false
+    loop row, up in [0.02, 0.3, 0.8]:
+        loop k in 0 until 12:
+            turned = (k + row * 0.33) * 0.523599
+            seen_along(edit seen, m, vec3(cos(turned) * cos(up), 0 - sin(up), sin(turned) * cos(up)), size)
+    faces_of(m, seen)
+
+# Marks those faces of a mesh that one sees as one looks along `ahead`.
+define seen_along(edit seen: list of truth, m: Mesh, ahead: Vec3, size: f32):
+    if length(m.faces) is 0: return
+    aside = norm(cross(vec3(0, 1, 0), ahead))
+    over = cross(ahead, aside)
+    edit at: list of Vec3 = loop c in m.corners: collect vec3(dot(c.at, aside) / size, dot(c.at, over) / size, dot(c.at, ahead))
+    edit low = at[0]
+    edit high = at[0]
+    loop p in at:
+        low = vec3(min(low.x, p.x), min(low.y, p.y), 0)
+        high = vec3(max(high.x, p.x), max(high.y, p.y), 0)
+    across = to_whole(high.x - low.x) + 2
+    edit first: list of f32 = loop _i in 0 until across * (to_whole(high.y - low.y) + 2): collect 1000000000
+    loop again in [false, true]:
+        loop i, f in m.faces:
+            # What is turned away hides others, and is itself seen from the other side.
+            if again and (seen[i] or dot(add(m.corners[f.a].facing, add(m.corners[f.b].facing, m.corners[f.c].facing)), ahead) > 0): continue
+            a = sub(at[f.a], low)
+            b = sub(at[f.b], low)
+            c = sub(at[f.c], low)
+            whole = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+            from_x = to_whole(floor(min(a.x, min(b.x, c.x)) + 0.5))
+            until_x = to_whole(floor(max(a.x, max(b.x, c.x)) + 0.5))
+            from_y = to_whole(floor(min(a.y, min(b.y, c.y)) + 0.5))
+            until_y = to_whole(floor(max(a.y, max(b.y, c.y)) + 0.5))
+            if from_x >= until_x or from_y >= until_y or abs(whole) < 0.0001:
+                # It lies between the middles of the dots: the one it is in will do.
+                dot_at = to_whole((a.y + b.y + c.y) / 3) * across + to_whole((a.x + b.x + c.x) / 3)
+                deep = (a.z + b.z + c.z) / 3
+                if not again: first[dot_at] = min(first[dot_at], deep)
+                else if deep <= first[dot_at] + size * 2: seen[i] = true
+                continue
+            loop y in from_y until until_y:
+                loop x in from_x until until_x:
+                    of_b = ((x + 0.5 - a.x) * (c.y - a.y) - (y + 0.5 - a.y) * (c.x - a.x)) / whole
+                    of_c = ((b.x - a.x) * (y + 0.5 - a.y) - (b.y - a.y) * (x + 0.5 - a.x)) / whole
+                    if of_b < 0 or of_c < 0 or of_b + of_c > 1: continue
+                    deep = a.z + (b.z - a.z) * of_b + (c.z - a.z) * of_c
+                    if not again: first[y * across + x] = min(first[y * across + x], deep)
+                    else if deep <= first[y * across + x] + size * 0.05: seen[i] = true
+
+# Those faces of a mesh that are `kept`, with the corners they need.
+define faces_of(m: Mesh, kept: list of truth) -> Mesh:
+    edit new_of: list of i32 = loop _c in m.corners: collect -1 as i32
+    edit corners: list of Corner = []
+    edit faces: list of Face = []
+    loop i, f in m.faces where kept[i]:
         loop id in [f.a as number, f.b as number, f.c as number]:
             if new_of[id] >= 0: continue
             new_of[id] = length(corners) as i32
@@ -880,7 +976,7 @@ public define in_pieces(m: Mesh) -> Detail:
             ball = ball_round(balls)
             # Faults go one way and the other: they add up as steps in all directions do.
             off = sqrt(off * off + made[g].off * made[g].off)
-            loop i in mine: d.pieces[i] = Piece{..d.pieces[i], left_at: ball.at, left_reach: ball.reach, left_off: off}
+            loop i in mine: d.pieces[i] = DetailPiece{..d.pieces[i], left_at: ball.at, left_reach: ball.reach, left_off: off}
             start = length(d.pieces)
             # The new corners come after those of the groups before.
             more = length(d.corners) - had
@@ -1164,7 +1260,7 @@ define simpler(edit d: Detail, those: list of Bough, all: list of Leaf, corners:
     off = sqrt(off * off + worst * worst)
     ball = ball_round(loop b in those: collect b.ball)
     loop b in those:
-        loop i in b.pieces: d.pieces[i] = Piece{..d.pieces[i], left_at: ball.at, left_reach: ball.reach, left_off: off}
+        loop i in b.pieces: d.pieces[i] = DetailPiece{..d.pieces[i], left_at: ball.at, left_reach: ball.reach, left_off: off}
     now = drawn_bough(edit d, its, all, corners, laid, faces, some(ball), off, level, form)
     loop i, was in joined:
         new = now.leaves[if form is fewer_of_them then i // 2 else i]
@@ -1237,7 +1333,7 @@ define drawn_bough(edit d: Detail, its: list of Grown, all: list of Leaf, corner
         from = start + p * in_a_piece
         own = ball_of(d.faces, from, min(count - p * in_a_piece, in_a_piece), d.corners)
         pieces = append(pieces, length(d.pieces))
-        d.pieces = append(d.pieces, Piece{at: own.at, reach: own.reach, made_at: whole.at, made_reach: whole.reach, left_at: whole.at, left_reach: whole.reach, made_off: off, left_off: never, count: min(count - p * in_a_piece, in_a_piece) as u32, level: level as u32})
+        d.pieces = append(d.pieces, DetailPiece{at: own.at, reach: own.reach, made_at: whole.at, made_reach: whole.reach, left_at: whole.at, left_reach: whole.reach, made_off: off, left_off: never, count: min(count - p * in_a_piece, in_a_piece) as u32, level: level as u32})
     Bough{leaves: drawn, pieces: pieces, ball: whole, off: off}
 
 # --- Tests ---
@@ -1466,6 +1562,12 @@ define test_what_is_large_stays_when_small_bits_go():
     require length(left.faces) is 12 and length(left.corners) is length(box_mesh(vec3(4, 3, 4)).corners)
     loop c in left.corners: require c.at.x < 3
     require length(without_small(m, 0.04).faces) is 24
+
+define test_what_stands_inside_or_behind_is_not_seen():
+    edit m = box_mesh(vec3(4, 4, 4))
+    # One inside it, one against its wall, and one some way off that is seen whole but for its underside.
+    loop at in [vec3(0, 0, 0), vec3(9, 0, 0)]: join_mesh(edit m, place_mesh(box_mesh(vec3(1, 1, 1)), mat_place(at, quat_none(), vec3(1, 1, 1))))
+    require length(only_seen(m, 0.05).faces) is 20
 
 define test_a_knee_keeps_its_corners():
     edit m = new_mesh()
