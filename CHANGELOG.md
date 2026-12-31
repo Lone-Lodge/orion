@@ -6,6 +6,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Splashes in every game** - who walks, runs or falls into water with `use adventure` throws it up and is heard, with no line of its own.
 - **One ring for everything in the editor** - Space over a thing has what is done with it, and over the ground all there is to take. Write while it is open, and it is a search in its middle: Space, "wall", Enter, and the
   wall is in the hand. F2, Ctrl F and Ctrl K open it too. W, E, R and Q choose between move, turn, size and all of them, Ctrl P plays and pauses, and the right button with W A S D flies. Only the scene, the values and the library stand there at first;
   what is in the hand brings its own tool. `toolbelt` has the search for every game.
@@ -1356,6 +1357,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **Autumn trees and hilltops** - a red tree in the sun is red and no longer burnt out to white, a tree far away stands on its trunk, its leaves there
+  are half as large for one who draws few trees leaf by leaf, and grass along the top of a hill is lit as the grass below it and not black.
 - **The editor goes on where it stopped** - a hand that moved and let go in the same picture, as where a picture takes long, or Escape in the middle of a pull stopped
   the program, and so did the figure's window in a pane with no room for it. `play_test` has one who builds in the 3D template without a thought.
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of
@@ -1363,6 +1366,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The keys in the texts are the game's** - the free flight in the editor and in photo mode told of its own, and `[jump]` was left as it is written.
 - **A list of constants never stops a program** - `f([3])` could end in "the program reached for memory that is not its own" in a program made with `-O1`, as `orbit run` makes a
   large game. Only a list on the heap is asked what it holds.
+- **Winter holds together** - a bare wood far off has trunks and twigs and not loose triangles, the sky is as grey as the snowfall under it, the sea freezes after
+  the lakes and no waves go under ice, flowers lie under the snow, and feet leave prints in snow on stones.
+- **No dark bands before one who runs** - where the light from round about was not worked out yet the ground was nearly black, in bands and patches with steps.
+  It is as light as under the sky there until it is known.
+- **A stop on the card takes no pixels** - one picture that the card held for seconds made all the picture coarse and then fine again, seen as trees that flicker.
 - **`orbit run --record` does not hang at the start on Windows** - a program that loaded a dll, as a graphics driver does, while it was looked at could stand still for ever.
 - **Craggy stones are cheaper from afar** - one bad step no longer spoils the coarser models of a `fine_model`: as fair to the eye, the rocks of Bramblewick are
   1.6 million triangles in a picture and were 2.8.
