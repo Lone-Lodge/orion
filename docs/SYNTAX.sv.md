@@ -188,6 +188,8 @@ så migrationen var ren omstavning - identisk IR.
   Capabilities: `console`, `files`, `net`, `clock`, `random`. Privata och `main` inferreras.
   Ingen klausul = ren beräkning. Kompilatorn håller det.
 - `example` under signaturen körs av bygget: `example clamp(15, 0, 10) is 10`.
+- `define test_guld(h: Hero, pris: number): require pay(h, pris).gold >= 0` är en regel: `orbit test` hittar på hundra
+  hjältar och priser, och visar det enklaste som den faller på. Utan parametrar är det ett vanligt test.
 
 ## Muterbarhet
 

@@ -196,7 +196,10 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 [`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`flat`](../orbs/flat/README.md), all but
 `materials` and `editor_tools` are the same.
 
-`orbit test` runs the tests and asks every `example` in all files of the game, in the game as it is.
+`orbit test` asks every `example` and every `define test_` in all files of the game, in the game as it is. There is nothing to list or set up, and all
+that hold are only counted. A test that takes something, `define test_pay(h: Hero, price: number): require pay(h, price).gold >= 0`, is a rule: a hundred
+heroes and prices are made up for it, and the simplest that it falls for is told. `orbit learn` in the folder of the game begins with
+pages made of its own code: each function with the remark above it, its examples, and who uses it.
 
 The whole game is one value, so it can be saved, sent and played again from any step. In a test, or on a server, a program with a `main` of its own takes the
 steps: `edit g = new_game()`, `spawn_now(edit g, Entity{life: some(10)})`, `step(edit g)`. `enable(edit g, "poison", false)` rests

@@ -27,6 +27,10 @@ trap 'kill "${learn:-}" 2> /dev/null; wait 2> /dev/null; rm -rf "$work"' EXIT
 mkdir -p "$work/dist/learn/site" "$work/runtime"
 cp dist/orbit.exe "$work/dist/"
 echo pages > "$work/dist/learn/site/index.html"; echo secret > "$work/dist/learn/secret.txt"
+# In a project it begins with pages of that project, made of its code as it is.
+echo '[{"orb":"text"}]' > "$work/dist/learn/site/learn.json"
+printf '[package]\nname = "boat"\n' > "$work/Orbit.toml"
+printf '# A boat.\n\n# How fast it goes.\ndefine speed(wind: number) -> number:\n    example speed(2) is 1\n    wind // 2\n\ndefine main(): print_line("{speed(4)}")\n' > "$work/boat.or"
 echo 1 > "$work/beat"
 (cd "$work" && exec dist/orbit.exe learn craft.craft_turn --quiet --while=beat) > "$work/said.txt" 2>&1 & learn=$!
 for _ in $(seq 50); do grep -q ^ready "$work/said.txt" && break; sleep 0.2; done
@@ -35,9 +39,10 @@ case "$address" in http://127.0.0.1:*/\#craft-craft-turn) ;; *) cat "$work/said.
 said="$(node -e '
 const http = require("http"), at = new URL(process.argv[1]);
 const ask = (path, host = at.host) => new Promise((done) => http.get({ port: at.port, host: "127.0.0.1", path, headers: { host } }, (r) => { let all = ""; r.on("data", (d) => { all += d; }); r.on("end", () => done(`${r.statusCode}${all.trim()}`)); }));
-(async () => console.log(await ask("/"), await ask("/../secret.txt"), await ask("/", "elsewhere.example")))();
+const own = (said) => JSON.parse(said.slice(3)).map((one) => [one.orb, one.title, one.guide, ...(one.facts || []).map((f) => [f.name, f.head, f.note, f.examples, f.used_by.length])].flat().join("|")).join(" ").replace(/\n+/g, "/");
+(async () => console.log(await ask("/"), own(await ask("/learn.json")), await ask("/../secret.txt"), await ask("/", "elsewhere.example")))();
 ' "$address")"
-[ "$said" = "200pages 404 403" ] || { echo "  FAIL orbit learn answers $said"; exit 1; }
+[ "$said" = "200pages yours|boat|# boat/A boat.|speed|define speed(wind: number) -> number:|How fast it goes.|speed(2) is 1|1 text|| 404 403" ] || { echo "  FAIL orbit learn answers $said"; exit 1; }
 # Asked again with the same `--while` it shows another name from the one that is there, and leaves.
 again="$(cd "$work" && dist/orbit.exe learn flora --quiet --while=beat | tr -d '\r')"
 [ "$again" = "ready ${address%%#*}#flora" ] || { echo "  FAIL orbit learn asked again says $again, not ${address%%#*}#flora"; exit 1; }

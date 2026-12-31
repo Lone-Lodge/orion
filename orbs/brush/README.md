@@ -1,13 +1,10 @@
 # brush
 
-Moss, mud, dust, soot, cracks, water, blood and plain paint, painted by hand on what stands in a scene. A tool on the desk of
-[`editor`](../editor/README.md), and what it leaves in the scene's file.
+Moss, mud, dust, soot, cracks, water, blood and plain paint, painted by hand on what stands in a scene: what the brush does in the
+picture, and what it leaves in the scene's file. One takes it as a ball in the tool **Material**, from [`coating`](../coating/README.md).
 
-A game on [`engine`](../engine/README.md) has it by itself while it is worked on. Take a mark and drag over a surface.
-
-- **`[` and `]`** make the brush smaller and larger, and so does the slider. A ring on the surface shows how large it is.
-- **Esc**, or the same mark again, gives the hand back. One turns the view with the other button meanwhile.
-- **Rub out** takes away what lies within the ring, whatever it is.
+- **`[` and `]`** make the brush smaller and larger. Until then it is as large in the picture near as far away.
+- **Esc**, or the same ball again, gives the hand back. One turns the view with the other button meanwhile.
 - One stroke is one thing in the scene, under the thing it began on: it goes where that goes, and one Ctrl Z takes it away.
 
 ```
@@ -24,8 +21,9 @@ The marks themselves are those of [`marks`](../marks/README.md), so they get int
 |---|---|
 | in the file | `Painted` `PaintedSpot` |
 | to draw it | `PaintedOn` `marks_painted` |
-| the tool | `BrushGround` `brush_tool` |
+| what it paints on | `BrushGround` `brush_meets` |
+| for the tool | `BrushNow` `brush_now` `set_brush` `paint_strokes` `paint_spot` |
 
-- **It paints what `engine` draws from the scene**: balls, boxes, tubes and models, on the very face the mouse is over. What a
-  game draws in a way of its own is not met.
-- A game that does not draw with `engine` puts `brush_tool` among its tools with a `BrushGround` of its own.
+- **It paints what `engine` draws from the scene**: balls, boxes, tubes and models, on the very face the mouse is over.
+- **A game that draws in a way of its own** says what a ray meets with `brush_meets`, as the castle in Bramblewick does for its walls and
+  roofs. Without it the brush falls on the boxes of the things.
