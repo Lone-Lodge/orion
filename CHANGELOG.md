@@ -1355,6 +1355,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
+- **An even pace** - each picture has the same sum of light to reckon, also while one walks or the sun moves, and the sun's shadows of what stands still
+  are no longer drawn anew every third second where nothing has changed.
 - **Autumn trees and hilltops** - a red tree in the sun is red and no longer burnt out to white, a tree far away stands on its trunk, its leaves there
   are half as large for one who draws few trees leaf by leaf, and grass along the top of a hill is lit as the grass below it and not black.
 - **The editor goes on where it stopped** - a hand that moved and let go in the same picture, as where a picture takes long, or Escape in the middle of a pull stopped
