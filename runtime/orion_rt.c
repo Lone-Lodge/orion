@@ -3291,6 +3291,8 @@ static long long proc_spawn_held(const char *cmd, const char *outfile, int want_
     if (pid == 0) {
         if (outfile && outfile[0]) {
             int fd = open(outfile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            /* What it says is never mixed into what we say ourselves. */
+            if (fd < 0) fd = open("/dev/null", O_WRONLY);
             if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); close(fd); }
         }
         if (want_stdin) { dup2(inpipe[0], 0); close(inpipe[0]); close(inpipe[1]); }

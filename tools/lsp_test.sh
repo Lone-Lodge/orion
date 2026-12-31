@@ -234,6 +234,9 @@ change_to() { msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"
     until_told "$OUT2" '"diagnostics":[]'
     open_as "${STEPS/steps.or/aside.or}" 'define alone() -> number: nothing_here\n'
     until_told "$OUT2" '`nothing_here` is not declared'
+    # Where nothing can be written beside it, as in a folder that is not there yet.
+    open_as "file:///no_such_folder/new.or" 'define alone() -> number: not_there\n'
+    until_told "$OUT2" '`not_there` is not declared'
     goodbye
 } | ${TO:+"$TO" 240} "$LSP" > "$OUT2" 2>>"$TMP/err" || true
 for f in "$TMP"/walk/build/*_check/*/; do echo over > "$f/alive"; done
@@ -260,6 +263,7 @@ told "a project's file as it is written" '`nowhere` is not declared here' 0
 told "on the line where it is now"       '`nobody` is not declared here' 2
 told "an open bracket"                   'is never closed' 0
 told "a file nobody uses"                '`nothing_here` is not declared here' 0
+told "a file in a folder not there yet"   '`not_there` is not declared here' 0
 check "outline: the type"               '"name":"Point","kind":23'
 check "outline: a function"             '"name":"area","kind":12'
 check "go-to-definition answers"        '"id":3,"result":{"uri"'
@@ -321,9 +325,9 @@ check "or that means something already" '`shown` already stands for something at
 check "a built-in keeps its name"    '`print_line` is not declared in the files here'
 check "the editor may ask for a name" '"id":28,"result":{"range":{"start":{"line":11,"character":9},"end":{"line":11,"character":10}},"placeholder":"a"}'
 # Every length must land where the next message begins, as an editor reads it.
-framed() {
+framed() { # file
     local LC_ALL=C rest n nl=$'\r\n\r\n'
-    rest="$(cat "$OUT"; printf .)"; rest="${rest%.}"
+    rest="$(cat "$1"; printf .)"; rest="${rest%.}"
     while [ -n "$rest" ]; do
         case "$rest" in "Content-Length: "*) ;; *) return 1 ;; esac
         n="${rest%%"$nl"*}"; n="${n#Content-Length: }"
@@ -332,7 +336,7 @@ framed() {
         rest="${rest:$n}"
     done
 }
-if framed; then
+if framed "$OUT" && framed "$OUT2"; then
     printf "  %-34s ok\n" "every length counts bytes"; pass=$((pass + 1))
 else
     printf "  %-34s FAILED\n" "every length counts bytes"; fail=$((fail + 1))
