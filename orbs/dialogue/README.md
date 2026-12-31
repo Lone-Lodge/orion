@@ -90,3 +90,5 @@ news = answer_talk(edit g.talks, book, "hello.help", knows)
   everything that is said, for a translator or a voice.
 - `talk_faults` finds answers that lead nowhere and lines nobody can reach; `read_talks` asks it.
   `talk_asks` and `talk_adds` are for a test, as in `quest`.
+- `orbit test` tries every line of the `.talks` in every order, with the quests, and names one that can never be said
+  ([`quest`](../quest/README.md)). `only_talks`, `once_said`, `talk_openings` and `open_talk` are what it is made with.

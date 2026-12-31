@@ -89,6 +89,18 @@ case "$said" in wrong*unheard_of*) ;; *) wrong "a name that is not there: $said"
 [ "$(printf '%s' "$said" | grep -c ERROR)" = 1 ] || wrong "one mistake is told of as several: $said"
 put 's|unheard_of|"hey"|' a.or 'shout("hey")';            same "after a mistake"
 
+# What a wrong version asked for is not there when it is mended, and is made when it is asked for again.
+put 's|x / 4|x / 4 + length(pick([[[x]]], 0))|' a.or "pick([[["
+put 's|{shout("hey")}|{shout(nowhere)}|' a.or "shout(nowhere)"; ask
+case "$said" in wrong*nowhere*) ;; *) wrong "a mistake beside a new copy of a function: $said" ;; esac
+put 's|shout(nowhere)|shout("a" * 2)|' a.or '"a" * 2'; ask
+case "$said" in wrong*"needs numbers"*) ;; *) wrong "another mistake on the same line: $said" ;; esac
+put 's|shout("a" \* 2)|shout("hey")|' a.or 'shout("hey")'; same "after a mistake beside a new copy of a function"
+put 's|T: xs\[at\]|T: xs[at + 0]|' a.or "at + 0";           same "a function with copies, after a mistake"
+put 's|^    p = Place|    unread = 3\n    p = Place|' a.or "unread = 3"; ask
+case "$said" in wrong*"never read"*) ;; *) wrong "a name nobody reads: $said" ;; esac
+put '/unread = 3/d' a.or "p = Place";                       same "after a name nobody reads"
+
 # `orbit check` a second time asks the one that stayed, and gives back the reader's end at once.
 "$ROOT/dist/orbit.exe" check a.or > one.txt 2>&1 && grep -q "nothing wrong" one.txt || { wrong "check says no"; cat one.txt; }
 cp a.or right.or; sed 's|shout("hey")|shout(3)|' right.or > a.or
@@ -97,6 +109,19 @@ cp right.or a.or
 "$ROOT/dist/orbit.exe" check a.or > two.txt 2>&1 || { wrong "check after a mistake says no"; cat two.txt; }
 [ "$(cat build/a_a_check/1/said.2 build/a_cli_check/1/said.2 2>/dev/null | head -1)" = ok ] || wrong "check did not ask the one that stayed: $(tail -n +1 build/*_check/*/said*)"
 for f in build/*_check/*/; do echo over > "$f/alive"; done
+
+# It stays also when the first program is wrong, so that each try until it is right is as quick.
+mkdir first; cp a.or helpers.or said.txt Orbit.toml first; cd first || exit 1
+put 's|shout("hey")|shout(nowhere)|; s|^    p = Place|    unread = 3\n    p = Place|' a.or "nowhere"
+"$ROOT/dist/orbit.exe" check a.or > one.txt 2>&1 && wrong "check of a wrong first program says yes"
+grep -q nowhere one.txt || wrong "check says nothing of the first mistake"
+put 's|shout(nowhere)|shout("hey")|' a.or 'shout("hey")'
+"$ROOT/dist/orbit.exe" check a.or 2>&1 | grep -q "never read" || wrong "check forgets a name nobody reads, when something else was wrong first"
+put '/unread = 3/d' a.or "p = Place"
+"$ROOT/dist/orbit.exe" check a.or > two.txt 2>&1 || { wrong "check after a wrong first program says no"; cat two.txt; }
+[ "$(cat build/*_check/1/said.2 2>/dev/null | head -1)" = ok ] || wrong "check did not stay after a wrong first program: $(ls build/*_check/*)"
+for f in build/*_check/*/; do echo over > "$f/alive"; done
+cd ..
 
 put 's|type Place: x: number|type Place: z: number, x: number|' a.or "z: number"; ask
 case "$said" in no*) ;; *) wrong "a type cannot be changed without compiling the whole: $said" ;; esac
