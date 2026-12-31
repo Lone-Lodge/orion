@@ -93,7 +93,7 @@ for f in "$WORK/$(echo "$PAGES" | awk '{print $1}' | sed 's/\.html//')"/*.or; do
     [ -e "$f" ] || continue
     count=$((count + 1))
     name="$(basename "$f")"
-    if "$ORION" "$f" "$WORK/out.ll" "$ROOT/orbs" > "$WORK/log.txt" 2>&1; then
+    if "$ORION" "$f" "$WORK/out.ll" "--lib=$ROOT/orbs" "$ROOT/orbs" > "$WORK/log.txt" 2>&1; then
         printf "  %-8s ok\n" "$name"
     else
         printf "  %-8s FAILED\n" "$name"

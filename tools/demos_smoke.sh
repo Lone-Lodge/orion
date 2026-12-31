@@ -46,7 +46,7 @@ for f in "$ROOT"/tests/demos/*.or; do
     fi
     ll="$TMP/d.ll"; bin="$TMP/d.bin"
     rm -f "$ll" "$bin"
-    if ! "$ORION" "$f" "$ll" "$ROOT/orbs" >/dev/null 2>"$TMP/err"; then
+    if ! "$ORION" "$f" "$ll" "--lib=$ROOT/orbs" "$ROOT/orbs" >/dev/null 2>"$TMP/err"; then
         echo "FAIL  $base (compile): $(grep -i error "$TMP/err" | head -1)"
         fail=$((fail + 1)); continue
     fi
