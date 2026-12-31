@@ -101,6 +101,9 @@ A pull request goes into `dev` as one commit, and its number is the CL number:
 What `#Build`, `#Pages` and `#Docs` make lies in the run `tags` on GitHub for two weeks. Push after you
 have written `#Slow`: words alone do not start the gates again.
 
+Write nothing in `CHANGELOG.md`: `bash tools/cl.sh version minor` makes its list from these words when the version is
+raised, and `bash tools/cl.sh news` shows what will stand there.
+
 `bash tools/cl.sh merge 494` checks the words, writes the commit and merges. Use it and not the button.
 
 `main` only moves for a release, and only by the maintainer.
