@@ -47,6 +47,9 @@ define main():
 - **`part_of_list(g, first, count)`** is a stretch of a kept list as a list by itself, so that
   many short lists are written and counted by the card in one go.
 
+**What the driver has made of the shaders** is kept between starts, natively, in the player's own folder for such things, so the next start makes none. `ORION_SHADERS` is
+another folder, and `ORION_SHADERS=` keeps nothing.
+
 **What shaders read** is given in the order they ask, first those of the corners:
 
 | | |
@@ -63,6 +66,7 @@ define main():
 | `light_picture(w, h)` | the same for light: numbers far above 1, 16 bits each, for shaders to read |
 | `depth_picture(w, h)` | only how deep what is drawn on it lies, 0 to 1: nothing is coloured, so it takes half the time or less, and shaders ask it with `lets_past`. For shadows |
 | `speed(closely)` | what the last pictures took. With `each_look: true` also what each look and work takes by itself on the card, and the file and line of its shader |
+| `card_is_there()` | whether pictures can be put on a card yet: not before the window is open, nor in a test |
 | `card_took()` | how many milliseconds the card worked on a picture, or 0 where nobody knows. For choosing how much to draw: a picture may be late for other reasons than the card |
 | `screen_peak()` | how many times stronger than white the screen shows light: 1 on most, 3 in a page on an HDR screen from the picture after one asks |
 

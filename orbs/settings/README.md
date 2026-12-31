@@ -9,7 +9,7 @@ title = "The bay"
 screen:
     width = 1100
     height = 700
-    fills = false                  # true takes the whole screen
+    mode = "borderless"            # window, borderless or full: the player can choose another
     size = 1.2                     # how large words and buttons are
     meter = true                   # shows how fast it goes
     display = 2                    # which screen, 1 for the one with the taskbar
@@ -41,6 +41,10 @@ steering:
     stays = true                   # "fast" is pressed once, and not held
     thumbs = false                 # nobody goes anywhere: no thumb stick on a phone
     touch = true                   # made for fingers as well: a thumb stick, round buttons, and prompts to press. Else a finger is a mouse
+opening:                           # what comes before the menu, see `loading`
+    marks = ["My studio", "orion"] # names in turn, with `marks/My studio.png` and `marks/My studio.tune` when they are there
+    asks = ["language", "loud"]    # settings that are asked the very first time
+    waits = true                   # the game's name over the world until a key is pressed
 own = {"eased shake": "0.5"}       # how much of shake, flash and pad, from 0 to 1
 language = "sv"
 ```
@@ -85,9 +89,9 @@ often as one likes: each begins from what the engine has.
 
 | | |
 |---|---|
-| types | `Settings` `OnScreen` `Drawn` `Heard` `Steered` |
+| types | `Settings` `OnScreen` `Drawn` `Heard` `Steered` `OpeningSaid` |
 | put together | `no_settings` `settings_over` |
-| read | `much_wanted` `screen_of` `size_said` `picture_said` `effort_of` `sound_of` `steering_of` |
+| read | `much_wanted` `opening_said` `screen_of` `size_said` `picture_said` `effort_of` `sound_of` `steering_of` |
 | put to use | `show_by` `set_screen` `render_by` `set_render` `set_help` `set_speakers` `set_steering` `set_comfort` |
 | is it right | `wrong_in` |
 
@@ -95,6 +99,7 @@ often as one likes: each begins from what the engine has.
 
 ## Good to know
 
+- A key somebody chose before the game gave it to something newer goes back to what the game says, and the log tells of it.
 - `ahead`, `back`, `left`, `right` and `fast` are the keys that go; all other names are the
   actions of the game.
 - In a page the whole screen is taken when somebody presses the next time: a browser allows it

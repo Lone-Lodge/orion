@@ -145,13 +145,12 @@ weight() {
         play_test) [ "$(uname -s)" = Linux ] && echo 420 || echo 1 ;;
         # Linux on GitHub draws all of it, with a graphics card made of software.
         screen_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 60 ;;
-        screen_test:1of3) [ "$(uname -s)" = Linux ] && echo 320 || echo 70 ;;
-        screen_test:*) [ "$(uname -s)" = Linux ] && echo 600 || echo 70 ;;
+        screen_test:*) [ "$(uname -s)" = Linux ] && echo 320 || echo 50 ;;
         count_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 100 ;;
         blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 950 || echo 1400; } ;;
         flaws_test) [ "$(uname -s)" = Linux ] && echo 260 || echo 60 ;;
         project_test) echo 150 ;; new_game_test) echo 300 ;; negative_test) echo 270 ;; project_identity_test) echo 330 ;; learn_test) echo 110 ;;
-        whole_test:*) echo 210 ;; whole_test) echo 550 ;; games_test) echo 370 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;;
+        whole_test:*) echo 210 ;; whole_test) echo 550 ;; games_test) echo 370 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;; old_saves_test) echo 110 ;;
         bridge_test) echo 45 ;; memory_test) echo 130 ;; first_game_test|combo_test|lsp_test|wire_test) echo 30 ;;
         *) echo 15 ;;
     esac
@@ -160,7 +159,11 @@ share() {
     local gate i best at="${PART%/*}" of="${PART#*/}" loads=()
     for ((i = 0; i < of; i++)); do loads[i]=0; done
     local cut="$GATES"
-    for gate in $slices; do case " $cut " in *" $gate "*) cut="$(echo " $cut " | sed "s/ $gate / $gate:1of3 $gate:2of3 $gate:3of3 /")" ;; esac; done
+    for gate in $slices; do
+        # A share of the screens in three stood at ten minutes, where a pull request cuts off.
+        case "$gate" in screen_test) best=5 ;; *) best=3 ;; esac
+        case " $cut " in *" $gate "*) cut="$(echo " $cut " | sed "s/ $gate / $(for ((i = 1; i <= best; i++)); do printf '%s:%sof%s ' "$gate" $i $best; done)/")" ;; esac
+    done
     for gate in $first $cut; do echo "$(weight "$gate") $gate"; done | sort -k1,1rn -k2 | {
         while read -r w gate; do
             best=0

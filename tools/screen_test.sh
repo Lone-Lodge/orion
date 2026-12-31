@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `effects`, `glb`, `extras`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `preview`, `side_view`, `views`, `studio`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `flaws`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `effects`, `glb`, `extras`, `villagers`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `preview`, `side_view`, `views`, `studio`, `flora`, `scenery`, `heaven`, `flat`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `world_map`, `flaws`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 #
@@ -18,6 +18,7 @@ effects 100 effects: burnt
 glb 100 glb: drawn
 models 100 models: come
 extras 100 extras: drawn
+villagers 100 villagers: followed
 cloth 100 cloth: hung
 adventure 100 adventure: drawn
 mannequin 100 mannequin: drawn
@@ -50,6 +51,8 @@ vista 200 vista: seen
 acre 200 acre: shaped
 mini 100 mini: painted
 miniature 100 miniature: drawn
+oldwood 200 oldwood: drawn
+world_map 100 world_map: drawn
 inspect 100 inspect: drawn
 editor 100 editor: drawn
 preview 100 preview: drawn
@@ -57,8 +60,9 @@ side_view 100 side_view: drawn
 views 100 views: drawn
 effect_window 100 effect_window: drawn
 overture 100 overture: painted
+opening 100 opening: shown
 upscale 100 upscale: made sharp"
-ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window rest aside soon refused slow_start"
+ALL="$(printf '%s\n' "$DRAWN" | cut -d' ' -f1) window sight rest aside soon refused slow_start slow_change"
 if [ "${1:-}" = --about ]; then
     shift
     for word in "$@"; do
@@ -111,6 +115,8 @@ layers="$(ls /usr/share/vulkan/explicit_layer.d/*validation* 2>/dev/null)"
 
 # What lies behind other windows is to be done with its test all the same.
 export ORION_AWAKE=1
+# And a slow computer draws the same pictures as a quick one: less light in the middle of a test is another picture.
+export ORION_STEADY=1
 
 while read -r name most last; do
     asked "$name" || continue
@@ -165,7 +171,19 @@ else
         grep -q "was lost, the program begins anew" "$work/lost.txt" || { echo "  window, card lost: FAIL it did not begin anew"; fail=1; }
         grep -v "was lost, the program begins anew" "$work/lost.txt" > "$work/lost_after.txt"
         judge "window, card lost" "$work/lost_after.txt" "seen:"
+        # The window's surface is lost, as when the screens change: it is made anew, and the same program goes on.
+        mkdir -p "$work/gone"
+        cc -shared -fPIC -o "$work/gone/libvulkan.so.1" tests/screen/lost_surface.c || exit 1
+        REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/gone" limit 60 "$work/window" > "$work/gone.txt" 2>&1
+        grep -q "surface made anew" "$work/gone.txt" || { echo "  window, surface lost: FAIL no new one was asked for"; fail=1; }
+        grep -v "surface made anew" "$work/gone.txt" > "$work/gone_after.txt"
+        judge "window, surface lost" "$work/gone_after.txt" "seen:"
     fi
+fi
+
+if asked sight && ! grep -q SKIP "$work/card.txt" && { [ "$(uname -s)" != Linux ] || [ -n "${DISPLAY:-}" ]; }; then
+    limit 60 "$work/sight" > "$work/sight.txt" 2>&1
+    judge sight "$work/sight.txt" "sight: seen"
 fi
 
 # A driver that takes long for each shader: what is shown while a game is made ready goes on moving. A card in software
@@ -175,12 +193,26 @@ if [ "$(uname -s)" = Linux ] && [ -n "${DISPLAY:-}" ] && [ -n "$real" ] && asked
     mkdir -p "$work/slow"
     cc -shared -fPIC -o "$work/slow/libvulkan.so.1" tests/screen/slow_card.c || exit 1
     limit 100 "$work/slow_start" > /dev/null 2>&1
-    REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/slow" limit 100 "$work/slow_start" > "$work/slow_start.txt" 2>&1
+    rm -rf "$work/slow/kept"
+    REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/slow" ORION_SHADERS="$PWD/$work/slow/kept" limit 100 "$work/slow_start" > "$work/slow_start.txt" 2>&1
+    # The next start has them all from the disk.
+    REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/slow" ORION_SHADERS="$PWD/$work/slow/kept" limit 100 "$work/slow_start" > "$work/slow_again.txt" 2>&1
+    again="$(grep -c "a shader" "$work/slow_again.txt")"
+    [ "$again" -eq 0 ] || { echo "  slow start: FAIL $again shaders were made again at the second start"; fail=1; }
     grep -v "a shader" "$work/slow_start.txt" > "$work/slow_said.txt"
     judge "slow start" "$work/slow_said.txt" "slow start: moved"
     # A look says what it is for, and the start waits for no other sort of it: 82 are made, and 179 when all sorts are.
     made="$(grep -c "a shader" "$work/slow_start.txt")"
     [ "$made" -le 110 ] || { echo "  slow start: FAIL $made shaders were made before the game was there, and 82 is enough"; fail=1; }
+fi
+
+# The same driver, and a game that goes on: what is new in it comes when it is made, and no picture waits for that.
+if [ "$(uname -s)" = Linux ] && [ -n "${DISPLAY:-}" ] && [ -n "$real" ] && asked slow_change && ! grep -q SKIP "$work/card.txt"; then
+    mkdir -p "$work/slow"
+    cc -shared -fPIC -o "$work/slow/libvulkan.so.1" tests/screen/slow_card.c || exit 1
+    limit 100 "$work/slow_change" > /dev/null 2>&1
+    REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/slow" ORION_SHADERS="" limit 100 "$work/slow_change" 2>&1 | grep -v "a shader" > "$work/slow_change.txt"
+    judge "slow change" "$work/slow_change.txt" "slow change: went on"
 fi
 
 # A window goes as fast as it is told, and nearly not at all while another covers it. Without a desktop both open in the same corner.
@@ -202,7 +234,7 @@ fi
 if ! node -e "require('playwright')" 2>/dev/null; then echo "  page: SKIP no Playwright here"
 else
     for name in $ALL; do
-        case "$name" in ghost|flaws|models|slow_start) continue ;; esac
+        case "$name" in ghost|flaws|models|villagers|slow_start|slow_change|sight) continue ;; esac
         asked "$name" || continue
         rm -f "$work/$name.html"
         dist/orbit.exe web "$work/$name.or" $(live "$name") > "$work/$name.log" 2>&1 || { cat "$work/$name.log"; exit 1; }
@@ -218,7 +250,7 @@ else
         judge "page, refused" "$work/refused_after.txt" "refused: gone on"
     fi
     while read -r name _ last; do
-        ! asked "$name" || [ "$name" = ghost ] || [ "$name" = flaws ] || [ "$name" = models ] || judge "page, $name" "$work/$name.page.txt" "$last"
+        ! asked "$name" || [ "$name" = ghost ] || [ "$name" = flaws ] || [ "$name" = models ] || [ "$name" = villagers ] || judge "page, $name" "$work/$name.page.txt" "$last"
     done <<< "$DRAWN"
     ! asked aside || judge "page, aside" "$work/aside.page.txt" "aside: brought"
     ! asked rest || judge "page, rest" "$work/rest.page.txt" "rest: rested"

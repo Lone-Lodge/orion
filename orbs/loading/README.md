@@ -1,7 +1,7 @@
 # loading
 
-What is seen while a game is made ready: Orion's mark, whose star goes round it while the way is lit as
-things come, or a screen of the game's own. The game
+What is seen while a game is made ready: Orion's mark on a dark ground, with a star that goes round it, or a screen of the game's own.
+Nothing is written there. After five seconds a hair below the mark shows how much has come. The game
 comes into sight when all that its first picture asked for is there, so nothing pops in afterwards.
 
 Every game on [`engine`](../engine/README.md) has it, and nothing needs to be said. To have another:
@@ -19,8 +19,8 @@ define loading_screen() -> LoadingScreen:
 | `LoadingScreen` | |
 |---|---|
 | `picture` | the bytes of a .jpg, or `""` |
-| `ground` `ink` `accent` | the colours behind, of the mark and what is written, and of the star |
-| `tips` | lines to read below the name |
+| `ground` `ink` `accent` | the colours behind, of the mark and the tips, and of the star |
+| `tips` | lines to read below the mark |
 | `mark` | whether Orion's mark is there |
 | `draw` | a function that draws all of it instead, from a `Loading` and the `Screen`, and answers `true` |
 
@@ -34,10 +34,31 @@ game itself comes first. The menu moves also while `fresh`, `prepare` and the fi
 something to the card (`breathe` in [`gpu`](../gpu/README.md)), a picture is shown if it is time for one. A long stretch that only counts holds it up, and belongs
 in [`soon`](../soon/README.md) or gets a `breathe()` of its own. In a browser where a program cannot wait (Safari before 27) the menu comes when the world is made. A program that `orbit run` has started goes straight into the game, and a page shows the menu also with the editor in it.
 
+## What a game begins with
+
+Marks, first settings and the game's name, from a few lines in `game.config`:
+
+```
+opening:
+    marks = ["My studio", "orion"]
+    says = "Made in the north"                 # a line under the first of them
+    asks = ["language", "size", "bright", "loud"]
+    waits = true
+    letters = "carved"                         # or "plain"; left out, the menu's own hand
+    ground = [0.01, 0.014, 0.02]
+    ink = [0.84, 0.9, 0.97]
+    accent = [0.36, 0.55, 0.78]
+```
+
+A name is written out, or is the picture `marks/My studio.png`. `marks/My studio.tune` has a `sound mark:` that is heard with it. `orion` is
+Orion's own, which a page leaves out, for it was there while the program was fetched. Any key passes a mark. When the world is there the one that stands
+goes and those left are passed over, so they make no start longer. What is under `asks` comes once for each player, and with `waits` the
+game's name then stands over the world until a key is pressed. `opening` brings the menu first by itself.
+
 ## What it waits for
 
 What [`pending`](../pending/README.md) is told of: shaders, what `soon` makes on another core, files of `stream` and `assets`, land of
-`roam`, scenes that come in pieces, and light that goes from wall to wall in `render`. Then some forty pictures more, in which light and edges are gathered. Meanwhile the game
+`roam` that is near, scenes that come in pieces, and light that goes from wall to wall in `render`. Then some forty pictures more, in which light and edges are gathered. Meanwhile the game
 is drawn under the screen, stands still and is not heard. Something of your own that takes several pictures says `note_pending()`
 in each of them until it is there, or `note_working()` when it is being made and is sure to come.
 
@@ -56,5 +77,6 @@ far away in a large world comes as one walks there, as always.
 | | |
 |---|---|
 | what it looks like | `LoadingScreen` `orion_loading` |
+| the marks | `OpeningMark` `Opening` `new_opening` `opening_turn` `is_shown_out` `mark_now` `draw_opening` |
 | for who has no `engine` | `Loading` `new_loading` `loading_turn` `is_loading` `covers` `draw_loading` `loading_look` |
 | going elsewhere | `load_again` |

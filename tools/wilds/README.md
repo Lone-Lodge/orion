@@ -1,13 +1,14 @@
 # wilds
 
-Makes the animals of [`wildlife`](../../kits/wildlife/README.md) and the figures of [`horde`](../../kits/horde/README.md). Needs Python with
-numpy, scipy, numba, trimesh and scikit-image, and Blender's `bpy` for the figures.
+Makes the animals of [`wildlife`](../../kits/wildlife/README.md), the figures of [`horde`](../../kits/horde/README.md) and the stone of [`kings`](../../kits/kings/README.md). Needs Python with
+numpy, scipy, numba, trimesh, scikit-image and fast-simplification, and Blender's `bpy` for the figures.
 
 ```sh
 python animals.py deer ../../kits/wildlife               # or wolf: bones, muscles and hide, about 35 seconds
 python figures.py UAL1.glb UAL2.glb ../../kits/horde king  # or knight, rotling: half a minute each
 python figures.py UAL1.glb UAL2.glb ../../games/darkwood warden  # its picture is four times as large
 python folk.py first.glb ../../kits/villagers/male.glb     # goes over the people of the town once more
+python kings.py ../../kits/kings                          # two minutes
 ```
 
 - `UAL1.glb` and `UAL2.glb` are Quaternius' Universal Animation Library 1 and 2, standard (CC0): the skeleton and the movements.
@@ -21,3 +22,4 @@ python folk.py first.glb ../../kits/villagers/male.glb     # goes over the peopl
 - `figures.py` builds roots, gear and straps out of round shapes that melt together, paints them, and writes the figure with its movements.
 - `folk.py` takes the townspeople as they were first made (`git show ef5b131:kits/villagers/male.glb`) and gives them woven cloth, round hats and hair
   that no scalp comes through.
+- `kings.py` hews the seated kings, arches, walls, stair and paving, and works out how open each place in them is to the sky.

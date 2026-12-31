@@ -3,12 +3,14 @@
 use aside
 use gpu
 use math
+use physics
 use window
+use world
 
 type Sheet: spots: list of f32, stamp: number
 type Land: sheets: list of Sheet, big: list of number
 type Asked: job: Job<f32>, right: f32
-type State: land: Land, asked: list of Asked, turns: number, done: number, wrong: number
+type State: land: Land, asked: list of Asked, turns: number, done: number, wrong: number, thread: PhysicsThread, ball: Id, falls: list of Vec3, at: number
 
 most = 200
 
@@ -17,9 +19,28 @@ define total(l: Land, n: number) -> f32:
     loop s in l.sheets: x += s.spots[n] + s.stamp
     x + l.big[n]
 
+# Where a ball that bounces is after each step, when it is worked out here.
+define fallen(steps: number) -> list of Vec3:
+    edit who = new_world()
+    edit bodies: Column<Body> = new_column()
+    edit space = new_space(vec3(0, -9.81, 0))
+    ids = loop b in court(): collect put_in(edit bodies, edit who, b)
+    loop _i in 0 until steps:
+        simulate(edit bodies, edit space, who, 1 / 60)
+        collect bodies.items[ids[1].slot].at
+
+define court() -> list of Body: [fixed(box(vec3(20, 1, 20)), vec3(0, -0.5, 0)), Body{..body(ball(0.5), vec3(0, 3, 0)), bounce: 0.7, speed: vec3(1, 0, 0)}]
+
+define put_in(edit bodies: Column<Body>, edit who: World, b: Body) -> Id:
+    id = create(edit who)
+    put(edit bodies, who, id, b)
+    id
+
 define begin(_s: Screen) -> State:
+    edit thread = physics_thread(vec3(0, -9.81, 0))
+    ids = loop b in court(): collect put_body(edit thread, b)
     sheets = loop k in 0 until 90: collect Sheet{spots: loop i in 0 until 300: collect k + i * 0.5, stamp: k}
-    State{land: Land{sheets: sheets, big: loop i in 0 until 4000: collect i}, asked: [], turns: 0, done: 0, wrong: 0}
+    State{land: Land{sheets: sheets, big: loop i in 0 until 4000: collect i}, asked: [], turns: 0, done: 0, wrong: 0, thread: thread, ball: ids[1], falls: [court()[1].at] + fallen(400), at: 0}
 
 define frame(it: State, _s: Screen) -> State:
     edit left: list of Asked = []
@@ -43,12 +64,21 @@ define frame(it: State, _s: Screen) -> State:
             edit sheets = land.sheets
             sheets[n % 40] = Sheet{spots: loop i in 0 until 300: collect n + i, stamp: n}
             land = Land{..land, sheets: sheets}
-    if done is most and it.done < most:
+    # The ball of the thread goes the same way, however late the worker is.
+    edit thread = it.thread
+    step_physics(edit thread, 1 / 60)
+    edit at = it.at
+    here = body_at(thread, it.ball).at
+    # None may have come, or several.
+    loop while at < length(it.falls) - 1 and it.falls[at] is not here: at += 1
+    if it.falls[at] is not here: wrong += 1000
+    if done >= most and at > 30 and not (it.done >= most and it.at > 30):
+        print_line("ok   a thread of its own has done {at} steps")
         print_line(if helpers() > 0 then "ok   there are workers" else "FAIL there are no workers")
         print_line(if wrong is 0 then "ok   what is done aside is the same" else "FAIL {wrong} of {done} are not the same")
         print_line("aside: brought")
         window_close()
-    State{land: land, asked: left, turns: it.turns + 1, done: done, wrong: wrong}
+    State{..it, land: land, asked: left, turns: it.turns + 1, done: done, wrong: wrong, thread: thread, at: at}
 
 define main():
     show("Aside", 320, 200, begin, frame)

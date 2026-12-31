@@ -1,6 +1,6 @@
 # gpu - drawing and counting on the graphics card, with shaders written in Orion.
 #
-#   show  show_meanwhile  keep_showing  keep_showing_on  breathe  end_meanwhile  wait_for_look  rehearse  begins_no_more  no_picture  card_start  card_name  in_page  card_stop  Speed  PassTime  LookTime  speed  card_took  place_of_shader
+#   show  show_meanwhile  keep_showing  keep_showing_on  breathe  end_meanwhile  wait_for_look  rehearse  is_behind  begins_no_more  no_picture  card_start  card_name  in_page  card_stop  Speed  PassTime  LookTime  speed  card_took  place_of_shader
 #   look  look_without  is_made  is_work_made  draw  Amount  draw_counted  background  draw_on  draw_over  draw_on_part  draw_on_screen
 #   ScreenRoom  whole_screen  keep_to  lend_screen  screen_in  show_beside_window  is_shown_beside
 #   work  compute  Turns  turns_for  compute_counted  part_of_list
@@ -58,6 +58,7 @@ external define gpu_scene_done()
 external define gpu_between(on: int) -> int
 external define gpu_in_step(on: int) -> int
 external define gpu_memory(all: int) -> int
+external define gpu_own_memory() -> int
 external define gpu_filtering(most: int) -> int
 external define gpu_prompt(how: int) -> int
 external define gpu_smooth(id: int)
@@ -160,7 +161,11 @@ define shown_beside(drawing: function(Screen) -> truth, screen: Screen) -> truth
     leave_answers(false)
     gpu_step_aside()
     gpu_begin(screen.width, screen.height)
+    sheet: maybe Given = slot_get("gpu:last sheet", none)
+    begin_last_look(screen)
     _ = drawing(screen)
+    end_last_look()
+    slot_set("gpu:last sheet", sheet)
     gpu_show()
     is_seen = gpu_rest(0) is 1
     gpu_step_back(screen.width, screen.height)
@@ -249,6 +254,10 @@ public define rehearses() -> truth:
     example not rehearses()
     slot_get("gpu:rehearses", false)
 
+# Whether the world is still made ready behind what `keep_showing` shows: nobody sees the pictures yet, so more may be done in each.
+# no example: needs a graphics card - proven by tests/screen/front.js
+public define is_behind() -> truth: slot_get("gpu:begins", false)
+
 # The game is in sight, so from here on nothing is waited for.
 # no example: needs a graphics card - proven by tests/screen/front.js
 public define begins_no_more():
@@ -298,6 +307,33 @@ public define kept_state given state (_start: function(Screen) -> state) -> stat
 public define put_state given state (_start: function(Screen) -> state, now: state):
     slot_set("gpu:state", Held{it: now})
 
+# What all that is shown goes through before it is seen, the world, the menus and the tools alike: it is drawn on a picture, and
+# `drawing` draws that on the screen. For who sees colours otherwise than most, as `see_apart` in the orb `gentle`. `none` for nothing of the kind.
+# no example: needs a window - proven by tests/screen/sight.or
+public define last_look(drawing: maybe function(Given) -> truth): slot_set("gpu:last look", drawing)
+
+define begin_last_look(screen: Screen):
+    asked: maybe function(Given) -> truth = slot_get("gpu:last look", none)
+    sheet: maybe Given = if asked is none or screen.width < 1 or screen.height < 1 then none else some(picture(screen.width, screen.height, []))
+    slot_set("gpu:last sheet", sheet)
+    if sheet is not none: draw_on_screen()
+
+define end_last_look():
+    sheet: maybe Given = slot_get("gpu:last sheet", none)
+    slot_set("gpu:last sheet", no_sheet())
+    choose sheet:
+        none then _ = 0
+        some(all) then:
+            asked: maybe function(Given) -> truth = slot_get("gpu:last look", none)
+            slot_set("gpu:lent", whole_screen())
+            slot_set("gpu:room", whole_screen())
+            draw_on_screen()
+            choose asked:
+                some(drawing) then _ = drawing(all)
+                none then _ = 0
+
+define no_sheet() -> maybe Given: none
+
 define left_for_program(screen: Screen) -> Screen:
     edit left = screen
     loop over in all_over():
@@ -321,10 +357,12 @@ define one_picture given state (frame: function(state, Screen) -> state) -> numb
     slot_set("gpu:lent", whole_screen())
     slot_set("gpu:room", whole_screen())
     gpu_begin(screen.width, screen.height)
+    begin_last_look(screen)
     before: Held<state> = slot_get("gpu:state")
     slot_set("gpu:state", 0)
     slot_set("gpu:state", Held{it: frame(before.it, left_for_program(screen))})
     draw_over_program(screen)
+    end_last_look()
     measure "the card is told": gpu_show()
     # What is measured is told for each picture.
     log_turn()
@@ -488,7 +526,20 @@ public define look(corners: text, pixels: text, deep = false, light = false, pla
     made
 
 define look_written(key: text, c: Shader, p: Shader, inputs: list of ShaderInput, holes: truth, how: number, like: Look) -> Written:
-    Written{key: key, sources: [source_of(c, inputs), source_of(p, inputs, holes)], codes: [words_of(c, inputs), words_of(p, inputs, holes)], inputs: inputs, how: how, like: some(like), for_work: none}
+    placed = corners_written(like.shaders[0], c, inputs)
+    Written{key: key, sources: [placed.source, source_of(p, inputs, holes)], codes: [placed.code, words_of(p, inputs, holes)], inputs: inputs, how: how, like: some(like), for_work: none}
+
+type Corners: source: text, code: list of u32
+
+# One step of the corners is shared by many looks, and by each of them without what a scene does not have, so it is written once
+# for each way its inputs are numbered.
+define corners_written(said: text, c: Shader, inputs: list of ShaderInput) -> Corners:
+    key = "{join(loop i in inputs: "{i.name} {i.slot} {i.deep}", " ")}\n{said}"
+    edit known: table of Corners = if slot_has("gpu:corners") then slot_get("gpu:corners") else {}
+    if not has(known, key):
+        known[key] = Corners{source: source_of(c, inputs), code: words_of(c, inputs)}
+        slot_set("gpu:corners", known)
+    known[key]
 
 define written_made(w: Written) -> number:
     shapes = shapes_of(w.inputs)
@@ -570,10 +621,15 @@ lent_most = 4294967296
 define given_list(id: number, bytes: number, count: number) -> Given:
     Given{id: id, shape: "list", bytes: bytes, count: count, width: 0, height: 0, kept: none}
 
+# Is there a card to put pictures on? Not before the window is open, nor in a test.
+public define card_is_there() -> truth:
+    example not card_is_there()
+    slot_has("gpu:known")
+
 # One that stays. What it is a part of stays as long.
 # Models, pictures and lists are put on the card, and there is none before `show` or `card_start` has opened it.
 define needs_card():
-    if not slot_has("gpu:known"): _ = stop_with("there is no graphics card to put this on yet; make it in `start` of `show`, or after `card_start`")
+    if not card_is_there(): _ = stop_with("there is no graphics card to put this on yet; make it in `start` of `show`, or after `card_start`")
 
 define kept_list(id: number, bytes: number, count: number, whole: maybe Kept) -> Given:
     Given{..given_list(id, bytes, count), kept: some(gpu_stand_for(id, whole))}
@@ -789,6 +845,13 @@ public define set_filtering(most: number) -> truth: gpu_filtering(most) is 1
 # no example: needs a graphics card - proven by tests/screen/window.or
 public define card_memory() -> (number, number): (gpu_memory(0), gpu_memory(1))
 
+# How much memory the card has of its own, in millions of bytes: 1 for one that has none and shares the computer's, as the small one inside a
+# processor, and 0 where nobody says, as in a page. ORION_CARD_ROOM says it instead, to try how a game begins on another computer.
+# no example: another on every computer
+public define card_room() -> number:
+    said = env("ORION_CARD_ROOM")
+    if said is not "" and is_number(said) then to_whole(said as number) else gpu_own_memory()
+
 # How everything moved, for the picture in between: the same `motion` and `depth` as for `upscale`. Only for what fills the screen. Whether
 # there will be one.
 # no example: needs a graphics card - proven by tests/screen/upscale.or
@@ -801,7 +864,8 @@ public define tell_motion(motion: Given, depth: Given, seen: Seen) -> truth:
 # The world is on the screen now, and what is drawn after it lies still over it: menus are not bent in what is shown in between.
 # no example: needs a graphics card - proven by tests/screen/upscale.or
 public define scene_is_drawn():
-    gpu_scene_done()
+    # With a last look it is not on the screen yet.
+    if slot_get("gpu:last sheet", no_sheet()) is none: gpu_scene_done()
 
 # NVIDIA's Reflex: the program waits for the card before it asks what is pressed, and not after. "off", "on", or "boost", where the
 # card is kept at its fastest too.
@@ -910,7 +974,10 @@ public define read_pixels(g: Given) -> list of u32:
 # The same for what is drawn for the window.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define screen_pixels() -> list of u32:
-    gpu_pixels(0)
+    sheet: maybe Given = slot_get("gpu:last sheet", none)
+    choose sheet:
+        some(all) then gpu_pixels(all.id)
+        none then gpu_pixels(0)
 
 # Gives back at once what a kept list or a picture takes on the card. Without it that is done before the next picture
 # is drawn, when the program has let go of it; so this is only for what is large and made anew in the middle of one.
@@ -1143,7 +1210,10 @@ public define copy_part(from: Given, from_x: number, from_y: number, width: numb
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define draw_on_screen():
-    gpu_target(0)
+    sheet: maybe Given = slot_get("gpu:last sheet", none)
+    choose sheet:
+        some(all) then gpu_target(all.id)
+        none then gpu_target(0)
     if slot_has("gpu:room"):
         r: ScreenRoom = slot_get("gpu:room")
         if r.width > 0: gpu_part(r.x, r.y, r.width, r.height)

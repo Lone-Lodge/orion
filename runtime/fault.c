@@ -22,6 +22,8 @@ extern void (*orion_failing)(const char *why);
 extern char orion_way[];     /* the way to where it stopped, orion_way.c */
 char *orion_text_alloc(i64 len);
 i64 orion_tlen_c(const char *p);
+void orion_hold(i64 value);
+void orion_drop(i64 value);
 i64 save_put(const char *name, const char *bytes);
 i64 __orion_monotonic_ms(void);
 i64 __orion_time_now_ms(void);
@@ -34,7 +36,8 @@ i64 __orion_time_now_ms(void);
 #define NOTE 160
 
 typedef struct { char *bytes; size_t n, room; } heap;
-static struct { heap state, steps; i64 count; } past[2];
+/* The whole game is the text itself, held and not copied. */
+static struct { const char *state; heap steps; i64 count; } past[2];
 static char name[200], head[800], notes[NOTES][NOTE];
 static int is_on, now, noted;
 static i64 next_in, asked_ms;
@@ -67,6 +70,12 @@ static void copy(char *to, const char *from, size_t room) {
     to[n] = 0;
 }
 
+static void keep_text(int i, const char *bytes) {
+    if (bytes) orion_hold((i64)(size_t)bytes);
+    if (past[i].state) orion_drop((i64)(size_t)past[i].state);
+    past[i].state = bytes;
+}
+
 static void write_down(const char *why) {
     static heap all;
     if (!is_on) return;
@@ -92,15 +101,16 @@ static void write_down(const char *why) {
         say(&all, "\n");
     }
     /* The older of the two, and the newer goes on where it ends. */
-    int first = past[!now].state.n ? !now : now;
+    int first = past[!now].state ? !now : now;
+    i64 whole = past[first].state ? orion_tlen_c(past[first].state) : 0;
     say(&all, "steps: ");
     say_number(&all, past[first].count + (first == now ? 0 : past[now].count));
     say(&all, "\n\n");
-    say_number(&all, (i64)past[first].state.n);
+    say_number(&all, whole);
     say(&all, " ");
     say_number(&all, (i64)(past[first].steps.n + (first == now ? 0 : past[now].steps.n)));
     say(&all, "\n");
-    if (past[first].state.n) add(&all, past[first].state.bytes, past[first].state.n);
+    if (whole) add(&all, past[first].state, (size_t)whole);
     if (past[first].steps.n) add(&all, past[first].steps.bytes, past[first].steps.n);
     if (first != now && past[now].steps.n) add(&all, past[now].steps.bytes, past[now].steps.n);
     char *text = orion_text_alloc((i64)all.n);
@@ -112,7 +122,9 @@ static void write_down(const char *why) {
 i64 flt_watch(const char *file, const char *about) {
     copy(name, file, sizeof name);
     copy(head, about, sizeof head);
-    past[0].state.n = past[0].steps.n = past[1].state.n = past[1].steps.n = 0;
+    keep_text(0, 0);
+    keep_text(1, 0);
+    past[0].steps.n = past[1].steps.n = 0;
     past[0].count = past[1].count = 0;
     noted = now = 0;
     next_in = 0;
@@ -130,9 +142,9 @@ i64 flt_due(void) {
 }
 i64 flt_keep(const char *bytes) {
     now = !now;
-    past[now].state.n = past[now].steps.n = 0;
+    past[now].steps.n = 0;
     past[now].count = 0;
-    add(&past[now].state, bytes, (size_t)orion_tlen_c(bytes));
+    keep_text(now, bytes);
     next_in = __orion_monotonic_ms() - asked_ms > JERK_MS ? SELDOM : USUAL;
     return 0;
 }

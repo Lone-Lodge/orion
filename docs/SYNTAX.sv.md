@@ -62,6 +62,9 @@ och i en med bara `result T` blir det en text. Efter `as` betyder `or` som annar
 
 `find(namn) or "ingen"` ger det som finns i en `maybe` eller en `result`, annars det som står efter `or`. Det räknas ut bara
 när det behövs, och flera i rad frågas i tur och ordning: `mitt(x) or ditt(x) or 0`.
+`if let some(hjälte) = find(namn): läk(edit hjälte)` gör något bara när det finns en, och tar ut den. Skriv det i stället för
+ett `choose` där den andra grenen inte gör något. `else` går bra efter, och det går lika bra med `ok(v)`, `error(varför)` och egna val.
+
 Funktionerna ÖVER dem (`unwrap_or`, `is_some`, `err_msg`) ligger kvar bakom `use option` / `use result`.
 
 En tables **element är dess nyckel**. `table of T` säger vad värdena är, precis som
@@ -415,9 +418,15 @@ define work() -> text:
   väljer maskinen, och `as int` / `as float` / `to_text(x)` säger vad du ska skriva i stället.
 - `"12x" as number` stoppar programmet, för hela texten måste vara ett tal. Fråga `is_number(t)`
   först när texten kommer utifrån. Samma sak gäller JSON: `json_read(t)` svarar med `result`,
-  `json_parse(t)` stoppar, och `json_kind(o, k)` säger vad en nyckel håller innan du läser den.
+  och `json_whole(json_in(j, "ålder"), 0)` med talet där, eller 0 när där står något annat.
 - `all_choices(Colour)` svarar med en lista av allt en egen enum kan vara, i ordning:
   `loop c in all_choices(Colour):`. Håller någon av dem ett värde vägras det.
+- `edit guld = 5` överst i en fil är något som filen minns så länge programmet går:
+  `edit hjältar: list of Hero = []`. Filens funktioner läser och ändrar det som vilket namn som
+  helst, `guld += 1`, `hjälte.hp = 3`, `f(edit guld)`. Det första värdet räknas ut när någon läser
+  det första gången. Programmets andra filer läser det med namnet och ändrar det med filens namn
+  framför, `staden.guld = 7`. Fel stavning och fel typ stoppas när programmet byggs, och under
+  `orbit run` finns värdet kvar när koden ändras. En parallell loop får läsa det men inte ändra det.
 - `slot_get("mus", d)` svarar med det som lagts i sloten, eller med `d` när den är tom.
 - Program: `arguments` (en `list of text`, ett värde - inte ett anrop).
 - Test: `assert(villkor)`. Etiketten är valfri.
@@ -589,7 +598,7 @@ de nära hämtas åt dig.
 **Namnen är orbens egna.** Två orbar får ha var sin funktion, typ, variant eller konstant med
 samma namn, och en orb ser aldrig programmets. Menar du en av två utifrån säger du vilken:
 `use scene (Scene)`, eller, när samma fil behöver båda, `scene.Scene` och `stage.Scene` där
-typen står: `a: scene.Scene`, `stage.Scene{...}`, `scene.load(...)`. Det kräver `use` av
+typen står: `a: scene.Scene`, `stage.Scene{...}`, `scene.load(...)`, `scene.WIDTH`. Det kräver `use` av
 orben. Ett värde som heter som orben går före.
 
 Kvar för `use`: svara på **vilken** av två orbar som exporterar samma namn.

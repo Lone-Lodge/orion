@@ -112,6 +112,7 @@ i64 wnd_screen(void) { return 0; }
 i64 wnd_to_screen(i64 i) { (void)i; return 0; }
 i64 wnd_size(i64 wide, i64 high) { (void)wide, (void)high; return 0; }
 
+i64 wnd_ways(void) { return 2; }
 i64 wnd_fill(i64 on) { page_window_fill(on != 0); return 0; }
 i64 wnd_most(double a_second) { page_window_most(a_second); return 0; }
 i64 wnd_ease(double a_second) { page_window_ease(a_second); return 0; }
@@ -287,6 +288,7 @@ i64 gpu_prompt(i64 how) { return 0; }
 /* The browser shows them in step. */
 i64 gpu_in_step(i64 on) { return 0; }
 i64 gpu_memory(i64 all) { return 0; }
+i64 gpu_own_memory(void) { return 0; }
 i64 gpu_filtering(i64 most) { page_card_filtering((int)most); return 1; }
 i64 gpu_smooth(i64 id) { page_card_smooth(row_of(id)); return 0; }
 i64 gpu_takes(i64 format) { return page_card_takes((int)format); }

@@ -1,19 +1,23 @@
-# Darkwood
+# Orion Tech Demo
 
-An old wood with deer and wolves, a battle of 325 in a glade, and a town at dusk: the world the engine is tried on, with as much in the
+Darkwood: an old wood with deer and wolves, a battle of 325 in a glade, and a town at dusk: the world the engine is tried on, with as much in the
 picture as the large games of today have.
 
 ```sh
 orbit run                                        # in a window
-orbit run -- still 1280 720 build/seen_ film4    # a picture: film1 to film7, ride1 to ride4, warden1, warden2
+orbit run -- still 1280 720 build/seen_ film4    # a picture: film1 to film7, ride1 to ride7, warden1 to warden5, magic1 to magic5
+orbit run walks.or                               # over every open place of both towns, on foot and riding: is one stopped by nothing?
 orbit package darkwood.or windows                # one .exe
 ```
 
-**One rides as one wants**: W A S D and the mouse, Shift gallops, and 1 to 4 go to the wood, the deer, the battle and the town. The horse
-goes round trees by itself. It is evening when one comes down to the town.
+**One rides as one wants**: W A S D and the mouse, and Shift gallops. The horse
+goes round trees by itself, leaps trunks and fences when it is in haste, and follows the path at a gallop; Space asks for a leap. **The hours go by**, twelve minutes each by day and half that at night, and 7 goes straight to a robbers' fire in the night.
+**9 goes to the hall of the kings**: a ruin with three seated kings twenty metres high above the path, and a stair up to it.
 
-**X gets off the horse and on again**: it stands where it was left. 5 is on foot by the battle. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
-[`swordplay`](../../orbs/swordplay), and what his spells look like is `warden.effects`.
+**Beside the town lies another**, of logs on high walls along a river, still in its winter: ride round the lake from the gate.
+
+**X gets off the horse and on again**, from either side, standing or in a run: who gets off in a trot runs on. Far from it X whistles, and it comes. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
+[`swordplay`](../../orbs/swordplay), and what his spells look like is `warden.effects`. Ward is a shield of fire (`firewall.or`): it burns low, and flares up where it is struck.
 
 | Key | Pad | |
 | --- | --- | --- |
@@ -21,15 +25,14 @@ goes round trees by itself. It is evening when one comes down to the town.
 | Left button, held | X held, Y | a heavy one, held back as long as the button is down; no guard stands against it |
 | Right button | LB | guard; raised just as a blow comes it turns it back, and the next strike is an answer |
 | Space | A | roll the way one goes, a step aside where one stands still or keeps an eye on one (twice is a roll), or up where nobody is near; a strike on the way up out of it is a sharp one |
-| X | left | up on the horse; a step of one's own, or X again, and he lets it be |
+| X | left | up on the horse, or whistle for it; a step of one's own, or X again, and he lets it be |
 | H | down | draw the sword, or put it away in the scabbard; it comes out by itself when somebody is near |
 | Q, held | LT | the ring of spells: rime, ember, thunder, tremor and ward. Time nearly stands, and letting go chooses |
 | R | RT | do the spell that is chosen |
 | V | right | drink out of a flask; there are three, and the saddlebag fills them |
 | Tab | R3 | keep an eye on one |
-| 1 | up | ride |
 | F | L3 | look at what lies there, and talk |
-| I, K, J | View | the bag, what the warden has learnt, and the journal; Q and E turn the page |
+| I, K, J, M | View | the bag, what the warden has learnt, the journal and the map; Q and E turn the page |
 
 The warden is a man in black plate with his helm shut. His harness is [Knight (Final)](https://sketchfab.com/3d-models/6234171380f14c77b3d89efe973e9fab) by Daniel Grynningstjerna and his sword
 [Bastard Sword](https://sketchfab.com/3d-models/0bb3279d41d248d59ec62bad4b6d3104) by avhatar, both [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and changed here. His mantle is strands of [`hair`](../../orbs/people), and his voice is worked out by [`voice`](../../orbs/sound).
@@ -44,6 +47,9 @@ In another glade, on the other side of the path, hangs a giant of red threads: i
 corner and the map tell where to go. It is written in [`darkwood.quests`](darkwood.quests) and [`darkwood.talks`](darkwood.talks), and ends in two ways. What the warden can learn
 is [`darkwood.talents`](darkwood.talents), and what he can carry [`darkwood.goods`](darkwood.goods).
 
+**The map is the world itself** ([`chart.or`](chart.or), by the orb [`world_map`](../../orbs/world_map)): a drawn sheet from afar, and a small model when one scrolls nearer. Pull it, turn it with the right
+button, and press a place one has found to travel there, but not out of a fight. The round one in the corner is the same map, turned as one looks.
+
 **Who falls carries something**: F searches the fallen, and picks the bitterroot that stands pale beside the road. In the bag one eats, drinks, sharpens the blade, and makes draughts and
 black oil out of what one has found; what works on one is seen at the left edge with its time. Halla at the first stall in the east of the square buys and sells, and on the board where the street comes
 into the square hang three contracts, the last of them the battle itself. What one told Runa has something come of it: one of two quests more.
@@ -55,7 +61,7 @@ on the look-out, wind and crows over the snow, and many voices in the market. Th
 what happens is in [`heard.or`](heard.or): the horse and its harness, wolves that howl far off, owls and crows, the battle, the smith, and a band in the inn. The music
 ([`darkwood.tune`](darkwood.tune)) is calm, tells of danger, and rises when there are blows near.
 
-**6 shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
+With `Travel by keys` on, under Settings and Gameplay, 1 to 5 and 8 go to a place at once and **6 shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
 
 The world is the kit [`wildwood`](../../kits/wildwood). It takes a strong card.
 

@@ -12,10 +12,11 @@ use assets (folder_beside)
 use bridge
 use config (write_value)
 use building (Looker, Slide, looker, met_level, place_seen)
-use models (MoveLayer, body_areas, layers_said, layers_written)
-use editor (Tool, ToolSide, Worked, new_desk, tool, value_there)
+use gpu (card_is_there, picture)
+use models (MoveLayer, body_areas, layers_said, layers_written, sticks_drawn)
+use editor (Deed, DeedAt, Tool, ToolSide, Worked, deed_done, new_desk, tool, value_there)
 use icons (tool_sign)
-use inspect (Sights, signs_in_picture, undo_for_me, way_under)
+use inspect (Sights, thing_box, chalk_in_picture, signs_in_picture, thing_under, undo_for_me, way_under)
 use log (log_warn)
 use people (Mannes, Stand, drawn_mannes, manne_stand, mannes_on_card, orion_body)
 use math
@@ -25,9 +26,9 @@ use os (delete_file, remove_tree)
 use preview (Showing, preview, preview_did, preview_hand)
 use render (Copies, View)
 use scene
-use signs (pull_signs)
+use signs (Chalk, chalk_seen, pull_signs)
 use studio (in_studio)
-use toolbelt (ToolKind, ToolSign)
+use toolbelt (ToolKind, ToolSign, picture_sign)
 use ui
 use window
 
@@ -45,7 +46,9 @@ type FigureGrab: part: text, at: Vec3, turned: Quat, pressed: Vec2, how: Posture
 
 # What the tool has in mind. `shows` is a move that is shown on the spot, "" for what the game does, and `share` how far on in it. `back` is
 # how many pictures back in time the figure is seen. What is held `within` the preview is not in the game's picture. `how` is what is put right as the hand has it, before the file has been read again.
-type AnimateNow: path: text, shows: text, share: f32, plays: truth, back: number, part: text, grab: maybe FigureGrab, how: maybe Posture, waits: number, only_here: truth, both: truth, within: truth, key: maybe f32, curves: truth, curve: text, curve_key: maybe f32, pulls: maybe CurvePull
+# `watched` is who was chosen in the picture before, `came` whether the eye was brought near for it, `held_up` whether time stands still only for the pull that goes on, and
+# `takes_at` where the hand waits to take hold of a part at a moment that is not seen yet.
+type AnimateNow: path: text, shows: text, share: f32, plays: truth, back: number, part: text, grab: maybe FigureGrab, how: maybe Posture, waits: number, only_here: truth, both: truth, within: truth, key: maybe f32, curves: truth, curve: text, curve_key: maybe f32, pulls: maybe CurvePull, watched: text = "", came: truth = false, held_up: truth = false, takes_at: maybe Vec2 = none
 
 # What is pulled in the curves: a "key", or how steeply it is "before" or "after" it. The picture keeps its height meanwhile.
 type CurvePull: what: text, low: f32, high: f32
@@ -188,7 +191,7 @@ define remember_so(before: list of FigureThen, seen: FigureThen):
 
 # --- The tool ---
 
-type AnimateWish: take_hand, look_round, go_or_hold, show_move(text), pull_time, flip_here, flip_both, as_it_was, pick_mix, set_much, flip_arms, new_move, set_long, pick_under, drop_key, name_it, set_bent, pick_file, undo_it, redo_it, say_here, layer_move(number), layer_area(number), layer_much(number), layer_more, flip_curves, show_curve(text), pull_curve, pick_part, key_here, set_way, set_curve, slope_free, drop_curve_key
+type AnimateWish: let_do, leave_it, mirror_it, fine_tune, look_round, go_or_hold, show_move(text), pull_time, flip_here, flip_both, as_it_was, pick_mix, set_much, flip_arms, new_move, set_long, pick_under, drop_key, name_it, set_bent, pick_file, undo_it, redo_it, say_here, layer_move(number), layer_area(number), layer_much(number), layer_more, flip_curves, show_curve(text), pull_curve, pick_part, key_here, set_way, set_curve, slope_free, drop_curve_key
 
 as_in_game = "As in the game"
 
@@ -196,57 +199,123 @@ define moves_to_see() -> list of text: loop name in move_names where move_second
 
 define capital(s: text) -> text: "{upper(part(s, 0, 1))}{part(s, 1, length(s))}"
 
-# `_for` only says which game it is for, and is `none`. Choose somebody, open the ring and take Pose. Then pull its hands, feet, knees, elbows and head in the picture.
+# `_for` only says which game it is for, and is `none`. A hand, a foot, a knee, an elbow or the head of who walks is pulled in the picture, with nothing taken first.
 public define animate_tool given game, parts (_for: maybe Worked<game, parts>) -> Tool<game, parts>:
     # no example: needs a running game - proven by test_a_hand_is_pulled_to_a_wall_and_is_in_the_file
     made: Tool<game, parts> = tool("Animate", ToolSide.under_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<AnimateWish>: animate_view(w, room), (w: Worked<game, parts>, did: Did<AnimateWish>) -> Worked<game, parts>: animate_did(w, did), sign: "character")
-    beside = (w: Worked<game, parts>, s: Screen) -> list of Part<text>: loop p in animate_over(w.desk.inside.chosen, w.desk.seen.is_paused, s): collect heard_as(p, (one: AnimateWish) -> text: "{one}")
-    Tool{..made, hand: some((w: Worked<game, parts>, s: Screen) -> Worked<game, parts>: animate_hand(w, s)), over: some(beside),
-        offers: (_w: Worked<game, parts>) -> list of ToolKind: (if length(figures_now()) is 0 then [] else [one_kind("Pose", "character")]), takes: (w: Worked<game, parts>, _name: text) -> Worked<game, parts>: takes_pose(w, true),
+    beside = (w: Worked<game, parts>, s: Screen) -> list of Part<text>: loop p in animate_strip(w.desk.inside.chosen, w.desk.seen.is_paused, w.desk.told, s): collect heard_as(p, (one: AnimateWish) -> text: "{one}")
+    # What stands under the figure is not in the window, where a word is looked for else.
+    heard = (w: Worked<game, parts>, room: Vec2, dids: list of Did<text>) -> Worked<game, parts>:
+        edit out = w
+        loop d in dids:
+            edit is_strip = false
+            loop one in strip_words where "{one}" is d.what:
+                is_strip = true
+                out = animate_did(out, Did{what: one, name: d.name, value: d.value, on: d.on, pick: d.pick, written: d.written, carried: [], place: d.place})
+            if not is_strip: out = made.did(out, room, [d])
+        out
+    Tool{..made, did: heard, grips: some((w: Worked<game, parts>, s: Screen) -> Worked<game, parts>: animate_gripped(w, s)), over: some(beside), deeds: (_w: Worked<game, parts>) -> list of Deed<game, parts>: new_move_deeds(_w),
         about: (w: Worked<game, parts>, within: text) -> list of ToolKind: animate_ring(w.desk.inside.chosen, within), does: (w: Worked<game, parts>, name: text) -> Worked<game, parts>: animate_does(w, name)}
+
+# Beside the moves there are to do, in the same ring.
+define new_move_deeds given game, parts (_w: Worked<game, parts>) -> list of Deed<game, parts>:
+    if length(figures_now()) is 0: return []
+    begins = (w: Worked<game, parts>, on: DeedAt) -> Worked<game, parts>:
+        edit out = w
+        out.desk.inside.chosen = on.path
+        out = with_figure(out)
+        animate_did(out, Did{what: new_move, name: "", value: 0, on: true, pick: 0, written: "", carried: [], place: vec2(0, 0)})
+    [deed_done("New move", "Moves", begins, sign: "add", fits: (_g: Worked<game, parts>, path: text) -> truth: is_figure(path))]
 
 define one_kind(name: text, sign: text) -> ToolKind: ToolKind{name: name, sign: tool_sign(sign, "character"), paint: vec3(0.47, 0.66, 0.7), tools: [ToolSign{name: name, sign: tool_sign(sign, "character")}]}
 
 define animate_ring(chosen: text, within: text) -> list of ToolKind:
     if not is_figure(chosen): return []
-    if within is "": return [one_kind("Pose", "character"), one_kind("Watch", "play")]
+    if within is "": return [one_kind("Watch", "play")]
     if within is not "Watch": return []
-    [one_kind(as_in_game, "play")] + (loop name in moves_to_see(): collect one_kind(capital(name), "character"))
+    [one_kind(as_in_game, "play")] + (loop name in moves_to_see(): collect move_kind(capital(name), name)) + (loop name in own_there(): collect move_kind(name, name))
+
+define move_kind(says: text, name: text) -> ToolKind:
+    sign = move_sign(name)
+    ToolKind{name: says, sign: sign, paint: vec3(0.47, 0.66, 0.7), tools: [ToolSign{name: says, sign: sign}]}
+
+# A small picture of a move where it is least like standing, made the first time it is in a ring.
+define move_sign(name: text) -> text:
+    if not card_is_there(): return tool_sign("character")
+    m = made_there(name)
+    called = "animate {name}" + (choose m:
+        some(made) then " {made.keys}"
+        none then "")
+    if slot_has(called): return "@{called}"
+    slot_set(called, true)
+    f = stand_in().figure
+    sticks_at = (share: f32) -> list of (Vec3, Vec3):
+        pose = choose m:
+            some(made) then held_so(made_under(made, share * made.seconds, f), f, made_move_at(made, share * made.seconds, name), PostureWorn{now: MoveMoment{move: name, share: share}, was: MoveMoment{move: name, share: share}, since: 9})
+            none then unwrap_or(move_looked_at(name, share, f), rest_pose(f.at))
+        spot = (part_name: text) -> Vec3: part_place(f.build, pose, part_name)
+        [(spot("hips"), spot("chest")), (spot("chest"), spot("head")), (spot("chest"), spot("left elbow")), (spot("left elbow"), spot("left hand")), (spot("chest"), spot("right elbow")), (spot("right elbow"), spot("right hand")),
+            (spot("hips"), spot("left knee")), (spot("left knee"), spot("left foot")), (spot("hips"), spot("right knee")), (spot("right knee"), spot("right foot"))]
+    calm = unwrap_or(move_looked_at("stand", 0, f), rest_pose(f.at))
+    edit best = sticks_at(0)
+    edit most: f32 = -1
+    loop k in 0 until 8:
+        there = sticks_at(k / 8)
+        edit far: f32 = 0
+        loop i, part_name in ["chest", "head", "left elbow", "left hand", "right elbow", "right hand", "left knee", "left foot", "right knee", "right foot"]:
+            (_from, to) = there[i]
+            far += distance(to, part_place(f.build, calm, part_name))
+        if far > most:
+            most = far
+            best = there
+    picture_sign(called, picture(64, 64, sticks_drawn(best, 64)))
 
 define animate_does given game, parts (before: Worked<game, parts>, name: text) -> Worked<game, parts>:
-    if name is "Pose": return takes_pose(before, true)
-    edit w = takes_pose(before, false)
-    edit now = animate_now()
-    now.shows = if name is as_in_game then "" else lower(name)
-    now.share = 0
-    now.back = 0
-    now.plays = true
-    slot_set("animate:now", now)
-    if name is as_in_game and w.desk.seen.is_paused:
-        edit live = w.live
-        ask_game(edit live, "play")
-        w.live = live
+    edit w = with_figure(before)
+    if name is as_in_game: return back_in_game(w)
+    slot_set("animate:now", AnimateNow{..animate_now(), shows: if has(own_there(), name) then name else lower(name), share: 0, back: 0, plays: true, how: none})
     w
 
-# The figure is chosen and in the hand. With `holds` time stands still, and it is looked at from near.
-define takes_pose given game, parts (before: Worked<game, parts>, holds: truth) -> Worked<game, parts>:
-    edit w = before
-    all_there = figures_now()
-    if length(all_there) is 0: return w
-    if not is_figure(w.desk.inside.chosen): w.desk.inside.chosen = all_there[0].path
-    path = w.desk.inside.chosen
+# What is in mind is about the figure that is chosen.
+define with_figure given game, parts (before: Worked<game, parts>) -> Worked<game, parts>:
+    path = before.desk.inside.chosen
     was = animate_now()
-    slot_set("animate:now", if was.path is path then was else AnimateNow{..fresh_animate, path: path, only_here: was.only_here, both: was.both})
-    w.desk.hand = "Animate"
-    w.desk.holds = "Pose"
-    if holds:
-        edit live = w.live
-        if not w.desk.seen.is_paused: ask_game(edit live, "pause")
-        choose figure_called(path):
-            some(one) then: if not w.desk.flies.is_on: ask_game(edit live, eye_near(one, w.desk.told.from))
-            none then _ = 0
-        w.live = live
+    if not is_figure(path): return before
+    if was.path is not path: slot_set("animate:now", AnimateNow{..fresh_animate, path: path, only_here: was.only_here, both: was.both, watched: path})
+    else if was.watched is not path: slot_set("animate:now", AnimateNow{..was, watched: path})
+    before
+
+# Nothing is shown any more: the figure does what the game says, and is seen from where the game sees it.
+define back_in_game given game, parts (before: Worked<game, parts>) -> Worked<game, parts>:
+    edit w = before
+    was = animate_now()
+    edit live = w.live
+    if was.came: ask_game(edit live, "eye game")
+    if was.held_up: ask_game(edit live, "play")
+    w.live = live
+    # A move that was begun and never pulled is not kept.
+    choose made_there(was.shows):
+        some(m) then:
+            if length(m.keys) is 0 and length(m.says) is 0 and starts_with(was.shows, "my move") and m.from is "stand":
+                forget_moves(was.shows)
+                _ = delete_file("moves/{was.shows}.move")
+        none then _ = 0
+    path = if is_figure(w.desk.inside.chosen) then w.desk.inside.chosen else ""
+    slot_set("animate:now", AnimateNow{..fresh_animate, path: path, watched: path, only_here: was.only_here, both: was.both})
     w
+
+# All of the figure is seen from near, unless one flies there by oneself.
+define seen_near given game, parts (before: Worked<game, parts>, path: text) -> Worked<game, parts>:
+    edit w = before
+    if w.desk.flies.is_on or w.desk.told.from is w.desk.told.at: return w
+    choose figure_called(path):
+        none then w
+        some(one) then:
+            edit live = w.live
+            ask_game(edit live, eye_near(one, w.desk.told.from))
+            w.live = live
+            slot_set("animate:now", AnimateNow{..animate_now(), came: true})
+            w
 
 # From the same side as it is seen from now, but so near that all of it just has room above the line of time.
 define eye_near(one: FigureNow, from: Vec3) -> text:
@@ -330,7 +399,7 @@ define animate_view given game, parts (w: Worked<game, parts>, room: Vec2) -> li
     if is_some(made_there(now.shows)) and length(made_before("undo")) + length(made_before("redo")) > 0: goes_back(undo_for_me())
     loop why in moves_read(): log_warn(why)
     path = whom(w.desk.inside.chosen)
-    animate_shown(path, w.desk.hand is "Animate", w.desk.seen.is_paused, room.x - 14, room.y, moves_of(w, path))
+    animate_shown(path, w.desk.seen.is_paused, room.x - 14, room.y, moves_of(w, path))
 
 # The preview is at least as high as this.
 least_tall = 150
@@ -339,20 +408,20 @@ define preview_name(path: text) -> text: "figure {path}"
 
 define alone_shown(path: text) -> Showing: in_studio((v: View) -> list of Copies: figure_alone(path, v.step), at: vec3(0, 0.9, 0), far: 3.4)
 
-define animate_shown(path: text, is_held: truth, is_paused: truth, wide: f32, tall: f32, moves: text = "") -> list of Part<AnimateWish>:
+define animate_shown(path: text, is_paused: truth, wide: f32, tall: f32, moves: text = "") -> list of Part<AnimateWish>:
     is_beside = wide >= 320
     preview_wide = if is_beside then clamp(wide * 0.42, 130, 320) else wide
     seen: Part<AnimateWish> = preview(preview_name(path), alone_shown(path), preview_wide, max(least_tall, tall - 20), look_round)
-    beside = animate_controls(shown_alone(path), is_held, is_paused, if is_beside then wide - preview_wide - 12 else wide, moves)
+    beside = animate_controls(shown_alone(path), is_paused, if is_beside then wide - preview_wide - 12 else wide, moves)
     if is_beside then [row([seen, grow(column(beside, gap: 6))], gap: 12)] else append([seen], column(beside, gap: 6))
 
 define move_card(name: text, says: text, chosen: text) -> Part<AnimateWish>: Part{..quiet(card([small(words(says))], show_move(name), on: name is chosen)), pad: 5}
 
-define animate_controls(one: FigureNow, is_held: truth, is_paused: truth, wide: f32, told: text = "") -> list of Part<AnimateWish>:
+define animate_controls(one: FigureNow, is_paused: truth, wide: f32, told: text = "") -> list of Part<AnimateWish>:
     now = animate_now()
     is_there = one.path is not ""
     choose made_there(now.shows):
-        some(m) then return made_controls(one, now, m, is_held, is_paused, wide)
+        some(m) then return made_controls(one, now, m, is_paused, wide)
         none then _ = 0
     lit_move = if now.shows is "" and not is_there then first_move else now.shows
     moves = row((if is_there then [move_card("", as_in_game, lit_move)] else []) + (loop name in moves_to_see(): collect move_card(name, capital(name), lit_move)) + own_cards(lit_move), gap: 2)
@@ -360,7 +429,7 @@ define animate_controls(one: FigureNow, is_held: truth, is_paused: truth, wide: 
     mix_names = keep(moves_to_see(), (name: text) -> truth: name is not one.worn.now.move)
     m = mix_of(one, one.worn.now.move)
     mixed = [dropdown("Mix in", ["Nothing"] + (loop name in mix_names: collect capital(name)), place_after_none(mix_names, m.with), pick_mix)] + (if m.with is "" then [] else [slider("How much", m.much, set_much, step: 0.01), toggle("Only the arms", m.arms, flip_arms)])
-    [time_row(one, now, is_paused, wide), moves] + from_files(now) + layer_rows(told) + [row(how_to_put(one, now) + [button(if is_held then "Done" else "In the game", take_hand)], gap: 8), side_by_side(150, mixed, gap: 8)]
+    [time_row(one, now, is_paused, wide), moves] + from_files(now) + layer_rows(told) + [row(how_to_put(one, now), gap: 8), side_by_side(150, mixed, gap: 8)]
 
 # --- Several at once ---
 
@@ -641,22 +710,37 @@ define curve_pulled(before: AnimateNow, m: MadeMove, part_name: text, did: Did<A
                         wrote_made(now.shows, with_slope(m, part_name, k.when, s))
     now
 
-# Over the picture while the figure is in the hand, so that no panel is needed.
-define animate_over(chosen: text, is_paused: truth, s: Screen) -> list of Part<AnimateWish>:
+# In one line under who is chosen, all that a hand on the figure cannot do: time, a new move, and the way to all the rest.
+define animate_strip(chosen: text, is_paused: truth, told: Sights, s: Screen) -> list of Part<AnimateWish>:
     now = animate_now()
     unit = max(0.25, s.scale)
+    if told.from is told.at: return []
     choose figure_called(chosen):
         none then []
         some(one) then:
-            wide = min(720, s.width / unit - 24)
-            hint = if now.part is "" then "Pull a hand, a foot, a knee, an elbow or the head" else if turns_only(now.part) then "{capital(now.part)}: pull to turn it" else "{capital(now.part)}: pull it, Shift turns it, Ctrl lets it go past what it touches"
-            # One low row, so that the feet are seen above it. Where the picture is narrow, two.
-            is_wide = wide >= 640
-            inside = if is_wide then [time_row(one, now, is_paused, wide - 24 - put_wide, how_to_put(one, now))] else [time_row(one, now, is_paused, wide - 24), row(how_to_put(one, now), gap: 8)]
-            [over(s.width / 2, max(60 * unit, s.height - (if is_wide then 74 else 88) * unit), Part{..panel(inside + [small(toned(words(hint), quiet_tint))], wide: wide), pad: 8, gap: 2})]
+            made = made_there(now.shows)
+            of_made = choose made:
+                none then [strip_button("add", new_move, "New move, from what is seen now")]
+                some(m) then:
+                    here = near_time(m, now.share * m.seconds)
+                    has_key = any(m.keys, (k: MadeKey) -> truth: abs(k.when - here) < 0.02)
+                    [strip_button("compare", mirror_it, "Both sides alike", now.both), off(strip_button("delete", drop_key, "Take away this star"), not has_key), off(strip_button("keep", let_do, "Done: do it in the game"), length(m.keys) is 0)]
+            leaves = if now.shows is "" then [] else [strip_button("close", leave_it, "Back to the game")]
+            inside = time_row(one, now, is_paused, strip_line + 134, of_made + leaves + [strip_button("dials", fine_tune, "Fine tune")])
+            # Under its feet, or at the lower edge when they are not in the picture.
+            at = choose place_seen(looker(told.from, told.at, told.fov, s.width, s.height), one.figure.at):
+                some(q) then q
+                none then vec2(s.width / 2, s.height)
+            half = (strip_line + 134 + 34 * length(of_made + leaves) + 50) / 2 * unit
+            [over(clamp(at.x, half, max(half, s.width - half)), clamp(at.y + 62 * unit, 40 * unit, max(40 * unit, s.height - 12 * unit)), Part{..panel([inside]), pad: 4})]
 
-# What `how_to_put` takes beside the line of time.
-put_wide = 370
+strip_words = [go_or_hold, pull_time, new_move, drop_key, mirror_it, let_do, leave_it, fine_tune]
+
+# How long the line of time is there, in the designer's pixels.
+strip_line = 190
+
+define strip_button(sign: text, does: AnimateWish, says: text, on: truth = false) -> Part<AnimateWish>:
+    tip(Part{..quiet(card([icon(tool_sign(sign, "orb"), 15)], does, on: on)), pad: 5}, says)
 
 define turns_only(part_name: text) -> truth: part_name is "head" or part_name is "chest"
 
@@ -666,6 +750,15 @@ define animate_did given game, parts (before: Worked<game, parts>, did: Did<Anim
     path = whom(w.desk.inside.chosen)
     if now.path is not path: now = AnimateNow{..fresh_animate, path: path, only_here: now.only_here, both: now.both}
     choose did.what:
+        fine_tune then:
+            w.desk.placed.away = keep(w.desk.placed.away, (name: text) -> truth: name is not "Animate")
+            w.desk.fronts = append(keep(w.desk.fronts, (name: text) -> truth: name is not "Animate"), "Animate")
+            return w
+        leave_it then: return back_in_game(w)
+        let_do then: return back_in_game(if is_figure(path) then told_so(w, path, now.shows) else w)
+        mirror_it then:
+            slot_set("animate:now", AnimateNow{..now, both: not now.both})
+            return w
         layer_move(_) | layer_area(_) | layer_much(_) | layer_more then:
             if path is "" or not is_figure(path): return w
             return told_so(w, path, layers_did(moves_of(w, path), did))
@@ -681,7 +774,7 @@ define animate_did given game, parts (before: Worked<game, parts>, did: Did<Anim
     choose made_did(now, did):
         some(after) then:
             slot_set("animate:now", after)
-            return w
+            return if did.what is new_move then seen_near(w, path) else w
         none then _ = 0
     choose worked_on(path, now):
         none then
@@ -692,9 +785,6 @@ define animate_did given game, parts (before: Worked<game, parts>, did: Did<Anim
             move = one.worn.now.move
             m = mix_of(one, move)
             choose did.what:
-                take_hand then:
-                    if w.desk.hand is "Animate": w.desk.hand = ""
-                    else: return takes_pose(w, true)
                 go_or_hold then:
                     if now.shows is not "": now.plays = not now.plays
                     else:
@@ -1021,12 +1111,12 @@ define key_buttons(now: AnimateNow, m: MadeMove) -> list of Part<AnimateWish>:
     [tip(toggle("Both sides", now.both, flip_both), "The other hand or foot gets the same"), tip(off(button("Take away key", drop_key), not has_key), "All that is pulled at this moment"),
         off(button("Undo", undo_it), length(made_before("undo")) is 0), off(button("Redo", redo_it), length(made_before("redo")) is 0)]
 
-define made_controls(one: FigureNow, now: AnimateNow, m: MadeMove, is_held: truth, is_paused: truth, wide: f32) -> list of Part<AnimateWish>:
+define made_controls(one: FigureNow, now: AnimateNow, m: MadeMove, is_paused: truth, wide: f32) -> list of Part<AnimateWish>:
     names = under_names()
     moves = row((if one.path is "" then [] else [move_card("", as_in_game, now.shows)]) + (loop name in moves_to_see(): collect move_card(name, capital(name), now.shows)) + own_cards(now.shows), gap: 2)
     is_hand = ends_with(now.part, "hand")
     bent = unwrap_or(touch_of(one.how, now.shows, now.part, none).bent, 0 as f32)
-    [time_row(one, now, is_paused, wide)] + curve_rows(now, m, wide) + [row(key_buttons(now, m) + (if one.path is "" then [] else [button(if is_held then "Done" else "In the game", take_hand)]), gap: 8),
+    [time_row(one, now, is_paused, wide)] + curve_rows(now, m, wide) + [row(key_buttons(now, m), gap: 8),
         side_by_side(150, [on_enter(field("Name", now.shows, name_it), name_it), slider("Seconds", m.seconds, set_long, low: 0.2, high: max(6, m.seconds), step: 0.05),
             dropdown("Goes on top of", loop name in names: collect replace(capital(name), "_", " "), max(0, place_after_none(names, m.from) - 1), pick_under), hinted(on_enter(field("Says here", says_here(m, now.share * m.seconds), say_here), say_here), "Says here: hit, step")] + (if is_hand then [slider("Closes the {now.part}", bent, set_bent, step: 0.01)] else []), gap: 8),
         moves, small(toned(words("Pull the line to a moment, and then a hand, a foot or the head. A star is a key, and can be pulled along the line."), quiet_tint))]
@@ -1049,42 +1139,98 @@ define part_under(one: FigureNow, l: Looker, p: Vec2, unit: f32) -> text:
                     best = name
     best
 
-# One picture with the figure in the hand.
-define animate_hand given game, parts (before: Worked<game, parts>, s: Screen) -> Worked<game, parts>:
-    edit w = before
+# How near a hand has to be to who is that large in the picture, as a share of `near_part`, so that there is room to press the rest of it too.
+define reach_on(one: FigureNow, l: Looker, unit: f32) -> f32:
+    choose (place_seen(l, part_place(one.figure.build, one.pose, "head")), place_seen(l, one.pose.at)):
+        (some(a), some(b)) then:
+            tall = distance2(a, b) * 2
+            # One that is far away is only chosen.
+            if tall < 60 * unit then 0 else clamp(tall * 0.075, 10 * unit, near_part * unit) / near_part
+        _ then 0
+
+# Who is pressed by a hand, a foot or the head is chosen at once, so that it is pulled in the same go.
+define with_figure_pressed given game, parts (before: Worked<game, parts>, l: Looker, s: Screen) -> Worked<game, parts>:
+    if any(["shift", "right_shift", "control", "right_control"], (key: text) -> truth: has(s.down, key)): return before
+    loop e in s.events where e.what is "mouse_down" and e.key is "mouse_left":
+        under = thing_under(before.desk.told, s, vec2(e.x, e.y))
+        if under is before.desk.inside.chosen: return before
+        choose figure_called(under):
+            none then _ = 0
+            some(one) then:
+                if part_under(one, l, vec2(e.x, e.y), reach_on(one, l, max(0.25, s.scale))) is not "":
+                    edit w = before
+                    w.desk.inside.chosen = under
+                    w.desk.inside.also = []
+                    return w
+    before
+
+# One picture with nothing in the hand: the arrows where the mouse is over a part of somebody, and the pull. It is seen in the game while it goes on, and
+# written once when the hand lets go. While a move is made the way of the part is drawn through the picture, with a star for each key, and the wheel goes on in time.
+define animate_gripped given game, parts (before: Worked<game, parts>, s: Screen) -> Worked<game, parts>:
+    told = before.desk.told
+    if told.from is told.at: return before
+    l = looker(told.from, told.at, told.fov, s.width, s.height)
+    unit = max(0.25, s.scale)
+    edit w = with_figure_pressed(before, l, s)
     path = w.desk.inside.chosen
+    was = animate_now()
+    if was.watched is not "" and was.watched is not path: w = back_in_game(w)
+    # One who is moved, turned or sized as a whole has the handles for that.
+    if w.desk.inside.by is not "" or was.within: return w
+    mouse = vec2(s.mouse_x, s.mouse_y)
     choose figure_called(path):
-        none then w
-        some(one) then:
-            edit now = animate_now()
-            if now.path is not path: return takes_pose(w, false)
-            told = w.desk.told
-            if told.from is told.at: return w
-            l = looker(told.from, told.at, told.fov, s.width, s.height)
-            unit = max(0.25, s.scale)
-            if now.within: return w
-            edit is_done = false
-            edit at = vec2(s.mouse_x, s.mouse_y)
-            loop e in s.events:
-                if e.what is "mouse_down" and e.key is "mouse_left":
-                    name = part_under(one, l, vec2(e.x, e.y), unit)
+        none then:
+            choose figure_called(thing_under(told, s, mouse)):
+                none then _ = 0
+                some(other) then:
+                    name = part_under(other, l, mouse, reach_on(other, l, unit))
                     if name is not "":
+                        w.desk.grip = "near"
+                        see_part(edit w, other, l, name, s)
+            return w
+        some(one) then:
+            w = with_figure(w)
+            w.desk.grip = "near"
+            if is_some(made_there(animate_now().shows)) and length(made_before("undo")) + length(made_before("redo")) > 0: goes_back(undo_for_me())
+            edit now = animate_now()
+            reach = reach_on(one, l, unit)
+            edit at = mouse
+            edit is_done = false
+            edit wheel: f32 = 0
+            loop e in s.events:
+                p = vec2(e.x, e.y)
+                if e.what is "mouse_down" and e.key is "mouse_left":
+                    star = star_under(one, now, l, p, unit)
+                    name = part_under(one, l, p, reach)
+                    if star is not none and (name is "" or name is now.part):
+                        # The star that is pressed is a moment, and the part is taken hold of as it is then.
+                        now.share = clamp(unwrap_or(star, now.share), 0, 0.9999)
+                        now.plays = false
+                        now.how = none
+                        now.takes_at = some(p)
+                    else if name is not "":
                         # What is pulled does not run away from the hand.
                         now.plays = false
                         if not w.desk.seen.is_paused and now.shows is "":
+                            now.held_up = true
                             edit live = w.live
                             ask_game(edit live, "pause")
                             w.live = live
                         now.part = name
-                        now.grab = some(FigureGrab{part: name, at: part_place(one.figure.build, one.pose, name), turned: part_turned(one.pose, name), pressed: vec2(e.x, e.y), how: one.how})
+                        now.grab = some(grab_of(one, name, p))
+                if e.what is "wheel": wheel += e.y
                 if e.what is "mouse_up" and e.key is "mouse_left":
-                    at = vec2(e.x, e.y)
-                    is_done = now.grab is not none
+                    at = p
+                    is_done = true
+            choose now.takes_at:
+                none then _ = 0
+                some(p) then:
+                    if one.worn.now.move is now.shows and abs(one.worn.now.share - now.share) < 0.002:
+                        now.grab = some(grab_of(one, now.part, p))
+                        now.takes_at = none
             edit to: maybe Posture = none
             choose now.grab:
-                none then:
-                    near = part_under(one, l, at, unit)
-                    if near is not "": now.part = near
+                none then _ = 0
                 some(g) then:
                     # Less than this is a press.
                     if distance2(at, g.pressed) > 3 * unit or now.how is not none:
@@ -1092,18 +1238,109 @@ define animate_hand given game, parts (before: Worked<game, parts>, s: Screen) -
                         now.how = some(how)
                         now.waits = 0
                         to = some(how)
+                    if wheel is not 0 and is_some(made_there(now.shows)):
+                        # A star here, and the hand goes on with it to another moment.
+                        now = key_kept(now)
+                        now.share = clamp(now.share + wheel * wheel_goes, 0, 0.9999)
+                        now.grab = none
+                        now.takes_at = some(at)
             if is_done:
                 now.grab = none
+                now.takes_at = none
                 now = key_kept(now)
+                if now.held_up:
+                    now.held_up = false
+                    edit live = w.live
+                    ask_game(edit live, "play")
+                    w.live = live
             slot_set("animate:now", now)
-            if now.part is not "" and part_under(one, l, at, unit) is now.part or now.grab is not none:
-                edit it = w.desk.inside
-                signs_in_picture(edit it, pull_signs(l, part_place(one.figure.build, one.pose, now.part), Slide.on_a_level(l.ahead), s.scale), vec2(w.desk.room.x, w.desk.room.y))
-                w.desk.inside = it
+            is_held = now.grab is not none or now.takes_at is not none
+            if is_held:
+                w.desk.grip = "held"
+                w.desk.strip_stays = true
+                w.desk.inside.hand_at = at
+                w.desk.inside.pull_says = if turns_only(now.part) then capital(now.part) else "{capital(now.part)}, Shift turns it"
+            see_way(edit w, one, now, l, unit)
+            near = if is_held then now.part else part_under(one, l, at, reach)
+            if near is not "": see_part(edit w, one, l, near, s)
             if not is_done: return w
             choose to:
                 some(how) then if is_some(made_there(now.shows)) then w else kept_so(w, path, how)
                 none then w
+
+# How far one step of the wheel goes, as a share of the move.
+wheel_goes = 0.05
+
+define grab_of(one: FigureNow, name: text, p: Vec2) -> FigureGrab: FigureGrab{part: name, at: part_place(one.figure.build, one.pose, name), turned: part_turned(one.pose, name), pressed: p, how: one.how}
+
+# The arrows round a part.
+define see_part given game, parts (edit w: Worked<game, parts>, one: FigureNow, l: Looker, name: text, s: Screen):
+    edit it = w.desk.inside
+    signs_in_picture(edit it, pull_signs(l, part_place(one.figure.build, one.pose, name), Slide.on_a_level(l.ahead), s.scale))
+    w.desk.inside = it
+
+# --- The way of a part ---
+
+# Where a part goes through a move that is made by hand, as the figure stands: `way` from its beginning to its end, and `stars` with the moment of each key as a share of it.
+type PartWay: name: text, part: text, made: MadeMove, figure: Figure, way: list of Vec3, stars: list of (f32, Vec3)
+
+# How many pieces it is drawn in.
+way_pieces = 28
+
+define way_of(one: FigureNow, now: AnimateNow) -> maybe PartWay:
+    choose made_there(now.shows):
+        none then none
+        some(kept) then:
+            if now.part is "": return none
+            m = choose now.how:
+                some(how) then keyed_so(kept, now.share * kept.seconds, how, now.part, now.both)
+                none then kept
+            if slot_has("animate:way"):
+                had: PartWay = slot_get("animate:way")
+                if had.name is now.shows and had.part is now.part and had.made is m and distance(had.figure.at, one.figure.at) < 0.001 and distance(had.figure.ahead, one.figure.ahead) < 0.001: return some(had)
+            f = one.figure
+            place = (share: f32) -> Vec3:
+                moment = MoveMoment{move: now.shows, share: share}
+                worn = PostureWorn{now: moment, was: moment, since: 9}
+                part_place(f.build, held_so(made_under(m, share * m.seconds, f), f, made_move_at(m, share * m.seconds, now.shows), worn), now.part)
+            out = PartWay{name: now.shows, part: now.part, made: m, figure: f, way: loop i in 0 to way_pieces: collect place(min(i / way_pieces, 0.9999)),
+                stars: loop k in part_keys(m, now.part): collect (k.when / m.seconds, place(clamp(k.when / m.seconds, 0, 0.9999)))}
+            slot_set("animate:way", out)
+            some(out)
+
+# The moment of the star at `p`.
+define star_under(one: FigureNow, now: AnimateNow, l: Looker, p: Vec2, unit: f32) -> maybe f32:
+    edit out: maybe f32 = none
+    edit least = 11 * unit
+    choose way_of(one, now):
+        none then _ = 0
+        some(seen) then: loop (share, there) in seen.stars:
+            choose place_seen(l, there):
+                none then _ = 0
+                some(q) then:
+                    if distance2(p, q) < least:
+                        least = distance2(p, q)
+                        out = some(share)
+    out
+
+define see_way given game, parts (edit w: Worked<game, parts>, one: FigureNow, now: AnimateNow, l: Looker, unit: f32):
+    choose way_of(one, now):
+        none then return
+        some(seen) then:
+            edit from = vec2(0, 0)
+            choose place_seen(l, seen.way[0]):
+                some(q) then from = q
+                none then return
+            edit lines: list of Chalk = [chalk_seen(l, "way {seen.name} {seen.part}", seen.way, from, unit)]
+            loop i, (_share, there) in seen.stars: choose place_seen(l, there):
+                none then _ = 0
+                some(q) then:
+                    arm = 9 * unit
+                    star = Chalk{..lines[0], wide: 3.4 * unit, points: [vec2(q.x - arm, q.y), vec2(q.x + arm, q.y)], from: q, about: "star {i} across"}
+                    lines = lines + [star, Chalk{..star, points: [vec2(q.x, q.y - arm), vec2(q.x, q.y + arm)], about: "star {i} up"}]
+            edit it = w.desk.inside
+            chalk_in_picture(edit it, lines)
+            w.desk.inside = it
 
 # How far away from where it is pulled a surface may be for a hand to lie on it, in metres.
 lies_within = 0.35
@@ -1206,7 +1443,7 @@ define turn_between(a: Vec3, b: Vec3) -> Quat:
 
 # --- Tests ---
 
-type AnimateTestHas: at: maybe Vec3, posture: maybe Posture
+type AnimateTestHas: at: maybe Vec3, posture: maybe Posture, moves: maybe text
 type AnimateTestGame: scene: Scene<AnimateTestHas>
 
 define test_man() -> Figure: figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1))
@@ -1251,12 +1488,11 @@ define test_a_hand_is_pulled_to_a_wall_and_is_in_the_file():
     p = rest_pose(vec3(0, 0.95, 0))
     draws = (how: Posture) -> Pose: animated("hero", f, p, how, test_climb(), true, 1 / 60, test_wall(0.3))
     _ = draws(no_posture)
-    w = takes_pose(w, false)
     at = test_seen_at("left hand")
     to = vec2(at.x - 30, at.y - 150)
     event = (what: text, p: Vec2) -> Event: Event{what: what, key: if what is "mouse_move" then "" else "mouse_left", x: p.x, y: p.y}
-    w = animate_hand(w, test_screen([event("mouse_down", at)], at.x, at.y, ["mouse_left"]))
-    w = animate_hand(w, test_screen([event("mouse_move", to)], to.x, to.y, ["mouse_left"]))
+    w = animate_gripped(w, test_screen([event("mouse_down", at)], at.x, at.y, ["mouse_left"]))
+    w = animate_gripped(w, test_screen([event("mouse_move", to)], to.x, to.y, ["mouse_left"]))
     # It is seen while the hand pulls, and the file has it when the hand lets go.
     held = draws(no_posture)
     require distance(part_place(f.build, held, "left hand"), part_place(f.build, p, "left hand")) > 0.2 and not contains(bridge_text(w.live), "posture")
@@ -1264,7 +1500,7 @@ define test_a_hand_is_pulled_to_a_wall_and_is_in_the_file():
     require distance(turn(held.arm_left.tip, vec3(-1, 0, 0)), vec3(0, 0, 1)) < 0.01
     require abs(part_place(f.build, held, "left hand").z - 0.3) < 0.03
     require distance(part_place(f.build, held, "right hand"), part_place(f.build, p, "right hand")) < 0.001
-    w = animate_hand(w, test_screen([event("mouse_up", to)], to.x, to.y))
+    w = animate_gripped(w, test_screen([event("mouse_up", to)], to.x, to.y))
     source = bridge_text(w.live)
     require contains(source, "posture = (touches: [(move: \"climb\", part: \"left hand\", by: (")
     # As it is read from the file it is held the same.
@@ -1353,13 +1589,12 @@ define test_the_ring_on_a_figure_has_its_moves():
     edit w = test_begun(edit live)
     require length(animate_ring("hero", "")) is 0
     _ = animated("hero", test_man(), rest_pose(vec3(0, 0.95, 0)), no_posture, test_climb(), true, 1 / 60, test_wall(9))
-    require length(animate_ring("hero", "")) is 2 and length(animate_ring("post", "")) is 0 and length(animate_ring("hero", "Watch")) > 6
+    require length(animate_ring("hero", "")) is 1 and length(animate_ring("post", "")) is 0 and length(animate_ring("hero", "Watch")) > 6
     w = animate_does(w, "Walk")
-    require w.desk.hand is "Animate" and animate_now().shows is "walk"
-    require contains(read_out(column(animate_shown("hero", true, true, 500, 200))), "Pose") or contains(read_out(column(animate_shown("hero", true, true, 500, 200))), "Done")
-    require length(animate_over("hero", true, test_screen([], 0, 0))) is 1
+    require w.desk.hand is "" and animate_now().shows is "walk"
+    require length(animate_strip("hero", true, w.desk.told, test_screen([], 0, 0))) is 1 and length(animate_strip("post", true, w.desk.told, test_screen([], 0, 0))) is 0
     # A pane that has no room, as while it is on its way in, has no window either.
-    require length(animate_shown("hero", true, true, -13, 1)) > 0
+    require length(animate_shown("hero", true, -13, 1)) > 0
     # With the editor shut nothing of it is left in the game.
     how = Posture{..no_posture, touches: [PostureTouch{move: "stand", part: "head", turned: some(vec3(0, 0.1, 0))}]}
     require animated("hero", test_man(), rest_pose(vec3(0, 1, 0)), how, test_climb(), false, 1 / 60, test_wall(9)) is rest_pose(vec3(0, 1, 0)) and length(figures_now()) is 0
@@ -1440,6 +1675,83 @@ define test_a_move_is_made_by_hand_in_the_window():
     _ = delete_file("moves/{name}.move")
     if not was_there: _ = remove_tree("moves")
     forget_moves(name)
+    slot_set("animate:now", fresh_animate)
+
+define test_a_move_is_made_in_the_picture():
+    was_there = folder_beside("moves") is not ""
+    edit live: Bridge<AnimateTestGame, AnimateTestHas> = open_bridge("", 0)
+    edit w = test_begun(edit live)
+    w.desk.told.boxes = [thing_box("hero", vec3(0, 0.9, 0), vec3(1, 1.8, 1))]
+    f = test_man()
+    draws = () -> Pose: animated("hero", f, rest_pose(vec3(0, 0.95, 0)), no_posture, test_climb(), true, 1 / 60, test_wall(9))
+    _ = draws()
+    # The hand that is pressed is taken hold of, though nobody was chosen.
+    w.desk.inside.chosen = ""
+    event = (what: text, p: Vec2, y: f32) -> Event: Event{what: what, key: if what is "wheel" then "" else "mouse_left", x: p.x, y: if what is "wheel" then y else p.y}
+    at = test_seen_at("left hand")
+    w = animate_gripped(w, test_screen([], at.x, at.y))
+    require w.desk.grip is "near" and length(w.desk.inside.signs) > 0
+    w = animate_gripped(w, test_screen([event("mouse_down", at, 0)], at.x, at.y, ["mouse_left"]))
+    require w.desk.inside.chosen is "hero" and w.desk.grip is "held"
+    w = animate_gripped(w, test_screen([event("mouse_up", at, 0)], at.x, at.y))
+    require not contains(bridge_text(w.live), "posture")
+    does = (now: Worked<AnimateTestGame, AnimateTestHas>, what: AnimateWish) -> Worked<AnimateTestGame, AnimateTestHas>: animate_did(now, Did{what: what, name: "", value: 0, on: true, pick: 0, written: "", carried: [], place: vec2(0, 0)})
+    w = does(w, new_move)
+    name = animate_now().shows
+    keys = () -> list of f32: choose made_there(name):
+        some(m) then key_times(m)
+        none then [-1 as f32]
+    require animate_now().came and is_some(made_there(name))
+    # Pulled at the beginning, taken along with the wheel to the middle, and pulled higher there.
+    _ = draws()
+    first = test_seen_at("left hand")
+    up = vec2(first.x, first.y - 60)
+    w = animate_gripped(w, test_screen([event("mouse_down", first, 0)], first.x, first.y, ["mouse_left"]))
+    w = animate_gripped(w, test_screen([], up.x, up.y, ["mouse_left"]))
+    _ = draws()
+    w = animate_gripped(w, test_screen([event("wheel", up, 10)], up.x, up.y, ["mouse_left"]))
+    require length(keys()) is 1 and abs(animate_now().share - 0.5) < 0.001 and w.desk.grip is "held"
+    _ = draws()
+    w = animate_gripped(w, test_screen([], up.x, up.y, ["mouse_left"]))
+    w = animate_gripped(w, test_screen([], up.x, up.y - 60, ["mouse_left"]))
+    _ = draws()
+    w.desk.inside.chalk = []
+    w = animate_gripped(w, test_screen([event("mouse_up", vec2(up.x, up.y - 60), 0)], up.x, up.y - 60))
+    require length(keys()) is 2 and length(w.desk.inside.chalk) is 5
+    # Its first star is pressed in the picture, and that moment is there again.
+    _ = draws()
+    choose figure_called("hero"):
+        none then:
+            require false
+        some(one) then:
+            choose way_of(one, animate_now()):
+                none then:
+                    require false
+                some(seen) then:
+                    l = looker(w.desk.told.from, w.desk.told.at, w.desk.told.fov, 800, 600)
+                    (_share, there) = seen.stars[0]
+                    star = unwrap_or(place_seen(l, there), vec2(0, 0))
+                    w = animate_gripped(w, test_screen([event("mouse_down", star, 0)], star.x, star.y, ["mouse_left"]))
+                    require animate_now().share is 0 and animate_now().takes_at is not none
+                    _ = draws()
+                    w = animate_gripped(w, test_screen([], star.x, star.y, ["mouse_left"]))
+                    require animate_now().grab is not none
+                    w = animate_gripped(w, test_screen([event("mouse_up", star, 0)], star.x, star.y))
+    # One that was begun and never pulled is gone when it is left.
+    w = does(does(w, leave_it), new_move)
+    empty = animate_now().shows
+    w = does(w, leave_it)
+    require empty is not name and is_none(made_there(empty)) and is_some(made_there(name))
+    w = animate_does(w, name)
+    # And then it is what the figure does.
+    here: maybe Worked<AnimateTestGame, AnimateTestHas> = none
+    w = animate_tool(here).did(w, vec2(400, 200), [Did{what: "let_do", name: "", value: 0, on: true, pick: 0, written: "", carried: [], place: vec2(0, 0)}])
+    require contains(bridge_text(w.live), "moves = \"{name}\"") and animate_now().shows is "" and not animate_now().came
+    _ = delete_file("moves/{name}.move")
+    if not was_there: _ = remove_tree("moves")
+    forget_moves(name)
+    slot_set("animate:undo", nothing_before())
+    slot_set("animate:redo", nothing_before())
     slot_set("animate:now", fresh_animate)
 
 define test_a_curve_is_pulled_in_the_window():

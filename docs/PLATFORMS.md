@@ -4,7 +4,7 @@ Orion targets new platforms through three fixed seams. Everything below each
 seam is swappable; nothing above it ever changes. This file is the contract:
 what a platform must provide, where it plugs in, and what proves it works.
 
-Proof lives in CI (`.github/workflows/green.yml`): the full gate battery runs
+Proof lives in CI (`.github/workflows/green.yml`; in a private repository `tools/prove.sh`): the full gate battery runs
 on ubuntu, windows and macos on every push to main. A platform is "supported"
 exactly when that matrix is green for it - not before.
 
@@ -92,6 +92,10 @@ A page is one file that opens with a double click. `orbit package game.or web --
 takes every text of 256 KB or more that is written in the program, mostly an `embed`, out of it and into
 `beside/`. They are fetched when the first picture is there, and the program waits for one that it uses
 sooner (`runtime/orion_beside.c`). Such a page must come from a server, with that folder beside it.
+
+A program for a computer always has them beside it, and reads each when it is first used (`orion_beside` in
+`runtime/orion_rt.c`). A file is called after what is in it, so whoever has it does not fetch it again with the next version.
+`orbit package` tells how much that version is to fetch at most, counted in pieces of a megabyte as Steam does.
 
 ## Adding a platform, in order
 

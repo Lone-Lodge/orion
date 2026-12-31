@@ -32,7 +32,7 @@ is a `Line` as in [`rules`](../../building/docs/rules.md), so one list holds the
 
 | kind | |
 |---|---|
-| `"river"` | runs from its higher end to its lower, never uphill, and ends in the water it meets |
+| `"river"` | runs from its higher end to its lower, never uphill, falls over cliffs and in steps down steep slopes, and ends in the water it meets |
 | `"ridge"` | a mountain range; out at sea, an island |
 | `"lift"` | a stroke of a hand: the ground comes up `high` metres, or goes down when that is less than 0 |
 | `"even"` | a stroke that levels the ground to what it was where the stroke began |

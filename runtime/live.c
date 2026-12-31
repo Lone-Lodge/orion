@@ -89,6 +89,7 @@ long long live_leave(void) { return 0; }
 #include <string.h>
 
 void __orion_sleep_ms(long long ms);
+extern int orion_write_lasts;
 long long orion_file_write(const char *path, const char *bytes);
 
 #if defined(_WIN32)
@@ -102,6 +103,12 @@ __declspec(dllimport) int __stdcall MoveFileExA(const char *from, const char *to
 /* The file is there first when all of it is, and until then the one before it is whole. */
 long long live_hand(const char *path, const char *bytes) {
     char part[1024];
+    FILE *there = fopen(path, "rb");
+    orion_write_lasts = 1;
+    if (there) { /* `orion_file_write` does it for one that is there */
+        fclose(there);
+        return orion_file_write(path, bytes);
+    }
     if ((size_t)snprintf(part, sizeof part, "%s.part", path) >= sizeof part) return 0;
     if (orion_file_write(part, bytes) && REPLACE(part, path)) return 1;
     remove(part);

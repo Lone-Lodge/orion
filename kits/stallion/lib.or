@@ -40,7 +40,9 @@ public type HorseLeg: hoof: Vec3, from: Vec3, to: Vec3, part: f32, down: truth, 
 # the muscles. Yours to change: `tense`, more than its work asks for, 0 to 1.
 # So are `lunges`, how far it has thrown its head and chest ahead, less than 0 for back, `winces`, how far it has jerked its head away, and
 # `lies`, how far it has fallen on its side: the right one, or the left when `falls` is -1.
-public type Stallion: at: Vec3, ahead: Vec3, speed: f32, turns: f32, beat: f32, gait: f32, legs: list of HorseLeg, held: list of HeldBone, tone: Tone, tense: f32, wants: list of f32, neck: f32, age: f32, landed: number, grazes: f32, stood: f32 = 0, lunges: f32 = 0, winces: f32 = 0, lies: f32 = 0, falls: f32 = 1
+# `nimble` is how much quicker than a horse left to itself it starts, stops and turns, as one with a good rider does. `leapt` is how far through
+# a leap it is, 0 to 1, or below 0 on the ground: see `leaps`.
+public type Stallion: at: Vec3, ahead: Vec3, speed: f32, turns: f32, beat: f32, gait: f32, legs: list of HorseLeg, held: list of HeldBone, tone: Tone, tense: f32, wants: list of f32, neck: f32, age: f32, landed: number, grazes: f32, stood: f32 = 0, lunges: f32 = 0, winces: f32 = 0, lies: f32 = 0, falls: f32 = 1, nimble: f32 = 1, leapt: f32 = -1, leap_high: f32 = 0, leap_long: f32 = 1, off_ground: list of Vec3 = [], lands_soft: f32 = 0
 
 # How a gait goes: seconds to a stride, how much of it a hoof is down, when the hooves come down,
 # how high they are lifted, how far the knee folds, how the body goes up and down, and how much it rocks and bends.
@@ -129,13 +131,16 @@ public define move_stallion(edit s: Stallion, f: Flesh, asked: RideAsked, ground
     s.stood = if s.speed < 0.05 then s.stood + dt else 0
     way = vec3(asked.way.x, 0, asked.way.z)
     wants = if magnitude(way) > 0.01 then max(asked.fast, 0) else 0
-    s.speed = s.speed + clamp(wants - s.speed, -5.5 * dt, 3.2 * dt)
+    in_air = s.leapt >= 0
+    # Nothing to push against up there.
+    if not in_air: s.speed = s.speed + clamp(wants - s.speed, -5.5 * s.nimble * dt, 3.2 * s.nimble * dt)
     # It turns round no quicker than its speed lets it.
-    if wants > 0:
+    if in_air: s.turns = eased_to(s.turns, 0, 3, dt)
+    else if wants > 0:
         side = even_angle(atan2(way.x, way.z) - atan2(s.ahead.x, s.ahead.z))
-        most = 9.0 / max(s.speed, 3)
-        s.turns = eased_to(s.turns, clamp(side * 2.5, 0 - most, most), 5, dt)
-    else: s.turns = eased_to(s.turns, 0, 5, dt)
+        most = 9.0 * (0.4 + 0.6 * s.nimble) / max(s.speed, if s.nimble > 1 then 4 else 3)
+        s.turns = eased_to(s.turns, clamp(side * 2.5 * s.nimble, 0 - most, most), 5 * s.nimble, dt)
+    else: s.turns = eased_to(s.turns, 0, 5 * s.nimble, dt)
     heading = atan2(s.ahead.x, s.ahead.z) + s.turns * dt
     s.ahead = vec3(sin(heading), 0, cos(heading))
     s.at = add(s.at, scale(s.ahead, s.speed * dt))
@@ -150,6 +155,13 @@ public define move_stallion(edit s: Stallion, f: Flesh, asked: RideAsked, ground
     begun = s.beat
     steps = loop l in s.legs: collect not l.down
     stands = v < 0.08 and wants < 0.1
+    s.lands_soft = max(s.lands_soft - dt / 0.35, 0)
+    if in_air:
+        flies(edit s, f, ground, heading, dt)
+        hold(edit s, f, dt)
+        s.wants = wants_of(s, f)
+        flex(edit s.tone, f, s.held, s.wants, dt)
+        return
     if not stands or any_true(steps) or far_from_home(s, f): s.beat += dt / stride
     velocity = scale(s.ahead, v)
     turned = about_up(heading)
@@ -171,6 +183,7 @@ public define move_stallion(edit s: Stallion, f: Flesh, asked: RideAsked, ground
             if p < g.duty:
                 l.down = true
                 l.part = 0
+                if i < length(s.off_ground): s.off_ground[i] = vec3(0, 0, 0)
                 l.hoof = vec3(l.to.x, ground(l.to), l.to.z)
                 s.landed += 1
                 # The blow goes up the leg.
@@ -179,9 +192,10 @@ public define move_stallion(edit s: Stallion, f: Flesh, asked: RideAsked, ground
                 goes_on = (1 - p) * stride + g.duty * stride * 0.5
                 there = add(rests, scale(velocity, goes_on))
                 l.to = vec3(there.x, ground(there), there.z)
-                # It leaves the ground and comes to it with the speed of the ground, which is none.
-                l.hoof = add(mix(l.from, l.to, soft(u)), vec3(0, g.lift * min(1, 0.4 + v * 0.5) * (if i < 2 then 0.8 else 1) * soft(u / 0.35) * soft((1 - u) / 0.5), 0))
                 l.part = u
+                l.hoof = hoof_on_way(l, i, g, v)
+                # Out of a leap a hoof goes over softly to where the stride has it, and is there when it comes down.
+                if i < length(s.off_ground): l.hoof = add(l.hoof, scale(s.off_ground[i], 1 - u))
         else: l.part = p / g.duty
         # Weight comes on quickly, and is most in the middle.
         l.carries = eased_to(l.carries, if not l.down then 0 else if stands then 0.25 else 0.25 + 0.75 * bump(0.08 + 0.88 * l.part), 40, dt)
@@ -189,6 +203,102 @@ public define move_stallion(edit s: Stallion, f: Flesh, asked: RideAsked, ground
     hold(edit s, f, dt)
     s.wants = wants_of(s, f)
     flex(edit s.tone, f, s.held, s.wants, dt)
+
+# The pull on it in a leap, metres a second each second: a little more than the earth's, so that it does not hang there.
+leap_pull = 12.5
+
+# Off the ground, over something `high` metres high. It comes down again as far on as its speed takes it in `leap_seconds`.
+# no example: changes what it is given - proven by test_it_leaps_and_goes_on
+public define leaps(edit s: Stallion, high: f32):
+    if s.leapt >= 0 or s.lies > 0: return
+    s.leapt = 0
+    s.leap_high = max(high, 0.3)
+    s.leap_long = leap_seconds(high)
+    s.off_ground = loop l in s.legs: collect sub(l.hoof, s.at)
+
+# How long it is in the air.
+public define leap_seconds(high: f32) -> f32:
+    example leap_seconds(0.8) > 0.7 and leap_seconds(0.8) < 0.75
+    2 * sqrt(2 * max(high, 0.3) / leap_pull)
+
+# How far off the ground it is now.
+public define leap_now(s: Stallion) -> f32:
+    example leap_now(new_stallion(horse_flesh(), vec3(0, 0, 0), vec3(0, 0, 1))) is 0
+    if s.leapt < 0: return 0
+    u = min(s.leapt, 1)
+    # Its legs give and push at both ends, so that it does not leave the ground all at once.
+    4 * u * (1 - u) * s.leap_high * soft((u + 0.02) / 0.22) * soft((1.02 - u) / 0.18)
+
+# Where in the stride it is as it comes down on its front hooves, for a leg: whether that is down then, and how far it is through its step.
+define comes_down_as(g: Gait, i: number) -> (truth, f32):
+    starts = [0.0, g.right_hind, g.left_fore, g.right_fore]
+    p = part_of(g.left_fore + 0.02 - starts[i] + 1)
+    if p < g.duty then (true, p / g.duty) else (false, (p - g.duty) / (1 - g.duty))
+
+# The hooves in a leap: the front ones let go of the ground first and fold up under the chest, and the hind ones push for a while yet. The front ones come down first.
+define flies(edit s: Stallion, f: Flesh, ground: function(Vec3) -> f32, heading: f32, dt: f32):
+    begun = s.leapt
+    s.leapt = s.leapt + dt / s.leap_long
+    u = min(s.leapt, 1)
+    turned = about_up(heading)
+    high = leap_now(s)
+    g = gait_at(s.gait)
+    loop i in 0 until 4:
+        edit l = s.legs[i]
+        fore = i >= 2
+        home = home_of(f, i)
+        begins = if fore then 0.05 else 0.17
+        if l.down and u < begins and distance(l.hoof, s.at) < 1.6:
+            # Where it stands it stays for as long as it pushes, and ends up on its toe.
+            l.part = l.part + (1 - l.part) * clamp((u - begun) / max(begins - begun, 0.001), 0, 1)
+            s.off_ground[i] = sub(l.hoof, s.at)
+            s.legs[i] = l
+            continue
+        if l.down:
+            l.down = false
+            l.part = 0
+            s.off_ground[i] = sub(l.hoof, s.at)
+        t = clamp((u - begins) / (1 - begins), 0, 1)
+        folded = vec3(home.x * 0.8, high + (if fore then 0.52 else 0.42), home.z + (if fore then 0.10 else -0.28 + 0.4 * t))
+        comes = vec3(home.x * 0.86, high * 0.1 + (if fore then 0 else 0.16), home.z + (if fore then 0.28 else 0.12))
+        there = mix(mix(s.off_ground[i], turn(turned, folded), soft(t / 0.45)), turn(turned, comes), soft((t - 0.45) / 0.55))
+        l.hoof = add(vec3(s.at.x, 0, s.at.z), vec3(there.x, s.at.y + there.y, there.z))
+        l.hoof = vec3(l.hoof.x, max(l.hoof.y, ground(l.hoof)), l.hoof.z)
+        (stands, ends) = comes_down_as(g, i)
+        l.part = eased_to(l.part, if t < 0.5 then 0.42 else if stands then 1 else ends, 9, dt)
+        l.carries = eased_to(l.carries, 0, 40, dt)
+        s.legs[i] = l
+    if s.leapt < 1: return
+    # Down, in the middle of a stride whose hind hooves are on their way.
+    s.leapt = -1
+    stride = stride_at(s.speed)
+    s.beat = floor(s.beat) + 1 + g.left_fore + 0.02
+    s.lands_soft = 1
+    loop i in 0 until 4:
+        edit l = s.legs[i]
+        (stands, part) = comes_down_as(g, i)
+        s.off_ground[i] = vec3(0, 0, 0)
+        l.from = vec3(l.hoof.x, ground(l.hoof), l.hoof.z)
+        l.part = part
+        if stands or s.speed < 0.3:
+            l.down = true
+            l.hoof = l.from
+            s.landed += 1
+            strike(edit s.tone, l.hoof, vec3(0, -0.10 - 0.3 * s.leap_high, 0), 1.35)
+        else:
+            home = home_of(f, i)
+            reaches = if i < 2 then 0.05 * min(s.gait, 2) else 0.02 * s.gait
+            rests = add(s.at, turn(turned, vec3(home.x * (1 - 0.14 * min(s.gait, 2)), 0, home.z + reaches)))
+            to = add(rests, scale(s.ahead, s.speed * ((1 - part) * (1 - g.duty) * stride + g.duty * stride * 0.5)))
+            l.to = vec3(to.x, ground(to), to.z)
+            s.off_ground[i] = scale(sub(l.hoof, hoof_on_way(l, i, g, s.speed)), 1 / max(1 - part, 0.05))
+        s.legs[i] = l
+
+# Where a hoof is on its way from where it was lifted to where it comes down.
+define hoof_on_way(l: HorseLeg, i: number, g: Gait, v: f32) -> Vec3:
+    u = l.part
+    # It leaves the ground and comes to it with the speed of the ground, which is none.
+    add(mix(l.from, l.to, soft(u)), vec3(0, g.lift * min(1, 0.4 + v * 0.5) * (if i < 2 then 0.8 else 1) * soft(u / 0.35) * soft((1 - u) / 0.5), 0))
 
 define any_true(xs: list of truth) -> truth:
     loop x in xs: if x: return true
@@ -225,12 +335,14 @@ define hold(edit s: Stallion, f: Flesh, dt: f32):
     lean = clamp(s.turns * s.speed / 9.81, -0.45, 0.45) * 0.75
     edit turns: list of Quat = loop _b in f.bones: collect quat_none()
     fallen = soft(s.lies)
-    stands_so = quat_times(about_up(heading), quat_times(about_ahead(0.032 * shifts - lean), back_by(0 - rock - arch * 0.5 + 0.07 * s.lunges - 0.05 * s.winces)))
+    # Up with its nose as it leaves the ground, and down with it as it comes back.
+    tips = if s.leapt >= 0 then -0.30 * sin(full_turn * clamp(s.leapt, 0, 1)) * min(s.leap_high / 0.8, 1.2) else 0
+    stands_so = quat_times(about_up(heading), quat_times(about_ahead(0.032 * shifts - lean), back_by(tips - rock - arch * 0.5 + 0.07 * s.lunges - 0.05 * s.winces)))
     whole = if fallen > 0 then quat_mix(stands_so, quat_times(about_up(heading), about_ahead(1.5 * s.falls)), fallen) else stands_so
     # It rocks about its middle, and not about its hips.
     middle = vec3(0, 1.15, 0.05)
     slope = 0
-    high = middle.y + bob - g.sinks * goes + slope - 0.10 * abs(s.lunges)
+    high = middle.y + bob - g.sinks * goes + slope - 0.10 * abs(s.lunges) + leap_now(s) - 0.07 * sin(full_turn / 2 * s.lands_soft)
     at = add(add(s.at, vec3(0, high + (lying_high - high) * fallen, 0)), add(turn(about_up(heading), vec3(0, 0, middle.z + 0.26 * s.lunges - 0.10 * s.winces)), turn(whole, sub(f.bones[hips].at, middle))))
     bend = s.turns * 0.10
     turns[loin] = quat_times(about_up(bend), back_by(arch * 0.7))
@@ -622,3 +734,35 @@ define test_it_stops_and_stands():
     move_stallion(edit s, f, RideAsked{way: vec3(0, 0, 0), fast: 0}, level, 1 / 60)
     require s.speed is 0 and s.beat is beat
     loop l in s.legs: require l.down
+
+define test_it_leaps_and_goes_on():
+    f = horse_flesh()
+    loop fast in [4.2, 7, 10.5]:
+        edit s = Stallion{..new_stallion(f, vec3(0, 0, 0), vec3(0, 0, 1)), nimble: 1.7}
+        loop _i in 0 until 300: move_stallion(edit s, f, RideAsked{way: vec3(0, 0, 1), fast: fast}, level, 1 / 60)
+        leaps(edit s, 0.8)
+        edit most: f32 = 0
+        edit jolt: f32 = 0
+        edit went: list of Vec3 = []
+        loop i in 0 until 90:
+            before = s.held
+            hooves = s.legs
+            move_stallion(edit s, f, RideAsked{way: vec3(0, 0, 1), fast: fast}, level, 1 / 60)
+            most = max(most, leap_now(s))
+            # In the middle of it all four are over what it leaps.
+            if s.leapt > 0.42 and s.leapt < 0.55: loop l in s.legs: require l.hoof.y > 0.75
+            loop k, l in s.legs: if l.down and hooves[k].down: require distance(l.hoof, hooves[k].hoof) < 0.0001
+            goes = loop k, h in s.held: collect scale(sub(h.at, before[k].at), 60)
+            if i > 0: loop k, v in goes: jolt = max(jolt, distance(v, went[k]))
+            went = goes
+        require most > 0.78 and s.leapt < 0 and abs(s.speed - fast) < 0.1
+        # No bone is somewhere else at once.
+        require jolt < 15
+
+define test_a_good_rider_makes_it_quick():
+    f = horse_flesh()
+    edit s = Stallion{..new_stallion(f, vec3(0, 0, 0), vec3(0, 0, 1)), nimble: 1.7}
+    loop _i in 0 until 60: move_stallion(edit s, f, RideAsked{way: vec3(0, 0, 1), fast: 4.2}, level, 1 / 60)
+    require s.speed > 4.1
+    loop _i in 0 until 60: move_stallion(edit s, f, RideAsked{way: vec3(1, 0, 0), fast: 4.2}, level, 1 / 60)
+    require s.ahead.x > 0.9

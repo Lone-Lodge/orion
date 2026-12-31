@@ -296,8 +296,9 @@ function orionGiven() {
 // compiled; without it, or where there are no workers, the program does the work itself.
 function orionAside(host) {
   const helpers = [];
-  // The one that remembers: it does all that is asked of it, and is never sent away.
-  let own = null;
+  // Those that remember, by their number: 1 is for `aside_in_order` and the others are workers. Each does all that is asked of it, and
+  // is only sent away when the program lets go of it.
+  const owns = new Map();
   let source = null, most = Math.min(Math.max((globalThis.navigator?.hardwareConcurrency || 2) - 1, 1), 3);
   // The program does what a helper did not manage, and says what is wrong if it is the work.
   const lose = (helper) => {
@@ -348,12 +349,13 @@ function orionAside(host) {
     return helper;
   };
   return {
-    begin: (at, turn, stays, from, count, sheets, sheetCount) => {
+    begin: (at, turn, own, from, count, sheets, sheetCount) => {
       if (!host.module || typeof Worker === 'undefined') return 0;
       if (at < 0 || !most) return most;
       try {
-        let helper = stays ? own ??= open(true) : helpers.reduce((least, one) => (least && least.jobs.length <= one.jobs.length ? least : one), null);
-        if (!stays && (!helper || (helper.jobs.length && helpers.length < most))) helper = open();
+        if (own && !owns.has(own)) owns.set(own, open(true));
+        let helper = own ? owns.get(own) : helpers.reduce((least, one) => (least && least.jobs.length <= one.jobs.length ? least : one), null);
+        if (!own && (!helper || (helper.jobs.length && helpers.length < most))) helper = open();
         give(helper, numbers(sheets, sheetCount));
         const words = host.memory.buffer.slice(from, from + count * 8);
         helper.worker.postMessage({ at, turn, words }, [words]);
@@ -361,10 +363,17 @@ function orionAside(host) {
         return 1;
       } catch { most = 0; return 0; }
     },
+    // A sheet that nobody uses, or below 0 a worker that is not wanted any more. That one lets go of all it has by ending, after what it is asked already.
     forget: (number) => {
-      for (const helper of own ? [...helpers, own] : helpers) if (helper.sheets.delete(number)) helper.worker.postMessage({ forget: number });
+      if (number < 0) {
+        const gone = owns.get(-number);
+        owns.delete(-number);
+        gone?.worker.postMessage({ ends: true });
+        return;
+      }
+      for (const helper of [...helpers, ...owns.values()]) if (helper.sheets.delete(number)) helper.worker.postMessage({ forget: number });
     },
-    close: () => helpers.splice(0).concat(own ?? []).forEach((helper) => { clearTimeout(helper.rests); helper.worker.terminate(); }),
+    close: () => helpers.splice(0).concat(...owns.values()).forEach((helper) => { clearTimeout(helper.rests); helper.worker.terminate(); }),
   };
 }
 
@@ -376,8 +385,9 @@ function orionHelper() {
     new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
     return place;
   };
-  const work = async ({ at, turn, words, sheet, length, shape, forget }) => {
+  const work = async ({ at, turn, words, sheet, length, shape, forget, ends }) => {
     const exports = await ready;
+    if (ends) { close(); return; }
     if (forget) { exports.aside_forget(forget); return; }
     if (sheet) { exports.aside_sheet_came(sheet, laid(words), length, shape); return; }
     said = [];

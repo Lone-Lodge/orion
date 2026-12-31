@@ -16,6 +16,8 @@ call. `moves = "wave"` on the thing in the scene does it over and over, and once
 send(edit world, PlayMove{to: hero, move: "sword/Slash"})
 ```
 
+A game without any can bring in seven from the ring in the editor: wave, dance, sit, talk, yes, no and wait. Who sits needs something 0.45 metres high under them.
+
 Who stands does it with all of the body. Who walks, runs or jumps does it with what is above the legs, and walks on.
 
 ## Made by hand

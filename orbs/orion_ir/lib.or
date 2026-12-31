@@ -38,6 +38,9 @@ type PushResult: function: IRFn, id: number
 
 public external define orion_err_bump() -> int
 public external define orion_err_get() -> int
+# In a turn that writes in a draft nothing is told: it is done over again.
+external define slots_draft_fault() -> int
+external define slots_draft_faults() -> int
 
 # Is the program made for a debugger (`--debug`)?
 public define debugs() -> truth: slot_has("drv:debug") and slot_get_number("drv:debug") is 1
@@ -137,6 +140,9 @@ public define compile_error(told: text):
     slot_set("err:n", told_so_far() + 1)
     keeps = slot_has("err:kept")
     if slot_has("err:quiet") and slot_get_number("err:quiet") is 1: return
+    if slots_draft_fault() > 0:
+        if slot_has("drv:turns"): print_line("fault {msg}")
+        return
     before: text = if keeps then slot_get("err:kept") else if slot_has("err:said") then slot_get("err:said") else ""
     ends = index_of(msg, " - ")
     if ends > 0 and contains(before, "{part(msg, 0, ends)} - "): return
@@ -277,7 +283,7 @@ public define why_not_by_parts() -> text: slot_get("emit:not")
 public define names_a_function(op: text) -> truth: op is "call" or op is "fn_ref" or op is "make_closure"
 
 public define compile_errors() -> number:
-    orion_err_get()
+    orion_err_get() + slots_draft_faults()
 
 # --- Reading a text by its bytes ---
 
@@ -798,6 +804,10 @@ public define ir_var_lend(ptr_id: number, type_text: text) -> Inst:
 public define ir_own(op: text, value_id: number, type_text: text) -> Inst:
     Inst{op: op, type_text: type_text, value: value_id, lhs: 0, rhs: 0, name: "", args: []}
 
+# The same, and where it is written, for who asks which line it was that copied (runtime/orion_takes.c).
+public define ir_own_at(op: text, value_id: number, type_text: text, line: number, col: number) -> Inst:
+    Inst{op: op, type_text: type_text, value: value_id, lhs: 0, rhs: 0, name: "{line}:{col}", args: []}
+
 # A field taken out of the record a variable holds, and put back in it.
 public define ir_field_move(record_id: number, field_index: number, field_type: text) -> Inst:
     Inst{op: "field_move", type_text: field_type, value: record_id, lhs: field_index, rhs: 0, name: "", args: []}
@@ -942,3 +952,64 @@ public define ir_closure_call(closure_id: number, arg_ids: [number], ret_type: t
 # the intended type ("text" / "list:i64" / "map") so downstream ops see it.
 public define ir_int_to_ptr(src_id: number, type_text: text) -> Inst:
     Inst{op: "int_to_ptr", type_text: type_text, value: src_id, lhs: 0, rhs: 0, name: "", args: []}
+
+# ---- On all cores ----
+external define slots_draft_helps() -> int
+external define slots_draft_begins() -> int
+external define slots_draft_ends() -> int
+public external define slots_drafting() -> int
+external define slots_draft_taken(draft: int) -> int
+external define slots_draft_broke() -> text
+public external define slots_draft_remembers(does: int) -> int
+external define slots_drafts_begin() -> int
+external define slots_drafts_end() -> int
+
+# `work(0)` to `work(n - 1)` on all cores, with what they would have answered and noted had they gone one after
+# another. Each turn takes a few of them and notes in a draft of its own (runtime/orion_drafts.c); when it has read
+# something that one before it noted anew, it is done over again in its place.
+public define at_once<T>(what: text, n: number, work: (number) -> T) -> list of T: at_once_by(what, n, 8, n, work, (): true)
+
+# The same with `each` in a turn, and `most` before what they noted is seen by the rest: fewer are done over again
+# when one asks what another tells. `told` is run after each turn, one at a time and in order.
+public define at_once_by<T>(what: text, n: number, each: number, most: number, work: (number) -> T, told: () -> truth) -> list of T:
+    edit out: list of T = []
+    start = monotonic_ms()
+    if n <= each or slots_draft_helps() is 0 or slot_has("drv:reals") or slot_has("drv:alone"):
+        loop first in 0 until n by each:
+            loop i in first until min(n, first + each): out = append(out, work(i))
+            _ = told()
+        if slot_has("drv:turns"): print_line("{what}: {monotonic_ms() - start} ms")
+        return out
+    edit again = 0
+    edit took = 0
+    loop from in 0 until n by most:
+        turns = (min(most, n - from) + each - 1) // each
+        none_yet: list of T = []
+        edit made: list of list of T = loop _t in 0 until turns: collect none_yet
+        edit drafts: list of number = loop _t in 0 until turns: collect 0
+        loop parallel t in 0 until turns:
+            made[t] = drafted(from + t * each, min(n, from + (t + 1) * each), work)
+            drafts[t] = slots_draft_ends()
+        begun = monotonic_ms()
+        _ = slots_drafts_begin()
+        loop t in 0 until turns:
+            first = from + t * each
+            end = min(n, first + each)
+            if slots_draft_taken(drafts[t]) is 0:
+                again += 1
+                if slot_has("drv:turns"): print_line("{what}: {slots_draft_broke()}")
+                # In a draft now too, so that what is put back as it was is no change. A fault is told outside one.
+                made[t] = drafted(first, end, work)
+                if slots_draft_taken(slots_draft_ends()) is 0: made[t] = loop i in first until end: collect work(i)
+            loop one in made[t]: out = append(out, one)
+            _ = told()
+        _ = slots_drafts_end()
+        took += monotonic_ms() - begun
+    if slot_has("drv:turns"): print_line("{what}: {again} of {(n + each - 1) // each} turns again, {monotonic_ms() - start} ms, {took} of them to take them")
+    out
+
+define drafted<T>(first: number, end: number, work: (number) -> T) -> list of T:
+    _ = slots_draft_begins()
+    loop i in first until end: collect work(i)
+
+public define fns_at_once(what: text, functions: list of IRFn, work: (IRFn) -> IRFn) -> list of IRFn: at_once(what, length(functions), (i: number): work(functions[i]))
