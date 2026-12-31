@@ -3,7 +3,7 @@
 What is built can be torn down. Walls, houses and anything else of many blocks stand until
 somebody hits them, and then break as they are built: a hole where the ball went in, a
 gable that falls when what carried it is gone, rubble that lies there afterwards. On top of
-[`physics`](physics.md) and [`world`](../../world).
+[`physics`](physics.md) and [`world`](../../world/docs/world.md).
 
 ```orion
 type Game: who: World, bodies: Column<Body>, space: Space, ruins: Ruins

@@ -871,7 +871,7 @@ const char *rec_place(const char *name) {
     const char *at = record_places[name_number(name)];
     return text_answer(at ? at : "");
 }
-/* What is worst in the program, which a page is asked for. Whoever hears it in the program (orbs/blame) takes `worst_wanted` in each
+/* What is worst in the program, which a page is asked for. Whoever hears it in the program (orbs/profiling) takes `worst_wanted` in each
  * picture and tells what it found; where nobody has ever done that, nobody will. */
 static int volatile worst_wanted, worst_heard;
 static char *worst_told;

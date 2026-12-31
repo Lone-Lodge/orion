@@ -58,7 +58,7 @@ define cmb_adder() -> fn:
     fn(n): n + k
 ORION
 
-feat generic "iter" 4 "length(keep(cmb_words(), cmb_is_long)[0])" <<'ORION'
+feat generic "" 4 "length(keep(cmb_words(), cmb_is_long)[0])" <<'ORION'
 define cmb_words() -> [text]:
     ["aa", "bbbb", "cc"]
 
@@ -96,7 +96,7 @@ handle CmbAsk.n(x: number) -> number:
     resume(x)
 ORION
 
-feat task "async" 12 "await(spawn(cmb_worker, 4))" <<'ORION'
+feat task "tasks" 12 "await(spawn(cmb_worker, 4))" <<'ORION'
 define cmb_worker(n: number) -> number:
     edit total = 0
     loop i in 0..<n:
@@ -168,7 +168,7 @@ check_pair() {
     # made EVERY pair "fail" there with command-not-found.
     TO="$(command -v timeout || command -v gtimeout || true)"
     code=0
-    ${TO:+"$TO" 60} "$ORION" "$src" "$WORK/$name.ll" "$ROOT/orbs" > "$WORK/$name.log" 2>&1 || code=$?
+    ${TO:+"$TO" 60} "$ORION" "$src" "$WORK/$name.ll" "--lib=$ROOT/orbs" "$ROOT/orbs" > "$WORK/$name.log" 2>&1 || code=$?
     if [ "$code" -ne 0 ]; then
         # Print what the log actually holds: signal names on macOS
         # ("Abort trap: 6") match no error-grep, and an empty tail with

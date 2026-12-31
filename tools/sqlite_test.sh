@@ -27,13 +27,12 @@ cat > "$WORK/Orbit.toml" <<EOF
 name = "sqlapp"
 link = "$(np "$SQO") $(np "$ROOT")/vendor/orion_sqlite.c"
 [deps]
-os = "path:$(np "$ROOT")/orbs/os"
+os = "path:$(np "$ROOT")/orbs/files"
 sqlite = "path:$(np "$ROOT")/orbs/sqlite"
 EOF
 cat > "$WORK/src/main.or" <<'EOF'
 use sqlite
-use os
-use text
+use files
 
 define main() -> number:
     _ = remove_file("scores.db")

@@ -34,8 +34,7 @@ bash "$ROOT/tools/whisper_build.sh" || fail "could not build libwhisper.a"
 rm -rf "$WORK"; mkdir -p "$WORK"
 cat > "$WORK/probe.or" <<'EOF'
 use sound
-use text
-use os
+use files
 
 define main() -> number:
     ear = hear_open(arg(1))
@@ -60,7 +59,7 @@ define main() -> number:
     p1 + p2 + p3 + p4
 EOF
 
-"$ORION" "$WORK/probe.or" "$WORK/probe.ll" "$ROOT/orbs" > "$WORK/log.txt" 2>&1 \
+"$ORION" "$WORK/probe.or" "$WORK/probe.ll" "--lib=$ROOT/orbs" "$ROOT/orbs" > "$WORK/log.txt" 2>&1 \
     || { cat "$WORK/log.txt"; fail "probe did not compile"; }
 
 # orion_rt.c and orion_cli.c are C: clang++ would compile them AS C++ and

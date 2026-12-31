@@ -24,7 +24,7 @@ case "$(uname -s 2>/dev/null || echo unknown)" in
 esac
 
 echo "==> compile tools/orion_lsp.or -> orion-lsp.ll"
-"$ORION" "$ROOT/tools/orion_lsp.or" "$ROOT/dist/orion-lsp.ll" "$ROOT/orbs"
+"$ORION" "$ROOT/tools/orion_lsp.or" "$ROOT/dist/orion-lsp.ll" "--lib=$ROOT/orbs" "$ROOT/orbs"
 
 LINK_LL="$ROOT/dist/orion-lsp.ll"
 if [ "$RETARGET" = "1" ]; then
