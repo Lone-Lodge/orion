@@ -99,6 +99,7 @@ often as one likes: each begins from what the engine has.
 
 ## Good to know
 
+- A key somebody chose before the game gave it to something newer goes back to what the game says, and the log tells of it.
 - `ahead`, `back`, `left`, `right` and `fast` are the keys that go; all other names are the
   actions of the game.
 - In a page the whole screen is taken when somebody presses the next time: a browser allows it
