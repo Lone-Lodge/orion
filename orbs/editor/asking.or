@@ -1,0 +1,126 @@
+# asking - what one writes in the search when one wants many things: "ten trees round the tower", "five lamps in a row".
+#
+# The words are in `asking.words`. Nobody is asked: it is how many, of what, and where, in that order, and what is not
+# understood is no answer.
+
+use inspect
+use math
+use scene
+
+type AskWords: numbers: table of number, ways: table of text, names: table of text
+
+# So many of the thing `name`, and where each stands. `says` is how it was understood.
+type Asked: name: text, says: text, spots: list of Vec3
+
+# More than that is a slip of the hand.
+most_asked = 200
+
+define ask_words() -> AskWords: embed "asking.words" as AskWords
+
+# One of `names` that is meant by a word, in one or many.
+define meant_by(word: text, names: list of text) -> text:
+    example meant_by("trees", ["bush", "tree"]) is "tree" and meant_by("bushes", ["bush", "tree"]) is "bush" and meant_by("cow", ["tree"]) is ""
+    loop name in names:
+        one = lower(replace(name, "_", " "))
+        if one is word or "{one}s" is word or "{one}es" is word or ends_with(one, "y") and "{part(one, 0, length(one) - 1)}ies" is word: return name
+    ""
+
+define many_of(name: text) -> text:
+    example many_of("bush") is "bushes" and many_of("tree") is "trees" and many_of("berry") is "berries"
+    if ends_with(name, "y"): return "{part(name, 0, length(name) - 1)}ies"
+    if any(["s", "sh", "ch", "x"], (end: text) -> truth: ends_with(name, end)) then "{name}es" else "{name}s"
+
+# How wide one of them is, when there is one already, and else a step or two.
+define width_of(name: text, boxes: list of ThingBox) -> f32:
+    edit wide: f32 = 0
+    loop b in boxes where is_called(b.path, lower(name)): wide = max(wide, max(b.size.x, b.size.z))
+    if wide > 0 then clamp(wide, 0.5, 8) else 1.5
+
+# The number that is written, or 0.
+define number_said(word: text, said: AskWords) -> number:
+    if has(said.numbers, word): return said.numbers[word]
+    choose word as result number:
+        ok(n) then n
+        error(_) then 0
+
+# What is asked for, of the things in `goods`, near `here` or by one of the boxes.
+define asked_for(wanted: text, goods: list of text, boxes: list of ThingBox, here: Vec3, in_plane: truth) -> maybe Asked:
+    said = ask_words()
+    words = loop w in split(lower(trim(wanted)), " ") where w is not "": collect get_or(said.names, w, w)
+    if length(words) < 2: return none
+    count = min(number_said(words[0], said), most_asked)
+    name = meant_by(words[1], goods)
+    if count < 1 or name is "": return none
+    edit way = ""
+    edit by: list of ThingBox = []
+    loop w in part(words, 2, length(words)):
+        if has(said.ways, w): way = said.ways[w]
+        else if length(w) > 2 and length(by) is 0: by = part(keep(boxes, (b: ThingBox) -> truth: is_called(b.path, w)), 0, 1)
+    # One that says where, but by nothing that is there, is still being written.
+    if (way is "along" or way is "round") and length(by) is 0: return none
+    where = if length(by) > 0 then by[0] else thing_box("", here, vec3(0, 0, 0))
+    wide = width_of(name, boxes)
+    spots = if way is "along" then spots_along(where, count, wide) else if way is "round" or way is "ring" then spots_round(where, count, wide) else if way is "row" then spots_in_row(where.at, count, wide) else spots_about(where, count, wide)
+    beside = if length(by) is 0 then "" else " {by[0].path}"
+    says = "{count} {if count is 1 then name else many_of(name)}{if way is "" then "" else " {way}"}{beside}"
+    some(Asked{name: name, says: says, spots: loop p in spots: collect if in_plane then vec3(p.x, where.at.y + where.at.z - p.z, 0) else p})
+
+define is_called(path: text, word: text) -> truth:
+    own = split(path, ".")
+    alone = lower(own[length(own) - 1])
+    alone is word or lower(path) is word or starts_with(alone, "{word}_") or ends_with(alone, "_{word}") or "{alone}s" is word
+
+# On both sides of the longest way of it, each a little off the line.
+define spots_along(b: ThingBox, count: number, wide: f32) -> list of Vec3:
+    is_wide = b.size.x >= b.size.z
+    long = max(if is_wide then b.size.x else b.size.z, 1)
+    aside = (if is_wide then b.size.z else b.size.x) / 2 + wide * 0.6 + 0.2
+    rows = (count + 1) // 2
+    loop i in 0 until count:
+        far = ((i // 2 + 0.5) / rows - 0.5) * long + wobble(i) * long / rows * 0.2
+        out = (if i % 2 is 0 then aside else 0 - aside) + wobble(i + 50) * 0.4
+        collect add(b.at, if is_wide then vec3(far, 0, out) else vec3(out, 0, far))
+
+define spots_round(b: ThingBox, count: number, wide: f32) -> list of Vec3:
+    # Around the corners of it, and never closer to each other than a step.
+    far = max(sqrt(b.size.x * b.size.x + b.size.z * b.size.z) / 2 + wide * 0.6, count * wide * 1.1 / 6.2831853)
+    loop i in 0 until count:
+        turned = i * 6.2831853 / count
+        collect add(b.at, vec3(cos(turned) * far, 0, sin(turned) * far))
+
+define spots_in_row(at: Vec3, count: number, wide: f32) -> list of Vec3: loop i in 0 until count: collect add(at, vec3((i - (count - 1) / 2) * wide * 1.3, 0, 0))
+
+# As seeds lie in a sunflower, so that none stands on another.
+define spots_about(b: ThingBox, count: number, wide: f32) -> list of Vec3:
+    loop i in 0 until count:
+        far = sqrt(i + 0.0) * wide * 1.1
+        turned = i * 2.3999632
+        collect add(b.at, vec3(cos(turned) * far + wobble(i) * 0.4, 0, sin(turned) * far + wobble(i + 50) * 0.4))
+
+# From -1 to 1, the same for the same number.
+define wobble(i: number) -> f32:
+    n = (i * 7919 + 104729) % 1000
+    n / 500 - 1
+
+# --- Tests ---
+
+define test_many_are_asked_for_in_words():
+    goods = ["tree", "bush", "Lamp"]
+    boxes = [thing_box("yard.path", vec3(10, 0, 0), vec3(20, 0.1, 2)), thing_box("tower_one", vec3(0, 2, 9), vec3(4, 4, 4))]
+    ask = (words: text) -> maybe Asked: asked_for(words, goods, boxes, vec3(1, 0, 1), false)
+    spots = (words: text) -> list of Vec3:
+        choose ask(words):
+            some(a) then a.spots
+            none then []
+    along = spots("ten trees along the path")
+    require length(along) is 10
+    # Outside of it on both sides, and from one end to the other.
+    require not any(along, (p: Vec3) -> truth: abs(p.z) < 1 or p.x < -1 or p.x > 21)
+    require length(spots("Tio träd längs path")) is 10
+    round = spots("6 bushes round the tower")
+    require length(round) is 6 and not any(round, (p: Vec3) -> truth: distance(p, vec3(0, 2, 9)) < 2.8)
+    row = spots("three lamps in a row")
+    require length(row) is 3 and abs(row[0].x + 0.95) < 0.001 and row[1].x is 1 and abs(row[2].x - 2.95) < 0.001
+    require length(spots("many trees")) is 25 and length(spots("5000 trees")) is most_asked
+    # What is not all there yet, or not understood, is nothing.
+    loop words in ["", "ten", "ten cows", "trees", "ten trees along", "ten trees along the river"]: require ask(words) is none
