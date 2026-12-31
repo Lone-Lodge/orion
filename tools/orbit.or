@@ -849,6 +849,7 @@ type LargeText: hash: number, size: number, path: text, bytes: text
 
 # The program with its large texts in files in `folder`, and only empty room for them. The page fetches them
 # when its first picture is there, and one that is used before it has come is waited for (runtime/orion_beside.c).
+# A program that is packaged for a computer reads them itself, and a player who gets a new version keeps those that are as they were.
 define with_large_beside(ll: text, folder: text) -> text:
     all = split(ll, "\n")
     edit large: table of LargeText = {}
@@ -3179,12 +3180,14 @@ define has_mingw() -> truth: run_command_quiet("x86_64-w64-mingw32-gcc", ["--ver
 define package_program(p: Package):
     system = target_os()
     folder = "{p.out}/{p.name}{if crossing() then "-win" else ""}"
+    before = pieces_below(folder)
     _ = remove_tree(folder)
     built = "{p.work}/{p.name}{if system is 0 then ".exe" else ""}"
     if system is 0:
         write_or_stop(p.work + "/icon.res", windows_resource(p.icon, if crossing() then read_file(default_runtime() + "/orion.manifest") else "", windows_facts(p.name, p.title, p.version, p.publisher)))
         slot_set("orbit:res", p.work + "/icon.res")
     slot_set("orbit:package", built)
+    slot_set("orbit:large beside", 1)
     if cli_build(p.path) is "": exit_with(1)
     keep_places(p, built)
     keep_a_save(p, built)
@@ -3212,6 +3215,9 @@ define package_program(p: Package):
     if system is 0 and file_exists(loader) and opens_a_page(shipped):
         file_copy_or_die(loader, folder + "/WebView2Loader.dll")
     print_line(c_bold(if system is 2 then app else shipped) + " " + c_green("ok"))
+    if length(before) > 0:
+        now = pieces_below(folder)
+        print_line(c_dim("(whoever has the one that was here before fetches at most {megabytes(new_in(now, before))} of {megabytes(new_in(now, {}))} MB)"))
     zipped = pack_archive(p, folder)
     if zipped is "":
         print_line(c_dim("(no archive - tar not available; ship the folder)"))
@@ -3221,6 +3227,26 @@ define package_program(p: Package):
         mkdir_all("build")
         setup = build_setup(p.name, p.title, p.version, p.publisher, p.png, slot_get("orbit:res"), zipped, "", "")
         print_line(if setup is "" then c_dim("(no setup exe - the zip is still complete)") else c_bold(setup) + " " + c_green("ok"))
+
+# What all files in a folder hold, in pieces of a megabyte as Steam cuts them: a player who has a piece does not fetch it again.
+define pieces_below(folder: text) -> table of number:
+    edit out: table of number = {}
+    if not is_dir(folder): return out
+    loop f in files_in(folder, "", ""):
+        loop at in 0 until bytes_count(f.body) by 1048576:
+            end = min(bytes_count(f.body), at + 1048576)
+            out[sha256_hex(text_of(bytes_part(f.body, at, end)))] = end - at
+    out
+
+define new_in(now: table of number, before: table of number) -> number:
+    example new_in({"a": 5, "b": 3}, {"a": 5}) is 3
+    edit all = 0
+    loop piece, size in now where not has(before, piece): all += size
+    all
+
+define megabytes(bytes: number) -> text:
+    example megabytes(1572864) is "1.5"
+    "{bytes / 1048576:.1}"
 
 # The licences and thanks that have to go with the program at `path`: Orion's own, and what lies with each orb it is made of,
 # in the orb or its `assets`. A new orb with somebody's font or recordings in it only has to have their file there.
@@ -4334,6 +4360,7 @@ define cli_built(path: text) -> text:
     if not compiled(compiler, compile_args): return ""
     keep_told(ll)
     lay_beside(ll, path_parent(exe))
+    if slot_has("orbit:large beside") and not for_android(): write_or_stop(ll, with_large_beside(read_file(ll), path_parent(exe)))
     # The compiler always emits a Windows triple (effect ABI). Off Windows,
     # retarget the .ll before clang, else it won't link.
     retarget(ll)
