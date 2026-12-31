@@ -111,7 +111,8 @@ export cut_off
 # A gate, or a slice of one: wasm_conformance:2of3.
 run_gate() {
     local gate="$1" arg="" t=$SECONDS rc
-    case "$gate" in *:*) export SLICE="${gate#*:}"; SLICE="${SLICE/of//}" ;; esac
+    local -x SLICE="${SLICE:-}"  # its own, or the gate that runs after a slice would take the same slice
+    case "$gate" in *:*) SLICE="${gate#*:}"; SLICE="${SLICE/of//}" ;; esac
     gate="${gate/:/_}"
     $cut_off bash "tools/${1%%:*}.sh" $arg > "$LOGS/$gate.log" 2>&1; rc=$?
     if [ "$rc" = 0 ]; then
