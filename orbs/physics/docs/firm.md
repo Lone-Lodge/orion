@@ -14,7 +14,7 @@ define step(before: Game, t: Turn<Wish>) -> Game:
     g
 ```
 
-`things` are those of [`engine`](../../engine), and the rest is from [`physics`](physics.md) and [`world`](../../world): any game that
+`things` are those of [`engine`](../../engine), and the rest is from [`physics`](physics.md) and [`world`](../../world/docs/world.md): any game that
 has bodies can use it, with [`adventure`](../../character/docs/adventure.md) or without.
 
 | | |

@@ -12,7 +12,7 @@ That line, once the window is open, is all of it, and a game on [`play`](../play
 it by itself while it is worked on, in [`editor`](../editor/README.md) all of it in the search. **F2** opens it, in a window and in a page, and three fingers on a
 telephone. Until then nothing of it is seen. Write a part of a name and it is there:
 
-- **What can be turned**: every [`dial`](../dial/README.md) whose line has been run, under the orb or file it stands in.
+- **What can be turned**: every [`dial`](../bridge/docs/dial.md) whose line has been run, under the orb or file it stands in.
 - **What takes time**: switch on `Record what takes time`, and each `measure` in the program is a line with its time.
 - **The log**: how much each layer says.
 
@@ -41,7 +41,7 @@ difference to speak of. The table is said in the terminal, and a page with a dat
 A program in a window writes what it measures every ten seconds, so that it can be read afterwards by one who was not there:
 pictures a second, the program's and the card's time, what is turned, the tables of comparisons, and what was recorded.
 `orbit measured island` shows it, for the last five runs. It lies in `tools` in the folder of the saved games. A
-page has no folders: one with a database [sends](../meter/README.md) its numbers instead.
+page has no folders: one with a database [sends](../profiling/docs/meter.md) its numbers instead.
 
 ## In a view of your own
 

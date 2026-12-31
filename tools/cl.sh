@@ -144,6 +144,7 @@ version() {
     local was now
     was="$(version_in < Orbit.toml)"
     now="$(raised "$was" "${1:-}")" || exit 1
+    [ ! -f tools/orb_versions.sh ] || bash tools/orb_versions.sh  # and each orb that has changed since the last time
     sed -i.old "s/^version = \"$was\"\$/version = \"$now\"/" Orbit.toml
     all_news > CHANGELOG.md.news
     # Under the heading that is there already, or one of its own.

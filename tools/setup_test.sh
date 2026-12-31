@@ -16,8 +16,7 @@ rm -rf "$WORK"; mkdir -p "$WORK/payload/demo"
 fail() { echo "setup_test: FAIL - $1"; exit 1; }
 
 cat > "$WORK/probe.or" <<'EOF'
-use os
-use text
+use files
 define main() -> number:
     mode = if arg_count() > 1 then arg(1) else ""
     if mode is "stitch":

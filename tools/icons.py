@@ -1,4 +1,4 @@
-"""Makes orbs/icons/tools.icons of the drawings in orbs/icons/library and orbs/icons/more.
+"""Makes orbs/ui/tools.icons of the drawings in orbs/ui/library and orbs/ui/more.
 
 The drawings are lines with a thickness, and `ui` fills outlines: each line is turned into the
 outline round it, and what lies over each other becomes one shape. Run it after a drawing is

@@ -2336,10 +2336,10 @@ define text_source(scope: Scope, t: text) -> text:
 
 # --- A value from data ---
 # `text as result T` and `embed "file" as T` read a value that is written as data, and
-# `pack` writes one as bytes. The orb `config` reads the text and checks it against the
+# `pack` writes one as bytes. The orb `data` reads the text and checks it against the
 # shape of the type; what is made here is the way between the bytes and the value.
 
-# What `config` is told about a type: see "Shapes" in orbs/config.
+# What `config` is told about a type: see "Shapes" in orbs/data.
 define shape_text(scope: Scope, t: text) -> text:
     edit todo = [t]
     edit out = t
@@ -2607,7 +2607,7 @@ define data_word_to_ir(fn_value: IRFn, scope: Scope, callee: text, args: [table]
     call_made(ConvResult{function: shape.function, scope: held.scope, id: held.id}, made_fn("packed", [t, "text"], source, node), [held.id, shape.id], "text")
 
 # --- What a value has inside ---
-# The orb `mirror` asks for these. Each type gets functions of its own, made when somebody asks
+# The orb `data` asks for these. Each type gets functions of its own, made when somebody asks
 # and only for the types that are met: `__seen` tells of one value in a `FieldInfo`, `__look`
 # goes along the steps of a path and tells of what it finds, `__told` gives the bytes of what is
 # there, and `__changed` the whole with that one part read anew from a text. A path that leads
@@ -3512,19 +3512,15 @@ define refuse_empty_use(node: table):
         if not found:
             compile_error("orion: ERROR at {where} - `{target}` has nothing called `{name}`")
 
+# `maybe T` and `result T`, which `core` declares for all.
+define is_everybodys(orb: text, name: text) -> truth: orb is "core" and (name is "Option" or name is "Result")
+
 # Can `orb` see `target`'s exports at all - directly, or through a facade it
 # imports?
 define otir_sees(orb: text, target: text) -> truth:
-    # Two orbs are visible from everywhere without a `use`. `iter` holds
-    # `each` / `keep` / `combine` and `assert` holds `assert` - the syntax
-    # reference calls all four builtins, and a reader who has to be told to
-    # write `use iter` first has been handed a rule that explains nothing.
-    # Free: unused orb functions are already stripped, so a hello-world
-    # compiles to the same bytes either way. An orb of your own that exports
-    # one of these names still wins, because a call resolves its own
-    # declarations before it looks at imports.
-    if target is "iter" or target is "assert":
-        return true
+    # `core` is there without a `use`: texts, lists and numbers belong to the language. What another orb
+    # calls the same goes before it, see `otir_resolve`.
+    if target is "core": return true
     if slot_has(otir_k2("uses", orb, target)):
         return true
     # An import the DRIVER decided on, because this orb reached for a name
@@ -4094,6 +4090,7 @@ define apart_arms(arms: [table], hidden: [text]) -> [table]:
                     loop inner in nested_names(one): within = append(within, inner)
                 else:
                     within = append(within, one)
+        if arm_names_all(arm): within = append(within, get(arm, "pattern"))
         edit made = set(arm, "body", apart_in(get_map(arm, "body"), within))
         if has(arm, "guard"): made = set(made, "guard", apart_in(get_map(arm, "guard"), within))
         out = append(out, made)
@@ -4284,8 +4281,8 @@ define apart_pass(program: table) -> table:
             apart_note("fn", name, orb)
             slot_set(otir_k2("apartextern", name, orb), 1)
         if kind is "Const": apart_note("const", name, orb)
-        # What `core` has is seen everywhere, and is looked for last.
-        if orb is not "core" and (kind is "Data" or kind is "Enum" or kind is "TypeAlias"):
+        # `maybe` and `result` are seen everywhere, and are looked for last.
+        if not is_everybodys(orb, name) and (kind is "Data" or kind is "Enum" or kind is "TypeAlias"):
             apart_note("type", name, orb)
             if get_or(d, "pub", 0) is 1: slot_set(otir_k3("apartgives", "type", name, orb), 1)
             if kind is "Data":
@@ -4309,8 +4306,8 @@ define apart_pass(program: table) -> table:
     loop d in decls:
         if get(d, "kind") is "OrbMark": orb = get(d, "name")
         if get(d, "kind") is "Data":
-            note_defaults(d, if orb is not "core" and length(apart_owners("type", get(d, "name"))) > 1 then apart_name(get(d, "name"), orb) else get(d, "name"))
-        if get(d, "kind") is "TypeAlias" and orb is not "core":
+            note_defaults(d, if not is_everybodys(orb, get(d, "name")) and length(apart_owners("type", get(d, "name"))) > 1 then apart_name(get(d, "name"), orb) else get(d, "name"))
+        if get(d, "kind") is "TypeAlias":
             target = get_map(d, "target")
             name = if length(apart_owners("type", get(d, "name"))) > 1 then apart_name(get(d, "name"), orb) else get(d, "name")
             slot_set(otir_k1("apartalias", name), target)
@@ -4376,6 +4373,7 @@ define otir_resolve(name: text) -> text:
     edit listed = ""
     edit met: [text] = []
     edit unsaid = 0
+    edit last = ""
     ours = own_files_have("fn", name, orb)
     loop i in 0 until n_def:
         p2 = slot_get(otir_k1("defo", name) + ":{i}")
@@ -4383,7 +4381,7 @@ define otir_resolve(name: text) -> text:
         if otir_sees(orb, p2):
             by_name = slot_has(otir_k3("only", orb, p2, name))
             # An import list says what is meant first: a name not on it gives way to all others.
-            limited = is_limited(orb, p2)
+            limited = is_limited(orb, p2) or p2 is "core"
             if by_name:
                 if named is 0:
                     hits = 0
@@ -4395,13 +4393,17 @@ define otir_resolve(name: text) -> text:
                     hits = hits + 1
                     pick = p2
                     met = append(met, p2)
-                if limited:
+                if p2 is "core": last = p2
+                else if limited:
                     unsaid = unsaid + 1
                     if hits is 0: pick = p2
     if named is 0 and hits > 1:
         written = written_first(orb, met)
         if length(written) is 1: return slot_get(otir_k2("pub", written[0], name))
     if hits is 0 and unsaid is 1: hits = 1
+    if hits is 0 and unsaid is 0 and last is not "":
+        pick = last
+        hits = 1
     if hits is 1:
         return slot_get(otir_k2("pub", pick, name))
     if hits > 1:
@@ -4626,7 +4628,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         compile_error("orion: ERROR at {otir_where(ba_line, ba_col)} - `{callee}` takes {bmin} argument(s), got {length(args)}{if length(args) is 1 and (callee is "min" or callee is "max") then "; of a list it is `{callee}_by(xs, (x): x)`" else ""}")
         pr_bad = ir_fn_push(fn_value, ir_iconst(0))
         return ConvResult{function: pr_bad.function, scope: scope, id: pr_bad.id}
-    if length(args) is 1 and callee_g is otir_mangle("iter", "in_order"):
+    if length(args) is 1 and callee_g is otir_mangle("core", "in_order"):
         listed = ast_expr_to_ir(fn_value, scope, args[0])
         list_type = get_value_type(listed.function, listed.id)
         if is_list_type(list_type) and is_ordered_plainly(extract_list_elem(list_type)):
@@ -9799,6 +9801,10 @@ define subst_pairs(pairs: [table], names: [text], exprs: [table]) -> [table]:
     out
 
 # Rewrite the `body` expression of each match arm.
+# `first then first + 1`: a name for what is there, whatever functions share it.
+define arm_names_all(arm: table) -> truth:
+    get_or(arm, "pat_kind", "") is "ident" and length(apart_owners("choice", get(arm, "pattern"))) is 0
+
 define subst_arms(arms: [table], names: [text], exprs: [table]) -> [table]:
     edit out = part(arms, 0, 0)
     n = length(arms)
@@ -9806,8 +9812,9 @@ define subst_arms(arms: [table], names: [text], exprs: [table]) -> [table]:
         a = arms[i]
         bound: [text] = if has(a, "bindings") then get_text_list(a, "bindings") else []
         own = subst_own_names(bound)
-        hidden = defer_concat(names, names_bound(bound))
-        shown = subst_hide(exprs, names_bound(own))
+        whole = if arm_names_all(a) then [get(a, "pattern")] else part(bound, 0, 0)
+        hidden = defer_concat(defer_concat(names, names_bound(bound)), whole)
+        shown = subst_hide(subst_hide(exprs, names_bound(own)), whole)
         edit arm = set(set(a, "bindings", own), "body", subst_expr(get(a, "body"), hidden, shown))
         if has(a, "guard"):
             arm = set(arm, "guard", subst_expr(get(a, "guard"), hidden, shown))
@@ -17384,7 +17391,12 @@ define follow_numbers(decls: [table]) -> [table]:
     # What is noted here goes by name, so a name that two orbs use is left alone.
     edit count: table of number = {}
     loop d in decls:
-        if get(d, "kind") is "Fn": count[get(d, "name")] = get_or(count, get(d, "name"), 0) + 1
+        if get(d, "kind") is "Fn":
+            count[get(d, "name")] = get_or(count, get(d, "name"), 0) + 1
+            # `f: function(number) -> number = twice` stands where no call says which one it is for.
+            loop p in get_list(d, "params"):
+                word = if has(p, "default") then get_or(get_map(p, "default"), "name", "") else ""
+                if word is not "": count[word] = get_or(count, word, 0) + 1
     edit out = decls
     edit alone: table of truth = {}
     edit orb = ""
