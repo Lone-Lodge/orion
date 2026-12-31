@@ -62,7 +62,7 @@ a wire that takes few or small letters.
 - **Only what it is given**: the world and the moves. No clock, no `rand`, nothing out of a
   `slot`. Chance is a number in the world.
 - **No `sin`, `cos`, `pow` or other sums that differ from machine to machine.** `+ - * /` and
-  `sqrt` are the same everywhere, and so are the orbs `world`, `physics` and `fracture`.
+  `sqrt` are the same everywhere, and so are the orbs `world`, `physics`.
 - **A hand says what is held**, not what was pressed: `hand.hops and not was.hops` is a press.
 - **A hand is something a stranger says.** It can be any number, also one that is none, so
   hold it within bounds before it is used. That is also all a cheat can do: nobody can say

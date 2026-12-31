@@ -8,11 +8,11 @@ thing wall:
 ```
 
 Draw a line, and there is a wall with towers, teeth and gates, a house with wings, windows, a door and
-a roof of tiles, or a cobbled road. Rules for [`rules`](../../orbs/rules), so it all follows
+a roof of tiles, or a cobbled road. Rules for [`rules`](../../orbs/building), so it all follows
 while the game runs. In a program with a drawing of its own:
 
 ```orion
-use rules
+use building
 use town
 
 edit lines = [
@@ -60,7 +60,7 @@ The lower one gets a terrace for a roof, with a rail wherever one could fall, an
 stair goes down to the ground the shortest way that is free, past no door and no wall. Where the upper one hangs out there
 are posts under it, and a road goes between them. One that
 covers all of the lower has no terrace to step out on, and gets a balcony where there is room. Those drawn first are the lowest. What stands
-on what is told by [`pile`](../../orbs/pile). `town_riders` are those to be moved along with one.
+on what is told by [`pile`](../../orbs/physics). `town_riders` are those to be moved along with one.
 
 ## Chosen by hand
 
@@ -84,7 +84,7 @@ lines[0] = fit(lines[0], "window", vec3(2, 1.5, 4), 1, ground)
   their braces. In code: `shaped(line, "jut", 0.6)`.
 - A door, a window or a gate is pulled by its upper corner, higher and wider, and the wall goes up over a gate that is
   higher than it. A window that is wide has no shutters.
-- **Smoke** is for the game to draw: `town_smoke(built)` are the tops of the chimneys, for `smoke` in [`vfx`](../../orbs/vfx).
+- **Smoke** is for the game to draw: `town_smoke(built)` are the tops of the chimneys, for `smoke` in [`vfx`](../../orbs/effects).
 - **What would come there**: `town_frame(line, ground)` are the beams of a house, to be shown where the hand is before it says yes,
   and `town_foot` where its corners stand.
 - **Light in the windows** too: `town_lit(built)` are the panes with somebody at home and the lamps, to be given a glow when it is

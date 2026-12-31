@@ -1,0 +1,905 @@
+# extras - crowds: thousands of clothed people, no two alike, each doing something of its own.
+#
+#   Folk  folk_of  Garment  Outfit  move_of  folk_move_seconds
+#   Extra  extra  now_does  moved_on  crowd  held_one  held_ones
+#   Heed  no_heed  heed_mixed  BentFigure  bent_to
+#
+#   men = folk_of(model_in(embed "male.glb"), [Outfit{wears: [Garment{part: "shirt", dye: 2, over: 1}, ..]}, ..])
+#   edit one = extra(men, vec3(0, 0, 0), "walk")
+#   draw_scene(edit r, v, crowd(men, people, eye))
+#
+# All movements lie on the card from the start, so a person is only a place, a moment in a movement
+# and some colours: nothing is worked out here for each bone. See README.md.
+
+use models
+use gpu
+use math
+use images (Image)
+use render
+use shader
+use shape
+
+external define stop_with(why: text) -> int
+
+# --- Who they are ---
+
+# A part of the model, by the name of its material in Blender, and which of the eight colours of
+# whoever wears it that dyes it. 0 is skin and 1 is hair. `over` is how far out it is worn, 0 next to the
+# skin: what is outside is seen, even where cloth moves so that the inner is a little farther out.
+public type Garment: part: text, dye: number, over: number
+
+# What is worn together. Heads, hair and what one holds are `Extra.also`.
+public type Outfit: wears: list of Garment
+
+# Where a movement lies on the card: its first picture, how many, and how long it takes.
+public type Told: name: text, first: number, count: number, seconds: f32
+
+# What one can be in at one fineness: a model of many, and which pieces of it each garment is.
+type Fineness: mixed: Mixed, welds: Given, from: f32, look: Look, depth: Look, went: Look, swung: Look
+
+# Somebody's kind, on the card: all clothes in all finenesses, and all movements.
+public type Folk: glb: Glb, outfits: list of Outfit, also: list of Garment, told: list of Told, bones: number, rows: Given, sheet: Given, facing: Given, fine: list of Fineness, wears: list of list of number, has: list of number, middle: f32, reach: f32, triangles: list of number
+
+# One in the crowd. `way` is where it faces, as an angle, and `stout` from -1 to 1. It goes over from
+# the movement `was` to `does` as `share` goes from 0 to 1, and `at_was` and `at_does` are how
+# many seconds in it is. `also` are up to four numbers in the list `also` of its folk, or -1: a head,
+# hair, a hat, what it holds. `dyes` are eight colours, as `dye_of` makes them. `ends` says that `does` is done once
+# and then held as it ended, and `ended` the same of `was`. `then` is what waits for its turn, or -1.
+public type Extra: at: Vec3, way: f32, size: f32, stout: f32, outfit: number, does: number, at_does: f32, was: number, at_was: f32, share: f32, ends: truth, ended: truth, then: i32, at_then: f32, then_ends: truth, also_a: i32, also_b: i32, also_c: i32, also_d: i32, dye_0: u32, dye_1: u32, dye_2: u32, dye_3: u32, dye_4: u32, dye_5: u32, dye_6: u32, dye_7: u32
+
+# How the card finds a corner's bones: two in each of `low` and `high`, how much each holds, which
+# colour dyes it, and where a stout one has it.
+# What the card is told of each of them in every picture: `when` is two moments and two colours, `dyes` four colours,
+# and `last` two, and how many bones there are.
+type ExtraRow: how: Vec4, when: Vec4, dyes: Vec4, last: Vec4, feet: Vec4
+
+type ExtraWeld: low: u32, high: u32, much: u32, dye: u32, stout: u32, plain: u32
+
+# How many pictures of a movement there are in a second. Between two the card goes evenly.
+often = 15
+
+# How far away each fineness begins, in metres, for an eye as wide as a normal one.
+farthest_of = [0, 7, 14, 32, 44, 64]
+
+# How many triangles a piece has in each: large ones are fewer to go through, small ones waste less.
+pieces_of = [160, 80, 48, 192, 144, 128]
+
+# --- Made once ---
+
+# `outfits` is what they wear, and `also` what each can have besides. `coarse` is for a card that is
+# not strong, a telephone: the picture on them is half as wide, and the finest are left out.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define folk_of(g: Glb, outfits: list of Outfit, also: list of Garment, coarse: truth = false) -> Folk:
+    require length(outfits) > 0
+    rest = at_rest(g)
+    grips = grips_in(g, rest)
+    told = told_in(g)
+    rows = rows_of(g, told)
+    whole_sheet = sheet_of(g)
+    whole_facing = facing_of(g)
+    sheet = if coarse then half_of(whole_sheet) else whole_sheet
+    facing = if coarse then half_of(whole_facing) else whole_facing
+    # Every garment that anybody can wear, once for each colour it is dyed with.
+    edit worn: list of Garment = []
+    loop o in outfits:
+        loop w in o.wears: worn = with_one(worn, w)
+    loop w in also: worn = with_one(worn, w)
+    edit parts: list of GlbPart = []
+    loop w in worn: parts = append(parts, part_named(g, w.part))
+    edit levels: list of list of GlbPart = loop _p in parts: collect []
+    loop parallel i in 0 until length(parts): levels[i] = finer_to_coarser(parts[i], grips, rest.shapes)
+    edit fine: list of Fineness = []
+    edit triangles: list of number = []
+    loop level in 0 until 3:
+        here = loop l in levels: collect l[level]
+        fine = append(fine, fineness(here, worn, level, whole_sheet))
+        triangles = append(triangles, sum(loop p in here: collect length(p.mesh.faces)) // max(length(here), 1))
+    # From afar an outfit is one thing, with a head on it.
+    edit whole: list of list of GlbPart = loop _o in outfits: collect [[]]
+    edit dyes: list of Garment = []
+    loop o in outfits:
+        dyes = append(dyes, Garment{part: "", dye: 0, over: 0})
+    loop i, o in outfits: whole[i] = as_one(o, worn, levels, also)
+    loop level in 0 until 3:
+        here = loop w in whole: collect w[level]
+        fine = append(fine, fineness(here, dyes, level + 3, whole_sheet))
+        triangles = append(triangles, sum(loop p in here: collect length(p.mesh.faces)) // max(length(here), 1))
+    box = box_of(whole_mesh(g, rest))
+    wears = loop o in outfits: collect places_in_all(worn, o.wears)
+    high = box.high.y - box.low.y
+    Folk{glb: g, outfits: outfits, also: also, told: told, bones: length(g.grips), rows: keep_data(rows), sheet: picture(sheet.width, sheet.height, sheet.pixels), facing: picture(facing.width, facing.height, facing.pixels), fine: fine, wears: wears, has: places_in_all(worn, also), middle: high * 0.52, reach: high * 0.68, triangles: triangles}
+
+define with_one(list_of: list of Garment, w: Garment) -> list of Garment:
+    if any(list_of, (g: Garment) -> truth: g.part is w.part and g.dye is w.dye) then list_of else append(list_of, w)
+
+define places_in_all(worn: list of Garment, some_of: list of Garment) -> list of number:
+    loop w in some_of:
+        edit at = 0
+        loop i, g in worn:
+            if g.part is w.part and g.dye is w.dye: at = i
+        collect at
+
+define part_named(g: Glb, name: text) -> GlbPart:
+    loop p in g.parts:
+        if p.look.name is name: return p
+    _ = stop_with("there is nothing to wear called `{name}` in this model; it has {loop p in g.parts: collect p.look.name}")
+    g.parts[0]
+
+define told_in(g: Glb) -> list of Told:
+    edit first = 0
+    loop m in g.movements:
+        count = max(to_whole(m.seconds * often + 0.5), 1)
+        begins = first
+        first += count + 1
+        collect Told{name: m.name, first: begins, count: count, seconds: m.seconds}
+
+# Three rows for each bone, for each picture of each movement. The last picture is the first again.
+define rows_of(g: Glb, told: list of Told) -> list of Vec4:
+    edit all: list of list of Vec4 = loop _t in told: collect []
+    loop parallel k in 0 until length(told): all[k] = rows_of_one(g, told[k])
+    edit out: list of Vec4 = []
+    loop a in all: out = out + a
+    out
+
+define rows_of_one(g: Glb, t: Told) -> list of Vec4:
+    edit out: list of Vec4 = []
+    loop i in 0 to t.count:
+        s = stance(g, t.name, if i is t.count then 0 else i * t.seconds / t.count)
+        out = with_rows(out, grips_in(g, s))
+    out
+
+define with_rows(before: list of Vec4, held: list of Mat4) -> list of Vec4:
+    edit out = before
+    loop m in held:
+        out = append(out, vec4(m.a.x, m.b.x, m.c.x, m.d.x))
+        out = append(out, vec4(m.a.y, m.b.y, m.c.y, m.d.y))
+        out = append(out, vec4(m.a.z, m.b.z, m.c.z, m.d.z))
+    out
+
+define finer_to_coarser(p: GlbPart, grips: list of Mat4, shapes: list of f32) -> list of GlbPart:
+    all = coarser_of(p, grips, shapes, least: 24)
+    loop i in 0 until 4: collect all[min(i, length(all) - 1)].part
+
+# An outfit with the first head and hair of `also`, as one part, and two coarser ones.
+define as_one(o: Outfit, worn: list of Garment, levels: list of list of GlbPart, also: list of Garment) -> list of GlbPart:
+    edit m = new_mesh()
+    edit holds: list of GlbHold = []
+    edit nudges: list of GlbNudge = []
+    edit paints: list of Vec3 = []
+    heads = loop a in also where a.dye is 0: collect a
+    hairs = loop a in also where a.dye is 1: collect a
+    loop w in o.wears + (if length(heads) > 0 then [heads[0]] else []) + (if length(hairs) > 0 then [hairs[0]] else []):
+        loop i, g in worn:
+            if g.part is w.part and g.dye is w.dye:
+                p = levels[i][1]
+                loop n in p.nudges: nudges = append(nudges, GlbNudge{..n, corner: n.corner + length(holds)})
+                holds = holds + p.holds
+                # Which colour dyes it goes along as a paint.
+                paints = paints + (loop _c in p.mesh.corners: collect vec3(w.dye, 0, 0))
+                join_mesh(edit m, p.mesh)
+    whole = GlbPart{..levels[0][0], mesh: m, holds: holds, nudges: nudges, paints: paints}
+    [gathered(whole, 0.09), gathered(whole, 0.14), gathered(whole, 0.24)]
+
+# The part with one corner for each cube of space that has any in it, `wide` metres: layers of cloth
+# become one, which is all one sees from afar.
+define gathered(p: GlbPart, wide: f32) -> GlbPart:
+    edit cube_of: table of number = {}
+    edit cube: list of number = []
+    edit middle: list of Vec4 = []
+    edit facing: list of Vec3 = []
+    loop i, c in p.mesh.corners:
+        key = "{to_whole(floor(c.at.x / wide))} {to_whole(floor(c.at.y / wide))} {to_whole(floor(c.at.z / wide))}"
+        if not has(cube_of, key):
+            cube_of[key] = length(middle)
+            middle = append(middle, vec4(0, 0, 0, 0))
+            facing = append(facing, vec3(0, 0, 0))
+        k = cube_of[key] or 0
+        cube = append(cube, k)
+        middle[k] = add4(middle[k], vec4(c.at.x, c.at.y, c.at.z, 1))
+        facing[k] = add(facing[k], c.facing)
+    # What most of them wear, and of those the one that lies farthest out, is what is seen.
+    edit wears: list of list of number = loop _m in middle: collect [0, 0, 0, 0, 0, 0, 0, 0]
+    loop i, n in p.paints:
+        edit w = wears[cube[i]]
+        k = to_whole(n.x + 0.5)
+        w[k] = w[k] + 1
+        wears[cube[i]] = w
+    edit seen: list of number = loop _m in middle: collect -1
+    edit best: list of f32 = loop _m in middle: collect -9
+    loop i, c in p.mesh.corners:
+        out = dot(c.at, norm(add(facing[cube[i]], vec3(0, 0.0001, 0))))
+        w = wears[cube[i]]
+        if out + (if w[to_whole(p.paints[i].x + 0.5)] is max_of(w) then 5 else 0) > best[cube[i]]:
+            best[cube[i]] = out + (if w[to_whole(p.paints[i].x + 0.5)] is max_of(w) then 5 else 0)
+            seen[cube[i]] = i
+    corners = loop k, i in seen:
+        c = p.mesh.corners[i]
+        m = middle[k]
+        collect Corner{..c, at: mix(vec3(m.x / m.w, m.y / m.w, m.z / m.w), c.at, 0.6), facing: norm(add(facing[k], scale(c.facing, 0.5)))}
+    edit made: table of truth = {}
+    edit faces: list of Face = []
+    loop f in p.mesh.faces:
+        a = cube[f.a]
+        b = cube[f.b]
+        c = cube[f.c]
+        if a is not b and b is not c and a is not c:
+            key = "{min(a, min(b, c))} {max(a, max(b, c))} {a + b + c}"
+            if not has(made, key):
+                made[key] = true
+                faces = append(faces, Face{a: a, b: b, c: c})
+    edit nudges: list of GlbNudge = []
+    loop n in p.nudges:
+        if seen[cube[n.corner]] is n.corner: nudges = append(nudges, GlbNudge{..n, corner: cube[n.corner]})
+    GlbPart{..p, mesh: Mesh{..p.mesh, corners: corners, faces: faces}, holds: (loop i in seen: collect p.holds[i]), nudges: nudges, paints: (loop i in seen: collect p.paints[i])}
+
+define fineness(parts: list of GlbPart, worn: list of Garment, level: number, sheet: Image) -> Fineness:
+    edit welds: list of ExtraWeld = []
+    loop i, p in parts: welds = welds + welded(p, worn[i], sheet)
+    corners = if level < 2 then shader_of(stand_extra) else shader_of(stand_far_extra)
+    pixels = if level < 2 then shader_of(paint_extra) else if level is 2 then shader_of(paint_whole_extra) else shader_of(paint_far_extra)
+    Fineness{
+        mixed: mixed(loop p in parts: collect p.mesh, pieces_of[level]), welds: keep_data(welds), from: farthest_of[level],
+        look: look(corners, pixels, deep: true, holes: level < 2, onto: Onto.bright), depth: look(corners, if level < 2 then shader_of(deep_extra) else shader_of(write_deep), deep: true, plain: true, holes: level < 2),
+        went: own_going(corners, ["who"], if level < 2 then shader_of(going_extra) else ""),
+        swung: own_going(corners, ["moves"], if level < 2 then shader_of(going_extra) else "")}
+
+define welded(p: GlbPart, worn: Garment, sheet: Image) -> list of ExtraWeld:
+    edit stout: list of Vec3 = loop _c in p.mesh.corners: collect vec3(0, 0, 0)
+    loop n in p.nudges: stout[n.corner] = add(stout[n.corner], n.at)
+    loop i, h in p.holds:
+        own = if length(p.paints) > 0 then to_whole(p.paints[i].x + 0.5) else worn.dye + worn.over * 8
+        # The three that hold it the most come first.
+        collect ExtraWeld{low: h.a | h.b << 16, high: h.c | h.d << 16, much: shares(h.much), dye: own, stout: in_tens(stout[i]), plain: colour_there(sheet, p.mesh.corners[i].on)}
+
+define shares(m: Vec4) -> u32:
+    y = to_whole(m.y * 255 + 0.5)
+    z = to_whole(m.z * 255 + 0.5)
+    w = to_whole(m.w * 255 + 0.5)
+    max(255 - y - z - w, 0) | y << 8 | z << 16 | w << 24
+
+# Up to a quarter of a metre each way, in ten bits.
+stout_most = 0.25
+
+define in_tens(v: Vec3) -> u32: ten(v.x) | ten(v.y) << 10 | ten(v.z) << 20
+
+define ten(x: f32) -> number: to_whole((clamp(x / stout_most, -1, 1) * 0.5 + 0.5) * 1023 + 0.5)
+
+# The middle of the picture round a corner: what is far away is coloured by its corners alone.
+define colour_there(sheet: Image, on: Vec2) -> u32:
+    kind = floor(on.x)
+    x = to_whole((on.x - kind) * sheet.width)
+    y = to_whole((on.y - floor(on.y)) * sheet.height)
+    edit r = 0
+    edit g = 0
+    edit b = 0
+    edit glow = 0
+    edit n = 0
+    loop j in -4 to 4:
+        loop i in -4 to 4:
+            c = to_whole(sheet.pixels[clamp(y + j * 2, 0, sheet.height - 1) * sheet.width + clamp(x + i * 2, 0, sheet.width - 1)])
+            r += c & 255
+            g += c >> 8 & 255
+            b += c >> 16 & 255
+            glow += c >> 24
+            n += 1
+    if kind is 3: return r // n | g // n << 8 | b // n << 16 | glow // n << 24
+    if kind is 1 then r // n | r // n << 8 | r // n << 16 else r // n | g // n << 8 | b // n << 16
+
+# The two pictures. A model of glTF's own kind has a third of how rough and metal it is: its red, how much it glows, goes into the alpha
+# of the colours, and its blue, how much it is metal, into that of the facings.
+define sheet_of(g: Glb) -> Image:
+    third = g.parts[0].look.rough_sheet
+    if third < 0 then g.images[0] else with_alpha(g.images[g.parts[0].look.sheet], g.images[third], 0)
+
+define facing_of(g: Glb) -> Image:
+    third = g.parts[0].look.rough_sheet
+    if third < 0 then g.images[1] else with_alpha(g.images[g.parts[0].look.bump_sheet], g.images[third], 16)
+
+define with_alpha(m: Image, other: Image, shift: number) -> Image:
+    edit out = m.pixels
+    loop parallel i in 0 until length(out):
+        y = i // m.width
+        from = y * other.height // m.height * other.width + (i - y * m.width) * other.width // m.width
+        out[i] = (to_whole(m.pixels[i]) & 16777215) | (to_whole(other.pixels[from]) >> shift & 255) << 24
+    Image{width: m.width, height: m.height, pixels: out}
+
+define half_of(m: Image) -> Image:
+    wide = m.width // 2
+    high = m.height // 2
+    edit out: list of u32 = loop _i in 0 until wide * high: collect 0
+    loop parallel k in 0 until length(out):
+        i = k // wide * 2 * m.width + k % wide * 2
+        out[k] = between_four(to_whole(m.pixels[i]), to_whole(m.pixels[i + 1]), to_whole(m.pixels[i + m.width]), to_whole(m.pixels[i + m.width + 1]))
+    Image{width: wide, height: high, pixels: out}
+
+define between_four(a: number, b: number, c: number, d: number) -> u32:
+    even = 16711935
+    low = ((a & even) + (b & even) + (c & even) + (d & even)) >> 2 & even
+    high = ((a >> 8 & even) + (b >> 8 & even) + (c >> 8 & even) + (d >> 8 & even)) >> 2 & even
+    low | high << 8
+
+# --- One of them ---
+
+# Which movement has a name.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define move_of(f: Folk, name: text) -> number:
+    loop i, t in f.told:
+        if t.name is name: return i
+    _ = stop_with("nobody can `{name}` here; they can {loop t in f.told: collect t.name}")
+    0
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define folk_move_seconds(f: Folk, does: number) -> f32: f.told[does].seconds
+
+# A colour as a designer says it, 0 to 1, for `dyes`.
+public define dye_of(c: Vec3) -> u32:
+    example dye_of(vec3(1, 0, 0)) is 255
+    to_whole(clamp(c.x, 0, 1) * 255 + 0.5) | to_whole(clamp(c.y, 0, 1) * 255 + 0.5) << 8 | to_whole(clamp(c.z, 0, 1) * 255 + 0.5) << 16
+
+# Somebody who has just begun with something, in the outfit with that number. Change the rest as
+# you like: `Extra{..extra(at, walk), size: 0.94}`.
+public define extra(at: Vec3, does: number, outfit: number = 0, way: f32 = 0) -> Extra:
+    example extra(vec3(0, 0, 0), 3).does is 3
+    grey = 8421504
+    Extra{at: at, way: way, size: 1, stout: 0, outfit: outfit, does: does, at_does: 0, was: does, at_was: 0, share: 1, ends: false, ended: false, then: -1, at_then: 0, then_ends: false, also_a: -1, also_b: -1, also_c: -1, also_d: -1, dye_0: 9282272, dye_1: 3158064, dye_2: grey, dye_3: grey, dye_4: grey, dye_5: grey, dye_6: grey, dye_7: grey}
+
+# It goes over to something else, softly from what it did before. Say it as often as you like. On the way
+# from one thing to another a third has to wait for its turn, a moment, so that nothing is seen to jump.
+public define now_does(e: Extra, does: number, since: f32 = 0) -> Extra:
+    example now_does(extra(vec3(0, 0, 0), 3), 4).was is 3
+    if e.does is does and not e.ends: return if e.then < 0 then e else Extra{..e, then: -1}
+    if to_whole(e.then) is does and not e.then_ends: return e
+    # Back again before it was over: the same way back.
+    if e.share < 1 and e.was is does and not e.ended: return Extra{..e, was: e.does, at_was: e.at_does, ended: e.ends, does: does, at_does: e.at_was, ends: false, share: 1 - e.share, then: -1}
+    begun(e, does, since, false)
+
+# It does something once, from the beginning, and is held as that ended until it is told something else: a blow, a fall.
+# The same thing again begins anew, just as softly.
+public define does_once(e: Extra, does: number) -> Extra:
+    example does_once(extra(vec3(0, 0, 0), 3), 4).ends
+    begun(e, does, 0, true)
+
+define begun(e: Extra, does: number, since: f32, ends: truth) -> Extra:
+    # Nothing has been seen yet of what it goes over to.
+    if e.share <= 0: return Extra{..e, does: does, at_does: since, ends: ends, then: -1}
+    if e.share < 1: return Extra{..e, then: does as i32, at_then: since, then_ends: ends}
+    Extra{..e, was: e.does, at_was: e.at_does, ended: e.ends, does: does, at_does: since, ends: ends, share: 0, then: -1}
+
+# After `dt` seconds. A movement takes over in a third of a second, faster when something waits, and `pace` is how fast it goes.
+public define moved_on(e: Extra, dt: f32, pace: f32 = 1) -> Extra:
+    example moved_on(extra(vec3(0, 0, 0), 3), 0.5).at_does is 0.5
+    waits = e.then >= 0
+    on = Extra{..e, at_does: e.at_does + dt * pace, at_was: e.at_was + dt * pace, at_then: e.at_then + dt * pace, share: min(e.share + dt * (if waits then 8 else 3), 1)}
+    if not waits or on.share < 1: return on
+    Extra{..on, was: on.does, at_was: on.at_does, ended: on.ends, does: to_whole(on.then), at_does: on.at_then, ends: on.then_ends, share: 0, then: -1}
+
+# --- To draw them ---
+
+# Who is not among them: the picture has as many triangles as it needs for what is near, and hardly
+# any for the rest. `fine` below 1 makes them coarser closer by, as for a telephone.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define crowd(f: Folk, people: list of Extra, eye: Vec3, fine: f32 = 1) -> list of Copies:
+    if length(people) is 0: return []
+    # A movement without its name, which would be counted for each of thousands.
+    spans = loop t in f.told: collect Span{first: t.first, count: t.count, often: 1 / t.seconds}
+    rows = loop p in people:
+        moment = spans[p.does]
+        before = spans[p.was]
+        collect row_of(f, p, picture_in(moment, p.at_does, p.ends), picture_in(before, p.at_was, p.ended))
+    placed(f, people, rows, eye, fine, false)
+
+define row_of(f: Folk, p: Extra, now: f32, ago: f32) -> ExtraRow:
+    ExtraRow{
+        how: vec4(p.way, p.size, p.stout, p.share), when: vec4(now, ago, p.dye_0, p.dye_1),
+        dyes: vec4(p.dye_2, p.dye_3, p.dye_4, p.dye_5), last: vec4(p.dye_6, p.dye_7, 0, f.bones), feet: vec4(p.at.x, p.at.y, p.at.z, 0)}
+
+# `rows` is what the card is told of each. Those that are `held` stand where their bones say, and `moves` holds how they were.
+define placed(f: Folk, people: list of Extra, rows: list of ExtraRow, eye: Vec3, fine: f32, held: truth, there: list of truth = []) -> list of Copies:
+    who = data(rows)
+    edit a: list of Copy = []
+    edit b: list of Copy = []
+    edit c: list of Copy = []
+    edit d: list of Copy = []
+    edit e: list of Copy = []
+    edit g: list of Copy = []
+    # Who is near once more in simpler forms, for the wide rings of the sun's shadow and for eyes far from this one.
+    edit simple: list of Copy = []
+    edit simplest: list of Copy = []
+    from = loop l in f.fine: collect l.from * fine * l.from * fine
+    middle = f.middle
+    # From afar each outfit is a few pieces of one thing.
+    ends = loop k in 3 until 6: collect Pieces{starts: f.fine[k].mixed.starts, each: f.fine[k].mixed.model.count // 3 * 2}
+    loop i, p in people:
+        if length(there) > 0 and not there[i]: continue
+        x = p.at.x - eye.x
+        y = p.at.y - eye.y
+        z = p.at.z - eye.z
+        away = x * x + y * y + z * z
+        here = Copy{at: vec3(p.at.x, p.at.y + middle * p.size, p.at.z), turned: Quat{x: i, y: 0, z: 0, w: 0}, size: vec3(p.size, p.size, p.size), paint: vec3(0.5, 0, 0)}
+        if away < from[2]: put_on(edit simple, f, f.fine[2].mixed, p, here)
+        if away < from[3]: loop n in ends[0].starts[p.outfit] until ends[0].starts[p.outfit + 1]: simplest = append(simplest, Copy{..here, paint: vec3(0.5 - n * ends[0].each, 0, 0)})
+        if away >= from[5]: loop n in ends[2].starts[p.outfit] until ends[2].starts[p.outfit + 1]: g = append(g, Copy{..here, paint: vec3(0.5 - n * ends[2].each, 0, 0)})
+        else if away >= from[4]: loop n in ends[1].starts[p.outfit] until ends[1].starts[p.outfit + 1]: e = append(e, Copy{..here, paint: vec3(0.5 - n * ends[1].each, 0, 0)})
+        else if away >= from[3]: loop n in ends[0].starts[p.outfit] until ends[0].starts[p.outfit + 1]: d = append(d, Copy{..here, paint: vec3(0.5 - n * ends[0].each, 0, 0)})
+        else if away >= from[2]: put_on(edit c, f, f.fine[2].mixed, p, here)
+        else if away >= from[1]: put_on(edit b, f, f.fine[1].mixed, p, here)
+        else: put_on(edit a, f, f.fine[0].mixed, p, here)
+    edit out: list of Copies = []
+    edit largest: f32 = 0
+    loop p in people: largest = max(largest, p.size)
+    formed = (level: number, items: list of Copy) -> Copies:
+        l = f.fine[level]
+        not_in_blocks(Copies{..copies(Model{..l.mixed.model, reach: f.reach}, data(items), matte), sheet: some(f.sheet), look: some(l.look), depth: some(l.depth), went: some(if held then l.swung else l.went), more: {"welds": l.welds, "moves": f.rows, "who": who, "facing_sheet": f.facing}})
+    # Past all who are in a list, as far as their middle can be from their feet.
+    past = (level: number) -> f32: sqrt(from[level]) + (f.reach + middle) * largest
+    loop level, items in [a, b, c, d, e, g]:
+        if length(items) > 0:
+            made = formed(level, items)
+            out = out + with_numbers(numbers_of(items), if level < 3 then in_steps([Copies{..made, until: past(if level is 2 then 3 else 2)}]) else [made])
+    # These have the same models as lists above, and come and go: by their own name nobody takes one for the other.
+    if length(simple) > 0: out = out + named("shade", in_steps([Copies{..formed(2, simple), from: past(2), until: past(3)}]))
+    if length(simplest) > 0: out = out + named("shade", in_steps([Copies{..formed(3, simplest), from: past(3)}]))
+    # One who is thrown goes some way from where they stood.
+    lying_at(out, loop p in people: collect p.at, (f.reach + middle) * largest * 1.5)
+
+# The same number for a piece of somebody for as long as it is there: who comes nearer goes from one list to the next, and
+# how all the others in both move would else be unknown in that picture.
+define numbers_of(items: list of Copy) -> list of number:
+    loop c in items: collect to_whole(c.turned.x) * 16777216 + to_whole(0.5 - c.paint.x)
+
+define test_those_who_stay_in_a_list_keep_their_numbers():
+    one = (who: number, piece: number) -> Copy: Copy{at: vec3(0, 0, 0), turned: Quat{x: who, y: 0, z: 0, w: 0}, size: vec3(1, 1, 1), paint: vec3(0.5 - piece * 160, 0, 0)}
+    all = numbers_of([one(0, 0), one(0, 1), one(3, 0), one(3, 7)])
+    left = numbers_of([one(3, 0), one(3, 7)])
+    require left is [all[2], all[3]] and all[0] is not all[1]
+
+# One who does not move as anything that was made or recorded, but is held just so in this picture: whoever plays,
+# or somebody on a horse. `held` is what every bone does to the corners it
+# holds, as `grips_in` of `glb` answers it.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define held_one(f: Folk, e: Extra, held: list of Mat4, eye: Vec3, fine: f32 = 1) -> list of Copies:
+    held_ones(f, [e], [held], eye, fine)
+
+# The same for some of them at once, each with bones of its own. Whoever keeps its place in the list keeps how it was in
+# the picture before. A place with no bones in `held` is empty.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define held_ones(f: Folk, people: list of Extra, held: list of list of Mat4, eye: Vec3, fine: f32 = 1) -> list of Copies:
+    edit all: list of Vec4 = []
+    edit rows: list of ExtraRow = []
+    edit there: list of truth = []
+    loop i, e in people:
+        is_here = length(held[i]) > 0
+        there = append(there, is_here)
+        bones = if is_here then stood_with(f, e, held[i]) else loop _b in 0 until f.bones: collect mat_none()
+        all = with_rows(with_rows(all, bones), bones)
+        rows = append(rows, row_of(f, Extra{..e, at: vec3(0, 0, 0), way: 0, share: 1}, i * 2, i * 2))
+    if not any(there, (x: truth) -> truth: x): return []
+    placed(Folk{..f, rows: data(all)}, people, rows, eye, fine, true, there)
+
+# What its bones do, with where it stands and which way it is turned in them.
+define stood_with(f: Folk, e: Extra, held: list of Mat4) -> list of Mat4:
+    require length(held) is f.bones
+    # The bones take where it stands and which way it is turned with them. Then one list tells all of how it moves, and
+    # the pictures before know how its arms and legs were and not only where it was: a page has no room for two.
+    s = sin(e.way)
+    c = cos(e.way)
+    off = scale(e.at, 1 / e.size)
+    loop m in held:
+        d = round_up(vec3(m.d.x, m.d.y, m.d.z), s, c)
+        collect Mat4{a: round_4(m.a, s, c), b: round_4(m.b, s, c), c: round_4(m.c, s, c), d: vec4(d.x + off.x, d.y + off.y, d.z + off.z, m.d.w)}
+
+# --- Who minds what is there ---
+
+# What somebody near the eye does besides its movement. It looks at `sees` as much as `looks` says, 0 to 1, and its left hand
+# goes to `left` as much as `lefts`, the right to `right`: places in the world. The fingers close as much as `holds_left` and `holds_right`.
+public type Heed: sees: Vec3, looks: f32, left: Vec3, lefts: f32, right: Vec3, rights: f32, holds_left: f32, holds_right: f32
+
+public define no_heed() -> Heed:
+    example no_heed().looks is 0
+    o = vec3(0, 0, 0)
+    Heed{sees: o, looks: 0, left: o, lefts: 0, right: o, rights: 0, holds_left: 0, holds_right: 0}
+
+# From `a` a share of the way to `b`, so that nobody looks or reaches in a jerk. Where nothing was looked at or reached for
+# the place is that of `b` at once: only how much grows.
+public define heed_mixed(a: Heed, b: Heed, share: f32) -> Heed:
+    example heed_mixed(no_heed(), Heed{..no_heed(), looks: 1}, 0.5).looks is 0.5
+    Heed{sees: eased_place(a.sees, a.looks, b.sees, b.looks, share), looks: a.looks + (b.looks - a.looks) * share,
+        left: eased_place(a.left, a.lefts, b.left, b.lefts, share), lefts: a.lefts + (b.lefts - a.lefts) * share,
+        right: eased_place(a.right, a.rights, b.right, b.rights, share), rights: a.rights + (b.rights - a.rights) * share,
+        holds_left: a.holds_left + (b.holds_left - a.holds_left) * share, holds_right: a.holds_right + (b.holds_right - a.holds_right) * share}
+
+define eased_place(a: Vec3, had: f32, b: Vec3, wants: f32, share: f32) -> Vec3:
+    if wants <= 0 then a else if had < 0.02 then b else mix(a, b, share)
+
+# How one is held who minds something: what each bone does, for `held_ones`, and where the palms are in the world.
+public type BentFigure: held: list of Mat4, left: Vec3, right: Vec3
+
+# As the movements of `e` hold it, and then its head turned to what it looks at and its hands where they reach. It leans, and turns a shoulder
+# forward, when an arm is too short. What is behind it or too far away it reaches for as well as it can.
+# no example: needs a model - proven by kits/villagers, test_hands_come_to_what_they_reach_for
+public define bent_to(g: Glb, e: Extra, does: text, was: text, h: Heed) -> BentFigure:
+    now = stance(g, does, e.at_does, e.ends)
+    s = if e.share >= 1 then now else mix_stance(stance(g, was, e.at_was, e.ended), now, e.share)
+    edit k = Skeleton{nodes: g.nodes, turns: (loop p in s.places: collect p.turned), offs: (loop p in s.places: collect p.at), at: [], turned: [], moved: (loop _n in g.nodes: collect 0), times: 0}
+    stands_so(edit k)
+    leans_to(edit k, "l", inward(e, h.left), h.lefts)
+    leans_to(edit k, "r", inward(e, h.right), h.rights)
+    looks_to(edit k, inward(e, h.sees), h.looks)
+    arm_goes(edit k, "l", inward(e, h.left), h.lefts, h.holds_left)
+    arm_goes(edit k, "r", inward(e, h.right), h.rights, h.holds_right)
+    held = loop grip in g.grips: collect mat_times(mat_place(k.at[grip.node], k.turned[grip.node], s.places[grip.node].size), grip.back)
+    BentFigure{held: held, left: extras_outward(e, palm_of(k, "l")), right: extras_outward(e, palm_of(k, "r"))}
+
+# Every node's own turn and place in what it hangs under, and in the model. `moved` is the last of the `times` it went along with something.
+type Skeleton: nodes: list of GlbNode, turns: list of Quat, offs: list of Vec3, at: list of Vec3, turned: list of Quat, moved: list of number, times: number
+
+define stands_so(edit k: Skeleton):
+    edit at: list of Vec3 = []
+    edit turned: list of Quat = []
+    loop i, n in k.nodes:
+        if n.under < 0:
+            at = append(at, k.offs[i])
+            turned = append(turned, k.turns[i])
+        else:
+            at = append(at, add(at[n.under], turn(turned[n.under], k.offs[i])))
+            turned = append(turned, quat_times(turned[n.under], k.turns[i]))
+    k.at = at
+    k.turned = turned
+
+define joint_of(k: Skeleton, name: text) -> number:
+    loop i, n in k.nodes: if n.name is name: return i
+    _ = stop_with("there is no bone called `{name}` in this model")
+    0
+
+# The bone and all that hangs in it is turned by `by`, as seen in the model.
+define turn_bone(edit k: Skeleton, i: number, by: Quat):
+    over = if k.nodes[i].under < 0 then quat_none() else k.turned[k.nodes[i].under]
+    k.turns[i] = quat_norm(quat_times(quat_back(over), quat_times(by, quat_times(over, k.turns[i]))))
+    hangs_so(edit k, i)
+
+# Only the bone `from` and what hangs in it: an arm that reaches turns many times, and the legs stand as they stood.
+define hangs_so(edit k: Skeleton, from: number):
+    k.times += 1
+    loop i in from until length(k.nodes):
+        under = k.nodes[i].under
+        if i is not from and (under < 0 or k.moved[under] is not k.times): continue
+        k.moved[i] = k.times
+        k.at[i] = if under < 0 then k.offs[i] else add(k.at[under], turn(k.turned[under], k.offs[i]))
+        k.turned[i] = if under < 0 then k.turns[i] else quat_times(k.turned[under], k.turns[i])
+
+# From the world to the model and back.
+define inward(e: Extra, p: Vec3) -> Vec3: scale(round_up(sub(p, e.at), 0 - sin(e.way), cos(e.way)), 1 / e.size)
+define extras_outward(e: Extra, p: Vec3) -> Vec3: add(e.at, scale(round_up(p, sin(e.way), cos(e.way)), e.size))
+
+# The palm is a little out from the wrist, on the way to the fingers.
+palm_off = 0.085
+
+define palm_of(k: Skeleton, side: text) -> Vec3: palm_at(k, joint_of(k, "hand_{side}"), joint_of(k, "grip_{side}"))
+define palm_at(k: Skeleton, hand: number, grip: number) -> Vec3: add(k.at[hand], scale(norm(sub(k.at[grip], k.at[hand])), palm_off))
+
+# What an arm cannot reach the back does: it bends at the waist, and the shoulder comes forward.
+define leans_to(edit k: Skeleton, side: text, to: Vec3, much: f32):
+    if much <= 0: return
+    waist = joint_of(k, "waist")
+    chest = joint_of(k, "chest")
+    upper = joint_of(k, "uarm_{side}")
+    lower = joint_of(k, "farm_{side}")
+    long = distance(k.at[upper], k.at[lower]) + distance(k.at[lower], k.at[joint_of(k, "hand_{side}")]) + palm_off
+    loop _i in 0 until 2:
+        line = sub(to, k.at[upper])
+        lacks = magnitude(line) - long * 0.94
+        if lacks <= 0: return
+        flat = vec3(line.x, 0, line.z)
+        # Never backwards.
+        if magnitude(flat) < 0.05 or flat.z < 0: return
+        way = norm(flat)
+        by = min(lacks / 0.5, 0.42) * much
+        twist = min(lacks, 0.2) * much * (if side is "l" then -1 else 1)
+        turn_bone(edit k, waist, quat_about(vec3(way.z, 0, 0 - way.x), by * 0.55))
+        turn_bone(edit k, chest, quat_times(quat_about(vec3(0, 1, 0), twist), quat_about(vec3(way.z, 0, 0 - way.x), by * 0.45)))
+
+# How far a head turns to the side and up or down from where the chest looks. Beyond that the chest helps a little.
+most_aside = 1.15
+most_up = 0.55
+
+define looks_to(edit k: Skeleton, to: Vec3, much: f32):
+    if much <= 0: return
+    chest = joint_of(k, "chest")
+    neck = joint_of(k, "neck")
+    head = joint_of(k, "head")
+    faces = turn(k.turned[chest], vec3(0, 0, 1))
+    from = add(k.at[head], vec3(0, 0.09, 0.06))
+    line = sub(to, from)
+    if magnitude(line) < 0.15: return
+    aside = turned_between(atan2(faces.x, faces.z), atan2(line.x, line.z))
+    # Who is right behind is not looked for: the head would go from one shoulder to the other.
+    share = much * clamp((2.7 - abs(aside)) * 2, 0, 1)
+    turn_bone(edit k, chest, quat_about(vec3(0, 1, 0), clamp(aside, -1.4, 1.4) * 0.2 * share))
+    goal = atan2(faces.x, faces.z) + clamp(aside, 0 - most_aside, most_aside)
+    high = clamp(atan2(line.y, sqrt(line.x * line.x + line.z * line.z)), 0 - most_up, most_up)
+    loop part in [0.4, 1.0]:
+        bone = if part < 1 then neck else head
+        now = turn(k.turned[head], vec3(0, 0, 1))
+        round = turned_between(atan2(now.x, now.z), goal) * part * share
+        up = (high - atan2(now.y, sqrt(now.x * now.x + now.z * now.z))) * part * share
+        across = norm(vec3(now.z, 0, 0 - now.x))
+        turn_bone(edit k, bone, quat_times(quat_about(vec3(0, 1, 0), round), quat_about(across, 0 - up)))
+
+define turned_between(from: f32, to: f32) -> f32:
+    d = to - from
+    d - floor(d / 6.2831853 + 0.5) * 6.2831853
+
+# The shoulder and the elbow, so that the palm comes there, and the fingers round what is held.
+define arm_goes(edit k: Skeleton, side: text, to: Vec3, much: f32, holds: f32):
+    upper = joint_of(k, "uarm_{side}")
+    lower = joint_of(k, "farm_{side}")
+    hand = joint_of(k, "hand_{side}")
+    if much > 0:
+        # The hand goes on along the forearm, as when one takes something.
+        grip = joint_of(k, "grip_{side}")
+        k.turns[hand] = quat_mix(k.turns[hand], quat_none(), much * 0.7)
+        hangs_so(edit k, hand)
+        palm = palm_at(k, hand, grip)
+        loop _i in 0 until 5:
+            goal = add(k.at[hand], sub(mix(palm, to, much), palm_at(k, hand, grip)))
+            from = k.at[upper]
+            a = distance(from, k.at[lower])
+            b = distance(k.at[lower], k.at[hand])
+            line = sub(goal, from)
+            far = clamp(magnitude(line), abs(a - b) + 0.12, (a + b) * 0.995)
+            way = norm(line)
+            along = (a * a - b * b + far * far) / (2 * far)
+            # The elbow stays on the side it is on, and hangs down and a little out.
+            bends = add(sub(k.at[lower], from), scale(vec3(if side is "l" then 0.35 else -0.35, -1, -0.25), 0.25 * much))
+            off = sub(bends, scale(way, dot(bends, way)))
+            elbow = add(scale(way, along), scale(norm(off), sqrt(max(a * a - along * along, 0))))
+            turn_bone(edit k, upper, shortest_turn(sub(k.at[lower], from), elbow))
+            turn_bone(edit k, lower, shortest_turn(sub(k.at[hand], k.at[lower]), sub(add(from, scale(way, far)), k.at[lower])))
+        # The joint between them goes half of the way, as cloth does round an elbow.
+        k.turns[joint_of(k, "elbow_{side}")] = quat_mix(quat_none(), k.turns[lower], 0.5)
+    if holds > 0:
+        by: f32 = if side is "l" then -0.95 else 0.95
+        loop name in ["grip", "curl"]:
+            i = joint_of(k, "{name}_{side}")
+            k.turns[i] = quat_mix(k.turns[i], quat_about(vec3(0, 0, 1), by), holds)
+    if much > 0 or holds > 0: stands_so(edit k)
+
+define shortest_turn(from: Vec3, to: Vec3) -> Quat:
+    a = norm(from)
+    b = norm(to)
+    c = cross(a, b)
+    quat_norm(Quat{x: c.x, y: c.y, z: c.z, w: max(1 + dot(a, b), 0.0001)})
+
+define round_4(v: Vec4, s: f32, c: f32) -> Vec4:
+    turned = round_up(vec3(v.x, v.y, v.z), s, c)
+    vec4(turned.x, turned.y, turned.z, v.w)
+
+type Pieces: starts: list of number, each: number
+type Span: first: f32, count: f32, often: f32
+
+define picture_in(t: Span, seconds: f32, ends = false) -> f32:
+    x = seconds * t.often
+    # The last picture of all is the first again: what is done once stops before it.
+    if ends: return t.first + min(x * t.count, max(t.count - 1, 0))
+    t.first + min((x - floor(x)) * t.count, t.count - 0.001)
+
+define put_on(edit out: list of Copy, f: Folk, m: Mixed, p: Extra, here: Copy):
+    loop k in f.wears[p.outfit]: put_piece(edit out, m, k, here)
+    loop n in [p.also_a, p.also_b, p.also_c, p.also_d]:
+        if n >= 0: put_piece(edit out, m, f.has[n], here)
+
+define put_piece(edit out: list of Copy, m: Mixed, kind: number, here: Copy):
+    each = m.model.count // 3
+    loop n in m.starts[kind] until m.starts[kind + 1]: out = append(out, Copy{..here, paint: vec3(0.5 - 2 * n * each, 0, 0)})
+
+# --- On the card ---
+
+# One bone at a moment between two pictures.
+define row_at(moves: list of Vec4, at: number, next: number, part: f32) -> Vec4:
+    add4(scale4(moves[at], 1 - part), scale4(moves[at + next], part))
+
+define dye_at(who: list of ExtraRow, first: number, n: number) -> Vec3:
+    part = (n + 2) // 4
+    four = if part is 0 then who[first].when else if part is 1 then who[first].dyes else who[first].last
+    k = (n + 2) % 4
+    c = to_whole((if k is 0 then four.x else if k is 1 then four.y else if k is 2 then four.z else four.w) + 0.5)
+    seen_as_light(vec3((c & 255) / 255, (c >> 8 & 255) / 255, (c >> 16 & 255) / 255))
+
+define seen_as_light(c: Vec3) -> Vec3: vec3(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.2))
+
+define stout_from(n: u32) -> Vec3:
+    vec3(((n & 1023) / 1023 * 2 - 1) * stout_most, ((n >> 10 & 1023) / 1023 * 2 - 1) * stout_most, ((n >> 20 & 1023) / 1023 * 2 - 1) * stout_most)
+
+# Where a corner is when somebody is in the middle of a movement. `turned` and `own` say how what
+# holds it is turned, for the picture of which way it faces: its x and its y.
+define stand_extra(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air, welds: list of ExtraWeld, moves: list of Vec4, who: list of ExtraRow) -> Surface:
+    it = items[item]
+    face = faces[first_face(it) + corner // 3]
+    which = corner % 3
+    n = if which is 0 then face.a else if which is 1 then face.b else face.c
+    made = unpacked_corner(corners[n])
+    weld = welds[n]
+    me = to_whole(it.turned.x + 0.5)
+    how = who[me].how
+    when = who[me].when
+    all = to_whole(who[me].last.w + 0.5)
+    now = floor(when.x)
+    ago = floor(when.y)
+    part = when.x - now
+    part_then = when.y - ago
+    first = to_whole(now) * all * 3
+    first_then = to_whole(ago) * all * 3
+    next = all * 3
+    edit x = vec4(0, 0, 0, 0)
+    edit y = vec4(0, 0, 0, 0)
+    edit z = vec4(0, 0, 0, 0)
+    loop k in 0 until 4:
+        share = to_whole(weld.much >> (k * 8) & 255) / 255
+        if share > 0:
+            grip = to_whole((if k < 2 then weld.low else weld.high) >> (k % 2 * 16) & 65535) * 3
+            much = share * how.w
+            x = add4(x, scale4(row_at(moves, first + grip, next, part), much))
+            y = add4(y, scale4(row_at(moves, first + grip + 1, next, part), much))
+            z = add4(z, scale4(row_at(moves, first + grip + 2, next, part), much))
+            if how.w < 1:
+                rest = share * (1 - how.w)
+                x = add4(x, scale4(row_at(moves, first_then + grip, next, part_then), rest))
+                y = add4(y, scale4(row_at(moves, first_then + grip + 1, next, part_then), rest))
+                z = add4(z, scale4(row_at(moves, first_then + grip + 2, next, part_then), rest))
+    laid_out(made, weld, who[me].feet, how, x, y, z, dye_at(who, me, to_whole(weld.dye & 7)), air)
+
+# The same from some way off: one movement, and the two bones that hold it the most.
+define stand_far_extra(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air, welds: list of ExtraWeld, moves: list of Vec4, who: list of ExtraRow) -> Surface:
+    it = items[item]
+    face = faces[first_face(it) + corner // 3]
+    which = corner % 3
+    n = if which is 0 then face.a else if which is 1 then face.b else face.c
+    made = unpacked_corner(corners[n])
+    weld = welds[n]
+    me = to_whole(it.turned.x + 0.5)
+    how = who[me].how
+    when = if how.w < 0.5 then who[me].when.y else who[me].when.x
+    now = floor(when)
+    part = when - now
+    next = to_whole(who[me].last.w + 0.5) * 3
+    first = to_whole(now) * next
+    a = to_whole(weld.much & 255)
+    b = to_whole(weld.much >> 8 & 255)
+    share = b / max(a + b, 1)
+    one = first + to_whole(weld.low & 65535) * 3
+    two = first + to_whole(weld.low >> 16) * 3
+    edit x = row_at(moves, one, next, part)
+    edit y = row_at(moves, one + 1, next, part)
+    edit z = row_at(moves, one + 2, next, part)
+    if share > 0.05:
+        x = add4(scale4(x, 1 - share), scale4(row_at(moves, two, next, part), share))
+        y = add4(scale4(y, 1 - share), scale4(row_at(moves, two + 1, next, part), share))
+        z = add4(scale4(z, 1 - share), scale4(row_at(moves, two + 2, next, part), share))
+    s = laid_out(made, weld, who[me].feet, how, x, y, z, dye_at(who, me, to_whole(weld.dye & 7)), air)
+    plain = seen_as_light(vec3((weld.plain & 255) / 255, (weld.plain >> 8 & 255) / 255, (weld.plain >> 16 & 255) / 255))
+    if made.on.x < 2: Surface{..s, paint: times(s.paint, scale(plain, 1 / evenly))}
+    else: Surface{..s, paint: plain, turned: Quat{..s.turned, w: (weld.plain >> 24) / 255}}
+
+# How light the pictures are where they are neither light nor dark.
+evenly = 0.62
+
+define laid_out(made: Corner, weld: ExtraWeld, feet: Vec4, how: Vec4, x: Vec4, y: Vec4, z: Vec4, dye: Vec3, air: Air) -> Surface:
+    at = add(made.at, scale(stout_from(weld.stout), how.z))
+    s = sin(how.x)
+    c = cos(how.x)
+    bent = vec3(x.x * at.x + x.y * at.y + x.z * at.z + x.w, y.x * at.x + y.y * at.y + y.z * at.z + y.w, z.x * at.x + z.y * at.y + z.z * at.z + z.w)
+    place = add(vec3(feet.x, feet.y, feet.z), scale(round_up(bent, s, c), how.y))
+    f = made.facing
+    faces_to = round_up(vec3(x.x * f.x + x.y * f.y + x.z * f.z, y.x * f.x + y.y * f.y + y.z * f.z, z.x * f.x + z.y * f.y + z.z * f.z), s, c)
+    right = round_up(vec3(x.x, y.x, z.x), s, c)
+    up = round_up(vec3(x.y, y.y, z.y), s, c)
+    # Straight towards the eye is still the same place in the picture, only before what is under it.
+    to_eye = sub(air.eye, place)
+    over = if dot(to_eye, faces_to) > 0 then to_whole(weld.dye >> 3) * 0.008 else 0
+    nearer = add(place, scale(norm(to_eye), over * how.y))
+    seen = mat_vec4(air.seen, vec4(nearer.x, nearer.y, nearer.z, 1))
+    Surface{at: if air.mist < 0 then vec4(0, 0, -1, 1) else seen, place: place, facing: faces_to, paint: dye, on: made.on, own: up, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(seen.x, seen.y, seen.w), turned: Quat{x: right.x, y: right.y, z: right.z, w: 0}}
+
+define round_up(v: Vec3, s: f32, c: f32) -> Vec3: vec3(v.x * c + v.z * s, v.y, v.z * c - v.x * s)
+
+# What of the picture is there, and in which colour: to the right of 1 hair, with holes, and of 2 and 3 as it is. To the right
+# of 3 it can also glow and gleam, see `gleams`.
+define laid_on(s: Surface, sheet: Picture) -> Vec4:
+    kind = floor(s.on.x)
+    laid = colour_at(sheet, s.on.x - kind, s.on.y)
+    seen = seen_as_light(vec3(laid.x, laid.y, laid.z))
+    if kind < 0.5:
+        c = scale(times(s.paint, seen), 1 / evenly)
+        vec4(c.x, c.y, c.z, 1)
+    else if kind < 1.5:
+        c = scale(s.paint, seen.x * 2)
+        vec4(c.x, c.y, c.z, laid.z)
+    else: vec4(seen.x, seen.y, seen.z, 1)
+
+# How strongly what is painted to the right of 3 glows, as much as the picture is filled there, and how much it gleams as
+# metal, as much as the picture of the facings is.
+define gleams(s: Surface, sheet: Picture, facing_sheet: Picture) -> Vec2:
+    kind = floor(s.on.x)
+    if kind > 2.5: vec2(colour_at(sheet, s.on.x - kind, s.on.y).w, colour_at(facing_sheet, s.on.x - kind, s.on.y).w)
+    else: vec2(0, 0)
+
+define leaning(s: Surface, facing_sheet: Picture) -> Vec3:
+    f = colour_at(facing_sheet, s.on.x - floor(s.on.x), s.on.y)
+    right = norm(vec3(s.turned.x, s.turned.y, s.turned.z))
+    up = norm(s.own)
+    norm(add(add(scale(right, f.x * 2 - 1), scale(up, f.y * 2 - 1)), scale(cross(right, up), f.z * 2 - 1)))
+
+define paint_extra(s: Surface, air: Air, sheet: Picture, facing_sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    c = laid_on(s, sheet)
+    light = clothed(s, vec3(c.x, c.y, c.z), leaning(s, facing_sheet), gleams(s, sheet, facing_sheet), air, lamps, near_shade, far_shade, lamp_shade, open)
+    vec4(light.x, light.y, light.z, if c.w < 0.45 then 0 else 1)
+
+define paint_whole_extra(s: Surface, air: Air, sheet: Picture, facing_sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    c = laid_on(s, sheet)
+    clothed(s, vec3(c.x, c.y, c.z), leaning(s, facing_sheet), gleams(s, sheet, facing_sheet), air, lamps, near_shade, far_shade, lamp_shade, open)
+
+define paint_far_extra(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    clothed(s, s.paint, norm(s.facing), vec2(s.turned.w, 0), air, lamps, near_shade, far_shade, lamp_shade, open)
+
+# How many times as strong as its colour what glows is.
+glows = 5.0
+
+# Cloth is seen from behind too, where it is darker: the inside of a sleeve. Along an edge the corners may lean
+# a little away though it is the outside that is seen, and what is seen always leans towards the eye.
+define clothed(s: Surface, colour: Vec3, facing: Vec3, gleam: Vec2, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    to_eye = norm(sub(air.eye, s.place))
+    behind = dot(norm(s.facing), to_eye) < -0.3
+    way = if behind then scale(facing, -1) else facing
+    leans = dot(way, to_eye)
+    k = Skin{colour: scale(colour, if behind then 0.5 else 1), facing: if leans < 0 then norm(sub(way, scale(to_eye, leans))) else way, rough: 0.82 - 0.5 * gleam.y, metal: gleam.y, glow: gleam.x * glows}
+    finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
+
+define deep_extra(s: Surface, told: MotionTold, sheet: Picture) -> Vec4:
+    deep = write_deep(s, told)
+    vec4(deep.x, deep.y, deep.z, if is_there(s, sheet) then deep.w else 0)
+
+define going_extra(s: Surface, sheet: Picture, air: Air, air_before: Air) -> Vec4:
+    going = write_going(s, air, air_before)
+    vec4(going.x, going.y, going.z, if is_there(s, sheet) then going.w else 0)
+
+# Hair has holes between its strands.
+define is_there(s: Surface, sheet: Picture) -> truth:
+    kind = floor(s.on.x)
+    kind < 0.5 or kind > 1.5 or colour_at(sheet, s.on.x - kind, s.on.y).z > 0.45
+
+define test_a_picture_is_halved():
+    grey = (v: number) -> u32: v | v << 8 | v << 16 | 255 << 24
+    m = Image{width: 4, height: 2, pixels: [grey(0), grey(100), grey(7), grey(7), grey(100), grey(200), grey(7), grey(7)]}
+    require half_of(m) is Image{width: 2, height: 1, pixels: [grey(100), grey(7)]}
+
+define test_a_third_picture_says_what_glows_and_is_metal():
+    m = Image{width: 2, height: 2, pixels: [1, 2, 3, 4278190084]}
+    third = Image{width: 1, height: 1, pixels: [4278190080 | 90 << 16 | 40]}
+    require with_alpha(m, third, 0).pixels[3] >> 24 is 40 and with_alpha(m, third, 16).pixels[0] >> 24 is 90
+    require with_alpha(m, third, 0).pixels[3] & 16777215 is 4
+
+# How much is seen of each of five movements.
+define seen_of(e: Extra) -> list of f32: loop i in 0 until 5: collect (if e.does is i then e.share else 0) + (if e.was is i then 1 - e.share else 0)
+
+# Whoever is told something new in every other step never goes from one thing to another in one picture.
+define test_many_things_at_once_are_never_seen_to_jump():
+    edit e = extra(vec3(0, 0, 0), 0)
+    edit most: f32 = 0
+    loop n in 0 until 400:
+        before = seen_of(e)
+        told = n * 7 // 3 % 5
+        if n % 60 < 40 and n % 2 is 0: e = if n % 3 is 0 then does_once(e, told) else now_does(e, told)
+        e = moved_on(e, 1.0 / 60)
+        after = seen_of(e)
+        loop i in 0 until 5: most = max(most, abs(after[i] - before[i]))
+    require most < 0.14
+    # What waited had its turn.
+    require now_does(e, 2).does is 2 or e.does is 2 or now_does(e, 2).then is 2
+
+define test_what_is_done_once_is_held_as_it_ended():
+    t = Span{first: 10, count: 6, often: 1}
+    require picture_in(t, 5, true) is 15 and picture_in(t, 1.5) is 13
+    # The same blow again goes over from where the first one was.
+    e = moved_on(does_once(extra(vec3(0, 0, 0), 3), 4), 1)
+    again = does_once(e, 4)
+    require again.was is 4 and again.at_was is 1 and again.at_does is 0 and again.share is 0
