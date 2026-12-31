@@ -3073,6 +3073,32 @@ define shipped_as(path: text) -> text:
     slot_set("orbit:told as", part(sha256_hex("{made_of} {path} {slot_has("orbit:page packaged")} {target_os()}"), 0, 8))
     "--shipped={slot_get("orbit:told as")}"
 
+# A new game as the version handed out here keeps it, laid in the project's `saves` when none there is of the same types. `orbit test`
+# opens them all, so that a later version that forgot something falls there and not at somebody who plays. Only a program for this machine can be asked.
+define keep_a_save(p: Package, program: text):
+    if crossing() or for_android() or not p.is_project: return
+    fresh = "{cwd()}/{p.work}/new.save"
+    _ = remove_file(fresh)
+    if run_command_quiet(program, ["--keep-one", fresh]) is not 0 or not is_file(fresh): return
+    made = read_file(fresh)
+    olds = if is_dir("saves") then loop name in list_dir("saves") where ends_with(name, ".save"): collect name else []
+    types = types_in_save(made)
+    if any(olds, (name: text) -> truth: starts_with(read_file("saves/{name}"), types)): return
+    edit to = "saves/{p.version}.save"
+    edit nth = 1
+    loop while is_file(to):
+        nth += 1
+        to = "saves/{p.version} {nth}.save"
+    mkdir_all("saves")
+    write_or_stop(to, made)
+    print_line(c_bold(to) + c_dim(" is a new game as this version keeps it. Leave it there: `orbit test` sees to it that later versions open it"))
+
+# A saved game begins with a line of its own, how many bytes the types take, and the types.
+define types_in_save(bytes: text) -> text:
+    lines = split(part(bytes, 0, min(length(bytes), 40)), "\n")
+    if length(lines) < 3 or not is_number(lines[1]): return bytes
+    text_of(bytes_part(bytes, 0, length(lines[0]) + length(lines[1]) + 2 + to_whole(lines[1] as number)))
+
 # What the numbers of the program just compiled into `ll` stand for, kept by the maker. Those of the forty newest are.
 define keep_told(ll: text):
     if not slot_has("orbit:told as") or not file_exists("{ll}.places"): return
@@ -3161,6 +3187,7 @@ define package_program(p: Package):
     slot_set("orbit:package", built)
     if cli_build(p.path) is "": exit_with(1)
     keep_places(p, built)
+    keep_a_save(p, built)
     app = "{folder}/{p.title}.app"
     contents = if system is 2 then app + "/Contents" else folder
     shipped = if system is 2 then "{contents}/MacOS/{p.name}" else "{folder}/{last_part(built)}"
@@ -4528,11 +4555,12 @@ define test_all(path: text, is_named: truth) -> truth:
         own = if is_orb or is_a_part(path) then [] else ot_own_files(path)
         parts = if is_orb then orb_files(path_parent(f), "") else [f] + own
         tries = if is_orb or is_a_part(path) or not begins_by_itself(read_file(path)) then "" else ot_quests_tried(path, join(loop p in parts: collect read_file(p), "\n"))
-        asked = ot_all_asked(parts, is_orb) + if tries is "" then [] else [Asked{said: "test_no_quest_gets_stuck", call: "test_no_quest_gets_stuck", takes: "", file: f, line: 1}]
+        olds = if is_orb or not begins_by_itself(read_file(path)) then "" else ot_saves_tried()
+        asked = ot_all_asked(parts, is_orb) + (if tries is "" then [] else [Asked{said: "test_no_quest_gets_stuck", call: "test_no_quest_gets_stuck", takes: "", file: f, line: 1}]) + if olds is "" then [] else [Asked{said: "test_saved_games_of_every_version_open", call: "test_saved_games_of_every_version_open", takes: "", file: f, line: 1}]
         if length(asked) is 0: continue
         # Beside the source it stands for: what is embedded is found from there.
         driver = ot_dirname(f) + (if length(own) > 0 or begins_by_itself(read_file(f)) then "__tests_all_" else "__tests_") + ot_target_tag(f) + ".or"
-        write_or_stop(driver, if is_orb then ot_orb_driver(asked) else ot_driver(f, own, asked) + tries)
+        write_or_stop(driver, if is_orb then ot_orb_driver(asked) else ot_driver(f, own, asked) + tries + olds)
         exe = cli_build(driver)
         remove_file(driver)
         wrong = if exe is "" then 1 else ot_run(exe, asked)
@@ -4696,6 +4724,14 @@ define ot_quests_tried(path: text, source: text) -> text:
     head = "\ndefine test_no_quest_gets_stuck():\n    quests = read_quests({as_one(quests)})\n    talks = read_talks({as_one(talks)})\n    require is_ok(quests) and is_ok(talks)\n"
     asks = "    choose quests:\n        error(_why) then _ = 0\n        ok(book) then:\n            choose talks:\n                error(_why) then _ = 0\n                ok(said) then:\n                    stuck = stuck_quests(book, \{{join(there, ", ")}}, said)\n"
     "{head}{asks}                    if length(stuck) > 0: print_line(\"\\n\{join(stuck, \"\\n\")}\")\n                    require length(stuck) is 0\n"
+
+# Each game in `saves`, where `orbit package` lays one of every version that keeps something new, is to open in this one.
+define ot_saves_tried() -> text:
+    if not is_dir("saves"): return ""
+    olds = sorted(loop name in list_dir("saves") where ends_with(name, ".save"): collect name)
+    if length(olds) is 0: return ""
+    asks = join(loop name in olds: collect "    if not_opened(e, \"saves/{name}\", kept_changes()): out = append(out, \"{name}\")\n", "")
+    "\ndefine test_saved_games_of_every_version_open():\n    e = orion_engine()\n    edit out: list of text = []\n{asks}    require length(out) is 0\n"
 
 # Whether a program with a `main` beside the file uses it: then it is a part of that one, and no game of its own.
 define is_a_part(path: text) -> truth:
