@@ -375,9 +375,24 @@ def warden(library):
                     "thigh": (.055, .515, -.005), "shin": (.0725, .318, -.003), "foot": (.095, .07, -.052), "toes": (.105, .02, .045)})
     a, b = f.at("fore_l"), f.at("hand_l"); way = b - a
 
+    waves = rough
+
     def marked(P, of, c, rough, metal, glow):
         # Dark, so that he is a shape against the sky; and the marks of magic, cut into the plates of the left forearm.
         grey = c.mean(1, keepdims=True); c = (grey + (c - grey) * .30) * np.where(of == "Metal", .74, np.where(of == "skinFace", .04, .85))[:, None]
+        # Worn by more than one winter: rubbed bright where plate meets plate, scored by blades, brown where water has stood, and mud on the greaves.
+        plate = of == "Metal"; big, small = waves(P, 7, 3), waves(P, 70, 2)
+        meets = np.exp(-((P[:, 1] - 1.42) / .16) ** 2) + np.exp(-((P[:, 1] - .56) / .10) ** 2) + np.exp(-((P[:, 1] - 1.02) / .10) ** 2)
+        rubbed = np.clip(scratched(P) * step(.30, .55, big) + step(.60, .80, small * .7 + big * .35) * (.25 + .5 * np.clip(meets, 0, 1)), 0, 1) * plate
+        c = mix(c, np.array([.40, .41, .43]), rubbed * .75); rough_now = np.clip(rough - .16 * rubbed, .12, 1)
+        rust = step(.60, .78, big * .66 + small * .42) * plate * (1 - rubbed)
+        c = mix(c, np.array([.115, .058, .030]), rust * .60); rough_now = np.maximum(rough_now, .78 * rust); metal = metal * (1 - .7 * rust)
+        mud = step(.50, .62, waves(P, 19, 4) * .85 + step(.75, .02, P[:, 1]) * .26) * step(.80, .50, P[:, 1])
+        c = mix(c, np.array([.105, .078, .054]), mud * .80); rough = np.maximum(rough_now, .92 * mud); metal = metal * (1 - .9 * mud)
+        # Steel that has been out for years is no mirror: a smooth one shows nothing but blue sky. Brass keeps its colour.
+        steel = metal * plate * (1 - np.clip((c.max(1) - c.min(1)) / (c.mean(1) + .01) - .6, 0, .4) / .4)
+        rough = rough + metal * (np.clip(.34 + .62 * rough + .16 * (big - .5), 0, .95) - rough)
+        c = mix(c, c.mean(1, keepdims=True) * np.array([1.10, 1.07, 1.0]), steel)
         u = ((P - a) @ way) / (way @ way); off = P - a - u[:, None] * way; out = off[:, 0] / np.maximum(np.linalg.norm(off, axis=1), 1e-6)
         on = (u > .08) & (u < .86) & (out > .3) & (np.linalg.norm(off, axis=1) < .12)
         z = off[:, 2] - .010 * np.sin(u * 15); line = step(.0022, .0010, np.abs(z)); tick = np.abs((u * 9) % 1 - .5) / 9 * np.linalg.norm(way)
@@ -386,7 +401,7 @@ def warden(library):
 
     def apart(v, d):
         # The hands hang close by the thighs, and neither may take from the other.
-        low, out = v[:, 1] < 1.26, np.abs(v[:, 0]) > .236
+        low, out = (v[:, 1] < 1.26) & (v[:, 1] > .60), np.abs(v[:, 0]) > .236
         for i, name in enumerate(NAMES):
             arm = name[:-2] in ("arm", "fore", "hand", "grip", "curl", "shoulder")
             d[low & (out if not arm else ~out), i] = 99
@@ -457,7 +472,12 @@ def warden(library):
 
     def dyed(P, of, c, flat, metal, glow):
         grey = c.mean(1, keepdims=True); mud = np.clip(step(.55, .10, P[:, 1]) * (.35 + rough(P, 9)), 0, 1)
-        return mix(grey * np.array([.140, .112, .112]) * (.8 + .4 * rough(P * [1, .3, 1], 5, 3))[:, None], grey * np.array([.24, .20, .155]), mud), np.clip(flat + .1, .8, 1), metal, glow
+        wool = mix(grey * np.array([.140, .112, .112]) * (.8 + .4 * rough(P * [1, .3, 1], 5, 3))[:, None], grey * np.array([.24, .20, .155]), mud)
+        # Threadbare where it goes over the shoulder blades, and snow that has caught in the wool.
+        bare = step(.52, .74, rough(P * [1, .5, 1], 11, 3)) * step(1.05, 1.40, P[:, 1]) * .5
+        snow = step(.40, .78, noise(P * 210) * .55 + rough(P, 24, 4) * .55) * step(1.02, 1.52, P[:, 1] + .22 * (rough(P, 9, 3) - .5))
+        wool = mix(mix(wool, grey * np.array([.27, .235, .215]), bare), np.array([.62, .66, .72]), snow * .7)
+        return wool, np.clip(flat + .1, .8, 1), metal, glow
     f.pieces.append(Piece(sheet, hold, dyed))
     return f
 
@@ -482,8 +502,14 @@ MADE = {
     "knight": (met("soldier"), 20000, 2048, .0052, {"stand": "Sword_Idle", "guard": "Idle_Shield_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "charge": "Sprint_Loop", "cut": "Sword_Attack", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "combo": "Sword_Regular_Combo", "heavy": "Sword_Heavy_Combo", "bash": "Shield_OneShot", "block": "Sword_Block", "hit": "Hit_Chest", "thrown": "Hit_Knockback", "die": "Death01", "cast": "Spell_Simple_Shoot", "aim": "Spell_Simple_Idle_Loop"}, {}),
     # The same men from farther off, unfolded anew with few triangles: what is made coarser of the near one keeps all its seams.
     "knight_far": (met("soldier", far=True), 3600, 1024, .0058, {"stand": "Sword_Idle", "guard": "Idle_Shield_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "charge": "Sprint_Loop", "cut": "Sword_Attack", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "combo": "Sword_Regular_Combo", "heavy": "Sword_Heavy_Combo", "bash": "Shield_OneShot", "block": "Sword_Block", "hit": "Hit_Chest", "thrown": "Hit_Knockback", "die": "Death01", "cast": "Spell_Simple_Shoot", "aim": "Spell_Simple_Idle_Loop"}, {}),
+    "hulk": (met("hulk"), 24000, 2048, .0090, {"stand": "Idle_Loop", "walk": "Zombie_Walk_Fwd_Loop", "run": "Jog_Fwd_Loop", "slam": "Sword_Attack", "hook": "Sword_Regular_B", "hit": "Hit_Chest", "broken": "Idle_Shield_Break", "thrown": "Hit_Knockback", "die": "Death01"},
+             {"waist": .06, "belly": .06, "chest": .08, "neck": -.10, "head": -.12}),
+    "lope": (met("lope"), 18000, 2048, .0066, {"stand": "Crouch_Idle_Loop", "walk": "Crouch_Fwd_Loop", "run": "Sprint_Loop", "claw": "Zombie_Scratch", "hook": "Melee_Hook", "leap": "NinjaJump_Start", "hit": "Hit_Chest", "thrown": "Hit_Knockback", "die": "Death01"},
+             {"waist": .06, "belly": .08, "chest": .10, "neck": -.16, "head": -.24}),
     "robber": (met("robber"), 13000, 2048, .0060, {"stand": "Sword_Idle", "rests": "Idle_FoldArms_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "chop": "Sword_Attack", "sweep": "Sword_Heavy_Combo", "lunge": "Sword_Dash", "block": "Sword_Block", "hit": "Hit_Chest", "hit_head": "Hit_Head", "broken": "Idle_Shield_Break", "thrown": "Hit_Knockback", "die": "Death01"}, {}),
     "brute": (met("brute"), 14000, 2048, .0064, {"stand": "Sword_Idle", "rests": "Idle_FoldArms_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "chop": "Sword_Attack", "sweep": "Sword_Heavy_Combo", "lunge": "Sword_Dash", "block": "Sword_Block", "hit": "Hit_Chest", "hit_head": "Hit_Head", "broken": "Idle_Shield_Break", "thrown": "Hit_Knockback", "die": "Death01"}, {}),
+    # Those who have a living face, and so no head of their own: see `fireside`.
+    **{name: (met(name), many, 2048, .0060, {"stand": "Idle_Loop", "rests": "Idle_FoldArms_Loop", "talk": "Idle_Talking_Loop", "sit": "Sitting_Idle_Loop", "sit_talk": "Sitting_Talking_Loop", "kneel": "Fixing_Kneeling", "drink": "Consume", "walk": "Walk_Loop"}, {}) for name, many in (("hunter", 20000), ("mailed", 24000), ("wanderer", 20000))},
     "warden": (warden, 16000, 4096, .0030, {"stand": "Sword_Idle", "rests": "Idle_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "sprint": "Sprint_Loop", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "back_a": "Sword_Regular_A_Rec", "back_b": "Sword_Regular_B_Rec", "chop": "Sword_Attack",
         "sweeps": "Sword_Heavy_Combo", "lunge": "Sword_Dash", "guard": "Sword_Block", "roll": "Roll", "aim": "Spell_Simple_Enter", "cast": "Spell_Simple_Shoot", "throw": "OverhandThrow", "hit": "Hit_Chest", "hit_head": "Hit_Head", "broken": "Idle_Shield_Break", "thrown": "Hit_Knockback", "rise": "LayToIdle", "die": "Death01",
         "drinks": "Consume", "picks": "PickUp_Table", "opens": "Chest_Open", "climbs": "ClimbUp_1m", "uses": "Interact", "kneels": "Fixing_Kneeling"}, {}),

@@ -1,0 +1,320 @@
+# carrion - birds with bare skulls and three and a half metres of ragged wing, which circle over one and dive.
+#
+#   edit k = flock(at, 3, ground)
+#   flock_goes(edit k, [1, 0.5, 1], hero, ground, dt)      # a step: how much is left of each, 0 to 1, and who they go for
+#   loop h in k.strikes: ...                               # who struck in this step, and from where
+#   draw_scene(edit r, v, scene + flock_drawn(k, v.eye.from))
+#
+# See README.md for how one is brought down.
+
+use math
+use models
+use people
+use render
+
+type Flies:
+    circles
+    lifts
+    dives
+    climbs
+    lies_there
+    dead
+
+# One of them. `at` is the middle of its body, `goes` metres a second, `since` how long it has done what it does, and `beats` how far its wings are
+# into their beat. `folds` is how much they are drawn in, `banks` how it leans in a turn.
+type Bird: at: Vec3, goes: Vec3, ahead: Vec3, does: Flies, since: f32, waits: f32, beats: f32, folds: f32, banks: f32, aims: Vec3, struck: truth, left: f32, seed: f32
+
+# A bird that struck: which, and where it was.
+public type BirdStruck: who: number, from: Vec3
+
+# `cries` are the places where one has cried since somebody last took them.
+public type Flock: at: Vec3, time: f32, birds: list of Bird, strikes: list of BirdStruck, cries: list of Vec3, made: maybe Plumage
+
+type Plumage: folk: Folk, pivots: list of Vec3, ball: Model
+
+# Its bones, in the order of the model: what each hangs in is beside it.
+type Part: is_trunk, is_neck, is_throat, is_skull, is_jaw, is_tail, is_arm, is_hand, is_tip, is_leg, is_foot
+type Bone: part: Part, under: number, side: f32
+
+skeleton = [Bone{part: is_trunk, under: -1, side: 0}, Bone{part: is_neck, under: 0, side: 0}, Bone{part: is_throat, under: 1, side: 0}, Bone{part: is_skull, under: 2, side: 0}, Bone{part: is_jaw, under: 3, side: 0}, Bone{part: is_tail, under: 0, side: 0},
+    Bone{part: is_arm, under: 0, side: 1}, Bone{part: is_hand, under: 6, side: 1}, Bone{part: is_tip, under: 7, side: 1}, Bone{part: is_arm, under: 0, side: -1}, Bone{part: is_hand, under: 9, side: -1}, Bone{part: is_tip, under: 10, side: -1},
+    Bone{part: is_leg, under: 0, side: 1}, Bone{part: is_foot, under: 12, side: 1}, Bone{part: is_leg, under: 0, side: -1}, Bone{part: is_foot, under: 14, side: -1}]
+
+# The model is as large as a buzzard, and these are not.
+grown = 2.8
+sees_within = 20.0
+flies_high = 5.0
+# So near its beak and claws reach.
+claws_reach = 1.35
+# So low a blade reaches it.
+blade_reaches = 2.7
+lifts_for = 0.85
+lies_for = 2.8
+
+define dice(n: number, turn: number) -> f32:
+    h = wrapped((n * 73856093 + turn * 83492791 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    abs(m % 100003) / 100003
+
+define soft(x: f32) -> f32:
+    s = clamp(x, 0, 1)
+    s * s * (3 - 2 * s)
+
+# `many` of them over a place, already in the air.
+# no example: needs a graphics card - proven by games/darkwood
+public define flock(at: Vec3, many: number, ground: function(Vec3) -> f32) -> Flock:
+    g = model_in(embed "carrion.glb")
+    folk = folk_of(g, [Outfit{wears: [Garment{part: g.parts[0].look.name, dye: 0, over: 0}]}], [])
+    ball = lathe(loop i in 0 to 8: collect vec2(0.5 * sin(3.1415927 * i / 8), -0.5 * cos(3.1415927 * i / 8)), 12)
+    k = flown(at, many, ground)
+    Flock{..k, made: some(Plumage{folk: folk, pivots: loop p in g.grips: collect vec3(0 - p.back.d.x, 0 - p.back.d.y, 0 - p.back.d.z), ball: model(ball)})}
+
+define flown(at: Vec3, many: number, ground: function(Vec3) -> f32) -> Flock:
+    Flock{at: at, time: 0, birds: loop i in 0 until many: collect new_bird(at, i, many, ground), strikes: [], cries: [], made: none}
+
+define new_bird(at: Vec3, i: number, many: number, ground: function(Vec3) -> f32) -> Bird:
+    a = 6.2831853 * i / many
+    p = vec3(at.x + 7 * sin(a), 0, at.z + 7 * cos(a))
+    Bird{at: vec3(p.x, ground(p) + flies_high + i, p.z), goes: vec3(7 * cos(a), 0, -7 * sin(a)), ahead: vec3(cos(a), 0, 0 - sin(a)), does: circles, since: 0, waits: 2.5 + 2.2 * i, beats: dice(i, 2) * 6, folds: 0, banks: 0, aims: at, struck: false, left: 1, seed: dice(i, 1)}
+
+# They are all in the air again, as if nobody had been there.
+# no example: a step of a fight - proven by test_a_cut_brings_it_down
+public define flock_anew(edit k: Flock, ground: function(Vec3) -> f32):
+    many = length(k.birds)
+    k.birds = loop i in 0 until many: collect new_bird(k.at, i, many, ground)
+
+# Where they are, and which of them a blade reaches just now.
+public define birds_at(k: Flock) -> list of Vec3: loop b in k.birds: collect b.at
+
+public define birds_low(k: Flock, ground: function(Vec3) -> f32) -> list of truth:
+    loop b in k.birds: collect b.does is not Flies.dead and b.at.y - ground(b.at) < blade_reaches
+
+# Whether all of them are dead.
+public define flock_is_dead(k: Flock) -> truth: all(k.birds, (b: Bird) -> truth: b.does is Flies.dead)
+
+# A step of `dt` seconds. `left` is how much there is of each, 1 whole and 0 dead. They go for who is at `meets`.
+# no example: a step of a fight - proven by test_it_dives_and_strikes_once
+public define flock_goes(edit k: Flock, left: list of f32, meets: Vec3, ground: function(Vec3) -> f32, dt: f32):
+    k.time += dt
+    k.strikes = []
+    near = distance(vec3(meets.x, 0, meets.z), vec3(k.at.x, 0, k.at.z)) < sees_within
+    # One at a time comes down, or one could not see where the next is from.
+    edit busy = any(k.birds, (b: Bird) -> truth: b.does is Flies.lifts or b.does is Flies.dives)
+    loop i in 0 until length(k.birds):
+        edit b = k.birds[i]
+        b.since += dt
+        floor = ground(b.at)
+        hit = left[i] < b.left
+        b.left = left[i]
+        if left[i] <= 0 and b.does is not Flies.dead: does_now(edit b, Flies.dead)
+        else if hit and b.at.y - floor < blade_reaches + 1 and b.does is not Flies.lies_there: does_now(edit b, Flies.lies_there)
+        choose b.does:
+            circles then
+                b.waits -= dt
+                a = atan2(b.at.x - k.at.x, b.at.z - k.at.z) + 0.55
+                round = 5.5 + 2 * b.seed
+                to = vec3(k.at.x + round * sin(a), ground(k.at) + flies_high + 1.6 * b.seed + 0.6 * sin(k.time * 0.7 + 9 * b.seed), k.at.z + round * cos(a))
+                steers(edit b, scale(norm(sub(to, b.at)), 6.5), 2.4, dt)
+                if near and not busy and b.waits <= 0:
+                    does_now(edit b, Flies.lifts)
+                    k.cries = append(k.cries, b.at)
+                    busy = true
+            lifts then
+                # It stands on its wings in the air, and that is the warning.
+                to = sub(meets, b.at)
+                steers(edit b, add(scale(norm(vec3(to.x, 0, to.z)), 1.8), vec3(0, -0.7, 0)), 4.5, dt)
+                b.ahead = norm(mix(b.ahead, norm(vec3(to.x, 0, to.z)), 6 * dt))
+                b.banks = b.banks * max(1 - 8 * dt, 0)
+                if b.since > lifts_for:
+                    does_now(edit b, Flies.dives)
+                    b.aims = vec3(meets.x, ground(meets) + 1.35, meets.z)
+                    b.struck = false
+            dives then
+                # It can turn a little on its way, and no more than that.
+                if b.since < 0.25: b.aims = vec3(meets.x, ground(meets) + 1.35, meets.z)
+                steers(edit b, scale(norm(sub(b.aims, b.at)), 15.5), 7, dt)
+                b.at.y = max(b.at.y, floor + 0.9)
+                if not b.struck and distance(b.at, vec3(meets.x, ground(meets) + 1.2, meets.z)) < claws_reach:
+                    b.struck = true
+                    k.strikes = append(k.strikes, BirdStruck{who: i, from: b.at})
+                if b.since > 0.2 and dot(sub(b.aims, b.at), b.goes) < 0 or b.since > 2: does_now(edit b, Flies.climbs)
+            climbs then
+                along = norm(vec3(b.goes.x, 0, b.goes.z))
+                # Low over the ground at first, so that it can be cut as it goes by.
+                steers(edit b, add(scale(along, 7), vec3(0, if b.since < 0.45 then 0.2 else 5, 0)), 3.2, dt)
+                b.at.y = max(b.at.y, floor + 0.9)
+                if b.at.y - floor > flies_high - 1:
+                    does_now(edit b, Flies.circles)
+                    b.waits = 2.4 + 2.5 * dice(to_whole(k.time * 10) + i, 11)
+            lies_there then
+                drops(edit b, floor + 0.50, dt)
+                if b.since > lies_for: does_now(edit b, Flies.climbs)
+            dead then drops(edit b, floor + 0.40, dt)
+        beat: f32 = if b.does is Flies.lifts then 13 else if b.does is Flies.climbs then 10 else if b.does is Flies.lies_there then 12 else if b.does is Flies.dives or b.does is Flies.dead then 0 else 3.4 + 2.4 * soft(sin(k.time * 0.6 + 7 * b.seed))
+        b.beats += beat * dt
+        folds: f32 = if b.does is Flies.dives then 0.85 else if b.does is Flies.dead then 0.35 else 0
+        b.folds += (folds - b.folds) * min(7 * dt, 1)
+        k.birds[i] = b
+
+define does_now(edit b: Bird, does: Flies):
+    b.does = does
+    b.since = 0
+
+# It goes over into the speed it wants, as `quick` as that, and leans into the turn.
+define steers(edit b: Bird, wants: Vec3, quick: f32, dt: f32):
+    b.goes = add(b.goes, scale(sub(wants, b.goes), min(quick * dt, 1)))
+    b.at = add(b.at, scale(b.goes, dt))
+    level = vec3(b.goes.x, 0, b.goes.z)
+    if magnitude(level) > 1.2 and b.does is not Flies.lifts:
+        way = norm(b.goes)
+        turns = b.ahead.z * way.x - b.ahead.x * way.z
+        b.banks += (clamp(turns * 9, -0.9, 0.9) - b.banks) * min(4 * dt, 1)
+        b.ahead = norm(mix(b.ahead, way, min(6 * dt, 1)))
+
+define drops(edit b: Bird, floor: f32, dt: f32):
+    b.goes = vec3(b.goes.x * max(1 - 2.5 * dt, 0), b.goes.y - 9.81 * dt, b.goes.z * max(1 - 2.5 * dt, 0))
+    b.at = add(b.at, scale(b.goes, dt))
+    if b.at.y < floor:
+        b.at.y = floor
+        b.goes = vec3(b.goes.x * 0.8, 0, b.goes.z * 0.8)
+    b.ahead = norm(mix(b.ahead, norm(vec3(b.ahead.x, 0, b.ahead.z)), min(6 * dt, 1)))
+    b.banks = b.banks * max(1 - 5 * dt, 0)
+
+# The three ways of a body: ahead, up over its back, and out to its left.
+type Ways: ahead: Vec3, up: Vec3, side: Vec3
+
+define ways_of(b: Bird, whole: truth = true) -> Ways:
+    side = norm(cross(vec3(0, 1, 0), b.ahead))
+    # In the air on its wings it stands nearly upright.
+    rises: f32 = if not whole then -0.15 else if b.does is Flies.lifts then 0.9 * soft(b.since * 4) else if b.does is Flies.climbs then 0.5 * (1 - soft(b.since)) else 0
+    ahead = turn(quat_about(side, 0 - rises), b.ahead)
+    up = cross(ahead, side)
+    leans = quat_about(ahead, 0 - b.banks)
+    Ways{ahead: ahead, up: turn(leans, up), side: turn(leans, side)}
+
+define by_ways(w: Ways, p: Vec3) -> Vec3: add(add(scale(w.side, p.x), scale(w.up, p.y)), scale(w.ahead, p.z))
+
+# A thing with its length along `along` and its flat side towards `over`.
+define laid(along: Vec3, over: Vec3) -> Quat:
+    y = norm(along)
+    z = norm(sub(over, scale(y, dot(over, y))))
+    x = cross(y, z)
+    # From the three ways of it to a turn, by the largest of its four parts.
+    sum = x.x + y.y + z.z
+    if sum > 0:
+        s = sqrt(sum + 1) * 2
+        Quat{x: (y.z - z.y) / s, y: (z.x - x.z) / s, z: (x.y - y.x) / s, w: 0.25 * s}
+    else if x.x > y.y and x.x > z.z:
+        s = sqrt(1 + x.x - y.y - z.z) * 2
+        Quat{x: 0.25 * s, y: (y.x + x.y) / s, z: (z.x + x.z) / s, w: (y.z - z.y) / s}
+    else if y.y > z.z:
+        s = sqrt(1 + y.y - x.x - z.z) * 2
+        Quat{x: (y.x + x.y) / s, y: 0.25 * s, z: (z.y + y.z) / s, w: (z.x - x.z) / s}
+    else:
+        s = sqrt(1 + z.z - x.x - y.y) * 2
+        Quat{x: (z.x + x.z) / s, y: (z.y + y.z) / s, z: 0.25 * s, w: (x.y - y.x) / s}
+
+# How much it burns in its throat, 0 to 1: that is what one sees before it dives.
+define in_throat(b: Bird) -> f32: if b.does is Flies.lifts then soft(b.since / 0.5) else if b.does is Flies.dives then 1 - soft(b.since * 1.5) else 0
+
+# The lights in their throats, with their strength last.
+# no example: needs a graphics card - proven by games/darkwood
+public define throat_lights(k: Flock) -> list of Vec4:
+    loop b in k.birds:
+        much = in_throat(b)
+        if much < 0.05: continue
+        p = add(b.at, add(scale(b.ahead, 1.0), vec3(0, 0.1, 0)))
+        collect vec4(p.x, p.y, p.z, much)
+
+# How a bird holds its bones: what each does to the corners it has, about where it is fastened.
+define holds_now(b: Bird, pivots: list of Vec3) -> list of Mat4:
+    w = ways_of(b)
+    lies = b.does is Flies.lies_there
+    gone = b.does is Flies.dead
+    strong: f32 = if b.does is Flies.lifts or b.does is Flies.climbs then 0.70 else if lies then 0.45 else if gone then 0 else 0.34
+    beat = (behind: f32) -> f32: strong * sin(b.beats - behind)
+    limp: f32 = if gone then 1 else 0
+    # The skull looks at whom it is after, whichever way the body stands, and all of the neck bends for it.
+    sees = ways_of(b, whole: gone).ahead
+    looks = vec3(dot(sees, w.side), dot(sees, w.up) - 0.35 * limp, dot(sees, w.ahead))
+    about = cross(vec3(0, 0, 1), looks)
+    bends = atan2(magnitude(about), looks.z)
+    bent = (share: f32) -> Quat: if magnitude(about) < 0.001 then quat_none() else quat_about(norm(about), bends * share)
+    # The legs lie back under it as it flies, and come forward with the claws when it strikes.
+    strikes: f32 = if b.does is Flies.dives then soft((b.since - 0.1) * 4) else if b.does is Flies.lifts then 0.55 * soft(b.since * 3) else if lies then 0.25 else 0
+    x = vec3(1, 0, 0)
+    y = vec3(0, 1, 0)
+    z = vec3(0, 0, 1)
+    edit out: list of Mat4 = []
+    loop i, j in skeleton:
+        s = j.side
+        turned = choose j.part:
+            is_trunk then laid(w.up, w.ahead)
+            is_neck then quat_times(quat_about(x, 0.04 * sin(b.beats + 1)), bent(0.30))
+            is_throat then bent(0.35)
+            is_skull then bent(0.35)
+            is_jaw then quat_about(x, if b.does is Flies.lifts or b.does is Flies.dives then 0.44 * soft(b.since * 5) else if lies then 0.30 + 0.2 * sin(b.beats) else if gone then 0.35 else 0.03)
+            is_tail then quat_about(x, if b.does is Flies.lifts or b.does is Flies.climbs then -0.45 else 0.08 * sin(b.beats - 1))
+            is_arm then quat_times(quat_about(y, s * 0.45 * b.folds), quat_about(z, s * (0.05 + beat(0) - 0.45 * limp - 0.25 * b.folds * (1 - limp))))
+            is_hand then quat_times(quat_about(y, s * (0.95 * b.folds + 0.12 * strong * max(cos(b.beats), 0))), quat_about(z, s * (0.85 * beat(0.9) - 0.12 * limp)))
+            is_tip then quat_times(quat_about(y, s * 0.20 * b.folds), quat_about(z, s * (0.65 * beat(1.7) + 0.10)))
+            is_leg then quat_about(x, 1.35 - 1.95 * strikes)
+            is_foot then quat_about(x, 0.55 - 1.0 * strikes)
+        p = pivots[i]
+        about_it = mat_times(mat_place(p, turned, vec3(1, 1, 1)), mat_place(scale(p, -1), quat_none(), vec3(1, 1, 1)))
+        out = append(out, if j.under < 0 then about_it else mat_times(out[j.under], about_it))
+    out
+
+# All of them, for `draw_scene`, as seen from `eye`.
+# no example: needs a graphics card - proven by games/darkwood
+public define flock_drawn(k: Flock, eye: Vec3) -> list of Copies:
+    choose k.made:
+        none then []
+        some(m) then:
+            held = loop b in k.birds: collect if distance(b.at, eye) > 140 then [] else holds_now(b, m.pivots)
+            birds = loop b in k.birds: collect Extra{..extra(b.at, 0), size: grown}
+            edit embers: list of Copy = []
+            loop i, b in k.birds:
+                if length(held[i]) is 0 or b.does is Flies.dead: continue
+                burns = in_throat(b)
+                of_skull = (p: Vec3) -> Vec3: add(b.at, scale(mat_point(held[i][3], add(m.pivots[3], p)), grown))
+                # Deep in its sockets there is always a little, and before it dives all of the skull is full of it.
+                loop s in [1, -1]: embers = append(embers, copy(of_skull(vec3(s * 0.013, 0.014, 0.034)), scale(vec3(0.011, 0.011, 0.011), 1 + 0.4 * burns), scale(vec3(1, 0.24, 0.05), 0.06 + 0.30 * burns)))
+                if burns > 0.02: embers = append(embers, copy(of_skull(vec3(0, -0.010, -0.004)), scale(vec3(0.030, 0.018, 0.040), burns), scale(vec3(1, 0.24, 0.05), 0.35 * burns)))
+            held_ones(m.folk, birds, held, eye) + (if length(embers) > 0 then [copies(m.ball, data(embers), Material{rough: 0.5, metal: 0, glow: 2.4, grain: 0, fine: 1})] else [])
+
+# --- Tests ---
+
+define flat_here(_p: Vec3) -> f32: 0
+
+define test_it_dives_and_strikes_once():
+    edit k = flown(vec3(0, 0, 0), 1, flat_here)
+    edit struck = 0
+    edit low = false
+    loop _i in 0 until 480:
+        flock_goes(edit k, [1], vec3(1, 0, 0), flat_here, 1 / 60)
+        struck += length(k.strikes)
+        if birds_low(k, flat_here)[0]: low = true
+    require struck is 1 and low and length(k.cries) >= 1
+
+define test_who_goes_aside_in_time_is_missed():
+    edit k = flown(vec3(0, 0, 0), 1, flat_here)
+    edit struck = 0
+    loop _i in 0 until 480:
+        aside = k.birds[0].does is Flies.dives and k.birds[0].since > 0.3 or k.birds[0].does is Flies.climbs
+        flock_goes(edit k, [1], if aside then vec3(4.5, 0, 0) else vec3(1, 0, 0), flat_here, 1 / 60)
+        struck += length(k.strikes)
+    require struck is 0
+
+define test_a_cut_brings_it_down():
+    edit k = flown(vec3(0, 0, 0), 2, flat_here)
+    loop _i in 0 until 600:
+        flock_goes(edit k, [1, 1], vec3(1, 0, 0), flat_here, 1 / 60)
+        if birds_low(k, flat_here)[0]: break
+    require birds_low(k, flat_here)[0]
+    loop _i in 0 until 60: flock_goes(edit k, [0.5, 1], vec3(1, 0, 0), flat_here, 1 / 60)
+    require k.birds[0].does is Flies.lies_there and k.birds[0].at.y < 0.6
+    loop _i in 0 until 90: flock_goes(edit k, [0, 0], vec3(1, 0, 0), flat_here, 1 / 60)
+    require flock_is_dead(k)
+    flock_anew(edit k, flat_here)
+    require not flock_is_dead(k) and birds_at(k)[0].y > 4
