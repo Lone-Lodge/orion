@@ -5,13 +5,14 @@ picture as the large games of today have.
 
 ```sh
 orbit run                                        # in a window
-orbit run -- still 1280 720 build/seen_ film4    # a picture: film1 to film7, ride1 to ride5, warden1 to warden5, magic1 to magic5
+orbit run -- still 1280 720 build/seen_ film4    # a picture: film1 to film7, ride1 to ride7, warden1 to warden5, magic1 to magic5
 orbit run walks.or                               # over every open place of both towns, on foot and riding: is one stopped by nothing?
 orbit package darkwood.or windows                # one .exe
 ```
 
 **One rides as one wants**: W A S D and the mouse, and Shift gallops. The horse
-goes round trees by itself. It is evening when one comes down to the town.
+goes round trees by itself. **The hours go by**, twelve minutes each by day and half that at night, and 7 goes straight to a robbers' fire in the night.
+**9 goes to the hall of the kings**: a ruin with three seated kings twenty metres high above the path, and a stair up to it.
 
 **Beside the town lies another**, of logs on high walls along a river, still in its winter: ride round the lake from the gate.
 
