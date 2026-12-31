@@ -1,7 +1,7 @@
 # brush - moss, mud, cracks and paint, painted by hand on what stands in a scene and kept in its file.
 #
 #   Painted  PaintedSpot  PaintedOn  marks_painted
-#   BrushGround  brush_tool
+#   BrushGround  brush_meets  BrushNow  brush_now  set_brush  paint_strokes  paint_spot   for the tool that has the brush, `coating`
 #
 #   thing wall:
 #       thing moss:
@@ -11,16 +11,13 @@
 
 use bridge
 use config (write_value)
-use editor (Tool, ToolSide, Worked, WouldBe, new_desk, tool)
-use icons
-use inspect (Sights, ring_in_picture, way_under)
+use editor (Worked, WouldBe, new_desk)
+use inspect (Sights, ThingBox, ring_in_picture, way_under)
 use log (log_warn)
-use marks (SurfaceMark, mark_carried, mark_named, mark_names)
+use marks (SurfaceMark, mark_carried, mark_named)
 use math
 use scene
 use shape
-use toolbelt (ToolKind, ToolSign)
-use ui
 use window
 
 # --- What is in the scene's file ---
@@ -53,90 +50,103 @@ public define marks_painted(p: PaintedOn) -> list of SurfaceMark:
 # --- The tool ---
 
 # What the brush has to know of the game: what a line from the eye meets, the strokes there are, and where a thing is, as a
-# stroke on it with no spots.
-public type BrushGround: meets: function(Vec3, Vec3) -> maybe SurfaceHit, strokes: function() -> list of PaintedOn, stands: function(text) -> maybe PaintedOn
+# stroke on it with no spots. What it `knows` is met where it is, and other things by the box round them.
+public type BrushGround: meets: function(Vec3, Vec3) -> maybe SurfaceHit, knows: function(text) -> truth, strokes: function() -> list of PaintedOn, stands: function(text) -> maybe PaintedOn
 
-type BrushWish: take_mark(text), brush_size, brush_much, brush_colour(number), rub_out
+# For a game that draws in a way of its own: what a line from the eye meets there. `path` of the answer is the thing in the scene that a stroke is
+# to go with, or "" for none.
+public define brush_meets(look: function(Vec3, Vec3) -> maybe SurfaceHit):
+    # no example: takes a function to keep - proven by test_a_game_says_what_the_brush_meets
+    slot_set("brush:meets", look)
 
-# How it is set, and the stroke that is being painted.
-type BrushNow: mark: text, wide: f32, much: f32, colour: number, rubs: truth, is_down: truth, spots: list of PaintedSpot, on: text
+# How it is set, and the stroke that is being painted. Until somebody has `sized` it, it is as large as looks right from where one stands.
+public type BrushNow: mark: text, wide: f32, sized: truth = false, much: f32, colour: Vec3, rubs: truth, is_down: truth, spots: list of PaintedSpot, on: text
 
-fresh_brush = BrushNow{mark: "moss", wide: 0.3, much: 0.8, colour: 0, rubs: false, is_down: false, spots: [], on: ""}
-brush_colours = [Vec3{x: 0.75, y: 0.1, z: 0.07}, Vec3{x: 0.9, y: 0.55, z: 0.1}, Vec3{x: 0.9, y: 0.8, z: 0.3}, Vec3{x: 0.2, y: 0.45, z: 0.2}, Vec3{x: 0.12, y: 0.3, z: 0.6}, Vec3{x: 0.9, y: 0.9, z: 0.88}, Vec3{x: 0.05, y: 0.05, z: 0.05}]
+fresh_brush = BrushNow{mark: "moss", wide: 0.3, sized: false, much: 0.8, colour: Vec3{x: 0.75, y: 0.1, z: 0.07}, rubs: false, is_down: false, spots: [], on: ""}
 
-define brush_now() -> BrushNow:
-    if not slot_has("brush:now"): return fresh_brush
-    now: BrushNow = slot_get("brush:now")
-    now
+public define brush_now() -> BrushNow:
+    example brush_now().mark is "moss"
+    slot_get("brush:now", fresh_brush)
 
-# Take a mark, and drag over what is in the picture. Take it again, or press Esc, and the hand is as before.
-public define brush_tool given game, parts (_live: Bridge<game, parts>, ground: BrushGround) -> Tool<game, parts>:
-    # no example: needs a running game - proven by test_a_stroke_is_painted_and_rubbed_out
-    made: Tool<game, parts> = tool("Brush", ToolSide.right_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<BrushWish>: brush_shown(brush_now(), w.desk.hand is "Brush", room.x), (w: Worked<game, parts>, did: Did<BrushWish>) -> Worked<game, parts>: brush_did(w, did))
-    Tool{..made, hand: some((w: Worked<game, parts>, s: Screen) -> Worked<game, parts>: painted_by(w, s, ground)),
-        offers: (_w: Worked<game, parts>) -> list of ToolKind: [ToolKind{name: "Paint", sign: tool_sign("brush"), paint: vec3(0.8, 0.62, 0.7), tools: (loop name in mark_names(): collect ToolSign{name: name, sign: tool_sign(name, "brush")}) + [ToolSign{name: "Rub out", sign: tool_sign("eraser")}]}],
-        takes: (w: Worked<game, parts>, name: text) -> Worked<game, parts>: with_mark(w, name)}
+public define set_brush(now: BrushNow):
+    # no example: changes what the hand has - proven by the tests of `coating`
+    slot_set("brush:now", now)
 
-define with_mark given game, parts (before: Worked<game, parts>, name: text) -> Worked<game, parts>:
-    edit w = before
-    now = brush_now()
-    slot_set("brush:now", BrushNow{..now, mark: if name is "Rub out" then now.mark else name, rubs: name is "Rub out", is_down: false, spots: []})
-    w.desk.hand = "Brush"
-    w
+# The nearest of what the ground of the engine, the game itself and the boxes round things say. A box is only for what nobody knows better.
+define met_by_brush(told: Sights, ground: BrushGround, from: Vec3, way: Vec3) -> maybe SurfaceHit:
+    meets: function(Vec3, Vec3) -> maybe SurfaceHit = ground.meets
+    knows: function(text) -> truth = ground.knows
+    edit best = meets(from, way)
+    if slot_has("brush:meets"):
+        look: function(Vec3, Vec3) -> maybe SurfaceHit = slot_get("brush:meets")
+        return nearer(best, look(from, way))
+    loop b in told.boxes where b.goes is 1 and max(b.size.x, max(b.size.y, b.size.z)) < 500:
+        hit = met_box(b, from, way)
+        if hit is not none and not knows(b.path): best = nearer(best, hit)
+    best
 
-define brush_shown(now: BrushNow, is_held: truth, wide: f32) -> list of Part<BrushWish>:
-    names = loop name in mark_names(): collect Part{..quiet(card([row((if icon_for(name) is "" then [] else [icon(icon_for(name), 16)]) + [words(name)], gap: 6)], take_mark(name), on: is_held and not now.rubs and now.mark is name)), pad: 6}
-    edit out = [grid(max(2, to_whole(floor(wide / 90))), names, gap: 2)]
-    if now.mark is "paint":
-        out = append(out, row(loop i, c in brush_colours: collect Part{..quiet(card([tinted(patch(18, 18), vec4(c.x, c.y, c.z, 1))], brush_colour(i), on: now.colour is i)), pad: 4}, gap: 0))
-    says = if is_held then "Drag over a surface. Press it again to stop." else "Take one, and drag over a surface."
-    out + [slider("Size", now.wide, brush_size, low: 0.03, high: 2), slider("Strength", now.much, brush_much, low: 0.05, high: 1), toggle("Rub out", now.rubs and is_held, rub_out), small(toned(words(says), quiet_tint))]
+define nearer(a: maybe SurfaceHit, b: maybe SurfaceHit) -> maybe SurfaceHit:
+    choose (a, b):
+        (some(x), some(y)) then if y.far < x.far then b else a
+        (none, _) then b
+        _ then a
 
-define brush_did given game, parts (w: Worked<game, parts>, did: Did<BrushWish>) -> Worked<game, parts>:
-    edit now = brush_now()
-    edit hand = w.desk.hand
-    choose did.what:
-        take_mark(name) then:
-            hand = if hand is "Brush" and now.mark is name and not now.rubs then "" else "Brush"
-            now.mark = name
-            now.rubs = false
-        brush_size then:
-            now.wide = did.value
-        brush_much then:
-            now.much = did.value
-        brush_colour(i) then:
-            now.colour = i
-        rub_out then:
-            now.rubs = did.on
-            hand = if did.on then "Brush" else ""
-    slot_set("brush:now", BrushNow{..now, is_down: false, spots: []})
-    edit out = w
-    edit desk = w.desk
-    desk.hand = hand
-    desk.holds = if now.rubs then "Rub out" else now.mark
-    out.desk = desk
-    out
+# From outside only: who stands in a box looks through it.
+define met_box(b: ThingBox, from: Vec3, way: Vec3) -> maybe SurfaceHit:
+    back = quat_back(b.turned)
+    o = turn(back, sub(from, b.at))
+    d = turn(back, way)
+    edit enters: f32 = -1000000
+    edit leaves: f32 = 1000000
+    edit facing = vec3(0, 0, 0)
+    loop (at, goes, half, axis) in [(o.x, d.x, b.size.x / 2, vec3(1, 0, 0)), (o.y, d.y, b.size.y / 2, vec3(0, 1, 0)), (o.z, d.z, b.size.z / 2, vec3(0, 0, 1))]:
+        if abs(goes) < 0.000001:
+            if abs(at) > half: return none
+            continue
+        one = (0 - half - at) / goes
+        other = (half - at) / goes
+        if min(one, other) > enters:
+            enters = min(one, other)
+            facing = scale(axis, if goes > 0 then -1 else 1)
+        leaves = min(leaves, max(one, other))
+    if enters < 0 or enters > leaves: none
+    else: some(SurfaceHit{at: add(from, scale(way, enters)), facing: turn(b.turned, facing), far: enters, path: b.path})
+
+define by_itself(far: f32) -> f32: clamp(far * 0.035, 0.08, 4)
+
+# What one spot would leave where the mouse is, and the stroke itself when it `stays`: for a mark that is dragged onto a wall.
+public define paint_spot given game, parts (before: Worked<game, parts>, s: Screen, ground: BrushGround, stays: truth) -> (Worked<game, parts>, maybe Painted):
+    # no example: needs a running game - proven by test_a_mark_is_let_go_on_a_wall
+    told = before.desk.told
+    choose met_by_brush(told, ground, told.from, way_under(told, s, vec2(s.mouse_x, s.mouse_y))):
+        none then (before, none)
+        some(hit) then:
+            set = brush_now()
+            # One that is let go is a whole patch.
+            now = BrushNow{..set, wide: max(if set.sized then set.wide else 0, by_itself(hit.far) * 1.8), spots: [PaintedSpot{at: thousandths(hit.at), facing: thousandths(hit.facing)}], on: hit.path}
+            (if stays then stroke_kept(before, now, ground) else before, some(stroke_of(now, now.spots)))
 
 # Spots lie so close, as a part of how wide they are, that they make one stroke.
 spots_apart = 0.6
 
-# One picture with the brush in the hand.
-define painted_by given game, parts (before: Worked<game, parts>, s: Screen, ground: BrushGround) -> Worked<game, parts>:
+# One picture with the brush in the hand: a pull paints, and `[` and `]` make it smaller and larger.
+public define paint_strokes given game, parts (before: Worked<game, parts>, s: Screen, ground: BrushGround) -> Worked<game, parts>:
+    # no example: needs a running game - proven by test_a_stroke_is_painted_and_rubbed_out
     edit w = before
     edit now = brush_now()
     edit is_done = false
-    meets: function(Vec3, Vec3) -> maybe SurfaceHit = ground.meets
     told = w.desk.told
     loop e in s.events:
         p = vec2(e.x, e.y)
-        if e.what is "key_down" and e.key is "bracket_left": now.wide = max(0.03, now.wide / 1.2)
-        if e.what is "key_down" and e.key is "bracket_right": now.wide = min(2, now.wide * 1.2)
+        if e.what is "key_down" and e.key is "bracket_left": now = BrushNow{..now, sized: true, wide: max(0.03, now.wide / 1.2)}
+        if e.what is "key_down" and e.key is "bracket_right": now = BrushNow{..now, sized: true, wide: min(4, now.wide * 1.2)}
         if e.what is "mouse_down" and e.key is "mouse_left":
             now = BrushNow{..now, is_down: true, spots: [], on: ""}
         if now.is_down and has(["mouse_down", "mouse_move"], e.what):
-            choose meets(told.from, way_under(told, s, p)):
+            choose met_by_brush(told, ground, told.from, way_under(told, s, p)):
                 none then _ = 0
                 some(hit) then:
+                    if not now.sized and length(now.spots) is 0: now.wide = by_itself(hit.far)
                     if now.rubs: w = rubbed(w, ground, hit.at, now.wide)
                     else:
                         if length(now.spots) is 0: now.on = hit.path
@@ -151,8 +161,9 @@ define painted_by given game, parts (before: Worked<game, parts>, s: Screen, gro
     # Until it is let go it is seen as if it was there.
     desk.would = if length(now.spots) > 0 then some(would_add("thing held:\n    painted = {write_value(stroke_of(now, now.spots))}\n", vec3(0, 0, 0))) else none
     is_over = s.mouse_x >= 0 and s.mouse_y >= 0 and s.mouse_x < s.width and s.mouse_y < s.height
-    if is_over: choose meets(told.from, way_under(told, s, vec2(s.mouse_x, s.mouse_y))):
+    if is_over: choose met_by_brush(told, ground, told.from, way_under(told, s, vec2(s.mouse_x, s.mouse_y))):
         some(hit) then:
+            if not now.sized and not now.is_down: now.wide = by_itself(hit.far)
             edit it = desk.inside
             ring_in_picture(edit it, told, s, hit.at, hit.facing, now.wide, vec2(desk.room.x, desk.room.y))
             desk.inside = it
@@ -162,7 +173,7 @@ define painted_by given game, parts (before: Worked<game, parts>, s: Screen, gro
     w
 
 define stroke_of(now: BrushNow, spots: list of PaintedSpot) -> Painted:
-    Painted{mark: now.mark, wide: hundredth(now.wide), much: some(hundredth(now.much)), colour: if now.mark is "paint" then some(brush_colours[now.colour]) else none, spots: spots}
+    Painted{mark: now.mark, wide: hundredth(now.wide), much: some(hundredth(now.much)), colour: if now.mark is "paint" then some(now.colour) else none, spots: spots}
 
 define hundredth(x: f32) -> f32: round(x * 100) / 100
 define thousandths(v: Vec3) -> Vec3: vec3(round(v.x * 1000) / 1000, round(v.y * 1000) / 1000, round(v.z * 1000) / 1000)
@@ -246,15 +257,15 @@ define test_a_stroke_is_painted_and_rubbed_out():
     desk.told = Sights{from: vec3(0, 5, 0), at: vec3(0, 0, 0), up: vec3(0, 0, -1), fov: 1, boxes: []}
     nothing = fresh_painted
     floor = PaintedOn{path: "floor", at: vec3(1, 0, 0), turned: quat_none(), size: vec3(2, 2, 2), painted: nothing}
-    ground = BrushGround{meets: brush_test_floor, strokes: () -> list of PaintedOn: [], stands: (_path: text) -> maybe PaintedOn: some(floor)}
+    ground = BrushGround{meets: brush_test_floor, knows: (_path: text) -> truth: false, strokes: () -> list of PaintedOn: [], stands: (_path: text) -> maybe PaintedOn: some(floor)}
     did = (e: text, x: f32) -> Event: Event{what: e, key: if e is "mouse_move" then "" else "mouse_left", x: x, y: 100}
     s = Screen{width: 200, height: 200, scale: 1, time: 0, step: 0, events: [did("mouse_down", 100), did("mouse_move", 180)], down: ["mouse_left"], mouse_x: 180, mouse_y: 100}
-    slot_set("brush:now", fresh_brush)
-    edit w = painted_by(Worked{game: g, live: live, desk: desk}, s, ground)
+    slot_set("brush:now", BrushNow{..fresh_brush, sized: true})
+    edit w = paint_strokes(Worked{game: g, live: live, desk: desk}, s, ground)
     before = bridge_text(w.live)
     # It is seen while it is painted, and written once when it is let go.
     require w.desk.would is not none and not contains(before, "painted")
-    w = painted_by(w, Screen{..s, events: [did("mouse_up", 180)], down: []}, ground)
+    w = paint_strokes(w, Screen{..s, events: [did("mouse_up", 180)], down: []}, ground)
     require w.desk.would is none and contains(bridge_text(w.live), "    thing moss:\n        painted = (")
     edit after = w.live
     edit game = w.game
@@ -265,17 +276,47 @@ define test_a_stroke_is_painted_and_rubbed_out():
     require length(written.spots) > 5 and distance(written.spots[0].at, vec3(-0.5, 0, 0)) < 0.01 and written.wide is 0.3
     # Rubbed at one end it is shorter, and rubbed all over it is gone.
     lies = BrushGround{..ground, strokes: () -> list of PaintedOn: [PaintedOn{..floor, path: "floor.moss", painted: written}]}
-    slot_set("brush:now", BrushNow{..fresh_brush, rubs: true})
-    fewer = painted_by(w, Screen{..s, events: [did("mouse_down", 100)]}, lies)
+    slot_set("brush:now", BrushNow{..fresh_brush, sized: true, rubs: true})
+    fewer = paint_strokes(w, Screen{..s, events: [did("mouse_down", 100)]}, lies)
     require contains(bridge_text(fewer.live), "painted") and length(bridge_text(fewer.live)) < length(bridge_text(w.live))
-    slot_set("brush:now", BrushNow{..fresh_brush, rubs: true, wide: 50})
-    none_left = painted_by(w, Screen{..s, events: [did("mouse_down", 100)]}, lies)
+    slot_set("brush:now", BrushNow{..fresh_brush, sized: true, rubs: true, wide: 50})
+    none_left = paint_strokes(w, Screen{..s, events: [did("mouse_down", 100)]}, lies)
     require bridge_text(none_left.live) is before
-    # And from the ring that Space opens.
-    w = with_mark(w, "mud")
-    require w.desk.hand is "Brush" and brush_now().mark is "mud" and not brush_now().rubs
-    w = with_mark(w, "Rub out")
-    require brush_now().rubs and brush_now().mark is "mud"
+
+define test_a_mark_is_let_go_on_a_wall():
+    edit live: Bridge<BrushTestGame, BrushTestHas> = open_bridge("", 0)
+    require live.is_on
+    give_text(edit live, "thing wall:\n    at = (0, 1, 0)\n")
+    edit g = BrushTestGame{scene: Scene{things: []}}
+    _ = meet(edit live, edit g, (_w: BrushTestGame, scene: Scene<BrushTestHas>) -> BrushTestGame: BrushTestGame{scene: scene}, (_g: BrushTestGame, _path: text) -> maybe BrushTestHas: none)
+    edit desk = new_desk("nobody has this title")
+    # Nothing but its box is known of the wall.
+    desk.told = Sights{from: vec3(0, 1, 5), at: vec3(0, 1, 0), up: vec3(0, 1, 0), fov: 1, boxes: [ThingBox{path: "wall", at: vec3(0, 1, 0), size: vec3(4, 2, 1), turned: quat_none()}]}
+    ground = BrushGround{meets: (_from: Vec3, _way: Vec3) -> maybe SurfaceHit: none, knows: (_path: text) -> truth: false, strokes: () -> list of PaintedOn: [], stands: (_path: text) -> maybe PaintedOn: none}
+    s = Screen{width: 200, height: 200, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 100, mouse_y: 100}
+    set_brush(fresh_brush)
+    w = Worked{game: g, live: live, desk: desk}
+    (same, seen) = paint_spot(w, s, ground, false)
+    require bridge_text(same.live) is bridge_text(w.live)
+    choose seen:
+        none then require false
+        some(p) then require p.mark is "moss" and distance(p.spots[0].at, vec3(0, 1, 0.5)) < 0.01 and p.spots[0].facing is vec3(0, 0, 1)
+    (after, _seen) = paint_spot(w, s, ground, true)
+    require contains(bridge_text(after.live), "painted = (mark: \"moss\"")
+    (_same, beside) = paint_spot(w, Screen{..s, mouse_x: 199, mouse_y: 1}, ground, false)
+    require beside is none
+
+define test_a_game_says_what_the_brush_meets():
+    told = Sights{from: vec3(0, 5, 0), at: vec3(0, 0, 0), up: vec3(0, 0, -1), fov: 1, boxes: []}
+    ground = BrushGround{meets: brush_test_floor, knows: (_path: text) -> truth: false, strokes: () -> list of PaintedOn: [], stands: (_path: text) -> maybe PaintedOn: none}
+    down = vec3(0, -1, 0)
+    path = (h: maybe SurfaceHit) -> text:
+        choose h:
+            some(x) then x.path
+            none then "nothing"
+    require path(met_by_brush(told, ground, told.from, down)) is "floor.made by the game"
+    brush_meets((from: Vec3, way: Vec3) -> maybe SurfaceHit: some(SurfaceHit{at: add(from, way), facing: vec3(0, 1, 0), far: 1, path: "roof"}))
+    require path(met_by_brush(told, ground, told.from, down)) is "roof"
 
 define last_painted(scene: Scene<BrushTestHas>) -> Painted:
     choose scene.things[length(scene.things) - 1].has.painted:
