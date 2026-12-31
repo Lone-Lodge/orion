@@ -48,7 +48,7 @@ language = "sv"
 ```orion
 made = embed "game.config" as Settings
 
-play(title: "The bay", ..., settings: made)          # or `show_by(made, start, frame)`
+play_game(title: "The bay", ..., settings: made)          # or `show_by(made, start, frame)`
 render = render_by(made)                             # in place of `new_render`
 set_speakers(edit g.speakers, made)
 set_steering(edit g.steering, actions, made)

@@ -8,7 +8,7 @@ opening its body.
 c = connect("127.0.0.1", 8080)
 _ = send(c, "GET / HTTP/1.0\r\n\r\n")   # answers the bytes sent, or -1
 reply = recv(c, 4096)
-close(c)
+close_socket(c)
 
 s = listen(8080)          # listening socket
 client = accept(s)        # blocks until someone connects

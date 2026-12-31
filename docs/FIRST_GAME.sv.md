@@ -88,7 +88,7 @@ genom muren, och husets dörr hamnar mot stigen: det sköter reglerna.
 ![Figuren står på stigen utanför porten](first_game/2.jpg)
 
 ```orion
-use character  # den som går, och vad som är fast under den
+use character (walks)  # den som går, och vad som är fast under den
 ```
 
 I världen får marken veta att den går att stå på, och så kommer figuren:

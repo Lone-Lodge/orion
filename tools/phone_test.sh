@@ -20,7 +20,7 @@ type Game: at: f32
 type Art: made: number
 
 define main():
-    play(title: "Boat", scene: embed "boat.scene" as Scene<Parts>, file: "boat.scene", fresh: () -> Game: Game{at: 0}, stand: (was: Game, _s: Scene<Parts>) -> Game: was, step: (g: Game, _s: Screen) -> Game: g, prepare: (_s: Screen) -> Art: Art{made: 1}, draw: paint)
+    play_game(title: "Boat", scene: embed "boat.scene" as Scene<Parts>, file: "boat.scene", fresh: () -> Game: Game{at: 0}, stand: (was: Game, _s: Scene<Parts>) -> Game: was, step: (g: Game, _s: Screen) -> Game: g, prepare: (_s: Screen) -> Art: Art{made: 1}, draw: paint)
 
 define paint(_g: Game, art: Art, _s: Screen) -> Art:
     background(vec4(1, 0.5, 0, 1))
