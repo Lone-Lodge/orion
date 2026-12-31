@@ -3,12 +3,14 @@
 A figure's moves in the hand, while the game runs. See a hand that misses the ledge, hold time, pull the hand to the ledge, and it is so from
 then on. A game with [`adventure`](../adventure/README.md) has the tool by itself, in the editor that F1 opens.
 
-- **Press the figure** and take **Pose** in the ring, or **Space** and Pose. Time stands still and one looks from near.
-- **Pull a part**: hands, feet, elbows, knees, hips. A hand or a foot that comes near a wall lies flat on it; **Ctrl** lets it go past. **Shift** turns
-  it instead of moving it. The head and the back are only turned.
-- **Pull the line of time** to see how it moved in the last seconds, and stop where it is wrong.
-- **Watch** in the ring shows a move on the spot, over and over: walk, run, jump, swim. What is known only where it is done, as to climb,
+- **Pull a part** of the figure in the picture: a hand, a foot, an elbow, a knee, the hips or the head. Nothing is taken first, and time stands still while the hand pulls. A hand or a foot
+  that comes near a wall lies flat on it; **Ctrl** lets it go past. **Shift** turns it instead of moving it. The head and the back are only turned. One who is far away is only chosen.
+- **The line under it** goes back through the last seconds. Beside it are **New move**, and **Fine tune** for the window with all the rest.
+- **Watch** in the ring that Space opens shows a move on the spot, over and over: walk, run, jump, swim. What is known only where it is done, as to climb,
   is done in the game, and the line goes back to it.
+
+In the window:
+
 - **Only here** makes what is pulled so just at that moment of the move, and a star on the line says where. Without it, it is so all through the move.
 - **Both sides** gives the other hand or foot the same, half a stride later.
 - **Mix in** puts something of another move in this one, in the arms alone or in all but the legs.
@@ -25,8 +27,10 @@ figure, to look at moves with.
 
 ## A move of your own
 
-**New move** in the window makes one by hand, from what is seen just then: the engine's walk, a recording, or somebody who stands.
+**New move** under the figure, in its ring or in the window makes one by hand, from what is seen just then: the engine's walk, a recording, or somebody who stands.
 
+- **In the picture**: pull a hand, roll the **wheel** while you hold it to go on in time, and pull it further. The way it goes is drawn as a white line with a star for each key, and a star
+  is pulled right there. The tick has the figure do it in the game, and the cross leaves it.
 - **Pull the line** to a moment and then a hand, a foot, a knee or the head. That is a key, and a star on the line. A part goes softly from key to key and never past them, and
   after the last back to the first. **Pull a star** to have it earlier or later.
 - **Seconds** makes all of it longer or shorter, **Goes on top of** changes what lies under it, and a hand that was pulled can be closed. **Both sides** gives the other hand or foot
