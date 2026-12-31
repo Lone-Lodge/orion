@@ -15,7 +15,7 @@ By hand, the card's name, 1720 x 641
 23 pictures a second. Each picture: the card 41.2 ms, the program 3.1 ms. There are 16.67.
 1. error | said | wolf, No way home | orbs/wolf/lib.or:3
 2. 14.8 of 255 | picture | flicker, from shadows, at start when it turns, as on a computer | orbs/render/lib.or:537
-3. 11.4 ms | card | paint land 1720x641, 2 times | orbs/climate/lib.or:115
+3. 11.4 ms | card | paint land 1720x641, 2 times | orbs/weather/climate.or:115
 4. 64 ms | a stop | make a look ready, otherwise 0.02 ms
 5. 1.9 ms | program | find paths, 3 times | orbs/wolf/lib.or:88
 ```
