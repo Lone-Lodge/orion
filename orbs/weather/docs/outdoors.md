@@ -8,7 +8,7 @@ In a game of components, once in `before_start()`, and again when the weather ha
 walk_on_land(land_outdoors(Outdoors{land: land, ice: year.ice, litter: year.litter, weathered: some(snow)}))
 ```
 
-A game that steps its own [`adventure`](../../adventure) says it before each step:
+A game that steps its own [`adventure`](../../character/docs/adventure.md) says it before each step:
 
 ```orion
 goes_on_land(edit a, edit felt, land_outdoors(o))
@@ -28,5 +28,5 @@ loop s in steps_heard(edit soles, a, dt): loop on in heard_outdoors(o, s.at): ..
 
 ## What it does not do
 
-- Make the land or its weather: they are [`terrain`](../../terrain), [`seasons`](seasons.md) and [`weather`](weather.md).
-- Bend the bushes: that is [`vista`](../../vista) and [`woodland`](../../foliage/docs/woodland.md).
+- Make the land or its weather: they are [`terrain`](../../terrain/docs/terrain.md), [`seasons`](seasons.md) and [`weather`](weather.md).
+- Bend the bushes: that is [`vista`](../../terrain/docs/vista.md) and [`woodland`](../../foliage/docs/woodland.md).

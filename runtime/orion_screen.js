@@ -1283,7 +1283,7 @@ const shaderHeavy = (text, many) => {
   return Object.entries(by).sort((a, b) => b[1] - a[1]).slice(0, many).map(([name]) => name);
 };
 const shaderName = (text) => (text.match(/^\/\/ (\w+)/)?.[1] || '?').replaceAll('_', ' ');
-// Where it is written, as `orbs/render/lib.or:12`.
+// Where it is written, as `orbs/render/render.or:12`.
 const shaderPlace = (text) => text.match(/^\/\/ \w+ (\S.*)/)?.[1] || '';
 
 // What is asked of the card for a picture. `now` is the picture that is made, `last` the one

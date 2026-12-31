@@ -21,7 +21,7 @@ fail=0
 # Compiled, not linked: what clang does with a program is for other gates. Two at a time, as each takes a gigabyte or so.
 try_step() {
     cp -R examples/first/models examples/first/chime.wav "$1"
-    if (cd "$1" && "$ROOT/dist/orion.exe" lyktorna.or out.ll "$ROOT/orbs" > build.log 2>&1); then
+    if (cd "$1" && "$ROOT/dist/orion.exe" lyktorna.or out.ll "$ROOT/orbs" --lib="$ROOT/orbs" > build.log 2>&1); then
         echo "  step $(basename "$1"): ok"
     else
         echo "  step $(basename "$1"): FAIL"; tail -8 "$1/build.log"; return 1
