@@ -375,9 +375,20 @@ def warden(library):
                     "thigh": (.055, .515, -.005), "shin": (.0725, .318, -.003), "foot": (.095, .07, -.052), "toes": (.105, .02, .045)})
     a, b = f.at("fore_l"), f.at("hand_l"); way = b - a
 
+    waves = rough
+
     def marked(P, of, c, rough, metal, glow):
         # Dark, so that he is a shape against the sky; and the marks of magic, cut into the plates of the left forearm.
         grey = c.mean(1, keepdims=True); c = (grey + (c - grey) * .30) * np.where(of == "Metal", .74, np.where(of == "skinFace", .04, .85))[:, None]
+        # Worn by more than one winter: rubbed bright where plate meets plate, scored by blades, brown where water has stood, and mud on the greaves.
+        plate = of == "Metal"; big, small = waves(P, 7, 3), waves(P, 70, 2)
+        meets = np.exp(-((P[:, 1] - 1.42) / .16) ** 2) + np.exp(-((P[:, 1] - .56) / .10) ** 2) + np.exp(-((P[:, 1] - 1.02) / .10) ** 2)
+        rubbed = np.clip(scratched(P) * step(.30, .55, big) + step(.60, .80, small * .7 + big * .35) * (.25 + .5 * np.clip(meets, 0, 1)), 0, 1) * plate
+        c = mix(c, np.array([.40, .41, .43]), rubbed * .75); rough_now = np.clip(rough - .16 * rubbed, .12, 1)
+        rust = step(.60, .78, big * .66 + small * .42) * plate * (1 - rubbed)
+        c = mix(c, np.array([.115, .058, .030]), rust * .60); rough_now = np.maximum(rough_now, .78 * rust); metal = metal * (1 - .7 * rust)
+        mud = step(.50, .62, waves(P, 19, 4) * .85 + step(.75, .02, P[:, 1]) * .26) * step(.80, .50, P[:, 1])
+        c = mix(c, np.array([.105, .078, .054]), mud * .80); rough = np.maximum(rough_now, .92 * mud); metal = metal * (1 - .9 * mud)
         u = ((P - a) @ way) / (way @ way); off = P - a - u[:, None] * way; out = off[:, 0] / np.maximum(np.linalg.norm(off, axis=1), 1e-6)
         on = (u > .08) & (u < .86) & (out > .3) & (np.linalg.norm(off, axis=1) < .12)
         z = off[:, 2] - .010 * np.sin(u * 15); line = step(.0022, .0010, np.abs(z)); tick = np.abs((u * 9) % 1 - .5) / 9 * np.linalg.norm(way)
@@ -457,7 +468,12 @@ def warden(library):
 
     def dyed(P, of, c, flat, metal, glow):
         grey = c.mean(1, keepdims=True); mud = np.clip(step(.55, .10, P[:, 1]) * (.35 + rough(P, 9)), 0, 1)
-        return mix(grey * np.array([.140, .112, .112]) * (.8 + .4 * rough(P * [1, .3, 1], 5, 3))[:, None], grey * np.array([.24, .20, .155]), mud), np.clip(flat + .1, .8, 1), metal, glow
+        wool = mix(grey * np.array([.140, .112, .112]) * (.8 + .4 * rough(P * [1, .3, 1], 5, 3))[:, None], grey * np.array([.24, .20, .155]), mud)
+        # Threadbare where it goes over the shoulder blades, and snow that has caught in the wool.
+        bare = step(.52, .74, rough(P * [1, .5, 1], 11, 3)) * step(1.05, 1.40, P[:, 1]) * .5
+        snow = step(.40, .78, noise(P * 210) * .55 + rough(P, 24, 4) * .55) * step(1.02, 1.52, P[:, 1] + .22 * (rough(P, 9, 3) - .5))
+        wool = mix(mix(wool, grey * np.array([.27, .235, .215]), bare), np.array([.62, .66, .72]), snow * .7)
+        return wool, np.clip(flat + .1, .8, 1), metal, glow
     f.pieces.append(Piece(sheet, hold, dyed))
     return f
 
