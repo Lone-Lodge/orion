@@ -205,8 +205,9 @@ panel lanterns:
 En `panel` med två rader ord, uppe till vänster. `all(lit)` är alla saker som har `lit`, alltså lyktorna, och `count`
 räknar dem som är tända. Det som är `hidden` syns inte. Filen behöver inte nämnas någonstans: den är med för att den
 ligger där, och orden ändras av sig själva när en lykta tänds. En knapp skrivs likadant, som `button` med `says` och
-den händelse den skickar, `sends`. Ska spelet också gå att spela på
-en telefon skriver du `steering:` och under den `touch = true` i `game.config`. Då kommer en spak och en knapp för fingrarna av sig själva.
+den händelse den skickar, `sends`. Ska spelet också gå att spela
+på en telefon skriver du `steering:` och under den `touch = true` i `game.config`. Då kommer en spak och en knapp
+för fingrarna av sig själva.
 
 ## 5. Spara
 
