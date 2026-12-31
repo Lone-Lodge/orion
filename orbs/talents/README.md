@@ -55,4 +55,4 @@ define main() -> number:
     0
 ```
 
-`talent_tree` draws a branch and `talent_card` tells of one talent, for a page of your own. Orion Tech Demo has both on [its pages](../../games/darkwood/folio.or).
+`talent_tree` draws a branch and `talent_card` tells of one talent, for a page of your own. Orion Tech Demo has both on [its pages](../../games/tech_demo/folio.or).

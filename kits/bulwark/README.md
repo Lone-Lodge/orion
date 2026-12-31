@@ -14,4 +14,4 @@ draw_scene(edit r, v, bulwark(ring, m))
 - **`bulwark_feet` is what one can not go through**: from where to where, how thick and how high.
 - `gate_torches` is where fires hang on both sides of the gate. Their light is the game's.
 
-It stands round the town in `games/darkwood`.
+It stands round the town in `games/tech_demo`.

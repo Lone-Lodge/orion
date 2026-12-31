@@ -14,4 +14,4 @@ draw_scene(edit r, v, scene + [peaks_seen(far)])
 - `open` is the way one sees farthest, as down a valley: there the first ridges stand farther off.
 - `peak_high` is how high it is at a place, for whoever wants to put something there.
 
-It stands round the wood in `games/darkwood`.
+It stands round the wood in `games/tech_demo`.

@@ -26,7 +26,7 @@ sheet = map_picture(edit r, land, eye, 1600, 1000, time, houses)
 - A map in a corner has `turned` as one looks and a `tilt` of its own. It costs nothing in a picture where it is not drawn.
 - `far` goes from `map_near` to `map_far`, and `map_rise` says how much of a model it is there.
 
-[`games/darkwood/chart.or`](../../games/darkwood/chart.or) has both: a page one pulls, turns and travels by, and a round one.
+[`games/tech_demo/chart.or`](../../games/tech_demo/chart.or) has both: a page one pulls, turns and travels by, and a round one.
 
 | | |
 |---|---|

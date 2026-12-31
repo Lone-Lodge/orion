@@ -22,4 +22,4 @@ draw_scene(edit r, v, [wood_floor(w, vale_ground()), vale_fence(m)] + lying(w, v
 - **`cave_rock` is the rock that the path goes in under** just before the look-out, painted by `wood_crag` of `oldwood`. `under_rock` says where it is.
 - `vale_hearth` is wood laid for a fire in a ring of stones.
 
-In `games/darkwood` one rides there.
+In `games/tech_demo` one rides there.

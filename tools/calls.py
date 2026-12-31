@@ -1,7 +1,7 @@
 """Cuts single sounds out of free recordings (CC0, of the collection FSD50K; who made them stands in the READMEs) and packs them in one file.
 
     python3 -I tools/calls.py <folder with the clips> wilds orbs/wilds/assets/calls.ogg
-    python3 -I tools/calls.py <folder with the clips> iron games/darkwood/iron.ogg
+    python3 -I tools/calls.py <folder with the clips> iron games/tech_demo/iron.ogg
 
 They lie after each other, and a comment `KEYS` tells where: the pitch is the number of its name in the list, counted from 1.
 Needs numpy, scipy and ffmpeg.

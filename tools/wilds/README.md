@@ -6,7 +6,7 @@ numpy, scipy, numba, trimesh, scikit-image and fast-simplification, and Blender'
 ```sh
 python animals.py deer ../../kits/wildlife               # or wolf: bones, muscles and hide, about 35 seconds
 python figures.py UAL1.glb UAL2.glb ../../kits/horde king  # or knight, rotling: half a minute each
-python figures.py UAL1.glb UAL2.glb ../../games/darkwood warden  # its picture is four times as large
+python figures.py UAL1.glb UAL2.glb ../../games/tech_demo warden  # its picture is four times as large
 python folk.py first.glb ../../kits/villagers/male.glb     # goes over the people of the town once more
 python kings.py ../../kits/kings                          # two minutes
 ```

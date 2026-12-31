@@ -16,4 +16,4 @@ draw_scene(edit r, v, (loop c in hall_stones(h): collect wood_hewn(w, c)) + hall
 - **`hall_stones` is all stone**, for `wood_hewn` of [`oldwood`](../oldwood) to paint with rain, lichen, moss and snow.
 - **`hall_stubs` is what one can not go through**, and `hall_fire` where the fire burns. Its flames and light are the game's.
 
-[`vale`](../vale) places it as `kings_hall`, and it stands in `games/darkwood`. `tools/wilds/kings.py` makes `kings.bin`.
+[`vale`](../vale) places it as `kings_hall`, and it stands in `games/tech_demo`. `tools/wilds/kings.py` makes `kings.bin`.

@@ -33,4 +33,4 @@ draw_scene(edit r, v, bulwark(ring, m) + town.copies)
 - **`town_high` is how high its ground is**, `town_middle` and `town_round` where it lies. `homes` is every house of it.
 - `lamps` is where lanterns hang and `fires` where it burns in a hearth. Their light is the game's.
 
-It stands in `games/darkwood`, inside the wall of [`bulwark`](../bulwark).
+It stands in `games/tech_demo`, inside the wall of [`bulwark`](../bulwark).

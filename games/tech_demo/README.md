@@ -7,7 +7,7 @@ picture as the large games of today have.
 orbit run                                        # in a window
 orbit run -- still 1280 720 build/seen_ film4    # a picture: film1 to film7, ride1 to ride7, warden1 to warden5, magic1 to magic5
 orbit run walks.or                               # over every open place of both towns, on foot and riding: is one stopped by nothing?
-orbit package darkwood.or windows                # one .exe
+orbit package tech_demo.or windows                # one .exe
 ```
 
 **One rides as one wants**: W A S D and the mouse, and Shift gallops. The horse
@@ -42,8 +42,8 @@ fires by the path and meet light blows with their own blade, a brute gives way f
 them have fallen. In the glade two hosts stand before each other; the battle comes in three waves, the king with the last, and when he falls it is won.
 
 **What there is to do.** Runa stands by the stairs in the square, and her son has not come down from the bell in the wood. Talk to her with F: the journal, the
-corner and the map tell where to go. It is written in [`darkwood.quests`](darkwood.quests) and [`darkwood.talks`](darkwood.talks), and ends in two ways. What the warden can learn
-is [`darkwood.talents`](darkwood.talents), and what he can carry [`darkwood.goods`](darkwood.goods).
+corner and the map tell where to go. It is written in [`tech_demo.quests`](tech_demo.quests) and [`tech_demo.talks`](tech_demo.talks), and ends in two ways. What the warden can learn
+is [`tech_demo.talents`](tech_demo.talents), and what he can carry [`tech_demo.goods`](tech_demo.goods).
 
 **The map is the world itself** ([`chart.or`](chart.or), by the orb [`world_map`](../../orbs/world_map)): a drawn sheet from afar, and a small model when one scrolls nearer. Pull it, turn it with the right
 button, and press a place one has found to travel there, but not out of a fight. The round one in the corner is the same map, turned as one looks.
@@ -57,7 +57,7 @@ into the square hang three contracts, the last of them the battle itself. What o
 **What one hears.** Each place has an air of its own, and one goes softly over into the next: the sough of the firs and small birds in the wood, open wind
 on the look-out, wind and crows over the snow, and many voices in the market. They are boxes in [`start.scene`](scenes/start.scene), and so is the mix: F1 in the game shows both. What moves and
 what happens is in [`heard.or`](heard.or): the horse and its harness, wolves that howl far off, owls and crows, the battle, the smith, and a band in the inn. The music
-([`darkwood.tune`](darkwood.tune)) is calm, tells of danger, and rises when there are blows near.
+([`tech_demo.tune`](tech_demo.tune)) is calm, tells of danger, and rises when there are blows near.
 
 With `Travel by keys` on, under Settings and Gameplay, 1 to 5 and 8 go to a place at once and **6 shows the film**, 80 seconds along the same way each time, so that one version of the engine can be held against another.
 

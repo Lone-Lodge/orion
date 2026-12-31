@@ -1,4 +1,4 @@
-"""Makes the knight, the rotling and the root king of kits/horde, and the warden of games/darkwood: python figures.py <UAL1.glb> <UAL2.glb> <out folder> [name]
+"""Makes the knight, the rotling and the root king of kits/horde, and the warden of games/tech_demo: python figures.py <UAL1.glb> <UAL2.glb> <out folder> [name]
 
 Each is a soft union of tubes round the bones of UAL's mannequin (Quaternius, CC0), whose movements it does. The net,
 the picture on it and the way it faces are all worked out from that union. Needs numpy, scipy, numba, scikit-image and bpy."""
