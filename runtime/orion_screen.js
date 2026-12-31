@@ -2033,7 +2033,7 @@ function orionStopped({ report, card, at_card, sent, again }) {
   sent.then((is) => { if (is && card) where.textContent = says.sent; });
 }
 
-// What lies over the canvas until the program's first picture: Orion's mark, with the way round it lit as it comes. The orb `loading` has
+// What lies over the canvas until the program's first picture: Orion's mark, with its star on its way round. The orb `loading` has
 // the same one and goes on from there. A page may ask for it before it has the program, and get the program with it:
 // `orionLoading(canvas).get('game.wasm')`. `data-loading="none"` on the canvas is without it, and the colours are
 // `--orion-ground`, `--orion-ink` and `--orion-accent`.
@@ -2042,17 +2042,18 @@ function orionLoading(canvas) {
   const there = orionCovers.get(canvas);
   if (there) return there;
   const page = canvas.ownerDocument, has = page?.createElementNS && canvas.after && canvas.dataset?.loading !== 'none';
-  // The way is an ellipse that leans 35 degrees, and the star goes round it in 1.44 seconds.
+  // The way is an ellipse that leans 35 degrees, and the star goes round it in 3.6 seconds with a tail behind it.
   const on = (part) => {
     const x = 27 * Math.cos(part * 2 * Math.PI), y = 13 * Math.sin(part * 2 * Math.PI);
     return [x * 0.81915 + y * 0.57358, y * 0.81915 - x * 0.57358].map((v) => v.toFixed(2));
   };
-  const pieces = 24, steps = [...Array(pieces + 1).keys()];
-  let cover = null, sky = null, sees = null, lit = [], share = 0;
+  const pieces = 48, steps = [...Array(pieces + 1).keys()];
+  let cover = null, sky = null, hair = null, come = null, sees = null, share = 0;
   const lay = () => {
-    const wide = canvas.offsetWidth, tall = canvas.offsetHeight;
-    cover.style.cssText = `position:absolute;overflow:hidden;pointer-events:none;transition:opacity .25s;left:${canvas.offsetLeft}px;top:${canvas.offsetTop}px;width:${wide}px;height:${tall}px;background:var(--orion-ground,#161719);color:var(--orion-ink,#f7f6f2)`;
-    sky.setAttribute('transform', `translate(${wide / 2} ${tall * 0.44}) scale(${Math.min(3, Math.max(1.4, Math.min(wide, tall) * 0.0032))})`);
+    const wide = canvas.offsetWidth, tall = canvas.offsetHeight, unit = Math.min(4.4, Math.max(1.3, Math.min(wide, tall) * 0.0022));
+    cover.style.cssText = `position:absolute;overflow:hidden;pointer-events:none;transition:opacity .4s;left:${canvas.offsetLeft}px;top:${canvas.offsetTop}px;width:${wide}px;height:${tall}px;background:var(--orion-ground,#0a0b0d);color:var(--orion-ink,#eceff4)`;
+    sky.setAttribute('transform', `translate(${Math.floor(wide / 2)} ${Math.floor(tall / 2)}) scale(${unit})`);
+    hair.style.cssText = `position:absolute;left:${Math.floor(wide / 2) - 30 * unit}px;top:${Math.floor(tall / 2 + 46 * unit)}px;width:${60 * unit}px;height:${Math.max(1, Math.round(unit / 2))}px;background:color-mix(in srgb,currentColor 12%,transparent)`;
   };
   const make = (parent, kind, what) => {
     const it = page.createElementNS('http://www.w3.org/2000/svg', kind);
@@ -2066,13 +2067,21 @@ function orionLoading(canvas) {
     cover.setAttribute('role', 'progressbar');
     const svg = make(cover, 'svg', { width: '100%', height: '100%' });
     // Only what the browser can move by itself, for the program holds it up while it is made ready.
-    make(svg, 'style', {}).textContent = `@keyframes orion_round{${steps.map((i) => `${(i / pieces * 100).toFixed(2)}%{transform:translate(${on(i / pieces).map((v) => `${v}px`)})}`).join('')}}.orion_star{animation:orion_round 1.44s linear infinite;transform:translate(${on(0).map((v) => `${v}px`)})}@media(prefers-reduced-motion:reduce){.orion_star{animation:none}}`;
-    sky = make(svg, 'g', { fill: 'none' });
-    make(sky, 'path', { d: 'M-16.34 11.53A20 20 0 0 1 10.86-16.79M16.34-11.53A20 20 0 0 1-10.86 16.79', stroke: 'currentColor', 'stroke-width': 8 });
-    make(sky, 'ellipse', { rx: 27, ry: 13, transform: 'rotate(-35)', stroke: '#64666b', 'stroke-width': 1.5 });
-    const amber = 'var(--orion-accent,#f4a928)';
-    for (const i of steps.slice(0, pieces)) lit.push(make(sky, 'path', { d: `M${on(i / pieces)}A27 13 -35 0 1 ${on((i + 1.05) / pieces)}`, 'stroke-width': 1.5, style: `stroke:${amber};opacity:0;transition:opacity .3s` }));
-    make(sky, 'path', { class: 'orion_star', d: 'M0-5.4Q1.1-1.1 5.4 0Q1.1 1.1 0 5.4Q-1.1 1.1-5.4 0Q-1.1-1.1 0-5.4', style: `fill:${amber}` });
+    make(svg, 'style', {}).textContent = `@keyframes orion_round{${steps.map((i) => `${(i / pieces * 100).toFixed(2)}%{transform:translate(${on(i / pieces).map((v) => `${v}px`)})}`).join('')}}@keyframes orion_tail{0%{opacity:.8}${[8, 17, 25, 33].map((p) => `${p}%{opacity:${(0.8 * (1 - p / 42) ** 2).toFixed(3)}}`).join('')}42%,100%{opacity:0}}@keyframes orion_comes{from{opacity:0}}.orion_star{animation:orion_round 3.6s linear infinite;transform:translate(${on(0).map((v) => `${v}px`)})}.orion_tail{opacity:0;animation:orion_tail 3.6s linear infinite}.orion_hair{animation:orion_comes 1.5s 5s backwards}@media(prefers-reduced-motion:reduce){.orion_star,.orion_tail{animation:none}}`;
+    sky = make(svg, 'g', { fill: 'none', style: 'animation:orion_comes .6s backwards' });
+    make(sky, 'path', { d: 'M-16.34 11.53A20 20 0 0 1 10.86-16.79M16.34-11.53A20 20 0 0 1-10.86 16.79', stroke: 'currentColor', 'stroke-width': 8, opacity: 0.66 });
+    make(sky, 'ellipse', { rx: 27, ry: 13, transform: 'rotate(-35)', stroke: 'currentColor', 'stroke-width': 0.6, opacity: 0.14 });
+    const light = 'var(--orion-accent,#cce2ff)';
+    // Each piece of the way is lit as the star goes over it, and then goes out.
+    for (const i of steps.slice(0, pieces)) make(sky, 'path', { class: 'orion_tail', d: `M${on(i / pieces)}A27 13 -35 0 1 ${on((i + 1) / pieces)}`, 'stroke-width': 0.6, style: `stroke:${light};animation-delay:${((i + 1) / pieces * 3.6 - 3.6).toFixed(3)}s` });
+    make(sky, 'path', { class: 'orion_star', d: 'M0-4.6Q0.94-0.94 4.6 0Q0.94 0.94 0 4.6Q-0.94 0.94-4.6 0Q-0.94-0.94 0-4.6', style: `fill:${light}` });
+    // A hair below it, for who has waited long.
+    hair = page.createElement('div');
+    hair.className = 'orion_hair';
+    come = page.createElement('div');
+    come.style.cssText = 'width:0;height:100%;background:currentColor;opacity:.62;transition:width .4s';
+    hair.append(come);
+    cover.append(hair);
     lay();
     canvas.after(cover);
     if (typeof ResizeObserver !== 'undefined') (sees = new ResizeObserver(lay)).observe(canvas);
@@ -2081,16 +2090,14 @@ function orionLoading(canvas) {
     // How much of all has come, 0 to 1.
     share: (now) => {
       share = Math.max(share, now);
-      lit.forEach((line, i) => { if (i < share * lit.length - 0.5) line.style.opacity = 1; });
+      if (come) come.style.width = `${share * 100}%`;
     },
-    // The program is here and works. The next ones are lit by the browser alone, one after the other.
+    // The program is here and works. The browser goes on by itself with the rest of the way it has.
     works: () => {
       it.share(0.4);
-      lit.forEach((line, i) => {
-        if (i < share * lit.length - 0.5 || i > lit.length * 0.7) return;
-        line.style.transitionDelay = `${(i - share * lit.length + 1) * 0.4}s`;
-        line.style.opacity = 1;
-      });
+      if (!come) return;
+      come.style.transition = 'width 12s cubic-bezier(.2,.6,.3,1)';
+      come.style.width = '70%';
     },
     get: async (url) => {
       const file = await fetch(url), size = Number(file.headers.get('content-length')), parts = [];
@@ -2099,14 +2106,14 @@ function orionLoading(canvas) {
         throw new Error(`${url} is not there (${file.status})`);
       }
       if (!cover || !size || !file.body) return file.arrayBuffer();
-      let come = 0;
+      let here = 0;
       for (const reader = file.body.getReader(); ;) {
         const { done, value } = await reader.read();
         if (done) break;
         parts.push(value);
-        come += value.length;
+        here += value.length;
         // What is packed on the way is larger than was said.
-        it.share(0.4 * Math.min(1, come / size));
+        it.share(0.4 * Math.min(1, here / size));
       }
       return new Blob(parts).arrayBuffer();
     },
@@ -2117,7 +2124,7 @@ function orionLoading(canvas) {
       if (!old) return;
       sees?.disconnect();
       old.style.opacity = 0;
-      setTimeout(() => old.remove(), 300);
+      setTimeout(() => old.remove(), 450);
     },
   };
   orionCovers.set(canvas, it);

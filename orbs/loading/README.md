@@ -1,7 +1,7 @@
 # loading
 
-What is seen while a game is made ready: Orion's mark, whose star goes round it while the way is lit as
-things come, or a screen of the game's own. The game
+What is seen while a game is made ready: Orion's mark on a dark ground, with a star that goes round it, or a screen of the game's own.
+Nothing is written there. After five seconds a hair below the mark shows how much has come. The game
 comes into sight when all that its first picture asked for is there, so nothing pops in afterwards.
 
 Every game on [`engine`](../engine/README.md) has it, and nothing needs to be said. To have another:
@@ -19,8 +19,8 @@ define loading_screen() -> LoadingScreen:
 | `LoadingScreen` | |
 |---|---|
 | `picture` | the bytes of a .jpg, or `""` |
-| `ground` `ink` `accent` | the colours behind, of the mark and what is written, and of the star |
-| `tips` | lines to read below the name |
+| `ground` `ink` `accent` | the colours behind, of the mark and the tips, and of the star |
+| `tips` | lines to read below the mark |
 | `mark` | whether Orion's mark is there |
 | `draw` | a function that draws all of it instead, from a `Loading` and the `Screen`, and answers `true` |
 
