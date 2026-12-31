@@ -36,7 +36,7 @@ stroll(edit t, 1 / 60)
 | where | `floor_of` `floor_again` `crowd_place` `add_place` `change_place` `way_at` |
 | who | `person_kinds` `new_throng` `enter` `keep_first` `send` `scare` |
 | a step of time | `stroll` |
-| something to do | `works_of` `more_spots` `comes_to_work` `at_work` `busy_with` `keep_working` `nearest_one` `can_do` `called_to` `rains` `under_roofs` |
+| something to do | `works_of` `more_spots` `comes_to_work` `at_work` `busy_with` `keep_working` `nearest_one` `may_do` `called_to` `rains` `under_roofs` |
 | where one can walk | `floor_among` |
 | out and back | `as_figure` `take_back` |
 | to draw | `new_wardrobe` `new_close` `come_close` `dressed_up` `dressed_figures` |
@@ -58,7 +58,7 @@ busy_with(w, who)                  # "sit", or "" on the way
 - **Who has come costs next to nothing**: the others see it, but it only looks up now and then. So there can be thousands.
 - **Outside the floor** they go straight between spots that are near each other, for fields without walls.
 - **`w.guests`** is who the game moves itself. Those near look at it, and step out of its way and back, farther from one with a drawn sword (`armed`).
-- **Indoors.** At a spot with `inside` they go in and are gone, until they may do something else (`can_do`). `rains(edit w, true)` sends
+- **Indoors.** At a spot with `inside` they go in and are gone, until they may do something else (`may_do`). `rains(edit w, true)` sends
   those under the open sky to spots with a `roof`; `under_roofs` finds out which have one.
 - **`called_to`** sends one to a certain spot. What they do with each other there is [`company`](../company).
 - **`floor_among`** finds where one can walk in any mesh: where nothing is between knee and head.
