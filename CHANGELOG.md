@@ -1186,6 +1186,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **No Menu button over a game** - nothing of the engine lies over a game in play. Escape opens the menu, or Start on a pad. Whoever plays with
+  fingers still has a small button.
 - **120 pictures a second where the screen shows them** - `render` gives up pixels, down to two thirds each way, for as many pictures as the screen shows, `aims` (120) at most.
   It was content with 60. Where nobody knows the screen's rate, as on Linux and in a page, all is as before. `window_screen_turns()` says it.
 - **A nearly empty scene costs the card less** - light that bounces is laid out a fourth as often once it has gone round and nothing changes, and a scene
