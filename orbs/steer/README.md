@@ -60,6 +60,12 @@ The mouse turns the view while a button of it is down, and all the while when it
 With `touch` false a finger is only a mouse, and in a game made with `engine` it is false until `game.config` says
 `touch = true` under `steering`. [`settings`](../settings) sets them all from a file.
 
+**Two thumbs, as in a game of fights**: `action("strike", ["f"], "Strike", large: true)` first of them lies under the right thumb with the others in
+a bow round it, and is done for as long as it is held. One with `aims: true` is pulled from its button and done when the finger is let go of:
+`st.pulls` is its name meanwhile, `st.pull` the way, x to the right and y ahead, and nothing for a mere press. On the cross that comes up it is
+called off, and `st.calls_off` says so. `tell_rests([Rest{name: "kick", left: 0.8, of: 1.2}])` shows on the button how long it rests. While a menu
+or a talk takes the mouse, a game made with `engine` has neither stick nor buttons on the screen.
+
 What one does for a while has actions of its own: `new_steering(all_actions(actions, [mode("driving", locked, [action("brake", ["space"])])]))`,
 and `go_to_mode(edit steering, "driving", s)` when it begins. Then only those of that mode are heard, beside those that have none, and
 a key of the mode is not that of another action too. An action that several modes have is one: give it the same keys in all of them, and a new key goes for them all. What is down when it changes has to be pressed again.
