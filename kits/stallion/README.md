@@ -10,7 +10,7 @@ it = stallions_on_card(body)
 edit s = new_stallion(body, vec3(0, 0, 0), vec3(0, 0, 1))
 
 # A step: which way, and how many metres a second
-move_stallion(edit s, body, Asked{way: vec3(0, 0, 1), fast: 6}, ground, 1 / 60)
+move_stallion(edit s, body, RideAsked{way: vec3(0, 0, 1), fast: 6}, ground, 1 / 60)
 
 # A picture
 draw_scene(edit r, v, scene + drawn_stallion(it, [living_stallion(s, bay)]))
