@@ -41,7 +41,7 @@ for f in "$DIR"/*.or; do
     # macOS ships no `timeout` (coreutils calls it gtimeout) - without this
     # probe every fixture "failed" with `timeout: command not found`.
     TO="$(command -v timeout || command -v gtimeout || true)"
-    out="$(${TO:+"$TO" 120} "$ORION" "$f" "$TMP/out.ll" "$DIR/orbs" "$ROOT/orbs" 2>&1)"
+    out="$(${TO:+"$TO" 120} "$ORION" "$f" "$TMP/out.ll" "$DIR/orbs" "$ROOT/orbs" --lib="$ROOT/orbs" 2>&1)"
     code=$?
     if [ "$code" = "124" ]; then
         printf "  %-22s HUNG (120s timeout)\n" "$name"

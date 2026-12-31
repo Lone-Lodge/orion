@@ -11,7 +11,7 @@
 # This links the seed into a throwaway exe and asks it to compile today's
 # bundle. Green means a fresh clone can bootstrap. Red means run:
 #
-#   bash tools/bundle_orbs.sh && dist/orion.exe dist/orion_self_bundled.or tools/seed/orion.ll
+#   bash tools/bundle_orbs.sh && dist/orion.exe dist/orion_self_bundled.or tools/seed/orion.ll --lib=orbs
 #
 # and commit the refreshed seed.
 set -e
@@ -56,7 +56,7 @@ case "$(uname -s 2>/dev/null || echo Windows)" in
 esac
 
 echo "==> the seed compiles today's bundle"
-if "$WORK/seed.exe" "$BUNDLE" "$WORK/from_seed.ll" > "$WORK/log.txt" 2>&1; then
+if "$WORK/seed.exe" "$BUNDLE" "$WORK/from_seed.ll" "--lib=$ROOT/orbs" > "$WORK/log.txt" 2>&1; then
     rm -rf "$WORK"
     echo "==> SEED OK: a fresh clone can bootstrap from tools/seed/orion.ll"
     exit 0
@@ -67,6 +67,6 @@ grep -m 5 -i 'error' "$WORK/log.txt" || tail -5 "$WORK/log.txt"
 echo
 echo "    Refresh it:"
 echo "      bash tools/bundle_orbs.sh"
-echo "      dist/orion.exe dist/orion_self_bundled.or tools/seed/orion.ll"
+echo "      dist/orion.exe dist/orion_self_bundled.or tools/seed/orion.ll --lib=orbs"
 echo "    then re-run this check and commit tools/seed/orion.ll."
 exit 1

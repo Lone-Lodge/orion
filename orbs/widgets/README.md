@@ -22,4 +22,4 @@ menu([
 | settings | `settings_view` makes a page of a list of `Setting`: the categories as tabs at the top, the headings of the one that is open to the left, what is told of the one that is pointed at, a mark at those that are changed and a way back to how it usually is. `settings_search` is the place to search, for the line with the name of the page. `settings_moved` says where one is after what was done, `setting_after` what the setting became, and `held_written` and `held_read` keep it. [`engine`](../engine) does all this for its games |
 
 Icons go by the names given to `add_icons`. What is in a bag, a task or
-a talk comes from [`inventory`](../inventory), [`quest`](../quest) and [`dialogue`](../dialogue), or from the game itself.
+a talk comes from [`inventory`](../gameplay/docs/inventory.md), [`quest`](../gameplay/docs/quest.md) and [`dialogue`](../gameplay/docs/dialogue.md), or from the game itself.

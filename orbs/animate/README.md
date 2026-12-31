@@ -1,7 +1,7 @@
 # animate
 
 A figure's moves in the hand, while the game runs. See a hand that misses the ledge, hold time, pull the hand to the ledge, and it is so from
-then on. A game with [`adventure`](../adventure/README.md) has the tool by itself, in the editor that F1 opens.
+then on. A game with [`adventure`](../character/docs/adventure.md) has the tool by itself, in the editor that F1 opens.
 
 - **Pull a part** of the figure in the picture: a hand, a foot, an elbow, a knee, the hips or the head. Nothing is taken first, and time stands still while the hand pulls. A hand or a foot
   that comes near a wall lies flat on it; **Ctrl** lets it go past. **Shift** turns it instead of moving it. The head and the back are only turned. One who is far away is only chosen.
@@ -64,5 +64,5 @@ Then `animate_tool` among the game's `editor_tools()`. Without the editor open i
 
 ## Watch out for
 
-- It changes how a figure is drawn and not where it is. How fast it walks or how high it jumps is in [`hero`](../hero/README.md).
+- It changes how a figure is drawn and not where it is. How fast it walks or how high it jumps is in [`hero`](../character/docs/hero.md).
 - For two legs only.

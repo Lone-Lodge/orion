@@ -105,7 +105,7 @@ bash "$ROOT/tools/bundle_orbs.sh" >/dev/null
 BUNDLE="$DIST/orion_self_bundled.or"
 
 echo "==> stage 1: current orion.exe compiles the bundle"
-"$ORION" "$BUNDLE" "$DIST/orion_stage1.ll"
+"$ORION" "$BUNDLE" "$DIST/orion_stage1.ll" "--lib=$ROOT/orbs"
 
 # The compiler that is here already, when it writes itself: nothing to link or compare.
 made_of() { bash "$ROOT/tools/made_of.sh" "$1" "$RT"; }
@@ -122,11 +122,11 @@ was=1
 for now in 2 3; do
     echo "==> stage $now: the compiler of stage $was compiles the bundle"
     link_stage "$DIST/orion_stage$was.ll" "$DIST/orion_draft.exe" -O0
-    "$DIST/orion_draft.exe" "$BUNDLE" "$DIST/orion_stage$now.ll"
+    "$DIST/orion_draft.exe" "$BUNDLE" "$DIST/orion_stage$now.ll" "--lib=$ROOT/orbs"
     if cmp -s "$DIST/orion_stage$was.ll" "$DIST/orion_stage$now.ll"; then
         echo "==> it writes itself: linking it with $OPT"
         link_in_parts "$DIST/orion_stage$now.ll" "$DIST/orion_new.exe" || { echo "==> not in parts, see dist/.parts/log"; link_stage "$DIST/orion_stage$now.ll" "$DIST/orion_new.exe"; }
-        "$DIST/orion_new.exe" "$BUNDLE" "$DIST/orion_stage$was.ll" > /dev/null
+        "$DIST/orion_new.exe" "$BUNDLE" "$DIST/orion_stage$was.ll" "--lib=$ROOT/orbs" > /dev/null
         cmp "$DIST/orion_stage$was.ll" "$DIST/orion_stage$now.ll" || { echo "==> FAILED: $OPT changes what the compiler writes, orion.exe NOT replaced"; exit 1; }
         mv -f "$DIST/orion_new.exe" "$ORION"
         made_of "$DIST/orion_stage$now.ll" > "$DIST/orion.made"

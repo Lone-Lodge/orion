@@ -1,7 +1,7 @@
 # company
 
 What people do with each other: haggle over a table, talk in turns, weigh, hand over, listen and clap. On top of
-[`throng`](../throng), whose spots say what each of them does.
+[`throng`](../ai/docs/throng.md), whose spots say what each of them does.
 
 ```orion
 edit c = new_company(town_plays(), w, wares, town_trades())

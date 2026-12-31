@@ -12,7 +12,7 @@ steps_on(edit t, foot, hero.ahead, 0.28)                  # when a foot comes do
 follow_tracks(edit seen, edit t)                          # `scenery`: its ground, lawn and flowers read them
 ```
 
-With the figure of [`adventure`](../../adventure), `leaves_tracks` says the two in the middle.
+With the figure of [`adventure`](../../character/docs/adventure.md), `leaves_tracks` says the two in the middle.
 
 - **Grass lies down the way one went** and rises again in two minutes. A print is there for seven. `tracks_on(edit t, dt, 10)`
   is ten times as fast, for falling snow.
