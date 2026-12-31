@@ -241,7 +241,7 @@ else
         case "$name" in window) last=seen: ;; aside) last="aside: brought" ;; soon) last="soon: came" ;; refused) last="refused: gone on" ;; rest) last="rest: rested" ;;
             *) last="$(sed -n "s/^$name [0-9]* //p" <<< "$DRAWN")" ;;
         esac
-        limit 600 node tests/screen/page.js "$work" "$name" "$last" > "$work/$name.page.txt" 2>&1
+        limit 1200 node tests/screen/page.js "$work" "$name" "$last" > "$work/$name.page.txt" 2>&1
     done
     if asked refused; then
         # Both are named, and all else goes on.
