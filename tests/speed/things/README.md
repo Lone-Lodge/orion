@@ -1,6 +1,6 @@
 # things
 
-Ten thousand things in a scene, drawn by [`engine`](../../../orbs/engine/README.md), and five
+Ten thousand things in a scene, drawn by [`engine`](../../../orbs/engine/docs/engine.md), and five
 thousand of them move in every picture. Beside it the same as a list written by hand, and a walk
 through the scene when it comes and goes in pieces.
 

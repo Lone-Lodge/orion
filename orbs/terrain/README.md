@@ -22,3 +22,4 @@ if follow(edit near, land, eye, 4): show_tiles(near.tiles)
 | [`vista`](docs/vista.md) | all of it drawn, as far as one sees |
 | [`roam`](docs/roam.md) | what is near is made while one walks |
 | [`ways`](docs/ways.md) | roads that find their own way, and who is out on them |
+| [`world_map`](docs/world_map.md) | a map made of the world itself |

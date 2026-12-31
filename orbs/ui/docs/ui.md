@@ -349,7 +349,7 @@ thin controls with nothing behind them (`controls: thin_controls` in any theme).
 together as a constellation, `starred` lights the star of one, `quiet` is a button that is seen when it is pointed at, `region`
 a surface with a place of its own, and `icon` has `"=star"`, `"=undo"`, `"=pause"`, `"=go"`, `"=step"`, `"=back"`, `"=pin"`,
 `"=compare"`, `"=cross"`, `"=tick"`, `"=more"`, `"=less"`, `"=stop"`, `"=camera"`, `"=fog"`, `"=held"`, `"=free"`, `"=sun"` and `"=compass"` from the start. Parts whose words are of different types stand in
-one view with `heard_as`; the orb [`editor`](../../editor/README.md) is made so.
+one view with `heard_as`; the orb [`editor`](../../editor/docs/editor.md) is made so.
 
 | | |
 |---|---|

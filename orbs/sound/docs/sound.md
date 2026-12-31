@@ -105,7 +105,7 @@ asked for every picture.
 from slow to fast becomes one that the game drives.
 
 `keyed_sound(violin(), notes, count, 0.35)` plays notes on a recorded instrument. Eight of them, and how to make your own,
-are in [`orchestra`](../../orchestra/README.md).
+are in [`orchestra`](../../instruments/README.md).
 
 `play` gives each ear its own side of a stereo recording. `play_at` mixes them, for there it
 comes from a place.
@@ -188,7 +188,7 @@ set_moods(edit s, ["under water"], "place")        # and [] when one is up again
 A strip is what a whole group goes through: a filter, a compressor, an echo and a reverb of its own, and how much of it is heard in the room.
 `""` is all of it. A mood says only what is to be another for a while, and glides there. `set_loud` is what the one who plays has chosen and lies over it all.
 Where nobody calls `set_mixer` every sample is as it was without it.
-[`mixer`](../../mixer/README.md) has it as text in the scene, and as a tool in the editor.
+[`mixer`](../../editor/docs/mixer.md) has it as text in the scene, and as a tool in the editor.
 
 ## Zones
 

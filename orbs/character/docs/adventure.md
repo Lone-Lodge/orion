@@ -43,7 +43,7 @@ way. E takes and lets go, F throws. C crouches, and stands up again, and at a ru
   is: it wades and swims by itself, the button for jumping is up in deep water, and the ones for taking and for crouching are down.
 - **`a.told = some(hands)`** makes the figure do that instead of what the player says, who then steers something
   else, such as a boat. `none` gives it back.
-- **`lift_all(edit a, by)`** takes everybody up with a ground that rises under them, as with [`acre`](../../acre).
+- **`lift_all(edit a, by)`** takes everybody up with a ground that rises under them, as with [`acre`](../../editor/docs/acre.md).
 - **`add_walls(edit a, stones)`** puts in a house or a town of any number of `Piece`, as one
   thing that costs no more than one body.
 - **`near = ground_under(edit a, near, ground)`**, before `go_on`, makes a land firm however large it is: `ground` says how
@@ -54,8 +54,8 @@ way. E takes and lets go, F throws. C crouches, and stands up again, and at a ru
   [`tracks`](../../foliage/docs/tracks.md). `soles` is what `new_walk_treads()` began.
 - **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,
   whatever the screen does, and answers with what somebody wants. In a game made with
-  [`play`](../../play) it is called in `step`, and an `Adventure` can be all of its game: it is only data.
-- **`go_by(edit a, t.hands, t.step)`** is the same for a game made with [`engine`](../../engine), which has
+  [`play`](../../engine/docs/play.md) it is called in `step`, and an `Adventure` can be all of its game: it is only data.
+- **`go_by(edit a, t.hands, t.step)`** is the same for a game made with [`engine`](../../engine/docs/engine.md), which has
   read the keys already. Give the engine `figure_actions()`, and see [`templates/3d`](../../templates/3d).
 - **Actions of your own** go after those of the figure, and `go_on` says when they are wanted:
 
@@ -160,7 +160,7 @@ loop s in splashes_heard(edit wet, a, dt):
 
 with `wades` in `sea` in every picture for the wake. `country` is a `Vista`, and `waters(country, screen.time)` draws them.
 
-`posture` on the figure puts right how it moves, as a hand that does not reach. Pull its hand, foot or head in the editor: see [`animate`](../../animate/README.md).
+`posture` on the figure puts right how it moves, as a hand that does not reach. Pull its hand, foot or head in the editor: see [`animate`](../../editor/docs/animate.md).
 
 A plain wall cannot be climbed, only what one reaches the top of. `climbable = true` beside `solid` makes a thing one that can:
 a rock, a ladder, ivy. Hands and feet take hold of whatever stands out from it, if that is climbable too.

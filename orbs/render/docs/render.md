@@ -137,7 +137,7 @@ define main():
   Sun, shadows and lamps shine in it, it lies on the ground and drifts with `mist.wind`. A
   `Bank` is more of it at a place, or a hole when `thick` is below 0. `none` is no mist, and
   costs nothing.
-- **A sky with clouds** is the orb [`heaven`](../../heaven/README.md). It fills in `render.heaven`: how much
+- **A sky with clouds** is the orb [`heaven`](../../sky/README.md). It fills in `render.heaven`: how much
   of the sun the clouds let through to the land, and a picture of the whole sky for mirrors.
 - **An eye that gets used to the light**: `r.pupil = some(new_pupil())`. Who comes into a cave
   sees little at first and more after some seconds, and is dazzled on the way out. After a cut,

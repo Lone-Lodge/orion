@@ -89,7 +89,7 @@ what holds the memory, 93.93 MB, and what it grew since picture 360
 slower or faster and where it is written. What differs no more than one picture does from another is left out.
 
 The engine measures itself: `physics`, `sound is made`, files that are read, materials and looks that are made, and on
-[`engine`](../engine/README.md) each system of the game by its name. Among the numbers are the memory of the program's own values
+[`engine`](../engine/docs/engine.md) each system of the game by its name. Among the numbers are the memory of the program's own values
 and, in a window on Windows, Linux and Android, what each pass of drawing took on the card, for one picture in eight.
 
 A program can do it itself: `log_record(true)`, and later `log_recorded()` for the text or `log_save("game.trace")` for the file.

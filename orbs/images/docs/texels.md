@@ -1,6 +1,6 @@
 # texels
 
-Packs pictures on the graphics card, so that they take a quarter of the room there and are read faster. [`material`](../../material/README.md)
+Packs pictures on the graphics card, so that they take a quarter of the room there and are read faster. [`material`](../../materials/README.md)
 packs what it has cooked with it, and [`stream`](../../assets/docs/stream.md) what it has fetched.
 
 ```orion

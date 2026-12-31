@@ -1,6 +1,6 @@
-"""Makes the sounds of nature in orbs/wilds out of free recordings (CC0; who made them stands in its README).
+"""Makes the sounds of nature in orbs/nature_sounds out of free recordings (CC0; who made them stands in its README).
 
-    python3 -I tools/nature.py <folder with the recordings> orbs/wilds/assets [name...]
+    python3 -I tools/nature.py <folder with the recordings> orbs/nature_sounds/assets [name...]
 
 Each is cut, freed from the rumble under it, made to go round without a seam and as loud as the others.
 Needs numpy, scipy and ffmpeg.

@@ -1,0 +1,191 @@
+# jostle - barrels, boxes and baskets that stand about in a large place and are pushed by whoever goes there.
+#
+#   LooseKind  LooseThing  new_jostle     what there is, and where each stands
+#   Passer  jostles                       who goes there, once a picture
+#   jostled  Knock                        to draw one kind, and to hear them
+#
+# Only what is near somebody is reckoned with: the rest lies where it was left.
+
+use math
+use render (Copy, copy)
+use world
+
+# `size` is from side to side, and the foot of its model is in the middle at 0. What is `round` rolls when it has fallen.
+public type LooseKind: size: Vec3, round: truth, mass: f32
+
+# `at` is its foot, and `kind` its number among the kinds.
+public type LooseThing: kind: number, at: Vec3, turned: Quat
+
+# Somebody who goes there: the same `key` for the same one in each picture. `room` is from the middle to the side.
+public type Passer: key: number, at: Vec3, room: f32, high: f32
+
+# Something has met something at `at`, and `hard` is how fast they came together, in metres a second.
+public type Knock: at: Vec3, kind: number, hard: f32
+
+type Pusher: key: number, id: Id, seen: truth
+
+public type Jostle: kinds: list of LooseKind, things: list of LooseThing, live: list of Id, who: World, bodies: Column<Body>, space: Space, shapes: list of Shape, pushers: list of Pusher, firm: list of Id, ground: maybe Id, middle: Vec3, owed: f32, knocks: list of Knock
+
+# What is so near somebody is reckoned with, on a piece of ground that goes along when they have gone so far.
+near_by_them = 7.0
+goes_along = 3.0
+# So deep down nothing lies: a barrel on its side has its foot a little under the ground.
+lost_below = 0.45
+ground_step = 0.75
+ground_across = 29
+nowhere = Id{slot: -1, turn: 0}
+
+# no example: holds a world of its own - proven by test_what_one_walks_into_is_pushed_and_stays_there
+public define new_jostle(kinds: list of LooseKind, things: list of LooseThing) -> Jostle:
+    edit space = new_space(vec3(0, -9.81, 0))
+    edit shapes: list of Shape = []
+    loop k in kinds: shapes = append(shapes, shape_of(edit space, k))
+    Jostle{kinds: kinds, things: things, live: loop _t in things: collect nowhere, who: new_world(), bodies: new_column(), space: space, shapes: shapes, pushers: [], firm: [], ground: none, middle: vec3(0, -100000, 0), owed: 0, knocks: []}
+
+define shape_of(edit space: Space, k: LooseKind) -> Shape:
+    if not k.round: return box(k.size)
+    corners = loop i in 0 until 20:
+        a = i * 0.6283185
+        # A barrel is narrower at its ends.
+        collect vec3(cos(a) * k.size.x * 0.46, if i < 10 then 0 else k.size.y, sin(a) * k.size.z * 0.46)
+    belly = loop i in 0 until 10:
+        a = i * 0.6283185
+        collect vec3(cos(a) * k.size.x * 0.5, k.size.y * 0.5, sin(a) * k.size.z * 0.5)
+    choose hull(edit space, corners + belly):
+        some(it) then it
+        none then box(k.size)
+
+# All that is moved in `dt` seconds. `land_at` says how high the ground is at an x and a z, and `firm_at` what stands firm round a place.
+# no example: changes what it is given - proven by test_what_one_walks_into_is_pushed_and_stays_there
+public define jostles(edit j: Jostle, passers: list of Passer, land_at: function(f32, f32) -> f32, firm_at: function(Vec3) -> list of Body, dt: f32):
+    j.knocks = []
+    if length(passers) is 0: return
+    # Whoever is first has the ground with them.
+    middle = passers[0].at
+    if any(j.live, (id: Id) -> truth: id is not nowhere) or any(j.things, (t: LooseThing) -> truth: distance(t.at, middle) < near_by_them + goes_along):
+        if distance(middle, j.middle) > goes_along: comes_along(edit j, middle, land_at, firm_at)
+    if not any(j.live, (id: Id) -> truth: id is not nowhere): return
+    j.owed = min(j.owed + dt, 0.07)
+    steps = to_whole(j.owed * 60 + 0.001)
+    if steps < 1: return
+    long = steps / 60
+    j.owed -= long
+    push_from(edit j, passers, long)
+    loop _i in 0 until steps:
+        simulate(edit j.bodies, edit j.space, j.who, 1.0 / 60)
+        loop m in meetings(j.space) where m.began:
+            loop i, id in j.live where id is m.a or id is m.b:
+                hard = m.push / j.kinds[j.things[i].kind].mass
+                if hard > 0.5 and length(j.knocks) < 6: j.knocks = append(j.knocks, Knock{at: m.at, kind: j.things[i].kind, hard: hard})
+                break
+    loop i, id in j.live where id is not nowhere:
+        t = as_left(j, i, id)
+        edit land = land_at(t.at.x, t.at.z)
+        # By a terrace the lower ground counts.
+        if t.at.y < land - lost_below: loop by in [vec2(1, 0), vec2(-1, 0), vec2(0, 1), vec2(0, -1)]: land = min(land, land_at(t.at.x + by.x, t.at.z + by.y))
+        # What has been squeezed through the ground after all is put on it again.
+        if t.at.y < land - lost_below:
+            up = LooseThing{..t, at: vec3(t.at.x, land, t.at.z), turned: quat_none()}
+            j.bodies.items[id.slot] = Body{..j.bodies.items[id.slot], at: add(up.at, foot_of(j, t.kind)), turned: quat_none(), speed: vec3(0, 0, 0), spin: vec3(0, 0, 0)}
+            j.things[i] = up
+        else: j.things[i] = t
+
+define as_left(j: Jostle, i: number, id: Id) -> LooseThing:
+    b = j.bodies.items[id.slot]
+    LooseThing{..j.things[i], at: sub(b.at, turn(b.turned, foot_of(j, j.things[i].kind))), turned: b.turned}
+
+# From the foot of the kind to the middle of its body.
+define foot_of(j: Jostle, kind: number) -> Vec3: if j.kinds[kind].round and j.shapes[kind].middle.y > 0 then j.shapes[kind].middle else vec3(0, j.kinds[kind].size.y / 2, 0)
+
+# Whoever goes is a post with straight sides, so that nothing is trodden down through the ground. It moves as they do, and what comes from nowhere pushes nothing.
+define push_from(edit j: Jostle, passers: list of Passer, long: f32):
+    loop i in 0 until length(j.pushers): j.pushers[i].seen = false
+    loop p in passers where distance(p.at, j.middle) < near_by_them + 2:
+        to = add(p.at, vec3(0, p.high / 2 + 0.03, 0))
+        edit n = -1
+        loop i, q in j.pushers: if q.key is p.key: n = i
+        if n < 0:
+            id = create(edit j.who)
+            put(edit j.bodies, j.who, id, Body{..fixed(box(vec3(p.room * 1.8, p.high, p.room * 1.8)), to), group: figures_layer, grip: 0.1})
+            j.pushers = append(j.pushers, Pusher{key: p.key, id: id, seen: true})
+        else:
+            slot = j.pushers[n].id.slot
+            gone = sub(to, j.bodies.items[slot].at)
+            j.pushers[n].seen = true
+            if magnitude(gone) > 1.2: j.bodies.items[slot] = Body{..j.bodies.items[slot], at: to, speed: vec3(0, 0, 0)}
+            else: j.bodies.items[slot].speed = scale(gone, 1 / long)
+    loop q in j.pushers where not q.seen: _ = remove(edit j.who, q.id)
+    j.pushers = keep(j.pushers, (q: Pusher) -> truth: q.seen)
+
+# The ground and the walls are those round `middle` now, and so are the things.
+define comes_along(edit j: Jostle, middle: Vec3, land_at: function(f32, f32) -> f32, firm_at: function(Vec3) -> list of Body):
+    half = (ground_across - 1) / 2
+    at = vec3(floor(middle.x / ground_step) * ground_step, 0, floor(middle.z / ground_step) * ground_step)
+    heights = loop n in 0 until ground_across * ground_across: collect land_at(at.x + (n % ground_across - half) * ground_step, at.z + (n // ground_across - half) * ground_step)
+    choose j.ground:
+        some(id) then:
+            old = j.bodies.items[id.slot].shape
+            j.bodies.items[id.slot] = fixed(hills_again(edit j.space, old, heights, ground_across, ground_step), at)
+        none then:
+            id = create(edit j.who)
+            put(edit j.bodies, j.who, id, fixed(hills(edit j.space, heights, ground_across, ground_step), at))
+            j.ground = some(id)
+    loop id in j.firm: _ = remove(edit j.who, id)
+    j.firm = []
+    loop b in firm_at(middle):
+        id = create(edit j.who)
+        put(edit j.bodies, j.who, id, b)
+        j.firm = append(j.firm, id)
+    loop i, t in j.things:
+        near = distance(t.at, middle) < near_by_them
+        id = j.live[i]
+        if not near and id is not nowhere:
+            j.things[i] = as_left(j, i, id)
+            _ = remove(edit j.who, id)
+            j.live[i] = nowhere
+        else if near and id is nowhere:
+            new = create(edit j.who)
+            shape = j.shapes[t.kind]
+            put(edit j.bodies, j.who, new, Body{..body(shape, vec3(0, 0, 0)), at: add(t.at, turn(t.turned, foot_of(j, t.kind))), turned: t.turned, mass: j.kinds[t.kind].mass, grip: 0.55, still: 5})
+            j.live[i] = new
+    j.middle = middle
+
+# Where all of one kind are, for `Copies`.
+# no example: is of what it is given - proven by test_what_one_walks_into_is_pushed_and_stays_there
+public define jostled(j: Jostle, kind: number) -> list of Copy: loop t in j.things where t.kind is kind: collect Copy{..copy(t.at, vec3(1, 1, 1), vec3(1, 1, 1)), turned: t.turned}
+
+# --- Tests ---
+
+define a_yard() -> Jostle:
+    new_jostle([LooseKind{size: vec3(0.6, 0.85, 0.6), round: true, mass: 25}, LooseKind{size: vec3(0.62, 0.24, 0.42), round: false, mass: 9}],
+        [LooseThing{kind: 0, at: vec3(0, 0, 2), turned: quat_none()}, LooseThing{kind: 1, at: vec3(3, 0, 0), turned: quat_none()}, LooseThing{kind: 1, at: vec3(3, 0.24, 0), turned: quat_none()}, LooseThing{kind: 0, at: vec3(60, 0, 0), turned: quat_none()}])
+
+define flat_land(_x: f32, _z: f32) -> f32: 0
+
+define nothing_firm(_at: Vec3) -> list of Body: []
+
+define test_what_one_walks_into_is_pushed_and_stays_there():
+    edit j = a_yard()
+    loop i in 0 until 60: jostles(edit j, [Passer{key: 0, at: vec3(0, 0, -2), room: 0.34, high: 1.8}], flat_land, nothing_firm, 1.0 / 60)
+    # Nobody has touched them, so they stand as they stood.
+    require distance(j.things[0].at, vec3(0, 0, 2)) < 0.03 and distance(j.things[2].at, vec3(3, 0.24, 0)) < 0.03
+    loop i in 0 until 200: jostles(edit j, [Passer{key: 0, at: vec3(0, 0, -2 + i * 0.025), room: 0.34, high: 1.8}], flat_land, nothing_firm, 1.0 / 60)
+    require j.things[0].at.z > 2.9 and j.things[0].at.y > -0.05
+    # What is far away is as it was, and is still drawn.
+    require j.things[3].at is vec3(60, 0, 0) and j.live[3] is nowhere and length(jostled(j, 0)) is 2
+
+define test_a_wall_holds_what_is_pushed():
+    edit j = a_yard()
+    wall = (_at: Vec3) -> list of Body: [fixed(box(vec3(8, 3, 0.4)), vec3(0, 1.5, 3))]
+    loop i in 0 until 240: jostles(edit j, [Passer{key: 0, at: vec3(0.2, 0, -2 + min(i * 0.025, 3.8)), room: 0.34, high: 1.8}], flat_land, wall, 1.0 / 60)
+    require j.things[0].at.z < 3.0
+
+define test_what_is_left_far_behind_is_put_away_and_comes_back_as_it_lay():
+    edit j = a_yard()
+    loop i in 0 until 100: jostles(edit j, [Passer{key: 0, at: vec3(3, 0, -2 + i * 0.03), room: 0.34, high: 1.8}], flat_land, nothing_firm, 1.0 / 60)
+    loop i in 0 until 60: jostles(edit j, [Passer{key: 0, at: vec3(3, 0, 1), room: 0.34, high: 1.8}], flat_land, nothing_firm, 1.0 / 60)
+    lies = j.things[1]
+    require distance(lies.at, vec3(3, 0, 0)) > 0.3
+    loop i in 0 until 30: jostles(edit j, [Passer{key: 0, at: vec3(100, 0, 0), room: 0.34, high: 1.8}], flat_land, nothing_firm, 1.0 / 60)
+    require all(j.live, (id: Id) -> truth: id is nowhere) and distance(j.things[1].at, lies.at) < 0.05
+    require population(j.who) < 4

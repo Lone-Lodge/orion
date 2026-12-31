@@ -23,7 +23,7 @@ thing gull:
     speed = 30
 END
 cat > drift.or <<'END'
-use play
+use engine
 
 type Parts: at: maybe f32, speed: maybe f32
 type Game: at: f32, speed: f32, seen: list of number

@@ -9,7 +9,7 @@ orbit run notes.or        # F12
 
 Nobody writes anything in the program. `orbit run`, and `orbit build` and `orbit web` with `--live`, lay the tools over every
 program that opens a window. What is handed over never has them, and neither has a program that is measured with `--times` or
-`--record`. On a telephone three fingers open them, unless the [`editor`](../../editor/README.md) or something else has taken those.
+`--record`. On a telephone three fingers open them, unless the [`editor`](../../editor/docs/editor.md) or something else has taken those.
 
 The tools lie below the program or beside it, and the program has the room that is left. The edge between them is pulled. What is open is
 remembered to the next run, by the title of the window.
@@ -55,7 +55,7 @@ fault is the least it has been in each ten seconds: when that has only risen for
 ## Log and Values
 
 The last lines of [`log`](../../log/README.md), the newest first, to search in. A press copies the file and the line. Values is what
-[`palette`](../../palette/README.md) shows: every `dial`, and how much each layer says.
+[`palette`](../../editor/docs/palette.md) shows: every `dial`, and how much each layer says.
 
 ## Watch out for
 

@@ -4,7 +4,7 @@ What is seen while a game is made ready: Orion's mark on a dark ground, with a s
 Nothing is written there. After five seconds a hair below the mark shows how much has come. The game
 comes into sight when all that its first picture asked for is there, so nothing pops in afterwards.
 
-Every game on [`engine`](../../engine/README.md) has it, and nothing needs to be said. To have another:
+Every game on [`engine`](../../engine/docs/engine.md) has it, and nothing needs to be said. To have another:
 
 ```orion
 use engine
