@@ -15,7 +15,8 @@
 #   bash tools/cl.sh message 494            # the words it would go in with
 #   bash tools/cl.sh merge 494              # in it goes, when GitHub's checks are green
 #   bash tools/cl.sh undo 494               # takes it back, in the files here
-#   bash tools/cl.sh version minor          # raises the version and closes the changelog's list
+#   bash tools/cl.sh news                   # what is in since the changelog was last written
+#   bash tools/cl.sh version minor          # raises the version and writes the news in the changelog
 set -u
 cd "$(dirname "$0")/.."
 REPO="${GITHUB_REPOSITORY:-Lone-Lodge/orion}"
@@ -66,6 +67,10 @@ check() {
             die "the version went from $was to $now without #Major, #Minor or #Patch"
         fi
     fi
+    # Two that both wrote in it would clash, and what they said is in their commits.
+    if [ -z "$kind" ] && ! printf '%s\n' "$said" | grep -q '^#Undo ' && ! git diff --quiet "${BASE:-HEAD^1}" -- CHANGELOG.md 2>/dev/null; then
+        die "CHANGELOG.md writes itself from the points of each pull request. Take yours out of it: git fetch origin dev && git checkout \"\$(git merge-base origin/dev HEAD)\" -- CHANGELOG.md"
+    fi
     echo "cl: ok"
 }
 
@@ -106,22 +111,48 @@ undo() {
     echo "CL-$1 is taken back in the files here. The pull request has the tag: #Undo CL-$1"
 }
 
+# news Add: the lines of what was added, the newest first, from the commits since the one that last wrote the changelog.
+# That dev was mended is news to nobody who uses it.
+news() {
+    git log --format='%x01%s%n%b' "$(git log -1 --format=%H -- CHANGELOG.md)..HEAD" | awk -v kind="!$1" '
+        function out() { if (title != "") print "- **" title "**" (said != "" ? " - " said : "") " (" number ")"; title = said = "" }
+        /^\001/ { out(); sub(/^\001/, ""); if ($1 == kind && $2 ~ /^CL-[0-9]+$/ && $3 " " $4 !~ /^Mend dev/) { number = $2; title = $0; sub(/^[^ ]+ [^ ]+ /, "", title) }; next }
+        /^- / && title != "" { sub(/\.$/, ""); said = said (said != "" ? ". " : "") substr($0, 3) }
+        END { out() }'
+}
+
+all_news() {
+    local pair found
+    for pair in Add:Added Update:Changed Del:Removed; do
+        found="$(news "${pair%:*}")"
+        [ -z "$found" ] || printf '### %s\n%s\n\n' "${pair#*:}" "$found"
+    done
+}
+
 version() {
     local was now
     was="$(version_in < Orbit.toml)"
     now="$(raised "$was" "${1:-}")" || exit 1
     sed -i.old "s/^version = \"$was\"\$/version = \"$now\"/" Orbit.toml
-    sed -i.old "s/^## \[Unreleased\]\$/## [Unreleased]\\
-\\
-## [$now] - $(date +%Y-%m-%d)/" CHANGELOG.md
-    rm -f Orbit.toml.old CHANGELOG.md.old
-    echo "$was -> $now"
+    all_news > CHANGELOG.md.news
+    # Under the heading that is there already, or one of its own.
+    awk -v name="## [$now] - $(date +%Y-%m-%d)" '
+        function rest(   i) { for (i = 1; i <= heads; i++) if (order[i] in lines) printf "%s\n%s\n", order[i], lines[order[i]]; split("", lines) }
+        FILENAME != ARGV[2] { if (/^### /) { head = $0; order[++heads] = head } else if ($0 != "") lines[head] = lines[head] $0 "\n"; next }
+        $0 == "## [Unreleased]" { print; print ""; print name; open = 1; next }
+        open && /^## / { rest(); open = 0 }
+        { print }
+        open && $0 in lines { printf "%s", lines[$0]; delete lines[$0] }
+        END { if (open) { print ""; rest() } }' CHANGELOG.md.news CHANGELOG.md > CHANGELOG.md.new && mv CHANGELOG.md.new CHANGELOG.md
+    rm -f Orbit.toml.old CHANGELOG.md.news
+    echo "$was -> $now. A line for this change itself is written by hand, for it is no commit yet."
 }
 
 case "${1:-}" in
     check) check "${2:-}" "${3:-}" ;;
     tags) tags "${2:-}" ;;
     message|merge|undo) printf '%s\n' "${2:-}" | grep -qE '^[0-9]+$' || die "$1 takes a number"; "$1" "$2" ;;
+    news) all_news ;;
     version) version "${2:-}" ;;
-    *) sed -n '2,19p' "$0"; exit 1 ;;
+    *) sed -n '2,20p' "$0"; exit 1 ;;
 esac
