@@ -83,13 +83,13 @@ does bare "Orion" version
 
 # ----- Libraries -----
 refused bare "usage: orbit add <orb>" add
-refused bare "no Orbit.toml in this directory" add json
+refused bare "no Orbit.toml in this directory" add data
 refused bare "no Orbit.toml in this directory" get
 refused bare "no Orbit.toml in this directory" update
 refused game "unknown orb \`nobody_made_it\`" add nobody_made_it
-does game "added \`json\`" add json
+does game "added \`data\`" add data
 does game "added \`images\`" add images
-holds "$work/game/src/main.or" 'use json  # '
+holds "$work/game/src/main.or" 'use data  # '
 holds "$work/game/src/main.or" 'use images  # '
 does game "already an orb" add images
 [ "$(grep -c '^use images' "$work/game/src/main.or")" = 1 ] || { echo "  FAIL orbit add: the same orb twice"; bad=1; }

@@ -45,7 +45,7 @@ $GO
     edit counts = {}
     loop w in split(\"a b a\", \" \"): counts[w] = get_or(counts, w, 0) + n
     length(all[\"a\"].tags[\"q\"]) + length(map_keys(counts))"
-try "json" "" "" "use json
+try "json" "" "" "use data
 $GO
     choose json_read(\"[1, 2]\"):
         ok(j) then length(json_items(j)) + n
@@ -56,23 +56,23 @@ try "a file by a word of the language" "" "$FILES" "$GO n + length(file_read(\"x
 try "a file in a function without a name" "" "$FILES" "$GO
     f = (x: number) -> number: length(read_file(\"{x}\"))
     f(n)"
-try "a function handed out" "" "$FILES" "use os
+try "a function handed out" "" "$FILES" "use files
 public define go(n: number) -> (text) -> text:
     _ = n
     read_file" 'use weblib
 define main() -> number: length(go(1)("x"))'
-try "a file in what a parameter is when nobody says" "" "$FILES" "use os
+try "a file in what a parameter is when nobody says" "" "$FILES" "use files
 public define go(n: number, d: text = read_file(\"d\")) -> number: length(d) + n"
-try "a file in what a field is when nobody says" "" "$FILES" "use os
+try "a file in what a field is when nobody says" "" "$FILES" "use files
 public type P: b: text = read_file(\"b\")
 $GO n" 'use weblib
 define main() -> number: go(1) + length(P{}.b)'
-try "a file in the condition of a type" "" "$FILES" "use os
+try "a file in the condition of a type" "" "$FILES" "use files
 public type Odd = number where value + length(read_file(\"f\")) > 0
 $GO n" 'use weblib
 define odd(n: Odd) -> number: n
 define main() -> number: go(1) + odd(go(3))'
-try "a file in what handles an effect" "" "$FILES" "use os
+try "a file in what handles an effect" "" "$FILES" "use files
 effect Ask:
     n: function(x: number) -> number
 handle Ask.n(x: number) -> number: resume(length(read_file(\"{x}\")))
@@ -124,10 +124,10 @@ printf 'with no main\ndefine main() -> number: length(read_file("x"))\n' > orbs_
 try "a beginning put into the program" "" "$NOBODY" "$GO n" "use weblib
 define other() -> number: 1"
 rm orbs_pkg/weblib/begin.or
-mkdir -p orbs_pkg/json; echo 'public define json_kind(n: number) -> number: n' > orbs_pkg/json/lib.or
-try "an orb with the name of one of ours" "" "has the name of another orb" "use json
+mkdir -p orbs_pkg/data; echo 'public define json_kind(n: number) -> number: n' > orbs_pkg/data/lib.or
+try "an orb with the name of one of ours" "" "has the name of another orb" "use data
 $GO json_kind(n)"
-rm -r orbs_pkg/json
+rm -r orbs_pkg/data
 
 # --- every C function of our own has its word
 names="$( (cd "$ROOT" && cat orbs/*/*.or kits/*/*.or) | tr -d '\r' | sed -nE 's/^(public )?external define ([a-zA-Z0-9_]+).*/\2/p' | sort -u | tr '\n' ' ')"

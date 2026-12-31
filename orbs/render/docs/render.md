@@ -28,7 +28,7 @@ define main():
   card, and `copies(model, items, material)` draws it wherever the items say. An item is a
   `Copy`: place, turn, size and colour. A `Shown` from `rules` lies the same and can be
   handed over as it is.
-- **`keep_data` for what stands still, `data` for what moves**, as in [`gpu`](../../gpu/README.md).
+- **`keep_data` for what stands still, `data` for what moves**, as in [`gpu`](../../gpu/docs/gpu.md).
 - **`day(hour)`** is the light at a time of day, from 0 to 24: sun, dusk, moon and stars.
   It is a record, so change what you like: `Daylight{..day(9), fog: 80, clouds: 0.9}`.
   `haze` is how much of the light the air takes for every metre: 0.001 on a clear day, 0.01
@@ -278,8 +278,8 @@ Give the list anew when it changes, and `[]` when nobody looks. At most one of t
 their libraries lie beside the game. `"auto"` is DLSS on RTX 40 and newer (on an RTX 3050 it takes 3.5 ms at 3440 x 1280 against 0.8 for the engine's own way), and `"own"` the engine's own way, which is also what a page, a Mac and every other
 card has: nothing has to be asked first. `detail` is how many pixels are drawn: `"native"` all of them (NVIDIA calls that DLAA), `"quality"` two of three each way,
 `"balanced"`, `"performance"` one of two, `"ultra"` one of three, and `"auto"` goes by how fast the card is. `show_between(true)` shows pictures between those that are drawn, on every
-card. That wants 60 drawn a second, and what is pressed is seen a little later. A game says all of it under `picture` in its [settings](../../settings/README.md).
-How to get the libraries is in [`gpu`](../../gpu/README.md).
+card. That wants 60 drawn a second, and what is pressed is seen a little later. A game says all of it under `picture` in its [settings](../../ui/docs/settings.md).
+How to get the libraries is in [`gpu`](../../gpu/docs/gpu.md).
 
 ## What it does not do
 
