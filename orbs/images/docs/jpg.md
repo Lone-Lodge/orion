@@ -15,4 +15,4 @@ little at a time ("progressive"), but not the four colours of a printer. A pictu
 2048 takes about 0.25 s, and one that comes a little at a time 1 s. It does not write.
 
 `open_jpg(bytes)` and `jpg_rows(edit reading, edit pixels)` read the same picture a few rows at a time, so that a game can go
-on meanwhile. [`stream`](../../stream/README.md) does that.
+on meanwhile. [`stream`](../../assets/docs/stream.md) does that.

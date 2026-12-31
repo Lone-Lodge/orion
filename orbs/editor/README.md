@@ -23,7 +23,7 @@ the button in the header folds it away. What is in the hand stays there.
 - **Material**, from the orb [`coating`](../coating/README.md): balls of surfaces and of wear, as gold, glass, moss and mud, to drag onto things or paint with.
 - **Mixer**, from the orb [`mixer`](../mixer/README.md): how loud each group of sounds is and what it goes through, and moods as combat or under water.
 - **Sound places**, from the orb [`ambience`](../ambience/README.md): a box pulled over the ground, with a sound, a ring and a mood of its own.
-- **Cost**, from the orb [`cost`](../cost/README.md): what each part of the game takes of a picture, on the card and in the program.
+- **Cost**, from the orb [`cost`](../profiling/docs/cost.md): what each part of the game takes of a picture, on the card and in the program.
 - **Timeline**, from the orb [`travel`](../camera/docs/travel.md): draw a way in the picture for the chosen thing, and pull its stops to when it is to be there.
 - **Ask AI**, from the orb [`helper`](../helper/README.md): write what you wish for, and an AI changes the scene while you watch.
 - **Views**: `From above`, `From the front`, `From the side` and `Free view` are pictures of the scene beside the game's. Press and pull things in any of them;
@@ -32,7 +32,7 @@ the button in the header folds it away. What is in the hand stays there.
 - **Windows**: pull a tab out of the window, or press the arrow beside its cross, and the tool has a window of its own, also on another screen. More tabs can be
   put in it. Close it and they go back. Layouts keep them too. On Windows and Linux; a page and, so far, a Mac have one window.
 - **Values**: what the chosen thing is made of. They come with it and go with it, over the side of the picture where the thing is not. A tool made with `of_chosen: true` does so too, and one with `grips` lets the hand take hold of the thing itself in the picture, as a flame. A change is in the game at once and in the scene's file.
-- **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
+- **Dials**: every [`dial`](../bridge/docs/dial.md) in the program, with a blue star on what is not as the code says.
 - **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.
 - **Console**: what was said, the newest first, and a line for commands: `things`, `dial wind 5`, `change hall.lamp light.reach 9`.
   `help` lists them. Up takes back what was sent before.
@@ -124,7 +124,7 @@ beside those there are.
 | `deed_pull(name, kind, least, most, now, would)` | the same with a value: `now(w, path)` is what it is, and `would(w, path, value)` what comes of another |
 | `deed_done(name, kind, does)` | what is not written in the scene and not seen before: `does(w, on)` gives the changed `w`. To take a pen in the hand, or to stop a figure. With `needs: false` it does not need a thing, and with `pull: some(DeedPull{..})` it is done for each value while the hand pulls |
 
-All but `deed_there` take `fits: (w, path) -> truth` for which things they are for, as `value_there(w, path, "light.reach") is not ""`. `sign` is an icon of the orb `icons`; without it, the name's own. A colour as `"#a05a3c"` is a sign too, and so is a picture:
+All but `deed_there` take `fits: (w, path) -> truth` for which things they are for, as `value_there(w, path, "light.reach") is not ""`. `sign` is an icon of the orb `ui`; without it, the name's own. A colour as `"#a05a3c"` is a sign too, and so is a picture:
 `picture_sign("oak", sheet)` from [`toolbelt`](../toolbelt/README.md). Make the picture in `deeds(w)` of `with_deeds`, once: there is no graphics card yet when
 the tools are listed.
 
@@ -167,13 +167,13 @@ define wolves_did(before: Worked<OrionGame, Has<Own> >, did: Did<Pressed>) -> Wo
     w
 ```
 
-It shows anything [`ui`](../ui/README.md) has, with words of its own type, and knows of no other tool. An orb can bring one in
+It shows anything [`ui`](../ui/docs/ui.md) has, with words of its own type, and knows of no other tool. An orb can bring one in
 its file that begins `with engine`, as [`nursery`](../nursery/README.md) does.
 
 | `Worked` | what a tool may look at and change |
 |---|---|
 | `game` | the game itself |
-| `live` | the [`bridge`](../bridge/README.md) to the scene's file: `change_thing(edit live, path, "at", "(1, 0, 2)")` |
+| `live` | the [`bridge`](../bridge/docs/bridge.md) to the scene's file: `change_thing(edit live, path, "at", "(1, 0, 2)")` |
 | `desk` | `desk.inside.chosen` is the path of what is chosen, `desk.seen` its values, `desk.said` the log, `desk.paces` the last pictures |
 
 | | |
@@ -193,7 +193,7 @@ While it is still held a tool can say what would come of it, and the game shows 
 which answers `would_add(written, place)` with a thing as a scene by itself, `would_wear(path, material)`, or `would_change(path, values)`. It is seen in games that
 draw with `show_things`; in others the part itself goes with the mouse.
 
-Its icon is the one the orb `icons` has for its name; `tool(..., sign: "character")` says another.
+Its icon is the one the orb `ui` has for its name; `tool(..., sign: "character")` says another.
 
 What a tool can be searched for is given afterwards: `Tool{..tool(...), finds: names_with, goes: go_to}`,
 and `entered: some(sent)` says what Return does in a field of it: `sent(w, word)`, where `word` is the field's own as text.

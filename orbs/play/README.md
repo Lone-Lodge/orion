@@ -26,7 +26,7 @@ define main():
 | `prepare(screen) -> Art` | puts models and pictures on the graphics card, once |
 | `draw(game, art, screen) -> Art` | one picture |
 | `has_now(game, path) -> maybe Parts` | what the thing with that path has now. It may be left out; then `orbit ask see` and `save` know only what the file says |
-| `settings` | what `embed "game.config" as Settings` gives, from [`settings`](../settings/README.md). It may be left out |
+| `settings` | what `embed "game.config" as Settings` gives, from [`settings`](../ui/docs/settings.md). It may be left out |
 
 A game with steering, a menu, settings and saving
 starts with [`engine`](../engine/README.md), which is made of this.
@@ -44,9 +44,9 @@ orbit run --page bay.or      # in a web page, at http://127.0.0.1:4180
 - **Change the scene and save.** It is in the game a tenth of a second later.
 - **Ask it, from another terminal:** `orbit ask see red`, `orbit ask change red speed 12`,
   `orbit ask save red`, `orbit ask pause`, `orbit ask back 120`, `orbit ask picture`. What is
-  changed is written in the scene's file. [`bridge`](../bridge/README.md) has all of it.
+  changed is written in the scene's file. [`bridge`](../bridge/docs/bridge.md) has all of it.
 
-- **Turn and measure it.** F2, or the button `Tools`, finds every [`dial`](../dial/README.md) in the code, what takes time and
+- **Turn and measure it.** F2, or the button `Tools`, finds every [`dial`](../bridge/docs/dial.md) in the code, what takes time and
   the log, and compares the values of a dial in turns: [`palette`](../palette/README.md).
 - **Look inside it.** With `play_open` from [`inspect`](../inspect/README.md) in place of `play_game`, F1
   shows its things as a tree, to press, move and change.

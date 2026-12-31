@@ -241,7 +241,7 @@ en fil för varje del. [Motorns sida](ENGINE.md) berättar hur delarna pratar me
 | Om du vill ha | så läs |
 |---|---|
 | att trycka på en sak i spelet, flytta den och få det sparat | F1 medan det går: [`editor`](../orbs/editor/README.md) |
-| menyer, knappar och annat på skärmen | [`ui`](../orbs/ui/README.md) |
+| menyer, knappar och annat på skärmen | [`ui`](../orbs/ui/docs/ui.md) |
 | fler hus, murar, vägar och torg | [`town`](../kits/town/README.md) |
 | egna regler: ett staket, ett annat tak | [`rules`](../orbs/building/docs/rules.md) |
 | kullar, stränder och skogar | [`terrain`](../orbs/terrain/docs/terrain.md) |

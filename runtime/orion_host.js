@@ -2,7 +2,7 @@
 // imports a compiled program needs; `write(text, isError)` gets what it
 // prints. `host.start(instance)` answers what the program exports; call it
 // through that. A program that ends itself throws an OrionExit with its code.
-// `carrier` is for a page that carries letters for orbs/wire itself: `send(place, letter)`
+// `carrier` is for a page that carries letters for orbs/net itself: `send(place, letter)`
 // is called with what goes out, and `came` is a list to put `{ place, letter }` in.
 class OrionExit extends Error {
   constructor(code) {
@@ -182,7 +182,7 @@ function orionSaves() {
   };
 }
 
-// The lines of orbs/meet, straight from page to page, with nobody between them. The program
+// The lines of orbs/multiplayer, straight from page to page, with nobody between them. The program
 // says at place -1 what is to be done and is told there what came of it: `invite 3 <finders>`
 // and `join 3 <finders> <their ways>` are answered with `ways 3 <ours>`, `take 3 <their ways>`
 // opens the line that was invited to, and then comes `open 3`. At its end comes `gone 3`.
@@ -291,7 +291,7 @@ function orionGiven() {
   };
 }
 
-// Work aside (orbs/aside): a worker runs the same program with a memory of its own, and what
+// Work aside (orbs/tasks): a worker runs the same program with a memory of its own, and what
 // it is asked and answers are letters (runtime/orion_aside.c). `host.module` is the program,
 // compiled; without it, or where there are no workers, the program does the work itself.
 function orionAside(host) {
@@ -422,7 +422,7 @@ function orionHelper() {
   };
 }
 
-// Lines and requests to other services, for orbs/outside. A line is a WebSocket, and what
+// Lines and requests to other services, for orbs/net. A line is a WebSocket, and what
 // comes on it is kept until the program asks.
 function orionOutside(speakers) {
   const lines = [], jobs = [], most = 4096;
@@ -622,7 +622,7 @@ function orionHost(write, carrier, version = 0, home = globalThis.document?.base
     },
     host_beside_now: (at, n, to, size) => beside.now(word(at, n), bytes(to, size)),
     host_beside: (at, n, to, size) => beside.still(word(at, n), bytes(to, size)),
-    // Letters for orbs/wire: over a WebSocket, to where the page came from if there is no
+    // Letters for orbs/net: over a WebSocket, to where the page came from if there is no
     // address, or by `carrier` if the address is `page:`. What goes to place -1 is said to the
     // line itself. After a space comes the language it is to speak.
     host_wire_open: (at, n) => {
@@ -701,7 +701,7 @@ function orionHost(write, carrier, version = 0, home = globalThis.document?.base
   host.close = () => { speakers.close(); aside.close(); };
   host.give = given.give;
   host.ready = saves.ready;
-  // For orbs/fault, when it is the browser or the graphics card that stops the program.
+  // For orbs/profiling, when it is the browser or the graphics card that stops the program.
   host.fault = (why) => { whyFault = why; try { host.exports?.flt_page_fault?.(); } catch { /* it is past telling */ } };
   // Too deep recursion ends a page's program as it ends a native one. The
   // browser's stack runs out, or the one in memory, which then lies below 0.

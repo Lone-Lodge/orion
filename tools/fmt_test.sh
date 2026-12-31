@@ -25,7 +25,7 @@ orbit() { (cd "$WORK" && "$ROOT/dist/orbit.exe" fmt "$1"); }
 
 cat > "$WORK/deep/er/messy.or" <<'ORION'
 
-use   list(rangee)
+use   data(hex_encode)
 LIMIT=1
 SIZES = [
 1,2,
@@ -77,7 +77,7 @@ define h(edit xs:list of number,
 # end
 ORION
 cat > "$WORK/want" <<'ORION'
-use list (rangee)
+use data (hex_encode)
 LIMIT = 1
 
 SIZES = [

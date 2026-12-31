@@ -1,0 +1,774 @@
+# app - the thin shell a local desktop-web app stands on: serve a folder and
+# some routes on loopback, open the OS's app window at it, live until Ctrl+C.
+#
+#   routes = [route{method: "GET", path: "/api/list", handler: list_files}]
+#   srv = serve("ui", routes, 0)
+#   run_until_interrupted(srv, routes, "ui")
+#
+# A route is a record with a function in it: behavior handed over as data,
+# wiring visible at the call site. One task per connection; HTTP/1.0, close per
+# request - boring, debuggable, plenty for loopback. See README.md.
+
+use files
+use files (open_read, read_chunk, close_file)
+
+type request:
+    method: text
+    path: text
+    query: text
+    body: text
+
+type response:
+    status: number
+    mime: text
+    body: text
+
+type route:
+    method: text
+    path: text
+    handler: function
+
+# The route record spelled short: on_get("/api/list", list_chapters).
+# (Not `get`/`post` - `get` is the builtin table read, and a define wearing
+# a builtin's name is a compile error.)
+public define on_get(path: text, handler: function(request) -> response) -> route:
+    route{method: "GET", path: path, handler: handler}
+
+public define on_post(path: text, handler: function(request) -> response) -> route:
+    route{method: "POST", path: path, handler: handler}
+
+# The little answers most handlers want.
+public define page(html: text) -> response:
+    example page("<h1>hej</h1>").status is 200
+    response{status: 200, mime: "text/html; charset=utf-8", body: html}
+
+public define json_of(body: text) -> response:
+    example json_of("[]").status is 200
+    response{status: 200, mime: "application/json", body: body}
+
+# Plain text, and the reason it is its own answer: app_bar() appends the bar
+# script to every text/html the routes serve, so prose sent back through
+# page() comes home with a <script> tag stuck to its last line. Text that is
+# not a page says so - then nothing is injected into it.
+public define text_response(body: text) -> response:
+    example text_response("kapitel 1").mime is "text/plain; charset=utf-8"
+    response{status: 200, mime: "text/plain; charset=utf-8", body: body}
+
+public define not_found() -> response:
+    example not_found().status is 404
+    response{status: 404, mime: "text/plain", body: "not found"}
+
+# First line of an HTTP head -> request. Query strings stay in `path` for
+# the handler to split if it cares.
+public define parse_request(raw: text) -> request:
+    example parse_request("GET /x HTTP/1.1").path is "/x"
+    example parse_request("GET /x?a=1 HTTP/1.1").path is "/x"
+    example parse_request("GET /x?a=1 HTTP/1.1").query is "a=1"
+    example parse_request("").method is ""
+    first = lines(raw)[0]
+    parts = split(trim(first), " ")
+    if length(parts) < 2:
+        return request{method: "", path: "", query: "", body: ""}
+    target = parts[1]
+    halves = split(target, "?")
+    q = if length(halves) > 1 then halves[1] else ""
+    request{method: parts[0], path: halves[0], query: q, body: ""}
+
+define status_line(code: number) -> text:
+    choose:
+        code is 200 then "HTTP/1.1 200 OK"
+        code is 201 then "HTTP/1.1 201 Created"
+        code is 204 then "HTTP/1.1 204 No Content"
+        code is 302 then "HTTP/1.1 302 Found"
+        code is 400 then "HTTP/1.1 400 Bad Request"
+        code is 401 then "HTTP/1.1 401 Unauthorized"
+        code is 403 then "HTTP/1.1 403 Forbidden"
+        code is 404 then "HTTP/1.1 404 Not Found"
+        code is 409 then "HTTP/1.1 409 Conflict"
+        code >= 100 and code < 600 and code is not 500 then "HTTP/1.1 {code} "
+        else "HTTP/1.1 500 Internal Server Error"
+
+# no-cache överallt: appen bor på loopback och utvecklas i sekundtakt -
+# en cachad shell.js mot en ny server är ett spöke ingen ska behöva jaga.
+define head_of(r: response) -> text:
+    # HTTP raknar BYTES - length(text) ar kodpunkter, och ett svar med
+    # aao skulle huggas av med fel Content-Length.
+    # keep-alive: en rumstung layout gor hundratals sma anrop - en NY
+    # TCP-anslutning per fil VAR sekunderna innan Quill blev skrivbar.
+    # Langden ar alltid satt, sa samma socket kan bara fa nasta fraga.
+    n = bytes_count(r.body)
+    "{status_line(r.status)}\r\nContent-Type: {r.mime}\r\nContent-Length: {n}\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n"
+
+# Content type from the filename - the handful a local app meets.
+# .wasm MASTE vara application/wasm: WebAssembly.instantiateStreaming
+# vagrar allt annat, och felet den ger talar om MIME och inte om filen.
+public define mime_of(path: text) -> text:
+    example mime_of("a.png") is "image/png"
+    example mime_of("a.html") is "text/html; charset=utf-8"
+    example mime_of("a.md") is "text/plain; charset=utf-8"
+    choose:
+        ends_with(path, ".html") then "text/html; charset=utf-8"
+        ends_with(path, ".css") then "text/css"
+        ends_with(path, ".js") then "text/javascript"
+        ends_with(path, ".json") then "application/json"
+        ends_with(path, ".png") then "image/png"
+        ends_with(path, ".jpg") or ends_with(path, ".jpeg") then "image/jpeg"
+        ends_with(path, ".gif") then "image/gif"
+        ends_with(path, ".webp") then "image/webp"
+        ends_with(path, ".svg") then "image/svg+xml"
+        ends_with(path, ".ico") then "image/x-icon"
+        ends_with(path, ".woff2") then "font/woff2"
+        ends_with(path, ".ttf") then "font/ttf"
+        ends_with(path, ".txt") or ends_with(path, ".md") then "text/plain; charset=utf-8"
+        ends_with(path, ".wasm") then "application/wasm"
+        else "application/octet-stream"
+
+# The nibble value of a hex digit byte, or -1 if it is not one.
+define nibble(b: number) -> number:
+    choose:
+        b >= 48 and b <= 57 then b - 48
+        b >= 97 and b <= 102 then b - 87
+        b >= 65 and b <= 70 then b - 55
+        else -1
+
+# "%XX" byte triples back to the bytes they stand for. The browser sends every
+# path and query value this way, so the file "Skärmbild 1.png" arrives as
+# "Sk%C3%A4rmbild%201.png" and has to come back before it can be opened. A "%"
+# that is not followed by two hex digits stays literal. ("+" is NOT space here:
+# that rule belongs to query strings only - see query_of.)
+public define percent_decode(s: text) -> text:
+    example percent_decode("a%20b") is "a b"
+    example percent_decode("Sk%C3%A4rmbild") is "Skärmbild"
+    example percent_decode("100% sure") is "100% sure"
+    example percent_decode("a+b") is "a+b"
+    b = bytes_of(s)
+    n = bytes_count(b)
+    edit out = []
+    edit i = 0
+    loop:
+        if i >= n:
+            break
+        c = byte_at(b, i)
+        hi = if c is 37 and i + 2 < n then nibble(byte_at(b, i + 1)) else -1
+        lo = if hi >= 0 then nibble(byte_at(b, i + 2)) else -1
+        if lo >= 0:
+            out = append(out, hi * 16 + lo)
+            i = i + 3
+        else:
+            out = append(out, c)
+            i = i + 1
+    text_of(out)
+
+# ".." must never climb out of the served folder.
+public define safe_path(p: text) -> truth:
+    example safe_path("/bilder/a.png")
+    example not safe_path("/../secrets")
+    not contains(p, "..")
+
+# The typed bridge: a function(request) -> response parameter carries its whole
+# signature, so the call through it keeps the response type.
+define call_handler(h: function(request) -> response, req: request) -> response = h(req)
+
+# The seam: match `req` against the routes, else fall back to a static file
+# under `static_dir`. Pure dispatch - the serving loop below is its only
+# I/O-touching caller, which is what keeps THIS part example-testable.
+public define dispatch(req: request, routes: [route]) -> response:
+    # no example: calls through fn-typed handlers - proven by folio
+    edit found = not_found()
+    edit hit = false
+    loop r in routes:
+        if not hit and r.method is req.method and r.path is req.path:
+            found = call_handler(r.handler, req)
+            hit = true
+    found
+
+# The declared body length, 0 when none - what a POST promises to send.
+# no example: private - proven by folio's paste path (byte-true PNG upload)
+define header_length(head: text) -> number:
+    edit n = 0
+    loop line in lines(head):
+        kv = split(line, ":")
+        if length(kv) > 1 and (kv[0] is "Content-Length" or kv[0] is "content-length"):
+            n = int_from_text(trim(kv[1]))
+    n
+
+# Serve one accepted connection: read a request head, then as much body as
+# the head promised (bodies are TEXT - a page sends binary as base64),
+# dispatch, answer - and then WAIT FOR THE NEXT request on the same socket
+# (keep-alive). A room-heavy layout makes hundreds of small requests; one
+# TCP handshake each was seconds of pure ceremony. The browser closes the
+# socket (or says Connection: close) when it is done; an idle beat of 2 s
+# ends lingerers.
+define serve_conn(conn: number, routes: [route], static_dir: text) uses net, files, clock:
+    edit varv = 0
+    loop:
+        # forsta requesten star redan och knackar (accept), foljande far
+        # en kort idle-vantan innan sockeln bedoms fardig
+        idle = if varv is 0 then 5000 else 2000
+        deadline = monotonic_ms() + idle
+        edit raw = ""
+        edit dog = false
+        loop:
+            left = deadline - monotonic_ms()
+            if left <= 0:
+                dog = true
+                break
+            if readable_within(conn, left):
+                chunk = recv(conn, 8192)
+                if timed_out(chunk) or chunk is "":
+                    dog = true
+                    break
+                raw = "{raw}{chunk}"
+                if contains(raw, "\r\n\r\n"):
+                    break
+        if dog or not contains(raw, "\r\n\r\n"):
+            break
+        halves = split(raw, "\r\n\r\n")
+        head = halves[0]
+        # A blank line in the body is a part of it.
+        edit body = part(raw, length(head) + 4, length(raw))
+        want = header_length(head)
+        loop:
+            # want ar Content-Length i BYTES - jamfor bytes, inte kodpunkter
+            if bytes_count(body) >= want:
+                break
+            left2 = deadline - monotonic_ms()
+            if left2 <= 0:
+                break
+            if readable_within(conn, left2):
+                more = recv(conn, 65536)
+                if timed_out(more):
+                    break
+                body = "{body}{more}"
+        first = parse_request(head)
+        req = request{method: first.method, path: first.path, query: first.query, body: body}
+        edit farval = false
+        # The one path the shell answers itself: the page says goodbye when
+        # its window goes (navigator.sendBeacon on pagehide), and the loop
+        # stops a moment later. A reload says goodbye too, so the moment is
+        # a grace period that any further request cancels.
+        if req.path is "/api/bye":
+            slot_set("app:bye", "{monotonic_ms()}")
+            _ = send(conn, head_of(json_of("\{\"bye\":true\}")))
+            _ = send(conn, "\{\"bye\":true\}")
+            farval = true
+        else:
+            slot_set("app:bye", "0")
+            # The orb's own asset: the standard bar (see app_bar above).
+            if req.path is "/orb/bar.js":
+                jsr = response{status: 200, mime: "text/javascript", body: bar_js()}
+                _ = send(conn, head_of(jsr))
+                _ = send_raw(conn, jsr.body)
+            else:
+                edit matched = false
+                loop r in routes:
+                    if not matched and r.method is req.method and r.path is req.path:
+                        matched = true
+                if matched:
+                    edit resp = dispatch(req, routes)
+                    # app_bar(): every routed html page gets the bar appended.
+                    # Injection happens HERE, so the page stays plain html.
+                    if bar_enabled() and starts_with(resp.mime, "text/html"):
+                        resp = response{status: resp.status, mime: resp.mime, body: "{resp.body}<script src=\"/orb/bar.js\"></script>"}
+                    _ = send(conn, head_of(resp))
+                    _ = send_raw(conn, resp.body)
+                else:
+                    serve_static(conn, req, static_dir, header_val(head, "If-None-Match"))
+        if farval or header_val(head, "Connection") is "close":
+            break
+        varv = varv + 1
+    _ = close_socket(conn)
+
+# One header's value out of the raw head, "" when absent. Browsers send
+# canonical casing; a lowercase probe catches proxies that do not.
+define header_val(head: text, name: text) -> text:
+    edit v = ""
+    loop line in lines(head):
+        kv = split(line, ":")
+        if length(kv) > 1 and (kv[0] is name or kv[0] is lower(name)):
+            v = trim(kv[1])
+    v
+
+# A static file, streamed in binary chunks so a large image never has to
+# fit one send. ETag = mtime-size, and If-None-Match answers 304: the
+# browser revalidates every load (no-cache keeps that promise - a new
+# server is seen at once) but unchanged bytes are never resent. A room-
+# heavy layout used to reload the whole shell per iframe; now each file
+# after the first costs one header round-trip.
+define serve_static(conn: number, req: request, static_dir: text, inm: text) uses net, files:
+    rel = if req.path is "/" then "/index.html" else percent_decode(req.path)
+    if req.method is not "GET" or not safe_path(rel):
+        r404 = not_found()
+        _ = send(conn, head_of(r404))
+        _ = send(conn, r404.body)
+        return
+    full = "{static_dir}{rel}"
+    if not is_file(full):
+        r404 = not_found()
+        _ = send(conn, head_of(r404))
+        _ = send(conn, r404.body)
+        return
+    n = file_size(full)
+    etag = "\"{modified_at(full)}-{n}\""
+    if inm is etag:
+        _ = send(conn, "HTTP/1.1 304 Not Modified\r\nETag: {etag}\r\nContent-Length: 0\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n")
+        return
+    # app_bar(): a static html page gets the bar too, so an app needs no
+    # route at all for "/" - ui/index.html serves itself, bar included.
+    tag = if bar_enabled() and starts_with(mime_of(full), "text/html") then "<script src=\"/orb/bar.js\"></script>" else ""
+    total = n + length(bytes_of(tag))
+    _ = send(conn, "HTTP/1.1 200 OK\r\nContent-Type: {mime_of(full)}\r\nContent-Length: {total}\r\nETag: {etag}\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\n")
+    h = open_read(full)
+    loop:
+        chunk = read_chunk(h, 262144)
+        if length(chunk) is 0:
+            break
+        _ = send_raw(conn, chunk)
+    _ = close_file(h)
+    if tag is not "":
+        _ = send(conn, tag)
+
+# Open a listener on 127.0.0.1. Returns the socket; ask local_port(srv) for
+# the port when 0 picked one.
+# no example: opens a socket - proven by folio
+public define serve(port: number) -> number uses net = listen(port)
+
+# The whole serve-and-run dance as ONE call, so main() stays wiring:
+#
+#     app_run("scribe", 7374, 1240, 860, routes, ui_dir)
+#
+# The port is a preference, not a demand: taken when free, else any port
+# (the browser keys a page's stored data by origin, so a stable port is what
+# makes settings survive a restart - but a second instance still starts).
+# Returns the exit code for main to return.
+# The convention version: assets in ui/ (served as the site, index.html at
+# "/"), a 1240x860 window. Name the app, pick its port, list its routes:
+#
+#     app_start("scribe", 7374, [on_get("/api/list", list_chapters)])
+#
+public define app_start(title: text, port: number, routes: [route]) -> number uses net, files, clock, console:
+    app_run(title, port, 1240, 860, routes, path_parent(asset("ui/index.html")))
+
+public define app_run(title: text, port: number, w: number, h: number, routes: [route], static_dir: text) -> number uses net, files, clock, console:
+    edit srv = serve(port)
+    if not is_socket_open(srv):
+        srv = serve(0)
+    if not is_socket_open(srv):
+        print_line("{title}: could not open a port")
+        return 1
+    got = local_port(srv)
+    print_line("{title} at http://127.0.0.1:{got}/  (Ctrl+C stops)")
+    # APP_HEADLESS=1: ingen fönsteröppning och appen lever tills Ctrl+C -
+    # för servrar man når från en vanlig flik (dev-loopar, fjärrbruk).
+    # Annars: appen lever så länge sitt fönster (bye + window-gone nedan).
+    headless = env_get("APP_HEADLESS") is "1"
+    slot_set("app:headless", if headless then "1" else "0")
+    if not headless:
+        _ = open_app_window("http://127.0.0.1:{got}/", title, w, h)
+    # The bar's server side rides along by itself - /api/window is part of
+    # the shell, not something every app should have to list. An app's own
+    # route on the same path wins: dispatch takes the first match.
+    all_routes = append(routes, route{method: "GET", path: "/api/window", handler: window_api})
+    run_until_interrupted(srv, all_routes, static_dir)
+    0
+
+# Accept + serve until interrupted() (Ctrl+C). Every connection gets its
+# own task: a slow handler (a compile, a long child process waited on with
+# finished_within) parks only ITS task - fast requests keep landing.
+# Cooperative and single-threaded, so handler code between IO points still
+# runs unsliced. If the task table is full we serve inline as before.
+# no example: runs a server loop - proven by folio
+public external define orion_task_live_count() -> int
+public external define orion_task_reap_finished() -> int
+
+public define run_until_interrupted(srv: number, routes: [route], static_dir: text) uses net, files, clock, console:
+    slot_set("app:bye", "0")
+    slot_set("app:routes", routes)
+    slot_set("app:static", static_dir)
+    loop:
+        if interrupted():
+            break
+        # Kort accept-fönster + en pump-tur: spawnade anslutningar får sina
+        # skivor här, parkerade (kompilerande) väcks när barnet är klart.
+        conn = accept_within(srv, 10)
+        if is_socket_open(conn):
+            t = spawn(conn_task, conn)
+            if t < 0:
+                _ = spawn_conn(conn, routes, static_dir)
+            # DRANERA kon: en accept per varv ar max ~100 anslutningar/s,
+            # och en rumstung layout oppnar hundratals pa en gang - det
+            # VAR sekunderna innan Quill blev skrivbar. Ta allt som star
+            # och knackar innan pumpen far turen. (1 ms ar en TITT -
+            # accept_within med 0 ar den blockande accepten.)
+            loop:
+                c2 = accept_within(srv, 1)
+                if not is_socket_open(c2):
+                    break
+                t3 = spawn(conn_task, c2)
+                if t3 < 0:
+                    _ = spawn_conn(c2, routes, static_dir)
+        _ = pump()
+        # REAP finished connection tasks in the RUNTIME.
+        # Fire-and-forget spawns are never awaited, so their stacks and
+        # table slots lived forever otherwise - this loop never awaits,
+        # which is the reaper's one precondition.
+        _ = orion_task_reap_finished()
+        # an app lives as long as its window: the page said goodbye and
+        # nothing came after it, so there is nobody left to serve.
+        # Headless (APP_HEADLESS=1) has no window to live by - only Ctrl+C.
+        headless = slot_get("app:headless") is "1"
+        said = int_from_text(slot_get("app:bye"))
+        if not headless and said > 0 and monotonic_ms() - said > 2500:
+            break
+        # our own window closing says it even more plainly
+        if not headless and own_window_gone() is 1:
+            break
+    _ = close_socket(srv)
+    print_line("app: stopped cleanly")
+
+# One connection, handled to completion.
+define spawn_conn(conn: number, routes: [route], static_dir: text) -> number uses net, files, clock:
+    serve_conn(conn, routes, static_dir)
+    0
+
+# Task-formen av samma sak: spawn tar (funktion, ett int-argument), så
+# rutterna och static-mappen hämtas ur slottarna som app_run satte.
+define conn_task(conn: number) -> number uses net, files, clock:
+    serve_conn(conn, slot_get("app:routes"), slot_get("app:static"))
+    0
+
+# The OS's app window at `url`: Edge's --app mode - no address bar, no tabs,
+# just the app. Edge is launched by its well-known install path (CreateProcess
+# directly - routing through `cmd /c start` trips cmd's quote rules), with the
+# 32/64-bit locations both tried. The borrowed window carries Edge's own strip,
+# which frameless can only clip into a see-through band - open_app_window is
+# the real thing when the WebView2 pieces are on the machine.
+# no example: opens a window - proven by folio
+public define open_window(url: text) -> number uses net:
+    k = os_kind()
+    if k is 0:
+        a = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+        b = "C:/Program Files/Microsoft/Edge/Application/msedge.exe"
+        exe = if file_exists(a) then a else b
+        return start_command(exe, ["--app={url}"])
+    # macOS: samma --app-lage nar en chromium finns, annars standardwebblasaren.
+    # Utan den har grenen forsokte varje Orion-app starta Edge pa en
+    # Windows-vag och sa "No such file or directory" - appen kom upp men
+    # inget fonster oppnades, pa varje maskin som inte var Windows.
+    if k is 2:
+        mc = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        me = "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+        if file_exists(mc):
+            return start_command(mc, ["--app={url}"])
+        if file_exists(me):
+            return start_command(me, ["--app={url}"])
+        return start_command("open", [url])
+    # linux: chromium om den finns, annars skrivbordets egen oppnare
+    lc = "/usr/bin/google-chrome"
+    lm = "/usr/bin/chromium"
+    if file_exists(lc):
+        return start_command(lc, ["--app={url}"])
+    if file_exists(lm):
+        return start_command(lm, ["--app={url}"])
+    start_command("xdg-open", [url])
+
+external define own_window_open(url: text, title: text, w: int, h: int) -> int
+external define own_window_gone() -> int
+
+# OUR window with the OS webview inside - the Tauri model. No browser strip,
+# nothing to clip: the page fills the window from its first pixel, the OS
+# title follows document.title (so every title-needle verb below keeps
+# working), and closing the window ends the serve loop. Where the WebView2
+# pieces are missing it falls back to the borrowed Edge window, so a caller
+# needs no plan B. One own window per program.
+# no example: opens a window - proven by folio
+public define open_app_window(url: text, title: text, w: number, h: number) -> number uses net:
+    # #own-window är markören som säger åt bar.js att detta fönster är
+    # appens eget - bara där ritas fönsterkromen.
+    marked = "{url}#own-window"
+    if own_window_open(marked, title, w, h) is 0 then 1 else open_window(marked)
+
+# The value of `key` in the request's query string, "" when absent. Decoded the
+# form-urlencoded way: "+" is a space, then the %XX triples.
+public define query_of(req: request, key: text) -> text:
+    example query_of(request{method: "GET", path: "/", query: "name=a.png&x=1", body: ""}, "name") is "a.png"
+    example query_of(request{method: "GET", path: "/", query: "", body: ""}, "name") is ""
+    example query_of(request{method: "GET", path: "/", query: "name=Sk%C3%A4rm+1.png", body: ""}, "name") is "Skärm 1.png"
+    edit found = ""
+    loop pair in split(req.query, "&"):
+        kv = split(pair, "=")
+        if length(kv) is 2 and kv[0] is key and found is "":
+            found = percent_decode(replace(kv[1], "+", " "))
+    found
+
+# An app's own file, wherever the app was started from. Shipped, `ui/x.html`
+# sits beside the exe; in development the exe is down in `build/`, so one
+# level up is the same tree. The working directory is the last resort, which
+# is what `orbit run` from the project root gives.
+# no example: depends on where the binary sits - proven by folio
+public define asset(rel: text) -> text uses files:
+    home = path_parent(program_path())
+    beside = "{home}/{rel}"
+    above = "{home}/../{rel}"
+    choose:
+        is_file(beside) then beside
+        is_file(above) then above
+        else rel
+
+# --- the window itself -------------------------------------------------
+# Everything below finds the window by a piece of its TITLE, which is how a
+# page reaches its own window: it names itself, then asks the server. All
+# answer true when that window was found. Windows-only today; elsewhere false.
+external define win_set_topmost(needle: text, on: int) -> int
+external define win_set_opacity(needle: text, percent: int) -> int
+external define win_set_frameless(needle: text, on: int, view_h: int) -> int
+external define win_set_click_through(needle: text, on: int) -> int
+external define win_click_through_on(needle: text) -> int
+external define win_move(needle: text, x: int, y: int) -> int
+external define win_drag(needle: text, phase: int, dx: int, dy: int) -> int
+external define win_drag_room(needle: text, payload: text, url: text, whole: int) -> int
+external define win_command(needle: text, what: text) -> int
+external define win_resize(needle: text, w: int, h: int) -> int
+external define win_ghost(needle: text, rects: text) -> int
+
+# Keep the window above every other window, or let it back down.
+# no example: window state - proven by folio's pin feature
+public define window_on_top(title: text, on: truth) -> truth uses console = win_set_topmost(title, if on then 1 else 0) is 0
+
+# How solid the window is, 10..100. 100 is fully opaque and costs nothing.
+# no example: window state - proven by folio's opacity slider
+public define window_opacity(title: text, percent: number) -> truth uses console = win_set_opacity(title, percent) is 0
+
+# Take the frame off, so the page IS the window - the modern app look. The
+# browser paints its title strip inside the window, so this clips it away at
+# the window level: send `view_h`, the page's own viewport height in device
+# pixels (innerHeight * devicePixelRatio), and everything the browser draws
+# above it stops existing. The page must then draw its own bar and call
+# window_move/minimize/maximize/close from it, and re-ask on every resize -
+# the region is fixed to a size.
+# no example: window state - proven by folio's own top bar
+public define window_frameless(title: text, on: truth, view_h: number) -> truth uses console = win_set_frameless(title, if on then 1 else 0, view_h) is 0
+
+# Let the mouse fall through the window to whatever is under it: a reference
+# board you can paint and click straight through. The keyboard still arrives,
+# so alt-tab back and the page's own keys are the way out - without that, a
+# window that takes no clicks could not be turned off from inside.
+# no example: window state - proven by folio's click-through
+public define window_click_through(title: text, on: truth) -> truth uses console = win_set_click_through(title, if on then 1 else 0) >= 0
+
+# Whether it is clicking through right now - the page asks while it is on,
+# since the way out does not go through the page.
+# no example: window state - proven by folio's click-through
+public define clicks_through(title: text) -> truth uses console = win_click_through_on(title) is 1
+
+# Put the window's top-left corner at x,y in device pixels - a frameless
+# window's bar drags with this. The browser keeps the pointer to itself and
+# will not let us hand the drag to the OS move loop, so the page follows its
+# own pointer and says where the window should be.
+# no example: window state - proven by folio's own top bar
+public define window_move(title: text, x: number, y: number) -> truth uses console = win_move(title, x, y) is 0
+# Drag by deltas from where the window was when the drag began (phase 0 =
+# begin, 1 = move). Reads the window's own rect, so it works where the
+# page's screenX does not (hwnd-hosted extra windows).
+public define window_drag(title: text, phase: number, dx: number, dy: number) -> truth uses console = win_drag(title, phase, dx, dy) is 0
+# Give the window a size (device pixels) and center it on its monitor. The
+# one window verb that starts from the OUTSIDE: a browser app window opens at
+# whatever size its profile last had, and only the OS side can correct that -
+# an installer's first move.
+# no example: window state - proven by the setup stub
+public define window_size(title: text, w: number, h: number) -> truth uses console = win_resize(title, w, h) is 0
+
+# Ghost mode, own windows only: the page hands over the rectangles that stay
+# INTERACTIVE ("x,y,w,h;..." in device pixels, client coords) - everything
+# else is a hole: invisible where the page painted nothing, and clicks fall
+# through to the work underneath. "" turns it off. False on the borrowed
+# Edge window, where holes are impossible - the caller falls back to
+# translucent click-through.
+# no example: window state - proven by folio's ghost mode
+public define window_ghost(title: text, rects: text) -> truth uses console = win_ghost(title, rects) is 0
+
+public define window_minimize(title: text) -> truth uses console = win_command(title, "min") is 0
+# Gone from screen, taskbar and alt-tab, still running - what a summoned
+# window does when it is dismissed. window_show brings it back AND gives it
+# the keyboard, which a plain show does not: Windows hands the foreground to
+# a process that just had input, and a program that summons itself had none.
+public define window_hide(title: text) -> truth uses console = win_command(title, "hide") is 0
+public define window_show(title: text) -> truth uses console = win_command(title, "show") is 0
+
+external define win_hotkey(needle: text, mods: int, key: int) -> int
+external define win_hotkey_taken() -> int
+external define win_hotkey_held() -> int
+external define win_set_toolwindow(needle: text, on: int) -> int
+external define shell_open(path: text) -> int
+external define icon_base64(path: text, size: int) -> text
+
+# Programmets ikon som råa BGRA-pixlar, base64-kodade, `size` x `size`.
+# Shellet får avgöra vilken ikon en genväg har - den kan peka på målets, på
+# en egen, på en mapps. Base64 och inte bytes: en returnerad sträng kopieras
+# ut vid sin NUL, och pixlar är fulla av dem. "" när det inte finns någon.
+public define icon_pixels(path: text, size: number) -> text uses files = icon_base64(path, size)
+
+# Ur aktivitetsfältet, ur alt-tab, ur fönsterlistan. Ett fönster som ropas
+# fram ska finnas när det kallas på och inte annars - det ska inte gå att
+# snubbla in i det. Slår igenom först efter en göm-och-visa.
+public define window_toolwindow(title: text, on: truth) -> truth uses console = win_set_toolwindow(title, if on then 1 else 0) is 0
+
+# A key that reaches this window from anywhere in the OS, even with another
+# program in front. `mods` is alt 1 | ctrl 2 | shift 4 | win 8, `key` a
+# virtual key code (space is 32). The window raises ITSELF when it fires -
+# only the window's own message handler is allowed the foreground - so the
+# program learns about it afterwards, by asking.
+public define window_hotkey(title: text, mods: number, key: number) -> truth uses console = win_hotkey(title, mods, key) is 0
+# True once per press. Ask on your own schedule; the answer is never repeated.
+public define hotkey_taken() -> truth uses console = win_hotkey_taken() is 1
+# Är tangenten vår just nu? Registreringen misslyckas tyst när någon annan
+# håller kombinationen, och då är "inget händer" omöjligt att skilja från en
+# bugg någon annanstans. Fråga i stället för att gissa.
+public define hotkey_held() -> truth uses console = win_hotkey_held() is 1
+# Open what the shell would open: a shortcut, a folder, a document, a URL.
+# run_command cannot start a .lnk, and the start menu is nothing but those.
+public define open_with_shell(path: text) -> truth uses console = shell_open(path) is 0
+public define window_maximize(title: text) -> truth uses console = win_command(title, "max") is 0
+public define app_close(title: text) -> truth uses console = win_command(title, "close") is 0
+
+# --- the standard bar --------------------------------------------------
+# Tauri-style configuration, one call in main():
+#
+#     app_bar()
+#
+# and every html page the routes serve gets the orb's window bar injected:
+# frameless window, a transparent strip that blurs in on hover, drag to move,
+# double-click to maximize, min/max/close. The page needs NOTHING - no html,
+# no css, no js - but keeps control: colors follow --bar-ink/--bar-bg/--bar-btn
+# if the page defines them, and app buttons can be appended into #bar-tools.
+# An app with its own bar (folio) simply does not call this.
+# The server side of the seam is still the /api/window route.
+public define app_bar():
+    slot_set("app:bar", "1")
+
+define bar_enabled() -> truth:
+    slot_has("app:bar") and slot_get("app:bar") is "1"
+
+# The bar itself. Lives here as text so a packaged exe carries it with no
+# asset file to ship; served at /orb/bar.js, injected after the page's html.
+define bar_js() -> text:
+    edit js = "(() => \{\n"
+    js = js + "// Bara i fönstret APPEN öppnade (markerat #own-window av open_app_window):\n"
+    js = js + "// i en vanlig browserflik vore baren dubbel krom, och fönsterverben\n"
+    js = js + "// (som söker på TITELN) skulle kunna klippa fel fönster.\n"
+    js = js + "if (location.hash !== '#own-window') return;\n"
+    js = js + "if (document.getElementById('bar')) return;\n"
+    js = js + "const css = '#bar\{position:fixed;top:0;left:var(--bar-left,0);right:0;height:36px;display:flex;align-items:center;gap:10px;padding:0 6px 0 14px;z-index:2147483647;color:var(--bar-ink,inherit);opacity:0;transition:opacity .18s;user-select:none;-webkit-user-select:none\}' +\n"
+    js = js + "// Skuggan är ett eget helbreddslager UNDER baren: baren själv börjar\n"
+    js = js + "// vid --bar-left (appens egna topbar-yta är klickbar), men skuggan ska\n"
+    js = js + "// gå från kant till kant så remsan läses som EN bar.\n"
+    js = js + "'#bar-shade\{position:fixed;top:0;left:0;right:0;height:36px;z-index:2147483645;opacity:0;transition:opacity .18s;pointer-events:none;background:var(--bar-bg,rgba(0,0,0,.28));backdrop-filter:blur(16px)\}' +\n"
+    js = js + "'#bar:hover\{opacity:1\}' +\n"
+    js = js + "'#bar:hover + #bar-shade\{opacity:1\}' +\n"
+    js = js + "'#bar-tools\{display:flex;align-items:center;gap:6px;margin-left:auto\}' +\n"
+    js = js + "'#bar button\{all:unset;width:36px;height:26px;display:grid;place-items:center;border-radius:6px;font:13px/1 system-ui,sans-serif;opacity:.75\}' +\n"
+    js = js + "'#bar button:hover\{background:var(--bar-btn,rgba(255,255,255,.14));opacity:1\}' +\n"
+    js = js + "'#bar button svg\{display:block\}' +\n"
+    js = js + "'#bar #bar-pin.on\{background:var(--bar-btn,rgba(255,255,255,.14));color:var(--bar-accent,inherit);opacity:1\}' +\n"
+    js = js + "'#bar #bar-close:hover\{background:#e81123;color:#fff\}';\n"
+    js = js + "const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);\n"
+    js = js + "const bar = document.createElement('div'); bar.id = 'bar';\n"
+    js = js + "const ic = d => '<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" width=\"15\" height=\"15\">' + d + '</svg>';\n"
+    js = js + "bar.innerHTML = '<span id=bar-tools></span><button id=bar-pin title=\"alltid överst\"></button><button id=bar-min></button><button id=bar-max></button><button id=bar-close></button>';\n"
+    js = js + "bar.querySelector('#bar-pin').innerHTML = ic('<path d=\"M5 3h14\"/><path d=\"m18 13-6-6-6 6\"/><path d=\"M12 7v14\"/>');\n"
+    js = js + "bar.querySelector('#bar-min').innerHTML = ic('<path d=\"M5 12h14\"/>');\n"
+    js = js + "bar.querySelector('#bar-max').innerHTML = ic('<rect x=\"4\" y=\"4\" width=\"16\" height=\"16\" rx=\"2\"/>');\n"
+    js = js + "bar.querySelector('#bar-close').innerHTML = ic('<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>');\n"
+    js = js + "document.body.appendChild(bar);\n"
+    js = js + "const shade = document.createElement('div'); shade.id = 'bar-shade'; bar.after(shade);\n"
+    js = js + "const win = (what, v) => fetch('/api/window?do=' + what + (v === undefined ? '' : '&v=' + v) + '&t=' + Math.round(innerHeight * devicePixelRatio) + '&title=' + encodeURIComponent(document.title));\n"
+    js = js + "const reclip = async () => \{\n"
+    js = js + "for (let i = 0; i < 15; i++) \{\n"
+    js = js + "const ok = await win('frameless', 1).then(r => r.json()).then(j => j.ok).catch(() => false);\n"
+    js = js + "if (ok) return;\n"
+    js = js + "await new Promise(d => setTimeout(d, 300));\n"
+    js = js + "\}\n"
+    js = js + "\};\n"
+    js = js + "reclip();\n"
+    js = js + "addEventListener('resize', () => \{ win('frameless', 1); \});\n"
+    js = js + "addEventListener('pagehide', () => navigator.sendBeacon('/api/bye'));\n"
+    js = js + "let pinned = false;\n"
+    js = js + "const pin = document.getElementById('bar-pin');\n"
+    js = js + "pin.onclick = () => \{ pinned = !pinned; win('top', pinned ? 1 : 0); pin.classList.toggle('on', pinned); \};\n"
+    js = js + "document.getElementById('bar-min').onclick = () => win('min');\n"
+    js = js + "document.getElementById('bar-max').onclick = () => win('max');\n"
+    js = js + "document.getElementById('bar-close').onclick = () => win('close');\n"
+    js = js + "bar.addEventListener('dblclick', e => \{ if (!e.target.closest('button')) win('max'); \});\n"
+    js = js + "let flying = false;\n"
+    js = js + "bar.addEventListener('pointerdown', e => \{\n"
+    js = js + "if (e.target.closest('button')) return;\n"
+    js = js + "const d = devicePixelRatio, px = e.screenX, py = e.screenY, who = '&title=' + encodeURIComponent(document.title);\n"
+    js = js + "bar.setPointerCapture(e.pointerId);\n"
+    js = js + "fetch('/api/window?do=dragstart' + who);\n"
+    js = js + "const move = ev => \{\n"
+    js = js + "if (flying) return;\n"
+    js = js + "flying = true;\n"
+    js = js + "fetch('/api/window?do=dragto&v=' + Math.round((ev.screenX - px) * d) + '&t=' + Math.round((ev.screenY - py) * d) + who).finally(() => flying = false);\n"
+    js = js + "\};\n"
+    js = js + "const up = () => \{ bar.removeEventListener('pointermove', move); bar.removeEventListener('pointerup', up); \};\n"
+    js = js + "bar.addEventListener('pointermove', move);\n"
+    js = js + "bar.addEventListener('pointerup', up);\n"
+    js = js + "\});\n"
+    js = js + "\})();\n"
+    js
+
+# The one seam between a page and its own window, ready to put in a route
+# list: /api/window?do=<verb>&title=<the page's own title>. `v` is the value
+# the verb takes (on/off, percent, x), `t` the second one (y, or the page's
+# viewport height for the frameless clip). Extracted from folio the day
+# scribe became its second consumer.
+#
+#     route{method: "GET", path: "/api/window", handler: window_api}
+define do_window(title: text, what: text, v: number, t: number) -> truth:
+    choose:
+        what is "top" then window_on_top(title, v is 1)
+        what is "frameless" then window_frameless(title, v is 1, t)
+        what is "opacity" then window_opacity(title, v)
+        what is "through" then window_click_through(title, v is 1)
+        what is "moveto" then window_move(title, v, t)
+        what is "dragstart" then window_drag(title, 0, 0, 0)
+        what is "dragto" then window_drag(title, 1, v, t)
+        what is "min" then window_minimize(title)
+        what is "hide" then window_hide(title)
+        what is "show" then window_show(title)
+        what is "hotkey" then window_hotkey(title, v, t)
+        what is "tool" then window_toolwindow(title, v is 1)
+        what is "max" then window_maximize(title)
+        what is "close" then app_close(title)
+        else false
+
+public define window_api(req: request) -> response:
+    title = query_of(req, "title")
+    what = query_of(req, "do")
+    v = int_from_text(query_of(req, "v"))
+    t = int_from_text(query_of(req, "t"))
+    if what is "ghost":
+        # the rects that stay interactive; "" ends the mode
+        return if window_ghost(title, query_of(req, "r")) then json_of("\{\"ok\":true\}") else json_of("\{\"ok\":false\}")
+    if what is "dragroom":
+        # a room is dragged between our windows: the runtime follows the
+        # pointer from here on (see win_drag_room in the runtime)
+        return if win_drag_room(title, query_of(req, "p"), query_of(req, "u"), int_from_text(query_of(req, "w"))) is 0 then json_of("\{\"ok\":true\}") else json_of("\{\"ok\":false\}")
+    if what is "state":
+        # the one question the page cannot answer itself: while the window is
+        # clicking through, it is the keyboard that turns it off, not the page
+        return if clicks_through(title) then json_of("\{\"through\":true\}") else json_of("\{\"through\":false\}")
+    done = do_window(title, what, v, t)
+    if done then json_of("\{\"ok\":true\}") else json_of("\{\"ok\":false\}")
+
+# --- Tests ---
+
+define test_a_status_is_told_as_it_is():
+    loop code in [200, 201, 204, 302, 400, 401, 403, 404, 409, 418, 500, 503]: require starts_with(status_line(code), "HTTP/1.1 {code} ")
+    # What is no status at all is a fault of the program.
+    require starts_with(status_line(0), "HTTP/1.1 500 ") and starts_with(status_line(1000), "HTTP/1.1 500 ")
+
+define test_each_kind_of_file_is_told_as_it_is():
+    kinds = {"css": "text/css", "js": "text/javascript", "json": "application/json", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "svg": "image/svg+xml", "ico": "image/x-icon", "woff2": "font/woff2", "ttf": "font/ttf", "wasm": "application/wasm"}
+    loop ending, kind in kinds: require mime_of("/a/b.{ending}") is kind
+    require mime_of("/a/b") is "application/octet-stream"

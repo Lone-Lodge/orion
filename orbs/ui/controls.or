@@ -1,0 +1,222 @@
+# controls - what programs and tools show, ready made from the parts in `ui`.
+#
+#   Heading  data_table  Twig  tree_view
+#   page_row  crumbs  stages
+#   dialog  note_box  tag  tag_with_cross  labelled  empty_box  skeleton
+#
+#   data_table(g.ui, "people", [heading("Name"), heading("Age", wide: 80, right: true)], length(g.people),
+#       (row: number, column: number) -> Part<Wish>: cell_of(g, row, column), sort_by, chosen: g.chosen, press: pick)
+#
+# `ui` has what one writes and chooses in, and how things stand; `widgets` has what games show. Here is what is made of
+# those for everything else. Each is a function from the program's own data to a `Part`, and none of them knows a colour,
+# a font or a word. See README.md.
+
+use math
+
+# ----- Many things -----
+
+# One column of a table. `wide` in points, or 0 to share what is left with the others that have 0. `right` is for numbers.
+public type Heading: says: text, wide: f32, right: truth
+
+public define heading(says: text, wide: f32 = 0, right = false) -> Heading:
+    example heading("Age", wide: 80).wide is 80
+    Heading{says: says, wide: wide, right: right}
+
+# No narrower than this is a column that shares.
+least_column = 130
+
+# A table of any length: only the rows that are seen are made. `cell(row, column)` is what stands there. A press on a heading
+# says `sort_by(column)` and one on a row `press(row)`; the program sorts its own list. `sorted` is the column it is sorted by, below 0
+# for none, and `down` when the last comes first. On a narrow screen it is scrolled sideways.
+public define data_table given wish (ui: Ui, name: text, headings: list of Heading, count: number, cell: function(number, number) -> Part<wish>, sort_by: function(number) -> wish, press: function(number) -> wish, sorted: number = -1, down = false, chosen: number = -1, tall: f32 = 320, step: f32 = 40) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_table_sorts_and_chooses
+    require length(headings) > 0
+    edit least: f32 = 44
+    loop h in headings: least += (if h.wide > 0 then h.wide else least_column) + 12
+    # The list scrolls beside its rows, and the headings stand over them all the same.
+    aside: list of Part<wish> = if count * step > tall then [gap(12)] else []
+    tops = loop c, h in headings:
+        sign: list of Part<wish> = if c is sorted then [toned(icon(if down then "=less" else "=up", 12), accent_tint)] else []
+        says: Part<wish> = small(toned(words(h.says), if c is sorted then accent_tint else quiet_tint))
+        collect in_column(h, quiet(Part{..card([grow(aligned(row(if h.right then sign + [says] else [says] + sign, gap: 4), if h.right then right else left))], sort_by(c)), pad: 0}))
+    lines = (r: number) -> Part<wish>: table_row(headings, r, cell, press(r), r is chosen)
+    sideways("{name} table", column([
+        padded(row(tops + aside, gap: 12), 6, 0),
+        divider(),
+        long_list(ui, name, count, lines, wide: least, tall: min(tall, max(step, count * step)), step: step)
+    ], gap: 0), wide: least)
+
+define table_row given wish (headings: list of Heading, r: number, cell: function(number, number) -> Part<wish>, press: wish, on: truth) -> Part<wish>:
+    cells = loop c, h in headings:
+        here = cell(r, c)
+        collect in_column(h, if h.right then aligned(row([here]), right) else here)
+    quiet(Part{..card([grow(row(cells, gap: 12))], press, on: on), pad: 6})
+
+define in_column given wish (h: Heading, p: Part<wish>) -> Part<wish>:
+    if h.wide > 0 then broad(p, h.wide) else grow(column([tinted(patch(least_column, 0), vec4(0, 0, 0, 0)), p], gap: 0), least: least_column)
+
+# A thing in a tree and what is in it. `name` tells it from others that say the same.
+public type Twig: name: text, says: text, inside: list of Twig
+
+# Folders in folders. A press on a thing without anything in it says `press(name)`; the others fold, and the orb `ui`
+# remembers which are open. `open` is how many levels are open at first.
+public define tree_view given wish (twigs: list of Twig, press: function(text) -> wish, chosen: text = "", open: number = 1) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_tree_folds
+    inside = loop t in twigs: collect twig_part(t, press, chosen, open)
+    column(inside, gap: 0)
+
+define twig_part given wish (t: Twig, press: function(text) -> wish, chosen: text, open: number) -> Part<wish>:
+    if length(t.inside) > 0: return foldout(t.says, [tree_view(t.inside, press, chosen: chosen, open: open - 1)], open: open > 0, name: "tree {t.name}")
+    quiet(Part{..card([grow(row([gap(14), grow(words(t.says))], gap: 6))], press(t.name), on: t.name is chosen), pad: 4})
+
+# ----- Where one is -----
+
+# Pages by number, with dots where many are left out. `at` is the one that is shown, the first is 0.
+public define page_row given wish (at: number, count: number, turn_to: function(number) -> wish) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_pages_leave_out_the_middle
+    require count > 0 and at >= 0 and at < count
+    edit out: list of Part<wish> = [off(quiet(Part{..card([icon("=fewer", 16)], turn_to(max(0, at - 1))), pad: 8}), at is 0)]
+    edit before = -1
+    loop n in shown_pages(at, count):
+        if n - before > 1: out = append(out, toned(words("…"), quiet_tint))
+        out = append(out, quiet(Part{..card([words("{n + 1}")], turn_to(n), on: n is at), pad: 8}))
+        before = n
+    row(append(out, off(quiet(Part{..card([icon("=more", 16)], turn_to(min(count - 1, at + 1))), pad: 8}), at is count - 1)), gap: 6)
+
+# The first, the last and those around the one that is shown.
+define shown_pages(at: number, count: number) -> list of number:
+    edit out: list of number = []
+    loop n in 0 until count:
+        if n is 0 or n is count - 1 or abs(n - at) < 2 or count < 8: out = append(out, n)
+    out
+
+# The way here, each a link back but the last.
+public define crumbs given wish (names: list of text, go_to: function(number) -> wish) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_the_way_back
+    edit out: list of Part<wish> = []
+    loop n, says in names:
+        if n > 0: out = append(out, toned(icon("=more", 12), quiet_tint))
+        out = append(out, if n is length(names) - 1 then words(says) else word_link(says, go_to(n)))
+    row(out, gap: 6)
+
+# How far one has come in something with several parts: those that are done are ticked.
+public define stages given wish (names: list of text, at: number) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_the_way_back
+    edit out: list of Part<wish> = []
+    loop n, says in names:
+        if n > 0: out = append(out, toned(patch(18, 1), quiet_tint))
+        mark: Part<wish> = if n < at then toned(icon("=tick", 16), good_tint) else toned(patch(10, 10, 5, filled: n is at), if n is at then accent_tint else quiet_tint)
+        out = append(out, row([mark, if n is at then words(says) else toned(words(says), quiet_tint)], gap: 6))
+    row(out, gap: 10)
+
+# ----- What is said -----
+
+# A window that has to be answered: what it is about, anything, and its buttons at the lower right with the likely one last.
+public define dialog given wish (says: text, inside: list of Part<wish>, answers: list of Part<wish>, back: list of wish = [], wide: f32 = 420) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_said
+    menu([in_bold(sized(words(says), 20))] + inside + [gap(4), aligned(row(answers), right)], back: back, wide: wide)
+
+# Something one should know, with a stripe of the colour that says what kind it is.
+public define note_box given wish (says: text, more: text = "", tint: Tint = accent_tint) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_said
+    under: list of Part<wish> = if more is "" then [] else [small(toned(words(more), quiet_tint))]
+    panel([row([toned(patch(3, if more is "" then 22 else 42, 1.5), tint), grow(column([words(says)] + under, gap: 2))], gap: 12)])
+
+# A word on a ground of its own: what kind something is.
+public define tag given wish (says: text, tint: Tint = quiet_tint) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_said
+    row([toned(patch(7, 7, 3.5), tint), small(words(says))], gap: 6)
+
+# One that can be taken away: what is searched for, or who a letter is to.
+public define tag_with_cross given wish (says: text, away: wish) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_said
+    Part{..card([row([small(words(says)), toned(icon("=cross", 12), quiet_tint)], gap: 6)], away), pad: 6}
+
+# A name, and anything beside it, for what has no name of its own. It goes below when there is no room.
+public define labelled given wish (says: text, p: Part<wish>, wide: f32 = 120) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_said
+    row([broad(toned(words(says), quiet_tint), wide), grow(p, least: 160)])
+
+# There is nothing here yet, and this is what to do about it.
+public define empty_box given wish (says: text, more: text, answers: list of Part<wish>) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_said
+    aligned(column([gap(16), centred(words(says)), centred(small(toned(words(more), quiet_tint)))] + answers + [gap(16)]), centre)
+
+# Grey lines where text is on its way, so that nothing jumps when it comes.
+public define skeleton given wish (rows: number, wide: f32 = 240) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_said
+    require rows > 0
+    aligned(column(loop n in 0 until rows: collect patch(if n is rows - 1 then wide * 0.6 else wide, 12, 4), gap: 8), left)
+
+# ----- Tests (`orbit test` runs these) -----
+
+type ControlsWish: by(number), turn_page(number), look_at(text), agree, refuse
+
+define seen(edit ui: Ui, view: Part<ControlsWish>, wide: number, times: number):
+    loop _i in 0 until times: _ = ask(edit ui, Screen{width: wide, height: 700, scale: 1, time: 0, step: 0.1, events: [], down: [], mouse_x: 0, mouse_y: 0}, view)
+
+define people_table(ui: Ui) -> Part<ControlsWish>:
+    data_table(ui, "people", [heading("Name"), heading("Age", wide: 70, right: true)], 5000, (r: number, c: number) -> Part<ControlsWish>: words(if c is 0 then "Person {r}" else "{r % 90}"), (c: number) -> ControlsWish: by(c), (r: number) -> ControlsWish: turn_page(r), sorted: 1, chosen: 2)
+
+define test_a_table_sorts_and_chooses():
+    edit ui = new_ui()
+    seen(edit ui, panel([people_table(ui)], wide: 500), 700, 2)
+    told = read_out(people_table(ui))
+    require contains(told, "button Person 2 2, chosen") and not contains(told, "Person 100")
+    choose press(people_table(ui), "Age"):
+        ok(d) then:
+            require d.what is by(1)
+        error(_why) then:
+            require false
+    # The numbers of a column end where its heading ends.
+    choose place_of(ui, "Person 3 3"):
+        some(p) then:
+            require p.x > 300 and p.x < 400
+        none then:
+            require false
+    require cut_short(ui) is []
+
+define test_a_tree_folds():
+    edit ui = new_ui()
+    view = tree_view([Twig{name: "a", says: "Models", inside: [Twig{name: "b", says: "Oak", inside: []}, Twig{name: "c", says: "Old", inside: [Twig{name: "d", says: "Elm", inside: []}]}]}], (name: text) -> ControlsWish: look_at(name), chosen: "b")
+    seen(edit ui, panel([view]), 700, 2)
+    require place_of(ui, "Oak") is not none and place_of(ui, "Elm") is none
+    choose press(view, "Oak"):
+        ok(d) then:
+            require d.what is look_at("b")
+        error(_why) then:
+            require false
+
+define test_pages_leave_out_the_middle():
+    require shown_pages(9, 20) is [0, 8, 9, 10, 19] and shown_pages(0, 5) is [0, 1, 2, 3, 4]
+    view = page_row(9, 20, (n: number) -> ControlsWish: turn_page(n))
+    require contains(read_out(view), "button 10, chosen")
+    choose press(view, "11"):
+        ok(d) then:
+            require d.what is turn_page(10)
+        error(_why) then:
+            require false
+
+define test_the_way_back():
+    view = crumbs(["Home", "Games", "Island"], (n: number) -> ControlsWish: turn_page(n))
+    require contains(read_out(view), "link Home\nlink Games\nIsland")
+    done: Part<ControlsWish> = stages(["Name", "Look", "Done"], 1)
+    require contains(read_out(done), "Name\nLook\nDone")
+
+define test_what_is_said():
+    edit ui = new_ui()
+    view = screen([
+        pinned(top_left, column([note_box("Saved", more: "In the folder of the game", tint: good_tint), tag("New"), tag_with_cross("wolves", refuse), skeleton(3)], wide: 260)),
+        dialog("Leave?", [labelled("Name", field("", "Bo", agree)), empty_box("No games yet", "They come here", [])], [button("No", refuse), button("Yes", agree, main: true)], back: [refuse])
+    ])
+    seen(edit ui, view, 360, 2)
+    require cut_short(ui) is []
+    choose place_of(ui, "No"):
+        some(p) then:
+            choose place_of(ui, "Yes"):
+                some(q) then:
+                    require q.x > p.x and q.x > 220 and p.y is q.y
+                none then:
+                    require false
+        none then:
+            require false

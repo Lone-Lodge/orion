@@ -65,7 +65,7 @@ när det behövs, och flera i rad frågas i tur och ordning: `mitt(x) or ditt(x)
 `if let some(hjälte) = find(namn): läk(edit hjälte)` gör något bara när det finns en, och tar ut den. Skriv det i stället för
 ett `choose` där den andra grenen inte gör något. `else` går bra efter, och det går lika bra med `ok(v)`, `error(varför)` och egna val.
 
-Funktionerna ÖVER dem (`unwrap_or`, `is_some`, `err_msg`) ligger kvar bakom `use option` / `use result`.
+Funktionerna över dem (`is_some`, `unwrap_or`, `err_msg`) finns också utan `use`, i `core`.
 
 En tables **element är dess nyckel**. `table of T` säger vad värdena är, precis som
 `list of T` säger vad elementen är. En **bar `table` vägrar `t[k]`**: den gissade `text`,
@@ -411,7 +411,7 @@ define work() -> text:
 - `shader_of(f)` gör en vanlig funktion till en shader för grafikkortet, och svarar med den
   som en `text` som orben `gpu` tar emot: `look(shader_of(place), shader_of(paint))`. Det
   kortet inte kan (texter, tabeller, nya listor, utskrift, rekursion) vägras när programmet
-  byggs. Hur de skrivs står i `orbs/shader/README.md`.
+  byggs. Hur de skrivs står i `orbs/gpu/docs/shader.md`.
 - Konvertering. **Ett `as` byter TYP, en funktion väljer REPRESENTATION:**
   `x as text`, `"7" as number`, `x as u8`. `to_whole(x)` / `to_real(x)` när du måste
   bestämma helt eller reellt själv. `int` och `float` går inte att skriva - kompilatorn
@@ -453,8 +453,8 @@ av reglerna vad som hjälper ligger i `ai`, med små neurala nät som lär sig m
 på tusentals. Där finns också `tester`, som spelar tusentals världar utan bild och säger om det du hoppas på håller.
 Spel i planet ritas med `flat`, ljus och mark också. Flaggor, segel, mantlar, gelé, plåt som bucklas och lera som
 tar avtryck finns i `cloth`. Hår, muskler under huden och ansikten som ser, känner och pratar finns i `people`, med
-rösten från `sound`. `sculpt` smälter ihop klumpar till en slät form, och `terrain` har berg som formas för hand och hela land.
-Flera spelare i samma värld går genom `players`: var och en skickar bara vad händerna gör.
+rösten från `sound`. `math` smälter ihop klumpar till en slät form, och `terrain` har berg som formas för hand och hela land.
+Flera spelare i samma värld går genom `multiplayer`: var och en skickar bara vad händerna gör.
 
 En lista av en egen typ med bara tal, `truth` och enkla enum i ligger tätt, post efter post,
 i samma ordning som en C-struct. Den kan lämnas till ett grafikkort som den är. Ett varv
@@ -466,7 +466,7 @@ ordet en främmande ABI, och den tar en int oavsett vad Orion tycker.
 
 ## Data i egna filer
 
-Inställningar och scener skrivs som Orion-text utan kod i (`config`-orben), och prövas mot en typ:
+Inställningar och scener skrivs som Orion-text utan kod i (`data`-orben), och prövas mot en typ:
 
 ```python
 type Lamp: at: Vec3, model: text, reach: f32
@@ -479,9 +479,9 @@ choose config_from("lamp.config") as result Lamp:   # läses när programmet kö
 
 `embed "bark.jpg"` lägger filens innehåll i programmet, som en text. `embed beside "bark.jpg"` gör det inte:
 filen läggs i mappen `beside` bredvid det som byggs, och svaret är sökvägen dit. Programmet blir litet och startar
-fort, och hämtar filen med `want` i `assets` eller genom `stream` när den behövs. Det går lika till i ett program som i en sida.
+fort, och hämtar filen med `want` i `assets` när den behövs. Det går lika till i ett program som i en sida.
 
-Orben `mirror` läser en typ åt andra hållet: `fields_of(monster)` ger namn, typ och värde för varje fält, och
+Orben `data` läser också en typ åt andra hållet: `fields_of(monster)` ger namn, typ och värde för varje fält, och
 `change_at(edit game, "monsters[3].hp", "40")` ändrar ett av dem. Kompilatorn skriver vägen in i de typer som någon
 frågar om, och inget för de andra.
 
@@ -489,8 +489,8 @@ frågar om, och inget för de andra.
 vilket värde som helst så. Ett objekt får säga mer än typen frågar efter, `null` är `none` och `"red"` är valet `red`.
 
 `text as result T` läser både text och det som `pack(värde)` ger. En fil kan ha mallar och saker
-i saker (`template lamp:`, `lamp by_door:`, `change`, `remove`); `scene`-orben ställer dem i en
-`world` och ändrar dem medan spelet går. Formen står i `orbs/config/README.md`.
+i saker (`template lamp:`, `lamp by_door:`, `change`, `remove`); `world`-orben ställer dem i en
+`world` och ändrar dem medan spelet går. Formen står i `orbs/data/docs/config.md`.
 
 ## Komponenter, händelser och system
 
@@ -538,7 +538,7 @@ panel score:
 ```
 
 Där läses alla `singleton` med liten bokstav, `now`, `view` och `all(life, at)`. `each = item in bag.items` ger en för varje, och
-`template buys like button:` är en del att använda igen. Alla delar står i [`orbs/ui/README.md`](../orbs/ui/README.md).
+`template buys like button:` är en del att använda igen. Alla delar står i [`orbs/ui/docs/ui.md`](../orbs/ui/docs/ui.md).
 
 Programmet får typen `Game`, ett vanligt värde med allt i, och `new_game()`, `step(edit g)`, `spawn_now(edit g, Entity{...})`,
 `entity_now(g, id)` och `enable(edit g, "poison", false)`. Ett spel med `use engine` har inget `main` och behöver inget av det.
@@ -580,8 +580,8 @@ kan `vec3(1, 2, 3)` hitta `vec3` utan `use math`. Ett funktionsnamn som skickas 
 värde, till exempel `button{press: jump}`, hämtar ingen orb: skriv `use` för den, om filen
 inte redan använder den.
 
-Om två orbar exporterar samma namn gissar Orion inte. Säg vilken med `use scene (Scene)`.
-Listan säger bara vem som menas. Annat ur `scene` hittas som om den inte fanns.
+Om två orbar exporterar samma namn gissar Orion inte. Säg vilken med `use world (Scene)`.
+Listan säger bara vem som menas. Annat ur `world` hittas som om den inte fanns.
 
 Ett anrop i ett **interpolationshål** räknas. Lexern ger en enda strängtoken för
 `"{min(3, 7)}"`, så hålets namn syntes inte förut: samma rad med och utan hål gav två
@@ -597,8 +597,8 @@ de nära hämtas åt dig.
 
 **Namnen är orbens egna.** Två orbar får ha var sin funktion, typ, variant eller konstant med
 samma namn, och en orb ser aldrig programmets. Menar du en av två utifrån säger du vilken:
-`use scene (Scene)`, eller, när samma fil behöver båda, `scene.Scene` och `stage.Scene` där
-typen står: `a: scene.Scene`, `stage.Scene{...}`, `scene.load(...)`, `scene.WIDTH`. Det kräver `use` av
+`use world (Scene)`, eller, när samma fil behöver båda, `world.Scene` och `stage.Scene` där
+typen står: `a: world.Scene`, `stage.Scene{...}`, `world.load(...)`, `world.WIDTH`. Det kräver `use` av
 orben. Ett värde som heter som orben går före.
 
 Kvar för `use`: svara på **vilken** av två orbar som exporterar samma namn.

@@ -58,7 +58,7 @@ define cmb_adder() -> fn:
     fn(n): n + k
 ORION
 
-feat generic "iter" 4 "length(keep(cmb_words(), cmb_is_long)[0])" <<'ORION'
+feat generic "" 4 "length(keep(cmb_words(), cmb_is_long)[0])" <<'ORION'
 define cmb_words() -> [text]:
     ["aa", "bbbb", "cc"]
 
@@ -96,7 +96,7 @@ handle CmbAsk.n(x: number) -> number:
     resume(x)
 ORION
 
-feat task "async" 12 "await(spawn(cmb_worker, 4))" <<'ORION'
+feat task "tasks" 12 "await(spawn(cmb_worker, 4))" <<'ORION'
 define cmb_worker(n: number) -> number:
     edit total = 0
     loop i in 0..<n:

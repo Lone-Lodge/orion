@@ -200,6 +200,27 @@ ask undo > /dev/null || wrong "what was changed before the code did cannot be un
 until_said "high = 1005" see water || wrong "the undone change is not in the game"
 [ "$(ask stop)" = "version 2" ] || wrong "the new tide does not run"
 wait "$game" || wrong "the tide did not end well"
-cd ..
-[ "$fail" = 0 ] && echo "  bridge: green" || cat code/out.txt
+
+# Only the orbs that the game is built from are watched: another project in the same workspace is nothing to it.
+cd ..; mkdir -p space/game space/ours/orbs/tune_words space/theirs/orbs; touch space/.orbit
+printf 'public define last_words() -> text: "one"\n' > space/ours/orbs/tune_words/lib.or
+printf 'name = "game"\n[orbs]\ntune_words = "*"\n' > space/game/Orbit.toml
+sed 's/answer(edit live, question, ok("version 2"))/answer(edit live, question, ok(last_words()))/; 1i use tune_words' code/tide.or > space/game/tide.or
+cp code/tide.scene space/game; cd space/game || exit 1
+"$ORBIT" run tide.or > ../../space.txt 2>&1 & game=$!
+until_said "going" state || wrong "the game in a workspace does not answer"
+tide_is 2 || wrong "the fast version of the game in a workspace never came"
+for _i in $(seq 100); do ls build/live/tide_stay/*/made_of > /dev/null 2>&1 && break; sleep 0.1; done
+sleep 1
+mkdir ../theirs/orbs/other; echo 'public define other() -> number: 1' > ../theirs/orbs/other/lib.or
+mkdir ../ours/orbs/unused; echo 'public define unused() -> number: 1' > ../ours/orbs/unused/lib.or
+sleep 3
+[ ! -f build/live/tide/v1.said ] || wrong "an orb that the game does not use built it anew"
+sed -i.old 's/"one"/"two"/' ../ours/orbs/tune_words/lib.or
+tide_is 4 || wrong "a change in an orb of the game never came into it"
+until_said "going" state
+[ "$(ask stop)" = "two" ] || wrong "the changed orb does not run"
+wait "$game" || wrong "the game in a workspace did not end well"
+cd ../..
+[ "$fail" = 0 ] && echo "  bridge: green" || cat code/out.txt space.txt
 exit "$fail"

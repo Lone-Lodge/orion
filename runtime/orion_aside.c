@@ -1,5 +1,5 @@
 /* orion_aside.c - work done aside, on another core, while the program goes on
- * (orbs/aside). Included by orion_rt.c.
+ * (orbs/tasks). Included by orion_rt.c.
  *
  * Counts are plain numbers, so no two threads may hold the same value. What a job
  * needs is therefore copied into a letter, and so is what comes of it. The helper has
@@ -181,7 +181,7 @@ static long long sheet_of(heap_head *cell) {
     return at;
 }
 
-/* What a helper makes for the graphics card lies there first when the program puts it there (orbs/soon). Its number is known
+/* What a helper makes for the graphics card lies there first when the program puts it there (orbs/gpu). Its number is known
  * at once, and a value like this stands for it: the program's copy of that is the one that gives it back. */
 #define STANDS_LATER 0x5AFE5AFE5AFE5AFFLL
 static int stands_later(const heap_head *cell) {
@@ -552,7 +552,7 @@ typedef struct { letter asked, answer; int state, own, quiet; long long turn; } 
 static job *jobs = NULL;
 static long long jobs_room = 0, jobs_turn = 0;
 
-/* Workers (`worker` in orbs/aside): each keeps something of its own in a slot, and does what it is asked to with that. Their loops
+/* Workers (`worker` in orbs/tasks): each keeps something of its own in a slot, and does what it is asked to with that. Their loops
  * run on all cores, beside those of the program. When there are more of them than threads some share one. A worker has the number
  * `n << WORKER_BITS | which thread`. */
 #define WORKER_BITS 8

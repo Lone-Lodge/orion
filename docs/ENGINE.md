@@ -131,14 +131,14 @@ panel lost:
 
 It reads singletons by their names in small letters, `now`, `view` and `all(life, at)`. A system hears the event, and what a slider, a
 toggle, a choice or a field says is in it: `event Louder: value: f32 = 0`, and in the same way `on`, `pick` and `written`, and `dragged` for what is dropped somewhere. All the parts,
-and what they can have, are in [`ui`](../orbs/ui/README.md).
+and what they can have, are in [`ui`](../orbs/ui/docs/ui.md).
 
 **What the one who plays may choose** is said by a system too, `-> list of Setting`. It is in the menu under Settings, is kept on that
 computer, and holds in every game that is begun or opened. This is a whole one, in `comfort.or`, in the game with `use comfort`:
 
 ```orion
 use engine
-use widgets
+use ui
 use world
 
 singleton Comfort: shake: f32 = 1, blood: truth = true
@@ -157,7 +157,7 @@ in it: one that is not there comes by being said. `also` shows the same one in a
 steered: a rule that one could cheat with belongs to the game. An orb brings its own in a file that begins `with engine`, as `character` has them for the mouse and the camera.
 
 The engine's own rows are there without a word: the picture, its light one by one, every group that a sound is played in (`play(.., group: "music")`), and less
-shaking and flashes for a game whose camera shakes or whose sky has lightning. What else shakes or flashes asks [`gentle`](../orbs/gentle/README.md) how much is wanted.
+shaking and flashes for a game whose camera shakes or whose sky has lightning. What else shakes or flashes asks [`gentle`](../orbs/window/docs/gentle.md) how much is wanted.
 
 **How much there is of something** follows the level that is chosen, Low, Medium, High or Epic, with one line where it is used:
 
@@ -186,8 +186,8 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `materials()` | what the things of the scene can be made of |
 | `before_start()` | done once, before there is a window. It takes the place of a kit's own: with `use town` say `build_with(..)` in it too |
 | `ways_to_begin()` | what is under "New" in the menu: `[WayToBegin{name: "Winter", sends: [send(Season{at: 2})]}]` |
-| `loading_screen()` | what is seen until all is there, a `LoadingScreen` of [`loading`](../orbs/loading/README.md) |
-| `menu_places()` | pages of their own in the menu: `[mod_page("Coins", rules)]` with `use modmenu` is the page where the player turns mods on and finds more. See [`modmenu`](../orbs/modmenu/README.md) |
+| `loading_screen()` | what is seen until all is there, a `LoadingScreen` of [`loading`](../orbs/ui/docs/loading.md) |
+| `menu_places()` | pages of their own in the menu: `[mod_page("Coins", rules)]` with `use mods` is the page where the player turns mods on and finds more. See [`modmenu`](../orbs/mods/docs/modmenu.md) |
 | `editor_tools()` | tools of the game's own under F1, as in [`editor`](../orbs/editor/README.md) |
 | `kept_changes()` | what a game kept by an older version does not know of |
 | `own_picture(edit r, g, seen)` | what is drawn in place of the scene: `some(OwnPicture{seen: view, copies: rows})` for a world with a sky and fog of its own, as `games/darkwood` does |
@@ -271,7 +271,7 @@ With an `Orbit.toml` there, `use heroes` takes in `heroes.or` from the same fold
 - A file may not be called what an orb is called. The compiler says so.
 
 Several people work on it with `git`: a new project has a `.gitignore`, and changes to the same scene are joined
-[thing by thing](../orbs/merge/README.md). On a computer without a screen `orbit test` and `orbit package` do the same as elsewhere, so a server
+[thing by thing](../orbs/bridge/docs/merge.md). On a computer without a screen `orbit test` and `orbit package` do the same as elsewhere, so a server
 can test each change and make the finished game.
 
 ## What others do, and what we do
