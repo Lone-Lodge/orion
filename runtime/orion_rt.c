@@ -3445,7 +3445,9 @@ static long long orion_sched_drive(int until_idx) {
     long long switches = 0;
     for (;;) {
         if (until_idx >= 0 && orion_tasks[until_idx].state == 3) break;
-        orion_sched_wake_due();
+        /* Asked once a round: asked again below, one that became due just then was ready
+         * and nobody knew, and it stood until a socket's whole wait was out. */
+        long long wait = orion_sched_wake_due();
         int ran = 0;
         for (int i = 0; i < ORION_MAX_TASKS; i++) {
             if (orion_tasks[i].state != 1) continue;
@@ -3458,7 +3460,6 @@ static long long orion_sched_drive(int until_idx) {
             if (until_idx >= 0 && orion_tasks[until_idx].state == 3) break;
         }
         if (!ran) {
-            long long wait = orion_sched_wake_due();
             long long io = orion_sched_io_soonest();
             long long pr = orion_sched_proc_soonest();
             /* nothing runnable, no timers, nothing parked on: stop */
@@ -3584,7 +3585,9 @@ static long long orion_sched_drive(int until_idx) {
     long long switches = 0;
     for (;;) {
         if (until_idx >= 0 && orion_tasks[until_idx].state == 3) break;
-        orion_sched_wake_due();
+        /* Asked once a round: asked again below, one that became due just then was ready
+         * and nobody knew, and it stood until a socket's whole wait was out. */
+        long long wait = orion_sched_wake_due();
         int ran = 0;
         for (int i = 0; i < ORION_MAX_TASKS; i++) {
             if (orion_tasks[i].state != 1) continue;
@@ -3597,7 +3600,6 @@ static long long orion_sched_drive(int until_idx) {
             if (until_idx >= 0 && orion_tasks[until_idx].state == 3) break;
         }
         if (!ran) {
-            long long wait = orion_sched_wake_due();
             long long io = orion_sched_io_soonest();
             long long pr = orion_sched_proc_soonest();
             /* nothing runnable, no timers, nothing parked on: stop.
