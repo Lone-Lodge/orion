@@ -64,7 +64,7 @@ APP="$WORK/app"; mkdir -p "$APP/src"
 cat > "$APP/Orbit.toml" <<EOF
 name = "app"
 [deps]
-os = "path:$(np "$ROOT")/orbs/os"
+os = "path:$(np "$ROOT")/orbs/files"
 apkg = "git:$(np "$APKG")"
 bpkg = "git:$(np "$BPKG")@v1"
 EOF

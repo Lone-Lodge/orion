@@ -1,0 +1,354 @@
+# mcp - Claude and other AI tools in the game that runs here, over the Model Context Protocol.
+#
+#   mcp_serve    `orbit mcp`: answers what comes in, a line for each, until there is no more
+#   mcp_answer   what one line is answered
+#   McpDesk      the port of the game, and how a game is started
+#
+# Everything here is a question to orbs/bridge, so a game that is handed to others hears none of it.
+#
+# TRAP: what is printed is the protocol. Anything else said on the way out breaks it. See README.md.
+
+use data
+use files
+use images
+
+external define orion_stdout_write(s: text) -> int
+
+# `orbit` is the program that starts a game. `job` is the game that was started from here, or -1, and `log` what it says.
+# `has_answered` is that a game was there when it was last asked.
+public type McpDesk: port: number, orbit: text, job: number = -1, log: text = "", has_answered: truth = false
+
+# One thing that an AI may ask for. `takes` are its arguments, and `only_looks` that nothing is another afterwards.
+type McpTool: name: text, only_looks: truth, about: text, takes: list of McpField
+type McpField: name: text, kind: text, is_needed: truth, about: text
+
+newest = "2026-07-28"
+# These begin with `initialize`, which the newest has no more.
+older = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+
+# Whoever asks gives up after a minute, so a game that takes longer to build is asked for again.
+start_ms = 45000
+# How long a new version of a game may take to answer after the one before.
+turn_ms = 5000
+# Some programs that ask take no answer over a megabyte, and an AI sees no more in a larger picture.
+widest = 1200
+most_picture = 740000
+
+how = "You are in a game made with Orion Engine, while it runs in a window that a person is watching. The game's scene is a text file; `change`, `add` and `remove` write in that file, and the game follows at once, without starting again. The code follows too: change a .or file, or a .ui file, with your own tools, save it, and the running game takes the new version over in a few seconds; `state` tells what is wrong if it does not build.\n\nLook before you change: `things` and `see` give the scene in words, and `picture` shows it. Take a picture afterwards too, and mend what does not look right. Work in small steps, the largest thing first, so that the person can follow. If a change is refused, read why. Nothing is lost: `undo` takes back a change. Up is y, one unit is a metre, and `at` is from the thing it stands under.\n\nIf no game is running, `start` starts one."
+
+path_is = "the thing's name with those it stands under, as in `house.lamp`"
+
+define mcp_tools() -> list of McpTool: [
+    McpTool{name: "start", only_looks: false, about: "Starts a game in a window on this computer. It takes a while the first time. A game that is running already is left as it is.", takes: [
+        McpField{name: "folder", kind: "string", is_needed: true, about: "the game's folder, written in full"},
+        McpField{name: "file", kind: "string", is_needed: false, about: "the .or file to run, when the folder has no Orbit.toml"}]},
+    McpTool{name: "state", only_looks: true, about: "The step the game is at, whether time goes on, its folder, its scene file, and what is wrong in the scene or the code.", takes: []},
+    McpTool{name: "things", only_looks: true, about: "The names of all things in the scene, or of those under one.", takes: [
+        McpField{name: "path", kind: "string", is_needed: false, about: path_is}]},
+    McpTool{name: "see", only_looks: true, about: "What a thing has in the game right now, and where its file says otherwise.", takes: [
+        McpField{name: "path", kind: "string", is_needed: true, about: path_is}]},
+    McpTool{name: "picture", only_looks: true, about: "What the game shows right now, as a picture. A game that has just begun shows a sign on a dark ground until it is ready: wait, and take another.", takes: [
+        McpField{name: "from", kind: "string", is_needed: false, about: "look from somewhere else first: a thing's path, `above`, `front`, `side`, or six numbers `x y z x y z`, from and at. The person sees it too. `game` gives the game's own eye back"}]},
+    McpTool{name: "change", only_looks: false, about: "Writes one value of a thing in the scene file. The game has it at once.", takes: [
+        McpField{name: "path", kind: "string", is_needed: true, about: path_is},
+        McpField{name: "field", kind: "string", is_needed: true, about: "as in `at` or `light.reach`"},
+        McpField{name: "value", kind: "string", is_needed: true, about: "as it is written in the scene: `9`, `(3, 0, 4)`, `\"red\"`"}]},
+    McpTool{name: "add", only_looks: false, about: "Adds a new thing to the scene.", takes: [
+        McpField{name: "lines", kind: "string", is_needed: true, about: "as they are written in the scene: `thing stone:` and then its fields, each on a line of its own, four spaces in"},
+        McpField{name: "under", kind: "string", is_needed: false, about: "the path of the thing it is to stand under"}]},
+    McpTool{name: "remove", only_looks: false, about: "Takes a thing out of the scene.", takes: [
+        McpField{name: "path", kind: "string", is_needed: true, about: path_is}]},
+    McpTool{name: "undo", only_looks: false, about: "Takes back the last change made in the scene.", takes: []},
+    McpTool{name: "time", only_looks: false, about: "Stops time in the game, lets it go on, takes it some steps forward, or back to how it was some steps ago. The scene file stays as it is.", takes: [
+        McpField{name: "how", kind: "pause|go|step|back|rewind", is_needed: true, about: "`rewind` is back to the beginning"},
+        McpField{name: "steps", kind: "integer", is_needed: false, about: "for `step` and `back`; 60 are a second"}]},
+    McpTool{name: "dials", only_looks: false, about: "What can be turned in the running game, as wind, light and quality, and what it is now. With `name` and `value` it is turned.", takes: [
+        McpField{name: "name", kind: "string", is_needed: false, about: "one of the dials"},
+        McpField{name: "value", kind: "string", is_needed: false, about: "what it is to be"}]},
+    McpTool{name: "ask", only_looks: false, about: "Anything else the game can answer, in the words of `orbit ask`. `help` lists them: what has changed and who did it, putting back, what takes time, comparing. `wish` is what the person has written under Ask AI in the game, and `wished <words>` answers it.", takes: [
+        McpField{name: "words", kind: "string", is_needed: true, about: "as in `changes`"}]}]
+
+# --- What comes in and goes out ---
+
+# Until whoever asks is gone.
+# no example: waits for somebody to write - proven by tools/mcp_test.sh
+public define mcp_serve(port: number, orbit: text):
+    edit desk = McpDesk{port: port, orbit: orbit}
+    loop:
+        choose read_line():
+            some(line) then
+                said = if trim(line) is "" then "" else mcp_answer(edit desk, line)
+                if said is not "": _ = orion_stdout_write("{said}\n")
+            none then break
+
+# "" to what wants no answer.
+# no example: changes what it is given - proven by test_the_newest_and_the_older_are_answered
+public define mcp_answer(edit desk: McpDesk, line: text) -> text:
+    choose json_read(line):
+        error(why) then json_stringify(refusal(jnull(), -32700, why, jnull()))
+        ok(asked) then
+            id = json_in(asked, "id")
+            method = json_words(json_in(asked, "method"), "")
+            if method is "": return json_stringify(refusal(id, -32600, "there is no method in it", jnull()))
+            # Only told, and not asked.
+            if not has(json_names(asked), "id"): return ""
+            json_stringify(answered(edit desk, id, method, json_in(asked, "params")))
+
+define answered(edit desk: McpDesk, id: Json, method: text, params: Json) -> Json:
+    wanted = json_words(json_in(json_in(params, "_meta"), "io.modelcontextprotocol/protocolVersion"), newest)
+    if wanted is not newest and not has(older, wanted):
+        return refusal(id, -32022, "Unsupported protocol version", jobj(["supported", "requested"], [versions(), jstr(wanted)]))
+    can = jobj(["tools"], [jobj([], [])])
+    choose method:
+        "server/discover" then result_of(id, ["supportedVersions", "capabilities", "instructions", "ttlMs", "cacheScope"], [versions(), can, jstr(how), jnum(day_ms), jstr("public")])
+        "initialize" then
+            asked_for = json_words(json_in(params, "protocolVersion"), "")
+            result_of(id, ["protocolVersion", "capabilities", "serverInfo", "instructions"], [jstr(if has(older, asked_for) then asked_for else older[0]), can, who_we_are(), jstr(how)])
+        "ping" then result_of(id, [], [])
+        "tools/list" then result_of(id, ["tools", "ttlMs", "cacheScope"], [jarr(loop t in mcp_tools(): collect tool_told(t)), jnum(day_ms), jstr("public")])
+        "tools/call" then
+            name = json_words(json_in(params, "name"), "")
+            loop tool in mcp_tools() where tool.name is name:
+                said = used(edit desk, tool, json_in(params, "arguments"))
+                return result_of(id, ["content", "isError"], [jarr(said.content), jbool(said.is_wrong)])
+            refusal(id, -32602, "there is no tool `{name}`", jnull())
+        _ then refusal(id, -32601, "there is no method `{method}`", jnull())
+
+day_ms = 86400000
+
+define versions() -> Json: jarr(loop v in [newest] + older: collect jstr(v))
+define who_we_are() -> Json: jobj(["name", "title", "version"], [jstr("orion"), jstr("Orion Engine"), jstr("0.1.0")])
+
+define result_of(id: Json, names: list of text, has_in_it: list of Json) -> Json:
+    about = jobj(["io.modelcontextprotocol/serverInfo"], [who_we_are()])
+    result = jobj(names + ["resultType", "_meta"], has_in_it + [jstr("complete"), about])
+    jobj(["jsonrpc", "id", "result"], [jstr("2.0"), id, result])
+
+define refusal(id: Json, code: number, why: text, more: Json) -> Json:
+    is_more = length(json_names(more)) > 0
+    wrong = jobj(["code", "message"] + (if is_more then ["data"] else []), [jnum(code), jstr(why)] + (if is_more then [more] else []))
+    jobj(["jsonrpc", "id", "error"], [jstr("2.0"), id, wrong])
+
+define tool_told(t: McpTool) -> Json:
+    fields = jobj(loop f in t.takes: collect f.name, loop f in t.takes: collect field_told(f))
+    needed = jarr(loop f in t.takes where f.is_needed: collect jstr(f.name))
+    takes = jobj(["type", "properties", "required", "additionalProperties"], [jstr("object"), fields, needed, jbool(false)])
+    # Every change can be undone, and nothing here leaves this computer.
+    hints = jobj(["readOnlyHint", "destructiveHint", "openWorldHint"], [jbool(t.only_looks), jbool(false), jbool(false)])
+    jobj(["name", "description", "inputSchema", "annotations"], [jstr(t.name), jstr(t.about), takes, hints])
+
+# A kind is one of JSON's own, or the words that may be said with `|` between.
+define field_told(f: McpField) -> Json:
+    if contains(f.kind, "|"): return jobj(["type", "enum", "description"], [jstr("string"), jarr(loop w in split(f.kind, "|"): collect jstr(w)), jstr(f.about)])
+    jobj(["type", "description"], [jstr(f.kind), jstr(f.about)])
+
+# --- What the tools do ---
+
+type McpSaid: content: list of Json, is_wrong: truth
+
+define in_words(said: result text) -> McpSaid:
+    choose said:
+        ok(words) then McpSaid{content: [words_told(words)], is_wrong: false}
+        error(why) then McpSaid{content: [words_told(why)], is_wrong: true}
+
+define words_told(words: text) -> Json: jobj(["type", "text"], [jstr("text"), jstr(words)])
+
+# A number may come where words were asked for, as in `value: 5`.
+define given_as(arguments: Json, name: text) -> text:
+    choose json_in(arguments, name):
+        JNull then ""
+        JStr(said) then trim(said)
+        _ then json_stringify(json_in(arguments, name))
+
+define used(edit desk: McpDesk, tool: McpTool, arguments: Json) -> McpSaid:
+    loop f in tool.takes where f.is_needed and given_as(arguments, f.name) is "":
+        return in_words(error("`{tool.name}` needs `{f.name}`: {f.about}"))
+    path = given_as(arguments, "path")
+    choose tool.name:
+        "start" then in_words(started(edit desk, given_as(arguments, "folder"), given_as(arguments, "file")))
+        "picture" then pictured(edit desk, given_as(arguments, "from"))
+        "state" then in_words(state_told(edit desk))
+        "change" then in_words(asked_of(edit desk, "change {path} {given_as(arguments, "field")} {given_as(arguments, "value")}"))
+        "add" then
+            under = given_as(arguments, "under")
+            in_words(asked_of(edit desk, "add {if under is "" then "." else under} {given_as(arguments, "lines")}"))
+        "time" then in_words(asked_of(edit desk, trim("{given_as(arguments, "how")} {given_as(arguments, "steps")}")))
+        "dials" then
+            name = given_as(arguments, "name")
+            in_words(asked_of(edit desk, if name is "" then "dials" else trim("dial {name} {given_as(arguments, "value")}")))
+        "ask" then
+            words = given_as(arguments, "words")
+            if words is "picture" or starts_with(words, "picture "): return pictured(edit desk, "")
+            in_words(asked_of(edit desk, words))
+        # `things`, `see`, `remove` and `undo` are the game's own words.
+        _ then in_words(asked_of(edit desk, trim("{tool.name} {path}")))
+
+# When the code has changed, one version of the game hangs up and the next takes over: what was asked in between is asked again.
+define asked_of(edit desk: McpDesk, words: text) -> result text:
+    began = monotonic_ms()
+    loop:
+        choose ask_bridge(desk.port, words):
+            ok(said) then
+                desk.has_answered = true
+                return ok(if said is "" then "done" else said)
+            error(why) then
+                is_away = starts_with(why, "no program with a bridge")
+                if not is_away and not ends_with(why, "gave no answer"): return error(why)
+                if not desk.has_answered or monotonic_ms() - began > turn_ms:
+                    desk.has_answered = false
+                    return error(if is_away then "no game is running that can be asked at port {desk.port}. Start one with the tool `start`, or `orbit run` in its folder" else why)
+        sleep_ms(50)
+
+define state_told(edit desk: McpDesk) -> result text:
+    said = try asked_of(edit desk, "state")
+    choose ask_bridge(desk.port, "folder"):
+        ok(folder) then ok("{said}\nfolder: {folder}")
+        error(_why) then ok(said)
+
+# --- Starting a game ---
+
+define started(edit desk: McpDesk, folder: text, file: text) -> result text:
+    choose ask_bridge(desk.port, "state"):
+        ok(_said) then return ok("a game is running already:\n{try state_told(edit desk)}")
+        error(_why) then _ = 0
+    if not is_dir(folder): return error("there is no folder `{folder}`")
+    if file is not "" and not is_file("{folder}/{file}"): return error("there is no file `{file}` in `{folder}`")
+    if file is "" and not is_file("{folder}/Orbit.toml"): return error("`{folder}` has no Orbit.toml, so say which `file` to run")
+    # A game from here that has answered and still goes on is there, though it was too busy to say so just now.
+    was_there = desk.has_answered and desk.job >= 0 and not finished_within(desk.job, 0)
+    # Asked for again while it is built, it is waited for and not started twice.
+    if desk.job < 0 or finished_within(desk.job, 0):
+        _ = mkdir_all("{folder}/build")
+        desk.log = "{folder}/build/mcp.log"
+        # It has a line in of its own: this program's is the protocol.
+        desk.job = start_command_pipe_to_file_in(folder, desk.orbit, if file is "" then ["run"] else ["run", file], desk.log)
+        if desk.job < 0: return error("`{desk.orbit}` could not be started")
+    began = monotonic_ms()
+    loop:
+        choose ask_bridge(desk.port, "state"):
+            ok(_said) then return ok("{if was_there then "a game is running already" else "the game is running"}:\n{try state_told(edit desk)}")
+            error(_why) then _ = 0
+        if finished_within(desk.job, 250):
+            _ = command_result(desk.job)
+            desk.job = -1
+            return error("the game did not start:\n{last_lines(desk.log)}")
+        if monotonic_ms() - began > start_ms: return ok("the game is still being built. Ask for `start` again in a while")
+
+define last_lines(path: text) -> text:
+    lines = split(trim(read_file(path)), "\n")
+    join(part(lines, max(0, length(lines) - 40), length(lines)), "\n")
+
+# --- A picture ---
+
+define pictured(edit desk: McpDesk, from: text) -> McpSaid:
+    edit about = ""
+    # Where the picture lies is told from the folder that the game runs in.
+    edit folder = ""
+    loop words in (if from is "" then [] else ["eye {from}"]) + ["folder", "picture mcp"]:
+        choose asked_of(edit desk, words):
+            error(why) then return in_words(error(why))
+            ok(said) then
+                if words is "folder": folder = said
+                else: about = if about is "" then said else "{about}\n{said}"
+    lines = split(about, "\n")
+    choose picture_at("{folder}/{split(lines[length(lines) - 1], ",")[0]}"):
+        error(why) then in_words(error(why))
+        ok(packed) then McpSaid{content: [jobj(["type", "data", "mimeType"], [jstr("image"), jstr(packed), jstr("image/png")]), words_told(about)], is_wrong: false}
+
+define picture_at(path: text) -> result text:
+    if not is_file(path): return error("the picture is not at `{path}`")
+    small = try small_enough(read_file(path))
+    ok(base64_encode(bytes_of(small)))
+
+# The picture as it is, or smaller until it is small enough to send.
+define small_enough(file: text) -> result text:
+    image = try read_png(file)
+    edit wide = min(image.width, widest)
+    edit out = file
+    loop:
+        if wide < image.width:
+            small = made_smaller(image, wide)
+            out = png_of(small.width, small.height, small.pixels)
+        if bytes_count(out) <= most_picture or wide < 64: break
+        wide = wide * 7 // 8
+    ok(out)
+
+# `wide` pixels wide and as high as it then becomes, each the middle of those it stands for.
+define made_smaller(image: Image, wide: number) -> Image:
+    high = max(1, image.height * wide // image.width)
+    edit pixels: list of u32 = []
+    loop y in 0 until high:
+        top = y * image.height // high
+        foot = max(top + 1, (y + 1) * image.height // high)
+        loop x in 0 until wide:
+            left = x * image.width // wide
+            right = max(left + 1, (x + 1) * image.width // wide)
+            edit red = 0
+            edit green = 0
+            edit blue = 0
+            loop v in top until foot:
+                loop u in left until right:
+                    p: number = image.pixels[v * image.width + u]
+                    red += p & 255
+                    green += (p >> 8) & 255
+                    blue += (p >> 16) & 255
+            many = (foot - top) * (right - left)
+            pixels = append(pixels, (255 << 24) | ((blue // many) << 16) | ((green // many) << 8) | (red // many))
+    Image{width: wide, height: high, pixels: pixels}
+
+# ----- Tests -----
+
+define test_said_to(line: text) -> Json:
+    edit desk = McpDesk{port: 1, orbit: "orbit"}
+    choose json_read(mcp_answer(edit desk, line)):
+        ok(j) then j
+        error(why) then jstr(why)
+
+define test_line(method: text, params: Json) -> text:
+    json_stringify(jobj(["jsonrpc", "id", "method", "params"], [jstr("2.0"), jnum(7), jstr(method), params]))
+
+define test_call(name: text, arguments: Json) -> Json: json_in(test_said_to(test_line("tools/call", jobj(["name", "arguments"], [jstr(name), arguments]))), "result")
+define test_first_words(said: Json) -> text: json_words(json_in(json_items(json_in(said, "content"))[0], "text"), "")
+
+define test_the_newest_and_the_older_are_answered():
+    found = json_in(test_said_to(test_line("server/discover", jobj([], []))), "result")
+    require json_words(json_items(json_in(found, "supportedVersions"))[0], "") is "2026-07-28"
+    require json_words(json_in(found, "resultType"), "") is "complete"
+    began = test_said_to(test_line("initialize", jobj(["protocolVersion"], [jstr("2025-06-18")])))
+    require json_words(json_in(json_in(began, "result"), "protocolVersion"), "") is "2025-06-18"
+    require json_real(json_in(began, "id"), 0) is 7
+    later = test_said_to(test_line("initialize", jobj(["protocolVersion"], [jstr("2031-01-01")])))
+    require json_words(json_in(json_in(later, "result"), "protocolVersion"), "") is "2025-11-25"
+    unknown = test_said_to(test_line("tools/list", jobj(["_meta"], [jobj(["io.modelcontextprotocol/protocolVersion"], [jstr("1900-01-01")])])))
+    require json_real(json_in(json_in(unknown, "error"), "code"), 0) is -32022
+
+define test_what_is_not_asked_has_no_answer():
+    edit desk = McpDesk{port: 1, orbit: "orbit"}
+    require mcp_answer(edit desk, "\{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"\}") is ""
+    require contains(mcp_answer(edit desk, "\{oops"), "-32700")
+    require contains(mcp_answer(edit desk, test_line("resources/list", jnull())), "-32601")
+    require contains(mcp_answer(edit desk, test_line("tools/call", jobj(["name"], [jstr("fly")]))), "-32602")
+
+define test_a_tool_says_what_it_takes_and_what_is_wrong():
+    listed = json_items(json_in(json_in(test_said_to(test_line("tools/list", jnull())), "result"), "tools"))
+    require length(listed) is length(mcp_tools())
+    require json_stringify(json_in(json_in(listed[0], "inputSchema"), "required")) is "[\"folder\"]"
+    lacks = test_call("see", jobj([], []))
+    require json_stringify(json_in(lacks, "isError")) is "true" and contains(test_first_words(lacks), "needs `path`")
+    require contains(test_first_words(test_call("state", jnull())), "no game is running")
+    require contains(test_first_words(test_call("start", jobj(["folder"], [jstr("no/such/folder")]))), "there is no folder")
+
+define test_a_picture_is_made_smaller():
+    grey = 0xFF000000 | 0x00101010
+    white = 0xFF303030
+    image = Image{width: 4, height: 2, pixels: [grey, white, grey, grey, white, grey, grey, grey]}
+    small = made_smaller(image, 2)
+    require small.width is 2 and small.height is 1
+    require small.pixels[0] is 0xFF202020 and small.pixels[1] is grey
+    wide = png_of(1600, 2, loop i in 0 until 3200: collect white)
+    choose small_enough(wide):
+        ok(file) then
+            choose read_png(file):
+                ok(made) then: require made.width is widest and made.height is 1
+                error(why) then: require why is ""
+        error(why) then: require why is ""

@@ -49,7 +49,7 @@ csv:$ROOT/tests/demos/csv_table.or"
 measure() {  # $1 = source path -> best PERF row of REPS runs
     local src="$1" best_ms=999999 best_row=""
     for _ in $(seq "$REPS"); do
-        row="$("$ORION" "$src" "$TMP/out.ll" "$ROOT/orbs" --perf 2>/dev/null | grep '^PERF ' | head -1)"
+        row="$("$ORION" "$src" "$TMP/out.ll" "--lib=$ROOT/orbs" "$ROOT/orbs" --perf 2>/dev/null | grep '^PERF ' | head -1)"
         [ -z "$row" ] && continue
         ms="$(printf '%s' "$row" | sed -n 's/.*total_ms=\([0-9]*\).*/\1/p')"
         if [ -n "$ms" ] && [ "$ms" -lt "$best_ms" ]; then

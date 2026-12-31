@@ -7,7 +7,7 @@ fail() { echo "  FAIL  $1"; [ ! -f log ] || tail -5 log | sed 's/^/        /'; e
 build() { "$ROOT/dist/orion.exe" "$1" "${2:-out.ll}" orbs "$ROOT/orbs" > log 2>&1; }
 
 printf 'name = "pond"\nversion = "0.1.0"\ndescription = "A pond"\n' > orbs/pond/Orb.toml
-printf '# pond - water and what swims in it.\nuse text\npublic type Pond: deep: number, fish: list of Fish\npublic define deep_of(p: Pond) -> number: p.deep + length(p.fish) * weight()\n' > orbs/pond/water.or
+printf '# pond - water and what swims in it.\nuse core\npublic type Pond: deep: number, fish: list of Fish\npublic define deep_of(p: Pond) -> number: p.deep + length(p.fish) * weight()\n' > orbs/pond/water.or
 printf 'public type Fish: name: text\ndefine weight() -> number: 2\npublic define carp() -> Fish: Fish{name: trim(" carp ")}\n' > orbs/pond/fish.or
 printf 'this is no Orion' > orbs/pond/examples/other.or
 printf 'this is no Orion' > orbs/pond/__tests_pond.or
@@ -20,11 +20,11 @@ printf 'define main() -> number: length([carp()])\n' > asked.or
 printf 'use pond\nuse shore\n' > begun.or
 build whole.or || fail "two files are not one orb"
 # The list after `use` is for the file it stands in: the one beside it finds what it needs as if there was none.
-printf 'use text (starts_with)\npublic define is_carp(f: Fish) -> truth: starts_with(f.name, "carp")\n' > orbs/pond/aim.or
+printf 'use core (starts_with)\npublic define is_carp(f: Fish) -> truth: starts_with(f.name, "carp")\n' > orbs/pond/aim.or
 printf 'use pond\nuse shore\ndefine main() -> number: if is_carp(carp()) then deep_of(Pond{deep: 3, fish: []}) else 0\n' > listed.or
-sed -i.old '/^use text$/d' orbs/pond/water.or; rm orbs/pond/water.or.old
+sed -i.old '/^use core$/d' orbs/pond/water.or; rm orbs/pond/water.or.old
 build listed.or || fail "a list after use in one file hides the rest of that orb from the file beside it"
-printf 'use text (starts_with)\ndefine main() -> number: length(lower("a"))\n' > alone.or
+printf 'use core (starts_with)\ndefine main() -> number: length(lower("a"))\n' > alone.or
 # What nobody else can mean is found beside the list, also in a program.
 build alone.or || fail "a list after use hides the rest of that orb"
 [ "$("$ROOT/dist/orion.exe" asked.or orbs orbs "$ROOT/orbs" | tr -d '\r' | grep -x 'ORB pond')" ] || fail "a name in the second file does not find the orb"

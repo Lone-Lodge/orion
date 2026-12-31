@@ -25,7 +25,7 @@ belt_shown(belt, s)
 - **The game gets nothing of the mouse while it is open**: `belt_turn` answers with what is left of the window.
 - **What can be done with a thing** is a ring too: a `Toolbelt` of its own with `open_ring(edit ring, at, time)` where the thing was
   pressed. It leaves the game all of the mouse but a press on one of its own, and shuts when the hand goes away. A press in the middle is the thing's.
-- `tool_sign` of the orb `icons` has a picture for each word a tool is called by. Any outline goes, as `icon` in `ui` takes it: `"24 M2,2H22V22H2Z"`. `"#a05a3c"` is a round of that colour.
+- `tool_sign` of the orb `ui` has a picture for each word a tool is called by. Any outline goes, as `icon` in `ui` takes it: `"24 M2,2H22V22H2Z"`. `"#a05a3c"` is a round of that colour.
 
 | | |
 |---|---|

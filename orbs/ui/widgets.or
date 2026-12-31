@@ -1,0 +1,556 @@
+# widgets - what most games show, ready made from the parts in `ui`.
+#
+#   Item  Stat  item_slot  empty_slot  bag  item_card  item_row  stat_row
+#   ability_slot  meter  boss_bar  nameplate
+#   Task  task_list  Notice  notices  Landmark  compass  banner
+#   talk  subtitle  sure
+#   Setting  SettingValue  setting_after  held_written  held_read
+#   settings_view  one_setting  settings_search  SettingsWish  SettingsAt  SettingsWords  settings_moved  settings_groups  settings_shown
+#
+#   screen([
+#       pinned(top_right, task_list("The lighthouse", tasks)),
+#       menu([bag(things, chosen, (i: number) -> Wish: take(i), (i: number) -> Wish: put_in(i))], back: [close])
+#   ])
+#
+# Each is a function from the game's own data to a `Part`, so what is shown follows the data
+# and nothing is kept in step by hand. None of them knows a colour, a font or a word in any
+# language: looks come from `ui.theme`, and every text from the one who calls. See README.md.
+
+use window (subtitles)
+
+# ----- Things -----
+
+# A number that tells what a thing is good for. `lower` is for what is better when it is less,
+# as weight.
+public type Stat: name: text, value: number, lower: truth
+
+# A thing as it is shown. `icon` is a name from `add_icons`, `rank` how rare it is, 0 for not
+# at all, `sort` what kind of thing, and `price` what stands beside it, "" for nothing.
+public type Item: name: text, icon: text, count: number, rank: number, sort: text, says: text, price: text, stats: list of Stat
+
+# A thing in its place: a picture, how rare it is and how many there are.
+public define item_slot given wish (item: Item, does: wish, on = false, size: f32 = 64) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_bag_follows_what_is_in_it
+    held = ranked(card([icon(item.icon, size * 0.56)], does, on: on), item.rank)
+    tip(if item.count > 1 then badged(held, "{item.count}") else held, item.name)
+
+public define empty_slot given wish (size: f32 = 64) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_bag_follows_what_is_in_it
+    slot([gap(size * 0.56)])
+
+# A bag with a place for each in `items`, `none` for one that is empty. As many beside each
+# other as there is room for. Pressing number i says `take(i)`; dragging one says `put(to)`,
+# with `take(from)` in `did.carried`.
+public define bag given wish (items: list of maybe Item, chosen: number, taking: function(number) -> wish, putting: function(number) -> wish, size: f32 = 64) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_bag_follows_what_is_in_it
+    places = loop i, held in items:
+        shown = choose held:
+            some(item) then drag(item_slot(item, taking(i), on: i is chosen, size: size), taking(i))
+            none then empty_slot(size)
+        collect drop_on(shown, putting(i))
+    tiles(size, places)
+
+# A number, and in colour how much better or worse it is than `was`.
+public define stat_row given wish (stat: Stat, was: maybe number = none) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_thing_is_compared
+    change = choose was:
+        some(n) then stat.value - n
+        none then 0
+    better = if stat.lower then change < 0 else change > 0
+    more: list of Part<wish> = if change is 0 then [] else [toned(words("{if change > 0 then "+" else "-"}{abs(change)}"), if better then good_tint else bad_tint)]
+    row([toned(grow(words(stat.name)), quiet_tint), words("{stat.value}")] + more)
+
+# All about a thing. With `worn` every number tells how it compares, also those only the
+# worn one has. `below` is what one can do with it.
+public define item_card given wish (item: Item, worn: maybe Item = none, below: list of Part<wish> = [], wide: f32 = 280) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_thing_is_compared
+    was: list of Stat = choose worn:
+        some(other) then other.stats
+        none then []
+    compares = worn is not none
+    edit rows: list of Part<wish> = loop s in item.stats:
+        collect stat_row(s, if compares then some(value_of(was, s.name)) else none)
+    loop s in was:
+        if not any(item.stats, (o: Stat) -> truth: o.name is s.name): rows = append(rows, stat_row(Stat{..s, value: 0}, some(s.value)))
+    named = column([toned(sized(words(item.name), 20), if item.rank > 0 then rank_tint(item.rank) else accent_tint), small(toned(words(item.sort), quiet_tint))], gap: 0)
+    edit inside: list of Part<wish> = [row([toned(icon(item.icon, 40), if item.rank > 0 then rank_tint(item.rank) else accent_tint), grow(named)]), divider()]
+    if length(rows) > 0: inside = inside + [column(rows, gap: 2), divider()]
+    if item.says is not "": inside = append(inside, small(toned(words(item.says), quiet_tint)))
+    if item.price is not "": inside = append(inside, row([space(), toned(words(item.price), accent_tint)]))
+    panel(inside + below, wide: wide)
+
+define value_of(stats: list of Stat, name: text) -> number:
+    loop s in stats:
+        if s.name is name: return s.value
+    0
+
+# A thing on a line of its own, for a shop or a long list.
+public define item_row given wish (item: Item, does: wish, on = false) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_thing_is_compared
+    tint = if item.rank > 0 then rank_tint(item.rank) else accent_tint
+    many = if item.count > 1 then " ×{item.count}" else ""
+    named = column([words("{item.name}{many}"), small(toned(words(item.sort), quiet_tint))], gap: 0)
+    card([grow(row([toned(icon(item.icon, 28), tint), grow(named), toned(words(item.price), accent_tint)]))], does, on: on)
+
+# ----- While one plays -----
+
+# Something one can do: its key, and a clock over it while it gets ready. `left` goes from 1
+# to 0, `says` is the seconds and `name` what it is called.
+public define ability_slot given wish (picture: text, does: wish, key: text, pad: text, left: f32 = 0, says: text = "", name: text = "", size: f32 = 58) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_shown_while_one_plays
+    recharging(tip(keyed(card([gap(6), icon(picture, size * 0.52), gap(0)], does), key, pad), name), left, says)
+
+# An icon, how much is left and `says` in figures, for health and the like. `name` tells it from the others.
+public define meter given wish (picture: text, value: f32, tint: Tint, name: text, says: text = "", wide: f32 = 200) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_shown_while_one_plays
+    row([toned(icon(picture, 20), tint), toned(bar(value, "", wide: wide, name: name), tint)] + (if says is "" then [] else [broad(small(words(says)), 30)]), gap: 8)
+
+# The one that matters most right now, wide and with its name over it.
+public define boss_bar given wish (name: text, value: f32, wide: f32 = 480) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_shown_while_one_plays
+    column([centred(title_of(name)), toned(bar(value, "", wide: wide, name: "boss {name}"), bad_tint)], gap: 6)
+
+define title_of given wish (says: text) -> Part<wish>:
+    sized(title(says), 20)
+
+# Over a head: put it `over` a point of the window.
+public define nameplate given wish (name: text, value: f32, tint: Tint, wide: f32 = 90) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_shown_while_one_plays
+    column([centred(small(toned(words(name), tint))), toned(bar(value, "", wide: wide, name: "plate {name}"), tint)], gap: 2)
+
+# Something to do. `count` of `all` are done, and `all` is 1 for what is only done or not.
+public type Task: says: text, count: number, all: number
+
+public define task_list given wish (says: text, tasks: list of Task, wide: f32 = 270) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_shown_while_one_plays
+    rows = loop t in tasks:
+        done = t.count >= t.all
+        many: list of Part<wish> = if t.all > 1 then [toned(words("{min(t.count, t.all)}/{t.all}"), if done then good_tint else accent_tint)] else []
+        mark: Part<wish> = if done then toned(patch(10, 10, 3), good_tint) else toned(patch(10, 10, 3, filled: false), quiet_tint)
+        said: Part<wish> = grow(words(t.says))
+        # A task has its name by what it says, so one that is done glides down with the rest.
+        collect arriving(row([mark, if done then toned(said, quiet_tint) else said] + many), "task {t.says}")
+    panel([toned(words(says), accent_tint)] + rows, wide: wide)
+
+# Something that has happened, `at` that second of the game.
+public type Notice: icon: text, title: text, says: text, tint: Tint, at: f32
+
+# The last that happened, the newest first. Each comes, stays so many seconds, and goes; what
+# is older than that may still be in the list and is not seen.
+public define notices given wish (all: list of Notice, now: f32, stays: f32 = 4, most: number = 4, wide: f32 = 300) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_notices_come_and_go
+    edit rows: list of Part<wish> = []
+    edit k = length(all) - 1
+    loop:
+        if k < 0 or length(rows) >= most: break
+        n = all[k]
+        age = now - n.at
+        # The way out takes a moment too.
+        if age < stays + 0.5:
+            told = column([words(n.title)] + (if n.says is "" then [] else [small(toned(words(n.says), quiet_tint))]), gap: 0)
+            rows = append(rows, arriving(panel([row([toned(icon(n.icon, 28), n.tint), grow(told)])], wide: wide), "notice {n.at} {n.title}", here: age < stays))
+        k -= 1
+    column(rows, wide: wide)
+
+# A place one can walk to: `turn` is the way there, in radians from north, clockwise.
+public type Landmark: icon: text, turn: f32, tint: Tint
+
+# Which way one looks, as a band. `names` are the letters for north, east, south and west.
+public define compass given wish (turn: f32, marks: list of Landmark, names: list of text, wide: f32 = 360) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_shown_while_one_plays
+    require length(names) is 4
+    edit inside: list of Part<wish> = []
+    loop k in 0 until 24:
+        x = band_place(k * 0.2617994, turn, wide)
+        main = k % 6 is 0
+        if x > 8 and x < wide - 8:
+            inside = append(inside, if main then stands(x, 13, words(names[k // 6])) else stands(x, 13, toned(patch(2, if k % 3 is 0 then 12 else 7), quiet_tint)))
+    loop m in marks:
+        x = band_place(m.turn, turn, wide)
+        # What is behind stands at the end that is nearest.
+        inside = append(inside, stands(max(12, min(wide - 12, x)), 34, toned(icon(m.icon, 20), m.tint)))
+    inside = append(inside, stands(wide / 2, 34, toned(patch(3, 18, 1), accent_tint)))
+    layers(wide, 46, inside)
+
+# A half turn is as wide as the band.
+define band_place(at: f32, turn: f32, wide: f32) -> f32:
+    whole: f32 = 6.2831853
+    from = (at - turn) / whole + 100.5
+    (from - floor(from) - 0.5) * 2 * wide + wide / 2
+
+# Large words over the game, for a new place or a victory. Take it away by `here`.
+public define banner given wish (says: text, under: text, here = true) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_shown_while_one_plays
+    arriving(column([sized(title(says), 46), divider(), centred(toned(words(under), accent_tint))], gap: 4), "banner {says}", here: here)
+
+# ----- Talk -----
+
+# Somebody says something, letter by letter, and `answers` are the buttons under it. The
+# first press shows all of the text. `face` is an icon, or "" for nobody.
+public define talk given wish (who: text, says: text, answers: list of Part<wish>, face: text = "", wide: f32 = 620, speed: f32 = 45) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_somebody_talks
+    told = column([toned(sized(words(who), 20), accent_tint), spelled(says, speed: speed)] + (loop a in answers: collect when_read(a)), gap: 10)
+    seen: list of Part<wish> = if face is "" then [] else [toned(icon(face, 76), accent_tint)]
+    panel([row(seen + [grow(told, least: 200)], gap: 18)], wide: wide)
+
+# What is said while one plays, on a ground of its own so that it can be read over anything.
+public define subtitle given wish (who: text, says: text, wide: f32 = 520) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_somebody_talks
+    size = subtitles()
+    if size <= 0: return column([])
+    line = (it: text) -> Part<wish>: if size is 1 then words(it) else sized(words(it), 16 * size)
+    panel([row((if who is "" then [] else [toned(line(who), accent_tint)]) + [grow(line(says), least: 160 * size)])], wide: wide * min(size, 1.5))
+
+# A question before something that matters. `no` is also what escape says, and `yes` has to
+# be held when `seconds` is more than 0.
+public define sure given wish (says: text, more: text, yes: text, does: wish, no: text, back: wish, seconds: f32 = 0) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_somebody_talks
+    go = toned(button(yes, does), bad_tint)
+    menu([sized(title(says), 24), toned(words(more), quiet_tint), side_by_side(130, [button(no, back, main: true), if seconds > 0 then hold_for(go, seconds) else go])], back: [back], wide: 380)
+
+# ----- Settings from a list -----
+
+# What a setting holds: on or off, a number between two others that goes in steps (0 for any),
+# one of several, something written, or a key, as it is to be shown: press it, and the game waits for a new one.
+public type SettingValue: a_switch(truth), a_level(f32, f32, f32, f32), one_of(list of text, number), a_text_of(text), a_key(text)
+
+# `name` is what the program knows it by, `says` what stands there and `hint` what is told of it. `group` is where it
+# is found: "Sound", or "Controls/On foot" for a heading of its own in a category. `also` is a second place for the same
+# one, for whoever looks there. One that is `rests` is seen, but means nothing just now: subtitles have no size when there are none.
+# `shows` are colours that stand under its hint, for what is to be set by the eye, as how bright the picture is.
+public type Setting: name: text, says: text, hint: text = "", group: text = "", held: SettingValue, also: text = "", rests: truth = false, shows: list of Vec4 = []
+
+# The setting with what the person did to it.
+public define setting_after given wish (s: Setting, did: Did<wish>) -> Setting:
+    # no example: needs a type for its words - proven by test_a_page_of_settings
+    held = choose s.held:
+        a_switch(_on) then a_switch(did.on)
+        a_level(_value, low, high, step) then a_level(did.value, low, high, step)
+        one_of(names, _pick) then one_of(names, did.pick)
+        a_text_of(_written) then a_text_of(did.written)
+        a_key(shown) then a_key(shown)
+    Setting{..s, held: held}
+
+# What a setting holds as a text to be kept, `0.5`, `true` or `"Ada"` as in a file, and back again. What does not fit leaves it as it was.
+public define held_written(held: SettingValue) -> text:
+    example held_written(a_switch(true)) is "true"
+    choose held:
+        a_switch(on) then "{on}"
+        a_level(value, _low, _high, _step) then "{value}"
+        one_of(_names, pick) then "{pick}"
+        a_text_of(written) then "\"{replace(replace(written, "\\", "\\\\"), "\"", "\\\"")}\""
+        a_key(shown) then shown
+
+public define held_read(held: SettingValue, written: text) -> SettingValue:
+    example held_read(a_level(0, 0, 1, 0), "0.5") is a_level(0.5, 0, 1, 0)
+    choose held:
+        a_switch(on) then a_switch(if written is "true" then true else if written is "false" then false else on)
+        a_level(value, low, high, step) then:
+            choose written as result f32:
+                ok(x) then a_level(clamp(x, low, high), low, high, step)
+                error(_why) then a_level(value, low, high, step)
+        one_of(names, pick) then:
+            choose written as result number:
+                ok(i) then one_of(names, max(0, min(length(names) - 1, to_whole(i))))
+                error(_why) then one_of(names, pick)
+        a_text_of(was) then:
+            n = length(written)
+            if n < 2 then a_text_of(was) else a_text_of(replace(replace(part(written, 1, n - 1), "\\\"", "\""), "\\\\", "\\"))
+        a_key(shown) then a_key(shown)
+
+# ----- A whole page of settings -----
+
+# What somebody does on it: turns to another category, goes to a heading in it, writes what they look for, changes number i, or has all that is
+# seen be as it usually is.
+public type SettingsWish: turn_to, see_group(text), look_for, change(number), as_usual
+
+# Where one is on the page: "Controls", or "Controls/On foot", and what is looked for. "" is the first category.
+public type SettingsAt: group: text = "", finds: text = ""
+
+# The words of the page itself.
+public type SettingsWords: search: text = "Search", nothing: text = "Nothing is called that", usual: text = "Restore defaults", all: text = "All"
+
+define group_top(group: text) -> text: split(group, "/")[0]
+define group_rest(group: text) -> text:
+    top = group_top(group)
+    if length(top) is length(group) then "" else part(group, length(top) + 1, length(group))
+
+# The categories in the order they are first said, those that are only a second place last, and the headings of one of them.
+public define settings_groups(settings: list of Setting, inside: text = "") -> list of text:
+    example settings_groups([Setting{name: "a", says: "A", group: "Sound", held: a_switch(true)}]) is ["Sound"]
+    edit out: list of text = []
+    loop is_second in [false, true]:
+        loop s in settings:
+            group = if is_second then s.also else s.group
+            name = if inside is "" then group_top(group) else if group_top(group) is inside then group_rest(group) else ""
+            if name is not "" and not has(out, name): out = append(out, name)
+    out
+
+define in_group(group: text, at: text) -> truth: group is not "" and (group is at or starts_with(group, "{at}/"))
+
+# The numbers of the settings that are seen, each with the heading it stands under. What is looked for is found in every
+# category, by any of the words of a setting.
+define settings_seen(settings: list of Setting, at: SettingsAt) -> list of (number, text):
+    looked = split(lower(trim(at.finds)), " ")
+    here = if at.group is "" then settings_groups(settings)[0] else at.group
+    edit out: list of (number, text) = []
+    # Those of one heading together, also when an orb brought one of them later.
+    if trim(at.finds) is not "":
+        loop i, s in settings:
+            told = lower("{s.says} {s.hint} {s.group} {s.also}")
+            if not any(looked, (w: text) -> truth: not contains(told, w)): out = append(out, (i, replace(s.group, "/", " · ")))
+        return out
+    loop heading in [""] + settings_groups(settings, group_top(here)):
+        whole = if heading is "" then group_top(here) else "{group_top(here)}/{heading}"
+        if not in_group(whole, here): continue
+        loop i, s in settings: if s.group is whole or s.also is whole: out = append(out, (i, heading))
+    out
+
+# The setting that is pointed at, or where the keys are, or -1. A program that has the page inside its own has its wish round `change`.
+define setting_near(ui: Ui, count: number) -> number:
+    if ui.pointing:
+        loop p in ui.spots:
+            if ui.mouse.x >= p.box.x and ui.mouse.y >= p.box.y and ui.mouse.x < p.box.x + p.box.wide and ui.mouse.y < p.box.y + p.box.tall:
+                loop i in 0 until count: if contains(p.name, "change({i})"): return i
+    loop i in 0 until count: if contains(ui.focus, "change({i})"): return i
+    -1
+
+# A page for any number of settings: the categories as tabs at the top, the headings of the one that is open to the left,
+# the settings with what is told of the one that is pointed at, and a way back to how it usually
+# is. `wide` and `tall` are the room there is, in points. `changed` are the names of those that are not as usual, which have a mark.
+# `settings_search` is for the line above it, by the name of the page. Give what is done with it to `settings_moved`, and `change(i)` to `setting_after`.
+public define settings_view(ui: Ui, settings: list of Setting, at: SettingsAt, wide: f32, tall: f32, changed: list of text = [], says: SettingsWords = SettingsWords{}) -> Part<SettingsWish>:
+    # no example: needs a type for its words - proven by test_a_page_of_settings
+    if length(settings) is 0: return words(says.nothing)
+    is_narrow = wide < 620
+    finds = trim(at.finds) is not ""
+    tops = settings_groups(settings)
+    here = if at.group is "" then tops[0] else at.group
+    top = group_top(here)
+    edit pick = 0
+    loop i, name in tops: if name is top: pick = i
+    names = Part{..sized(tabs(tops, pick, turn_to, lined: true), 18), grows: true}
+    headings = settings_groups(settings, top)
+    has_rail = not is_narrow and not finds and length(headings) > 1
+    rail_wide = 170
+    hint_wide = if wide > 900 then 230 else 0
+    # As wide with headings beside them as without, so that nothing is pulled out and in from one category to the next.
+    rows_wide = if is_narrow then wide else wide - rail_wide - 24 - (if hint_wide > 0 then hint_wide + 24 else 0)
+    # What is told of a setting has a place of its own, beside them or below, so that nothing moves away from who points at it.
+    room = tall - 60 - (if hint_wide > 0 then 0 else 60)
+    seen = settings_seen(settings, at)
+    near = setting_near(ui, length(settings))
+    edit rows: list of Part<SettingsWish> = []
+    edit under = ""
+    loop (i, heading) in seen:
+        # A heading that is chosen is told to the left already.
+        if heading is not under and (finds or here is top or not has_rail):
+            if length(rows) > 0: rows = append(rows, gap(10))
+            rows = append(rows, toned(small(words(heading)), quiet_tint))
+        under = heading
+        s = settings[i]
+        rows = append(rows, setting_row(s, i, has(changed, s.name)))
+    if length(seen) is 0: rows = append(rows, toned(words(says.nothing), quiet_tint))
+    if any(settings_shown(settings, at), (name: text) -> truth: has(changed, name)): rows = rows + [gap(12), row([hold_for(quiet(button(says.usual, as_usual)), 0.6), space()])]
+    edit body = [keyed_column("settings of {here}", rows, rows_wide, room)]
+    if has_rail:
+        rail = [group_button(says.all, top, here is top)] + (loop heading in headings: collect group_button(heading, "{top}/{heading}", here is "{top}/{heading}"))
+        body = [keyed_column("headings of {top}", rail, rail_wide, room)] + body
+    told: list of Part<SettingsWish> = if near < 0 then [] else [sized(words(settings[near].says), 19), toned(words(settings[near].hint), quiet_tint)] + settings_shades(settings[near])
+    if hint_wide > 0: body = append(body, column(told, wide: hint_wide, tall: room))
+    # All of them begin at the top, also a heading with two settings beside a long list of headings.
+    below: list of Part<SettingsWish> = if hint_wide > 0 or near < 0 then [] else [gap(8), row([grow(toned(small(words(settings[near].hint)), quiet_tint))] + settings_shades(settings[near]))]
+    column([names, gap(14), aligned(row(body, gap: 24), top_left)] + below)
+
+define settings_shades(s: Setting) -> list of Part<SettingsWish>:
+    if length(s.shows) is 0 then [] else [row(loop c in s.shows: collect tinted(patch(44, 44), c), gap: 0)]
+
+# The place to write what one looks for among the settings.
+public define settings_search(at: SettingsAt, says: SettingsWords = SettingsWords{}) -> Part<SettingsWish>:
+    example settings_search(SettingsAt{finds: "sound"}).says is "Search"
+    field(says.search, at.finds, look_for)
+
+# A column with a height of its own, that scrolls when there is more in it.
+define keyed_column(name: text, inside: list of Part<SettingsWish>, wide: f32, tall: f32) -> Part<SettingsWish>:
+    Part{..column(inside, wide: wide, tall: tall), says: name}
+
+define group_button(says: text, group: text, on: truth) -> Part<SettingsWish>:
+    toned(sized(quiet(button(says, see_group(group))), 16), if on then accent_tint else quiet_tint)
+
+# One setting by itself, for a page that has only a few of them. `change(i)` is what it sends.
+public define one_setting(s: Setting, i: number) -> Part<SettingsWish>:
+    example contains(read_out(one_setting(Setting{name: "loud", says: "All", group: "Sound", held: a_switch(true)}, 0)), "All")
+    setting_row(s, i, false)
+
+define setting_row(s: Setting, i: number, is_changed: truth) -> Part<SettingsWish>:
+    says = s.says
+    control: Part<SettingsWish> = choose s.held:
+        a_switch(on) then toggle(says, on, change(i))
+        a_level(value, low, high, step) then slider(says, value, change(i), low: low, high: high, step: step)
+        one_of(names, pick) then choice(says, names, pick, change(i))
+        a_text_of(written) then field(says, written, change(i))
+        a_key(shown) then Part{..quiet(card([grow(row([grow(words(says), least: 90), toned(words(shown), accent_tint)]))], change(i))), pad: 0}
+    # Its mark stands beside it, and not in its name: whoever looks for it by that finds it still.
+    row([broad(if is_changed then toned(patch(6, 6, 3), accent_tint) else gap(6), 8), grow(off(control, s.rests))], gap: 4)
+
+# Where one is on the page after what was done there.
+public define settings_moved(settings: list of Setting, at: SettingsAt, did: Did<SettingsWish>) -> SettingsAt:
+    # no example: needs what was done - proven by test_a_page_of_settings
+    choose did.what:
+        turn_to then SettingsAt{group: settings_groups(settings)[did.pick], finds: ""}
+        see_group(group) then SettingsAt{group: group, finds: ""}
+        look_for then SettingsAt{..at, finds: did.written}
+        change(_i) then at
+        as_usual then at
+
+# The names of the settings that are seen there, for `as_usual`.
+public define settings_shown(settings: list of Setting, at: SettingsAt) -> list of text:
+    example settings_shown([Setting{name: "loud", says: "All", group: "Sound", held: a_switch(true)}], SettingsAt{}) is ["loud"]
+    loop (i, _heading) in settings_seen(settings, at): collect settings[i].name
+
+# ----- Tests (`orbit test` runs these) -----
+
+type WidgetsWish: take(number), put_in(number), use_it(number), yes, no, set_to(number)
+
+define seen_after(edit ui: Ui, view: Part<WidgetsWish>, wide: number, times: number):
+    loop _i in 0 until times:
+        _ = ask(edit ui, Screen{width: wide, height: 800, scale: 1, time: 0, step: 0.1, events: [], down: [], mouse_x: 0, mouse_y: 0}, view)
+
+define sword(damage: number) -> Item:
+    Item{name: "Sword", icon: "sword", count: 1, rank: 3, sort: "Weapon", says: "Old.", price: "40", stats: [Stat{name: "Damage", value: damage, lower: false}, Stat{name: "Weight", value: 5, lower: true}]}
+
+define a_bag(items: list of maybe Item) -> Part<WidgetsWish>:
+    bag(items, 0, (i: number) -> WidgetsWish: take(i), (i: number) -> WidgetsWish: put_in(i))
+
+define test_a_bag_follows_what_is_in_it():
+    arrows = Item{..sword(1), name: "Arrow", count: 12, rank: 1}
+    view = a_bag([some(sword(7)), none, some(arrows)])
+    told = read_out(view)
+    require contains(told, "button Sword, chosen, rank 3") or contains(told, "chosen")
+    require contains(told, ", 12") and contains(told, "place put_in(1): empty")
+    choose carry(view, "take(0)", "put_in(1)"):
+        ok(did) then:
+            require did.what is put_in(1) and did.carried is [take(0)]
+        error(_why) then:
+            require false
+    # More things are more rows, and a narrow window has fewer in each.
+    many = a_bag(loop _i in 0 until 12: collect none)
+    edit ui = new_ui()
+    seen_after(edit ui, panel([many], wide: 640), 700, 1)
+    require same_row(ui, "put_in(0)", "put_in(7)")
+    seen_after(edit ui, panel([many], wide: 320), 340, 1)
+    require same_row(ui, "put_in(0)", "put_in(3)") and not same_row(ui, "put_in(0)", "put_in(4)")
+
+define same_row(ui: Ui, a: text, b: text) -> truth:
+    choose place_of(ui, a):
+        some(p) then:
+            choose place_of(ui, b):
+                some(q) then p.y is q.y
+                none then false
+        none then false
+
+define test_a_thing_is_compared():
+    helmet = Item{..sword(3), stats: [Stat{name: "Armour", value: 4, lower: false}]}
+    told = read_out(item_card(sword(9), worn: some(Item{..sword(6), stats: sword(6).stats + helmet.stats}), below: [button("Wear", use_it(0))]))
+    require contains(told, "Damage\n9\n+3") and contains(told, "Weight\n5\nArmour\n0\n-4") and contains(told, "button Wear")
+    require not contains(read_out(item_card(sword(9), below: [button("Wear", use_it(0))])), "+")
+    choose press(item_row(sword(9), use_it(4)), "Sword"):
+        ok(did) then:
+            require did.what is use_it(4)
+        error(_why) then:
+            require false
+
+define test_what_is_shown_while_one_plays():
+    tasks = [Task{says: "Light the lamp", count: 1, all: 1}, Task{says: "Find oil", count: 2, all: 5}]
+    view: Part<WidgetsWish> = screen([
+        pinned(top_right, task_list("Storm", tasks)),
+        pinned(top, compass(0, [Landmark{icon: "star", turn: 1.5707963, tint: accent_tint}], ["N", "E", "S", "W"])),
+        pinned(bottom, panel([row([ability_slot("fire", use_it(1), "1", "west", left: 0.5, says: "3")])])),
+        pinned(top_left, meter("heart", 0.5, bad_tint, "health", says: "50")),
+        pinned(centre, boss_bar("Troll", 0.7)),
+        pinned(bottom_right, banner("Stormön", "Day 3")),
+        over(200, 200, nameplate("Wolf", 0.4, bad_tint))
+    ])
+    told = read_out(view)
+    require contains(told, "2/5") and contains(told, "ready in 3 [1]") and contains(told, "50 %\n50")
+    # Looking north one sees N, and neither E nor S.
+    require contains(told, "\nN\n") and not contains(told, "\nS\n")
+    require abs(band_place(1.5707963, 0, 360) - 360) < 0.01 or abs(band_place(1.5707963, 0, 360)) < 0.01
+    require abs(band_place(6.2, 0.1, 360) - 180 + (0.1 + 0.0831853) / 6.2831853 * 720) < 0.1
+
+define test_notices_come_and_go():
+    all = [Notice{icon: "key", title: "Key", says: "Found", tint: good_tint, at: 0}, Notice{icon: "star", title: "Level 4", says: "", tint: accent_tint, at: 3}]
+    at_time = (now: f32) -> text: read_out(notices(all, now))
+    require contains(at_time(3.1), "Level 4\nKey") and not contains(at_time(5), "Key") and at_time(20) is ""
+
+define test_somebody_talks():
+    edit ui = new_ui()
+    view = talk("Rut", "The bridge is gone.", [button("Why?", use_it(1)), button("Bye", no)], face: "leaf")
+    require contains(read_out(view), "Rut\nThe bridge is gone.\nbutton Why?\nbutton Bye")
+    seen_after(edit ui, view, 360, 2)
+    require cut_short(ui) is []
+    asked = sure("Sell all?", "It cannot be undone.", "Sell", yes, "Keep", no, seconds: 1)
+    require contains(read_out(asked), "button Sell, hold it")
+    require contains(read_out(subtitle("Rut", "Come in!")), "Come in!")
+
+define some_settings() -> list of Setting:
+    [
+        Setting{name: "shake", says: "Shake", hint: "When it bangs", group: "Camera/Comfort", also: "Accessibility", held: a_switch(true)},
+        Setting{name: "sound", says: "Sound", group: "Sound", held: a_level(5, 0, 10, 1)},
+        Setting{name: "words", says: "Language", group: "Sound", held: one_of(["Svenska", "English"], 0)},
+        Setting{name: "who", says: "Name", group: "Sound", held: a_text_of("Bo \"the \\ bear\"")},
+        Setting{name: "far", says: "Distance", group: "Camera/On foot", held: a_level(3, 1, 5, 1)},
+        Setting{name: "jump", says: "Jump", group: "Camera/Comfort", held: a_key("Space"), rests: true}
+    ]
+
+define test_a_page_of_settings():
+    settings = some_settings()
+    edit ui = new_ui()
+    require settings_groups(settings) is ["Camera", "Sound", "Accessibility"] and settings_groups(settings, "Camera") is ["Comfort", "On foot"]
+    # One heading together, though what is under it was not said in one go. The first category is open.
+    require settings_shown(settings, SettingsAt{}) is ["shake", "jump", "far"]
+    require settings_shown(settings, SettingsAt{group: "Camera/On foot"}) is ["far"]
+    # The same one in two places.
+    require settings_shown(settings, SettingsAt{group: "Accessibility"}) is ["shake"]
+    # It is found by what is told of it, in whatever order the words come.
+    require settings_shown(settings, SettingsAt{finds: "bangs CAM"}) is ["shake"] and settings_shown(settings, SettingsAt{finds: "zzz"}) is []
+    view = settings_view(ui, settings, SettingsAt{group: "Sound"}, 1000, 500, changed: ["sound"])
+    told = read_out(view)
+    require contains(told, "slider Sound: 5\nchoice Language: Svenska") and not contains(told, "toggle Shake") and contains(told, "Restore defaults")
+    require not contains(read_out(settings_view(ui, settings, SettingsAt{group: "Sound"}, 1000, 500)), "Restore defaults")
+    choose press(view, "Language", value: 1):
+        ok(did) then:
+            require did.what is change(2) and setting_after(settings[2], did).held is one_of(["Svenska", "English"], 1)
+        error(_why) then:
+            require false
+    # The tabs are the categories, also where there is little room, and a heading is chosen beside its settings.
+    loop wide in [340, 1000]:
+        page = settings_view(ui, settings, SettingsAt{}, wide, 600)
+        require contains(read_out(page), "Distance")
+        choose press(page, "Accessibility"):
+            ok(did) then:
+                require settings_moved(settings, SettingsAt{group: "Camera", finds: "x"}, did) is SettingsAt{group: "Accessibility"}
+            error(_why) then:
+                require false
+    choose press(settings_view(ui, settings, SettingsAt{}, 1000, 600), "On foot"):
+        ok(did) then:
+            require settings_moved(settings, SettingsAt{}, did) is SettingsAt{group: "Camera/On foot"}
+        error(_why) then:
+            require false
+
+define test_settings_begin_at_the_top_also_under_a_heading():
+    settings = some_settings()
+    top_of = (group: text, name: text) -> f32:
+        edit ui = new_ui()
+        s = Screen{width: 1100, height: 800, scale: 1, time: 0, step: 0.1, events: [], down: [], mouse_x: 0, mouse_y: 0}
+        loop _i in 0 until 2: _ = ask(edit ui, s, screen([pinned(top, settings_view(ui, settings, SettingsAt{group: group}, 1000, 600))]))
+        choose place_of(ui, name):
+            some(p) then p.y
+            none then -1
+    require top_of("Camera/On foot", "change(4)") > 0
+    require abs(top_of("Camera/On foot", "change(4)") - top_of("Camera/On foot", "see_group(\"Camera\")")) < 12
+
+define test_what_a_setting_holds_is_kept():
+    loop s in some_settings(): require held_read(s.held, held_written(s.held)) is s.held
+    require held_read(a_level(1, 0, 2, 0), "seven") is a_level(1, 0, 2, 0) and held_read(a_level(1, 0, 2, 0), "7") is a_level(2, 0, 2, 0)
+    require held_read(one_of(["a", "b"], 0), "9") is one_of(["a", "b"], 1)

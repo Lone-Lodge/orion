@@ -1,7 +1,7 @@
 # physics
 
 Bodies that fall, meet, stack and come to rest, in the plane and in space. They lie in
-a column of [`world`](../../world), like everything else an object has.
+a column of [`world`](../../world/docs/world.md), like everything else an object has.
 
 ```orion
 type Game: who: World, bodies: Column<Body>, space: Space

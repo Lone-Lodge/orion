@@ -38,7 +38,7 @@ as a house of walls and a roof.
   colour. The chain beside a size changes its sides together, the bent arrow has a value as it is by itself, and **Add** lists all that the thing does
   not have. Names, groups and ends of all this are in [`values.told`](values.told), and what is not there, as a value of the game's own,
   has its name and its group from the type.
-- **Everything is written in the scene's file**, with [`bridge`](../bridge/README.md): the
+- **Everything is written in the scene's file**, with [`bridge`](../bridge/docs/bridge.md): the
   comments stay, a wrong value is refused with the reason, and `Undo` takes back a hundred
   changes. `Keep` writes how the game has it now, as where a boat has sailed.
 - **Time** stops, takes one step, or goes back a second.

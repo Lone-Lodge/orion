@@ -64,7 +64,7 @@ echo "==> pre-building the runtime once"
 # link against the prebuilt runtime.
 build() {
     local src="$1" opt="$2" exe="$3" ll="$3.ll"
-    "$ORION" "$src" "$ll" "$ROOT/orbs" --quiet >"$exe.c.log" 2>&1 || return 1
+    "$ORION" "$src" "$ll" "--lib=$ROOT/orbs" "$ROOT/orbs" --quiet >"$exe.c.log" 2>&1 || return 1
     if [ -n "$MANGLE" ]; then
         sed -e "2s#e-m:w#e-m:${MANGLE}#" -e "3s#x86_64-pc-windows-msvc[0-9.]*#${TRIPLE}#" \
             "$ll" > "$ll.host.ll"

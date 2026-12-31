@@ -1,4 +1,4 @@
-/* outside.c - how orbs/outside reaches other programs and services without the game waiting.
+/* outside.c - how orbs/net reaches other programs and services without the game waiting.
  *
  * Linked in only when a program uses it. A line is a stream of bytes: over TCP, or through the
  * pipe or socket another program on this computer has opened. Whatever may take time (looking
@@ -49,7 +49,7 @@ const char *outw_answer(i64 job) {
 }
 i64 outw_pid(void) { return 0; }
 
-/* For orbs/share. */
+/* For orbs/streaming. */
 int PAGE(host_out_share)(const char *name, int nn, const char *kind, int kn, const char *words, int wn, const char *bytes, int bn);
 int PAGE(host_out_shared)(int job);
 int PAGE(host_out_clip)(int seconds);
@@ -610,7 +610,7 @@ i64 outw_pid(void) {
 #endif
 }
 
-/* ---- for orbs/share ----
+/* ---- for orbs/streaming ----
  * A program puts what is shared among the pictures of the one who plays. */
 static char shared_at[1200];
 static int make_folder(const char *path) {
