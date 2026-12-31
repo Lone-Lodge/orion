@@ -28,6 +28,9 @@ draw_scene(edit r, view, houses + crowd(men, [one], eye.from))
 - **`over` is how far out a garment is worn.** The outer is seen, also where cloth moves so that the inner is
   a few millimetres farther out.
 - **`also`** is what each can have besides its outfit, four at a time: a head, hair, a hat, what it holds.
+- **`burnt`** from 0 to 1 lets a fire eat its way over somebody, black with a glowing edge, and from 1 to 2 it goes cold.
+- **`frosted`** from 0 to 1 grows rime over somebody in needles, and **`shocked`** from 1 down to 0 lets lightning crawl over them. One of the three is
+  seen at a time: lightning before rime before fire.
 - **`stout`** from -1 to 1 is the model's shape key.
 
 | | |
