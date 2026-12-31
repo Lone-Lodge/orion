@@ -11,6 +11,7 @@
 
 external define orion_stdin_line() -> text
 external define orion_stdin_read(n: int) -> text
+external define orion_stdin_waits(ms: int) -> int
 external define orion_stdout_write(s: text) -> int
 external define orion_stderr_line(s: text) -> int
 external define orion_persist_text(s: text) -> text
@@ -233,68 +234,155 @@ define diag_json_of(rows: list of text, line_no: number, col: number, msg: text)
     word = if end > col then text_of(bytes_part(b, col, end)) else "x"
     "\{\"range\":{range_json(row, at, min(col, length(b)), word)},\"severity\":1,\"source\":\"orion\",\"message\":\"{json_escape(msg)}\"\}"
 
-# `orion: ERROR at C:/x/y.or:12:8 - message` -> the pieces. Returns line 0 when
-# the diagnostic is not for `want_file` (an error inside an orb belongs to that
-# orb's file, not to the document being edited).
-define diag_parse(raw: text, want_file: text) -> table:
-    marker = " ERROR at "
-    mi = index_of(raw, marker)
-    if mi < 0:
-        {"line": 0, "col": 0, "msg": ""}
-    else:
-        after = slice_from(raw, mi + 10)
-        sep = index_of(after, " - ")
-        if sep < 0:
-            {"line": 0, "col": 0, "msg": ""}
-        else:
-            loc = text_of(bytes_part(bytes_of(after), 0, cp_byte(after, sep)))
-            msg = slice_from(after, sep + 3)
-            parts = split(loc, ":")
-            np = length(parts)
-            if np < 2:
-                {"line": 0, "col": 0, "msg": ""}
-            else:
-                # A Windows path carries its own colon (`C:/…`), so the LINE and
-                # COLUMN are always the last two fields, never fields 1 and 2.
-                col_txt = parts[np - 1]
-                line_txt = parts[np - 2]
-                file_txt = join(part(parts, 0, np - 2), ":")
-                same = ends_with(file_txt, want_file)
-                if same:
-                    {"line": int_from_text(line_txt), "col": int_from_text(col_txt), "msg": msg}
-                else:
-                    {"line": 0, "col": 0, "msg": ""}
+type Told: path: text, line: number, col: number, why: text
+
+# `orion: ERROR at C:/x/y.or:12:8 - message` -> the pieces, or line 0 when it is no such line. A Windows path has a colon
+# of its own, so the line and the column are the last two.
+define told_in(raw: text) -> Told:
+    nothing = Told{path: "", line: 0, col: 0, why: ""}
+    at = index_of(raw, " ERROR at ")
+    after = if at < 0 then "" else slice_from(raw, at + 10)
+    sep = index_of(after, " - ")
+    if sep < 0: return nothing
+    parts = split(part(after, 0, sep), ":")
+    n = length(parts)
+    if n < 3: return nothing
+    Told{path: join(part(parts, 0, n - 2), ":"), line: int_from_text(parts[n - 2]), col: int_from_text(parts[n - 1]), why: slice_from(after, sep + 3)}
 
 define lsp_publish(uri: text, diags: text):
     _ = lsp_notify("textDocument/publishDiagnostics", "\{\"uri\":\"{json_escape(uri)}\",\"diagnostics\":[{diags}]\}")
 
+# ---- what is wrong, while one writes ----
+#
+# What is wrong in how the file is written is told at each key: it is read here, which takes a few milliseconds.
+# The rest is the compiler's, and the server never waits for it. In a project it is `orbit check` that is asked, about
+# the whole program with the open files as the editor has them, and its compiler stays: a large game takes half
+# a minute the first time and then less than a second. A file that no project has, or that its program does not use,
+# is compiled by itself.
+#
+# One check runs at a time. What was written meanwhile is asked about after it, when nothing has been written for
+# QUIET_MS, and an answer about a text that is another now is not told.
+
+QUIET_MS = 120
+CHECK_NAME = ".orion-lsp-check.or"
+
+# `project` is "" for a file by itself, and `said` the file that the answer comes in.
+type Check: job: number, uri: text, project: text, said: text
+
+define no_check() -> Check: Check{job: -1, uri: "", project: "", said: ""}
+define running() -> Check: slot_get("lsp:check", no_check())
+define no_names() -> list of text: []
+define waiting() -> list of text: slot_get("lsp:waiting", no_names())
+define opened() -> list of text: slot_get("lsp:open", no_names())
+define is_busy() -> truth: running().job >= 0 or length(waiting()) > 0
+define all_but(uris: list of text, uri: text) -> list of text: keep(uris, (u): u is not uri)
+
 public define lsp_diagnose(uri: text):
-    path = uri_to_path(uri)
+    slot_set("lsp:waiting", append(all_but(waiting(), uri), uri))
+    slot_set("lsp:heard", monotonic_ms())
     body = doc_get(uri)
-    dir = dirname_of(path)
-    check_name = ".orion-lsp-check.or"
-    tmp = "{dir}/{check_name}"
-    out_ll = "{dir}/.orion-lsp-check.ll"
-    _ = write_file(tmp, body)
-    edit args = [tmp, out_ll]
-    loop root in lsp_orb_roots():
-        args = push(args, root)
-    out = capture_stdout(lsp_compiler(), args)
-    remove_file(tmp)
-    remove_file(out_ll)
-    rows = lines(out)
     own = lines(body)
-    edit diags = ""
-    edit count = 0
-    loop ri in 0 until length(rows):
-        row = rows[ri]
-        if index_of(row, " ERROR at ") >= 0:
-            d = diag_parse(row, check_name)
-            if get_int(d, "line") > 0:
-                sep2 = if count is 0 then "" else ","
-                diags = diags + sep2 + diag_json_of(own, get_int(d, "line"), get_int(d, "col"), get(d, "msg"))
-                count = count + 1
-    lsp_publish(uri, diags)
+    wrong = loop one in misread_in(body): collect diag_json_of(own, one.line, one.col, one.why)
+    was = slot_has("lsp:misread:{uri}") and slot_get_number("lsp:misread:{uri}") > 0
+    slot_set("lsp:misread:{uri}", length(wrong))
+    if was or length(wrong) > 0: lsp_publish(uri, join(wrong, ","))
+
+# Goes on with what is asked for. Called when nobody has written anything for a moment.
+define check_on():
+    now = running()
+    if now.job >= 0:
+        if not finished_within(now.job, 0): return
+        slot_set("lsp:check", no_check())
+        check_over(now)
+    asked = waiting()
+    if length(asked) > 0 and monotonic_ms() - slot_get_number("lsp:heard") >= QUIET_MS: slot_set("lsp:check", check_begun(asked[0]))
+
+define orbit_beside() -> text: "{dirname_of(lsp_compiler())}/orbit.exe"
+
+# The folder of the project that the file is in, or "".
+define project_of_file(path: text) -> text:
+    edit dir = dirname_of(same_path(path))
+    loop:
+        if file_exists("{dir}/Orbit.toml"): return dir
+        up = dirname_of(dir)
+        if up is dir or up is "" or up is ".": return ""
+        dir = up
+    ""
+
+define check_begun(uri: text) -> Check:
+    path = uri_to_path(uri)
+    project = if slot_has("lsp:apart:{uri}") or not file_exists(orbit_beside()) then "" else project_of_file(path)
+    if project is "": return check_of_one(uri)
+    folder = "{project}/build/open"
+    mkdir_all(folder)
+    edit list = ""
+    loop i, open in opened():
+        at = same_path(uri_to_path(open))
+        if not starts_with(at, "{project}/"): continue
+        _ = write_file("{folder}/{i}", doc_get(open))
+        list = "{list}{i} {at}\n{i} {part(at, length(project) + 1, length(at))}\n"
+        slot_set("lsp:waiting", all_but(waiting(), open))
+    slot_set("lsp:waiting", all_but(waiting(), uri))
+    _ = write_file("{folder}/list", list)
+    said = "{folder}/said"
+    Check{job: start_command_to_file_in(project, orbit_beside(), ["check", "--open=build/open"], said), uri: uri, project: project, said: said}
+
+define check_of_one(uri: text) -> Check:
+    dir = dirname_of(uri_to_path(uri))
+    _ = write_file("{dir}/{CHECK_NAME}", doc_get(uri))
+    slot_set("lsp:waiting", all_but(waiting(), uri))
+    said = "{dir}/.orion-lsp-said"
+    Check{job: start_command_to_file(lsp_compiler(), ["{dir}/{CHECK_NAME}", "check", "--quiet"] + lsp_orb_roots(), said), uri: uri, project: "", said: said}
+
+# `a/./b/../c` is `a/c`.
+define straight(path: text) -> text:
+    edit out: list of text = []
+    loop step in split(path, "/"):
+        if step is "." or (step is "" and length(out) > 0): continue
+        if step is ".." and length(out) > 0 and out[length(out) - 1] is not "..": out = part(out, 0, length(out) - 1)
+        else: out = append(out, step)
+    join(out, "/")
+
+define path_in(project: text, path: text) -> text:
+    slashed = same_path(path)
+    is_whole = starts_with(slashed, "/") or part(slashed, 1, min(2, length(slashed))) is ":"
+    straight(if is_whole then slashed else "{project}/{slashed}")
+
+define check_over(done: Check):
+    rows = lines(read_file(done.said))
+    remove_file(done.said)
+    _ = command_result(done.job)
+    if done.project is "":
+        remove_file("{dirname_of(uri_to_path(done.uri))}/{CHECK_NAME}")
+        told_of(done.uri, loop row in rows where ends_with(told_in(row).path, CHECK_NAME): collect told_in(row))
+        return
+    # A file that the program does not use is nothing the program can tell of.
+    used = loop file in lines(read_file("{done.project}/build/open/has")) where file is not "": collect path_in(done.project, file)
+    loop uri in opened():
+        at = same_path(uri_to_path(uri))
+        if starts_with(at, "{done.project}/") and not has(used, at) and not slot_has("lsp:apart:{uri}"):
+            slot_set("lsp:apart:{uri}", 1)
+            slot_set("lsp:waiting", append(all_but(waiting(), uri), uri))
+    # What is wrong in another file of the program is told there, open or not.
+    edit about: table of list of Told = {}
+    none: list of Told = []
+    loop uri in slot_get("lsp:told", no_names()) + opened():
+        if starts_with(same_path(uri_to_path(uri)), "{done.project}/") and not slot_has("lsp:apart:{uri}"): about[uri] = none
+    loop row in rows:
+        told = told_in(row)
+        if told.line < 1: continue
+        uri = path_to_uri(path_in(done.project, told.path))
+        about[uri] = append(get_or(about, uri, none), told)
+    edit held = no_names()
+    loop uri, wrong in about:
+        told_of(uri, wrong)
+        if length(wrong) > 0: held = append(held, uri)
+    slot_set("lsp:told", held)
+
+define told_of(uri: text, wrong: list of Told):
+    if has(waiting(), uri): return
+    own = lines(if doc_get(uri) is not "" then doc_get(uri) else file_read(uri_to_path(uri)))
+    lsp_publish(uri, join(loop one in wrong where one.line > 0: collect diag_json_of(own, one.line, one.col, one.why), ","))
 
 # ---- symbols ----
 # LSP SymbolKind: Function 12, Struct 23, Enum 10, Constant 14, Interface 11.
@@ -992,6 +1080,7 @@ define handle_read(root: table) -> number:
         done = 1
     if method is "textDocument/didOpen":
         doc_set(uri, json_text(td, "text"))
+        slot_set("lsp:open", append(all_but(opened(), uri), uri))
         lsp_diagnose(uri)
     if method is "textDocument/didChange":
         changes = json_list(params, "contentChanges")
@@ -1007,6 +1096,8 @@ define handle_read(root: table) -> number:
     if method is "textDocument/didClose":
         # What was written and not saved is gone: the file counts again.
         doc_set(uri, "")
+        slot_set("lsp:open", all_but(opened(), uri))
+        slot_set("lsp:waiting", all_but(waiting(), uri))
         lsp_publish(uri, "")
     if method is "textDocument/documentSymbol":
         _ = lsp_respond(id, lsp_symbols_json(uri))
@@ -1052,9 +1143,14 @@ public define lsp_serve() -> number:
         slot_set("lsp:orbs", orion_persist_text(argv(2)))
     orion_stderr_line("orion-lsp: ready")
     loop:
+        if is_busy() and orion_stdin_waits(5) is 0:
+            check_on()
+            continue
         msg = lsp_read_message()
-        if msg is "":
-            break
-        if handle(msg) is 1:
-            break
+        if msg is "": break
+        if handle(msg) is 1: return 0
+    # Nobody writes any more, but what was asked for is still answered.
+    loop while is_busy():
+        check_on()
+        sleep_ms(5)
     0

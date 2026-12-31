@@ -105,9 +105,12 @@ put '/unread = 3/d' a.or "p = Place";                       same "after a name n
 "$ROOT/dist/orbit.exe" check a.or > one.txt 2>&1 && grep -q "nothing wrong" one.txt || { wrong "check says no"; cat one.txt; }
 cp a.or right.or; sed 's|shout("hey")|shout(3)|' right.or > a.or
 "$ROOT/dist/orbit.exe" check a.or 2>&1 | grep -q ERROR || wrong "check sees no mistake"
+# What stands below lines that are new is not gone through again, and still knows its own line.
+sed 's|shout("hey")|shout(3)|; 1i # a note\n\n' right.or > a.or
+"$ROOT/dist/orbit.exe" check a.or 2>&1 | grep -q "a.or:$(grep -n 'shout(3)' a.or | cut -d: -f1):" || wrong "check says another line when something above it is new"
 cp right.or a.or
 "$ROOT/dist/orbit.exe" check a.or > two.txt 2>&1 || { wrong "check after a mistake says no"; cat two.txt; }
-[ "$(cat build/a_a_check/1/said.2 build/a_cli_check/1/said.2 2>/dev/null | head -1)" = ok ] || wrong "check did not ask the one that stayed: $(tail -n +1 build/*_check/*/said*)"
+[ "$(cat build/a_a_check/1/said.3 build/a_cli_check/1/said.3 2>/dev/null | head -1)" = ok ] || wrong "check did not ask the one that stayed: $(tail -n +1 build/*_check/*/said*)"
 for f in build/*_check/*/; do echo over > "$f/alive"; done
 
 # It stays also when the first program is wrong, so that each try until it is right is as quick.

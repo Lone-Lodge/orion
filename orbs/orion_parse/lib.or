@@ -4853,3 +4853,60 @@ public define self_parse(all_tokens: [table]) -> table:
         if cursor is decl_start:
             cursor = cursor + 1
     {"kind": "Program", "decls": decls}
+
+# What is wrong at an `Error` that the parser left in the tree: the token there was the start of nothing the language has.
+# Many say why themselves. The rest say which token it was, and a hint where one fits.
+public define why_not_read(node: table) -> text:
+    if has(node, "why") and get(node, "why") is not "": return get(node, "why")
+    found = if has(node, "found") then get(node, "found") else ""
+    if found is "\n": return "the line ends where a value was expected"
+    hint = if found is "|" then " (Orion has one lambda form, `function(x): body`, and no pipe operator)" else (if found is ":" then " (an arm of `choose` is `pattern then value`; `:` opens a block after `if`, `loop` and `define`)" else "")
+    "`{found}` is not valid here, an expression was expected{hint}"
+
+public type Misread: line: number, col: number, why: text
+
+# What is wrong in how one file is written, before anybody has looked at what its names stand for: for an editor,
+# at each key. The compiler says the same of it, and more. A file it asks to `embed` is not looked for.
+public define misread_in(source: text) -> list of Misread:
+    edit out: list of Misread = []
+    edit told: table of truth = {}
+    tree = self_parse(psr_heads_plain(self_lex(source)))
+    loop kind in ["Stray", "Error"]:
+        loop node in table_nodes_within(tree, "kind", kind) where has(node, "line"):
+            one = Misread{line: get_int(node, "line"), col: get_int(node, "col"), why: why_not_read(node)}
+            # After a text that never ends all is read inside out.
+            if contains(one.why, "is never closed with"): return [one]
+            if one.line < 1 or starts_text(one.why, "embed") or has(told, "{one.line}:{one.col}"): continue
+            told["{one.line}:{one.col}"] = true
+            out = append(out, one)
+    out
+
+# A game's `system x(at, edit lit):` as `define x():`, for what it does is read as in a function. What its
+# `event`, `component`, `singleton` and `with` say is not looked at.
+define psr_heads_plain(tokens: [table]) -> [table]:
+    edit out: [table] = []
+    edit skips = ""
+    edit deep = 0
+    loop i in 0 until length(tokens):
+        one = tokens[i]
+        word = get(one, "value")
+        # What stands further in than the word belongs to it.
+        if skips is "\n" and (get(one, "kind") is "eof" or get(one, "kind") is not "newline" and get_int(one, "col") is 0): skips = ""
+        is_head = skips is "" and get_int(one, "col") is 0 and get(one, "kind") is "ident" and psr_peek_kind(tokens, i + 1) is "ident" and has(["system", "event", "component", "singleton", "with"], word)
+        if is_head:
+            skips = if word is "system" then ":" else "\n"
+            deep = 0
+            if word is "system":
+                out = append(append(out, set(one, "value", "define")), tokens[i + 1])
+                loop sign in ["(", ")"]: out = append(out, set(set(tokens[i + 1], "kind", "symbol"), "value", sign))
+        else if skips is "": out = append(out, one)
+        else:
+            if word is "(" or word is "[" or word is "\{": deep += 1
+            if word is ")" or word is "]" or word is "}": deep -= 1
+            if get(one, "kind") is "eof" or deep < 1 and get(one, "kind") is "symbol" and word is skips:
+                skips = ""
+                out = append(out, one)
+    out
+
+# Each table in `node`, at any depth, where `name` is the text `kind`.
+external define table_nodes_within(node: table, name: text, kind: text) -> list of table

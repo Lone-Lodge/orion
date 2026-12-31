@@ -62,6 +62,10 @@ public define otir_where(line: number, col: number) -> text:
     _ = slots_draft_remembers(was)
     out
 
+# The `count` lines from `from` on, of a function that stands at `line` in its file since something above it was written
+# or taken away. An editor's check need not make it again for that.
+public type Moved: from: number, count: number, line: number
+
 define where_found(line: number, col: number) -> text:
     # Every read that can stop the program asks, and mostly from the file the
     # last one stood in.
@@ -81,6 +85,12 @@ define where_found(line: number, col: number) -> text:
     if best_path is "":
         "line {line}:{col}"
     else:
+        if slot_has("src:moved"):
+            moved: list of Moved = slot_get("src:moved")
+            loop one in moved:
+                if line >= one.from and line < one.from + one.count: return "{best_path}:{line - one.from + one.line}:{col}"
+            # What was made before something moved is asked for one line at a time.
+            if any(moved, (one): one.from >= best_at and one.from < next_at): return "{best_path}:{line - best_at}:{col}"
         slot_set(otir_k1("where", "path"), best_path)
         slot_set(otir_k1("where", "from"), best_at)
         slot_set(otir_k1("where", "to"), next_at)
@@ -8020,24 +8030,9 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if not any_match:
         line = if has(node, "line") then get_int(node, "line") else 0
         col = if has(node, "col") then get_int(node, "col") else 0
-        # A parser `Error` node means the token was not the start of anything the
-        # language has. Say WHICH token: "unhandled AST node kind `Error`" named
-        # a compiler internal, so `x |> f` and `|x| x + 1` (neither is Orion
-        # syntax) both reported the same thing, at line 0:0.
-        found = if has(node, "found") then get(node, "found") else ""
-        # A parser Error may carry its own explanation (`why`); that is more
-        # specific than the generic "not valid here" and wins.
-        why = if has(node, "why") then get(node, "why") else ""
-        if kind is "Error": told_in_words(otir_where(line, col))
-        if kind is "Error" and why is not "":
-            compile_error("orion: ERROR at {otir_where(line, col)} - {why}")
-        if kind is "Error" and why is "":
-            # The hint has to fit the token. Naming the pipe and the lambda for
-            # every unexpected byte (a stray `:`, say) is noise that sends the
-            # reader looking in the wrong place.
-            hint = if found is "|" then " (Orion has one lambda form, `function(x): body`, and no pipe operator)" else (if found is ":" then " (an arm of `choose` is `pattern then value`; `:` opens a block after `if`, `loop` and `define`)" else "")
-            what = if found is "\n" then "the line ends where a value was expected" else "`{found}` is not valid here, an expression was expected"
-            compile_error("orion: ERROR at {otir_where(line, col)} - {what}{hint}")
+        if kind is "Error":
+            told_in_words(otir_where(line, col))
+            compile_error("orion: ERROR at {otir_where(line, col)} - {why_not_read(node)}")
         if kind is not "Error":
             compile_error("orion: ERROR at {otir_where(line, col)} - unhandled AST node kind `{kind}` (emit iconst 0 as fallback)")
         # Of any type, so that nothing is said of what it is used for.
@@ -17178,13 +17173,8 @@ define now_made_by(name: text) -> number:
 define made_by_again(who: number):
     if slot_has("drv:stays"): _ = slots_written_by(who)
 
-define maker_of(name: text) -> number:
-    key = "again:maker:{name}"
-    if not slot_has(key):
-        n = slot_int_or_zero("again:makers") + 1
-        slot_set("again:makers", n)
-        slot_set(key, n)
-    slot_get_number(key)
+external define slots_maker(name: text) -> int
+define maker_of(name: text) -> number: slots_maker(name)
 
 define each_at_once(what: text, ds: [table], work: (table) -> table) -> [table]: at_once(what, length(ds), (i: number): work(ds[i]))
 
@@ -17202,6 +17192,13 @@ define laid_out(lists: list of [table]) -> [table]:
     loop some in lists:
         loop one in some: out = append(out, one)
     out
+
+# Those of `all` that `node` says the names of: a game has thousands. `places` is where in `all` each name stands, and
+# `last` the last of them.
+define consts_said_in(node: table, all: [table], places: table of list of number, last: table of number) -> [table]:
+    edit said: list of number = []
+    loop name, _at in table_names_within(node, last): said = said + places[name]
+    loop at in sorted(said): collect all[at]
 
 # All functions with the values that each may read by name put in.
 define with_consts_seen(decls: [table], all: [table]) -> [table]:
@@ -17640,10 +17637,7 @@ define program_to_ir(program: table) -> IRModule:
             # `AREA = WIDE * HIGH`: what stands above is known here.
             edit cn_value = get_map(cnd, "value")
             if not own_is_leaf(cn_value) or get(cn_value, "kind") is "Ident":
-                # Only those that it says: a game has thousands above it.
-                edit said: list of number = []
-                loop name, _at in table_names_within(cn_value, cn_last): said = said + cn_places[name]
-                above = consts_seen_by(cn_orb, loop at in sorted(said): collect all_consts[at])
+                above = consts_seen_by(cn_orb, consts_said_in(cn_value, all_consts, cn_places, cn_last))
                 cn_value = subst_expr(cn_value, loop one in above: get(one, "name"), loop one in above: get_map(one, "value"))
             cn_made = kept_at_top(cn_value, "__top_{cni}")
             cn_kept = append(cn_kept, cn_made)
@@ -18159,13 +18153,19 @@ public define ast_changed_to_ir(given: [table]) -> IRModule:
     slot_set("again:turns", turn)
     slot_set("again:on", 1)
     edit orb = ""
-    edit seen = consts_seen_by("", slot_get("again:consts"))
+    all_consts: [table] = slot_get("again:consts")
+    edit places: table of list of number = {}
+    edit last: table of number = {}
+    none_yet: list of number = []
+    loop i, one in all_consts:
+        name = get(one, "name") as text
+        places[name] = append(get_or(places, name, none_yet), i)
+        last[name] = i
     edit decls: [table] = []
     edit news: table = {}
     loop i, d in given:
         if get(d, "kind") is "OrbMark":
             orb = get(d, "name")
-            seen = consts_seen_by(orb, slot_get("again:consts"))
             continue
         if get(d, "kind") is not "Fn":
             not_again("something other than a function was changed")
@@ -18195,6 +18195,7 @@ public define ast_changed_to_ir(given: [table]) -> IRModule:
         slot_set("apart:tyvars", if has(d, "generics") then get_text_list(d, "generics") else part([""], 0, 0))
         apart = if is_told_apart() then apart_decl(d, orb) else d
         slot_set(otir_k1("topfn", get(apart, "name")), apart)
+        seen = consts_seen_by(orb, consts_said_in(apart, all_consts, places, last))
         edit one = with_consts(apart, where_named(const_names(seen)), const_values(seen))
         if length(edits_of(one)) > 0:
             named = set(one, "edit_type", edits_type(orb, get(one, "name")))

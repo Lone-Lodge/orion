@@ -195,14 +195,48 @@ REQ_FILE="$TMP/requests"
     msg "{\"jsonrpc\":\"2.0\",\"id\":50,\"method\":\"textDocument/documentSymbol\",\"params\":{\"textDocument\":{\"uri\":\"$LIVE\"}}}"
     msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didClose\",\"params\":{\"textDocument\":{\"uri\":\"$LIVE\"}}}"
     asks 51 definition 0 8                      # kept, which was never on disk
+} > "$REQ_FILE"
+goodbye() {
     msg "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"shutdown\",\"params\":{}}"
     msg "{\"jsonrpc\":\"2.0\",\"method\":\"exit\",\"params\":{}}"
-} > "$REQ_FILE"
+}
+# What is wrong comes when the compiler has said it, and the server waits for nobody.
+until_told() { # file words
+    local n=0
+    until grep -qaF "$2" "$1" 2>/dev/null; do n=$((n + 1)); [ "$n" -lt 900 ] || return 0; sleep 0.1; done
+}
 
 OUT="$TMP/out"
 TO="$(command -v timeout || command -v gtimeout || true)"
 # So long that only a server that hangs reaches it: a slow Windows runner takes up to 90 s.
-${TO:+"$TO" 240} "$LSP" < "$REQ_FILE" > "$OUT" 2>"$TMP/err" || true
+{ cat "$REQ_FILE"; until_told "$OUT" '`oops` is not declared here'; goodbye; } | ${TO:+"$TO" 240} "$LSP" > "$OUT" 2>"$TMP/err" || true
+
+# A project: `orbit check` is asked about the whole of it, with the open files as they are in the editor. On the disk
+# nothing is wrong. A file that the program does not use is asked about by itself.
+mkdir -p "$TMP/walk"
+printf '[package]\nname = "walk"\nversion = "0.1.0"\n' > "$TMP/walk/Orbit.toml"
+printf 'use steps\ndefine main():\n    print_line("{taken(3)}")\n' > "$TMP/walk/walk.or"
+printf 'public define taken(n: number) -> number: n * 2\n' > "$TMP/walk/steps.or"
+printf 'define alone() -> number: 1\n' > "$TMP/walk/aside.or"
+STEPS="$FOLDER_URI/../walk/steps.or"; STEPS="${STEPS/folder\/..\//}"
+OUT2="$TMP/out2"
+open_as() { msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"$1\",\"text\":\"$2\"}}}"; }
+change_to() { msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didChange\",\"params\":{\"textDocument\":{\"uri\":\"$STEPS\"},\"contentChanges\":[{\"text\":\"$1\"}]}}"; }
+{
+    msg "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"initializationOptions\":{\"compiler\":\"$ORION\",\"orbs\":\"$WORBS\"}}}"
+    open_as "$STEPS" 'public define taken(n: number) -> number: n * nowhere\n'
+    until_told "$OUT2" '`nowhere` is not declared'
+    change_to '\n\npublic define taken(n: number) -> number: n * nobody\n'
+    until_told "$OUT2" '`nobody` is not declared'
+    change_to 'public define taken(n: number) -> number: (n * 2\n'
+    until_told "$OUT2" 'is never closed'
+    change_to 'public define taken(n: number) -> number: n * 2\n'
+    until_told "$OUT2" '"diagnostics":[]'
+    open_as "${STEPS/steps.or/aside.or}" 'define alone() -> number: nothing_here\n'
+    until_told "$OUT2" '`nothing_here` is not declared'
+    goodbye
+} | ${TO:+"$TO" 240} "$LSP" > "$OUT2" 2>>"$TMP/err" || true
+for f in "$TMP"/walk/build/*_check/*/; do echo over > "$f/alive"; done
 
 pass=0; fail=0
 check() {  # $1 = label, $2 = pattern
@@ -218,6 +252,14 @@ check "server identifies itself"        '"name":"orion-lsp"'
 check "diagnostics published"           '"method":"textDocument/publishDiagnostics"'
 check "the real error is reported"      '`oops` is not declared here'
 check "diagnostic is on line 6 (0-based 5)" '"line":5'
+told() { # label words line: in the second talk
+    if grep -aF "$2" "$OUT2" | grep -qF "\"line\":$3"; then printf "  %-34s ok\n" "$1"; pass=$((pass + 1))
+    else printf "  %-34s FAILED (no %s on line %s)\n" "$1" "$2" "$3"; tail -c 1500 "$OUT2"; fail=$((fail + 1)); fi
+}
+told "a project's file as it is written" '`nowhere` is not declared here' 0
+told "on the line where it is now"       '`nobody` is not declared here' 2
+told "an open bracket"                   'is never closed' 0
+told "a file nobody uses"                '`nothing_here` is not declared here' 0
 check "outline: the type"               '"name":"Point","kind":23'
 check "outline: a function"             '"name":"area","kind":12'
 check "go-to-definition answers"        '"id":3,"result":{"uri"'

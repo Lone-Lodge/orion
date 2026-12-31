@@ -8,7 +8,7 @@ confidently underlining correct code is worse than no editor support at all.
 
 ## What it serves
 
-Diagnostics (on open, change and save), document symbols for the outline,
+Diagnostics, document symbols for the outline,
 go-to-definition, hover, and declaration-based completion: every `fn`, `type`,
 `effect` and `const` in the document and in the orbs it can see, plus the
 keywords. Formatting is `orion_fmt`, the same as `orbit fmt`.
@@ -23,6 +23,16 @@ A quick fix is made from what the error says (`did you mean ..?`, a name that mu
 Completion does not filter by what would type-check at the cursor, because the
 compiler does not expose scope-aware types. That limit is stated in the
 completion section rather than implied by a confident-looking list.
+
+## What is wrong, while one writes
+
+At each key the file is read by the compiler's own parser (`misread_in` in `orion_parse`), so a bracket left
+open is told in a few milliseconds. The rest is asked of the compiler, and the server goes on answering meanwhile.
+
+In a project it is `orbit check --open=build/open` that is asked: about the whole program, with the open
+files as the editor has them. Its compiler stays, so a large game takes half a minute the first time and then about
+half a second. Mistakes in files that are not open are told too. A file that no project has, or that its program does
+not use, is compiled by itself.
 
 ## Watch out for
 

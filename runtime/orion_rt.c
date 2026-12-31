@@ -625,6 +625,33 @@ void *table_names_within(void *node, void *places) {
     return found;
 }
 
+/* The tables anywhere in `word` where the text `name` is `kind`: how many, and with `into` each is put there. */
+static long long nodes_within(long long word, const char *name, const char *kind, long long *into, long long n) {
+    heap_head *cell = value_at(word);
+    const long long *at = (const long long *)(uintptr_t)word;
+    if (!cell) return n;
+    if (cell->kind == KIND_LIST && list_shape(at) == SHAPE_WORD) {
+        for (long long i = 0; i < at[1]; i++) n = nodes_within(at[2 + i], name, kind, into, n);
+    } else if (cell->kind == KIND_TABLE) {
+        long long named = orion_table_find((void *)(uintptr_t)at, name);
+        if (named >= 0 && same_text((const char *)(uintptr_t)table_entries(at)[named * 2 + 1], kind)) {
+            if (into) {
+                into[n + 2] = word;
+                orion_keep(into, word);
+            }
+            n++;
+        }
+        for (long long i = 0; i < at[2]; i++)
+            if (table_holds(at, i * 2 + 1)) n = nodes_within(table_entries(at)[i * 2 + 1], name, kind, into, n);
+    }
+    return n;
+}
+void *table_nodes_within(void *node, const char *name, const char *kind) {
+    long long *found = (long long *)orion_list_make(nodes_within((long long)(uintptr_t)node, name, kind, NULL, 0));
+    nodes_within((long long)(uintptr_t)node, name, kind, found, 0);
+    return found;
+}
+
 /* What the emitter calls. */
 long long orion_slot_store(const char *key, long long word, long long kind) {
     int held = orion_hold_sure(word) != 0;
@@ -653,6 +680,41 @@ static slot_seen slot_read(const char *key) {
 }
 
 long long orion_slot_holds(const char *key) { return slot_read(key).at >= 0; }
+
+/* The number that `name` has as one who writes slots, from 1 and on in the order they are first asked for. Which it
+ * gets says nothing, so many turns may ask at once and none of them is done over again for it. */
+long long slots_maker(const char *name) {
+    static char **names = NULL; /* by number */
+    static int *places = NULL;  /* by hash: the number, or 0 */
+    static long long count = 0, room = 0;
+    slots_enter();
+    if (count * 2 >= room) {
+        long long was = room;
+        room = was ? was * 2 : 1024;
+        names = (char **)realloc(names, (size_t)(room / 2 + 2) * sizeof *names);
+        free(places);
+        places = (int *)calloc((size_t)room, sizeof *places);
+        if (!names || !places) heap_out_of_memory();
+        for (long long n = 1; n <= count; n++) {
+            unsigned long long at = (unsigned long long)orion_text_hash(names[n]);
+            while (places[at & (unsigned long long)(room - 1)]) at++;
+            places[at & (unsigned long long)(room - 1)] = (int)n;
+        }
+    }
+    unsigned long long at = (unsigned long long)orion_text_hash(name);
+    int number;
+    while ((number = places[at & (unsigned long long)(room - 1)]) && !same_text(names[number], name)) at++;
+    if (!number) {
+        size_t size = (size_t)((const long long *)name)[-1] + 17; /* with its hash and its length, which stand before it */
+        char *kept = (char *)malloc(size);
+        if (!kept) heap_out_of_memory();
+        memcpy(kept, name - 16, size);
+        number = places[at & (unsigned long long)(room - 1)] = (int)++count;
+        names[number] = kept + 16;
+    }
+    slots_leave();
+    return number;
+}
 
 /* From now on `who` writes. Answers who did. */
 long long slots_written_by(long long who) {
@@ -2650,11 +2712,45 @@ long long orion_par_short(void *closure, long long low, long long high) {
  * end of stream: the caller has to tell those apart, because in a framed
  * protocol the blank line is what ends the header block. (Returning "" for both
  * made the server read the end of the headers as EOF and answer nothing.) */
+/* What has come and nobody has read lies here and not in `stdin`, so that orion_stdin_waits can tell. */
+static char in_held[1 << 16];
+static long long in_at = 0, in_end = 0;
+static long long in_more(void) {
+#if defined(__wasm__)
+    in_end = (long long)fread(in_held, 1, 1, stdin);
+#elif defined(_WIN32)
+    in_end = _read(0, in_held, sizeof in_held);
+#else
+    in_end = (long long)read(0, in_held, sizeof in_held);
+#endif
+    in_at = 0;
+    if (in_end < 0) in_end = 0;
+    return in_end;
+}
+
+/* Is there something to read within `ms` milliseconds? Yes at the end of the stream too, which is then what is read. */
+long long orion_stdin_waits(long long ms) {
+    if (in_at < in_end) return 1;
+#if defined(__wasm__)
+    return 1;
+#elif defined(_WIN32)
+    HANDLE h = GetStdHandle((DWORD)-10); /* STD_INPUT_HANDLE */
+    for (DWORD there = 0; PeekNamedPipe(h, NULL, 0, NULL, &there, NULL) && !there; ms -= 5) {
+        if (ms <= 0) return 0;
+        Sleep(5);
+    }
+    return 1;
+#else
+    struct pollfd one = {0, POLLIN, 0};
+    return poll(&one, 1, (int)ms) != 0;
+#endif
+}
+
 const char *orion_stdin_line(void) {
     size_t room = 1024, n = 0;
     char *buf = (char *)malloc(room);
-    while (buf && fgets(buf + n, (int)(room - n), stdin)) {
-        n += strlen(buf + n);
+    while (buf && (in_at < in_end || in_more())) {
+        while (in_at < in_end && n + 1 < room && (!n || buf[n - 1] != '\n')) buf[n++] = in_held[in_at++];
         if (n && buf[n - 1] == '\n') break;
         if (n + 1 < room) continue;
         char *more = (char *)realloc(buf, room *= 2);
@@ -2685,9 +2781,11 @@ const char *orion_stdin_read(long long want) {
     char *out = orion_text_alloc(want);
     long long got = 0;
     while (got < want) {
-        size_t r = fread(out + got, 1, (size_t)(want - got), stdin);
-        if (r == 0) break;
-        got += (long long)r;
+        if (in_at >= in_end && !in_more()) break;
+        long long some = in_end - in_at < want - got ? in_end - in_at : want - got;
+        memcpy(out + got, in_held + in_at, (size_t)some);
+        in_at += some;
+        got += some;
     }
     out[got] = 0;
     ((long long *)out)[-1] = got;
