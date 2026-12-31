@@ -84,6 +84,7 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Values in the editor stand in groups** - Place, Light, Surface and the others fold, names and fields stand in line, a turn is in degrees and a model is chosen by its picture.
   The chain changes all sides of a size together, the bent arrow has a value as it is by itself, and Add lists what the thing does not have yet. `orbs/inspect/values.told` says what each is called.
 - **Cost says whether the game holds 60 and 120** - and what the card does is told in groups with a sum, as Light and Shadows, that open to show each shader.
+- **A `use` that is written goes first** - `is_ok` in a game that says `use option` no longer makes `unwrap_or` a word of two orbs.
 - **Quests and talks are tried in every order before anybody plays** - `orbit test` in a game with `.quests` files tells of a quest that can never be begun or done, or can be begun so
   that it never ends, step by step: whom one talked with, what one answered, what is left to do. It also names each line in the `.talks` that can never be said. Nobody writes a test for it.
   All of Darkwood takes 1.5 s. It stands on `check_every_state` in `tester`, which tries every move from every state on all cores; `stuck_quests` is for a game that has only a few of something.
