@@ -1,30 +1,27 @@
 """The carrion bird: the plumage of a real buzzard, scanned in a museum, torn open over a real skeleton, with a vulture's skull on a bare neck, and laid
 with some two thousand feathers of their own. `python carrion.py ../../kits/carrion/carrion.glb` takes three minutes. Who made the scans is in the README of the kit."""
-import os, pickle, subprocess, sys, tempfile, time
+import pickle, subprocess, sys, tempfile
 from types import SimpleNamespace as NS
 import numpy as np
-from PIL import Image
 from scipy.interpolate import CubicSpline
 from scipy.ndimage import gaussian_filter, gaussian_filter1d, maximum_filter
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components, dijkstra
 from scipy.spatial import cKDTree
-import figures
-from figures import FOUND, mix, noise, on_one, rough, step, write
-from found import laid_out, painted
+from bones import HERE, Body, stretched, turn_to, unit
+from figures import FOUND, mix, noise, rough, step
+from found import painted
 
-T0 = time.time(); HERE = os.path.dirname(os.path.abspath(__file__)); OUT = tempfile.mkdtemp(); WIDE = 4096; rng = np.random.default_rng(4)
+OUT = tempfile.mkdtemp(); WIDE = 4096; rng = np.random.default_rng(4)
 subprocess.run([sys.executable, f"{HERE}/scans.py", "ready", f"{FOUND}/carrion", OUT], check=True, stdout=subprocess.DEVNULL)
 h, (fv, fn), B = pickle.load(open(f"{OUT}/ready.pkl", "rb"))
-unit=lambda x:x/np.maximum(np.linalg.norm(x,axis=-1,keepdims=True),1e-12)
 J=["body","neck","neck2","skull","jaw","tail","arm_l","hand_l","tip_l","arm_r","hand_r","tip_r","leg_l","foot_l","leg_r","foot_r"]; I={k:i for i,k in enumerate(J)}
 S,E,WR,HE,TIP=(np.array(x) for x in ((.085,.095,.03),(.165,.118,.035),(.212,.150,.196),(.345,.166,.085),(.63,.0,-.33)))
 NECK=np.array([[0,.045,.085],[0,.085,.135],[0,.112,.185],[0,.128,.235],[0,.150,.280]]); HEAD=NECK[-1]
 PIV={"body":[0,0,0],"neck":NECK[0],"neck2":NECK[2],"skull":HEAD,"jaw":HEAD+[0,-.030,-.004],"tail":[0,-.05,-.27],"arm_l":S,"hand_l":WR,"tip_l":WR+(TIP-WR)*.45,"leg_l":[.055,-.12,.0],"foot_l":[.075,-.262,.115]}
 for k in ("arm","hand","tip","leg","foot"): PIV[k+"_r"]=np.array(PIV[k+"_l"])*[-1,1,1]
 UPS={"neck":"body","neck2":"neck","skull":"neck2","jaw":"skull","tail":"body","arm_l":"body","hand_l":"arm_l","tip_l":"hand_l","arm_r":"body","hand_r":"arm_r","tip_r":"hand_r","leg_l":"body","foot_l":"leg_l","leg_r":"body","foot_r":"leg_r"}
-pieces=[]
-def one(name,n): h=np.zeros((n,len(J))); h[:,I[name]]=1; return h
+body=Body({k:PIV[k] for k in J},UPS,WIDE); pieces,one,put=body.pieces,body.one,body.put
 # ---------- skin ----------
 near=cKDTree(fv)
 v,t,uv,n=h["v"],h["t"],h["uv"],h["n"]
@@ -97,37 +94,7 @@ for sgn in (1,-1):
         k,at,of,c,face,ro,me=painted(pc.f,new,WIDE); b=rough(at,30,3); s=noise(at*[200,60,200]); c=mix(np.array([.055,.016,.012]),np.array([.16,.055,.035]),np.clip(b*.8+s*.4-.2,0,1)); return k,c,face,.55+.3*b,np.zeros(len(c)),np.zeros(len(c))
     Q=NS(v=vi*m,t=tt,uv=uv[ins][:,::-1] if sgn>0 else uv[ins],n=-(vn[tt])*m,m=np.zeros(len(tt),int),sheets=[{"colour":np.ones(3),"rough":.6,"metal":0.,"facing":None}],names=["in"])
     pieces.append(NS(v=Q.v,t=Q.t,uv=Q.uv,n=Q.n,hold=hold,f=Q,paint=flesh)); holes.append(v[rim&(arm<.5)&(v[:,2]>-.3)]*m)
-print("skin",sum(len(p.t) for p in pieces),round(time.time()-T0))
 # ---------- bones ----------
-def bone_paint(tone,horn=False,wet=0.,fine_=None):
-    def paint(new,pc):
-        k,at,of,c,face,ro,me=painted(pc.f,new,WIDE); b,s,g=rough(at,18,3),rough(at,120,2),noise(at*[420,420,420])
-        if fine_ is not None:
-            tr,nn=fine_; dd,i=tr.query(at,k=3); face=unit((nn[i]/(dd[...,None]+1e-5)).sum(1))
-        if horn: c=mix(np.array([.018,.015,.014]),np.array([.10,.075,.05]),np.clip(s*.9-.15,0,1)); return k,c,face,np.clip(.30+.4*b,0,1),np.zeros(len(c)),np.zeros(len(c))
-        c=mix(np.array([.52,.465,.385]),np.array([.33,.265,.19]),np.clip(b*1.2-.1,0,1))*tone; c=mix(c,np.array([.095,.055,.032]),step(.52,.78,s*.55+b*.5)*.8)
-        c=mix(c,np.array([.12,.030,.020]),step(.50,.72,rough(at+5,24,3))*wet); crack=step(.965,.995,1-np.abs(rough(at+2,34,3)-.5)*2); c=mix(c,np.array([.04,.025,.018]),crack*.8)
-        return k,c,face,np.clip(.62+.25*b-.25*wet*step(.5,.72,rough(at+5,24,3)),0,1),np.zeros(len(c)),np.zeros(len(c))
-    return paint
-def put(x,to,hold,paint,flip=False):
-    """`to`: how a point and a direction of the bone go over."""
-    v,fv_=to(x["v"]),to(x["fv"]); 
-    e=1e-3*np.ptp(x["v"],0).max(); nn=unit(to(x["v"]+x["n"]*e)-v); fnn=unit(to(x["fv"]+x["fn"]*e)-fv_)
-    p=v[x["t"]]; g=np.cross(p[:,1]-p[:,0],p[:,2]-p[:,0]); f=(g*nn[x["t"]].mean(1)).sum(1).sum()<0
-    t=x["t"][:,::-1] if f else x["t"]; uv=x["uv"][:,::-1] if f else x["uv"]
-    F=NS(v=v,t=t,uv=uv,n=nn[t],m=np.zeros(len(t),int),sheets=[{"colour":np.ones(3),"rough":.6,"metal":0.,"facing":None}],names=["bone"])
-    pieces.append(NS(v=v,t=t,uv=uv,n=F.n,hold=hold(v) if callable(hold) else one(hold,len(v)),f=F,paint=paint if not isinstance(paint,tuple) else bone_paint(*paint,fine_=(cKDTree(fv_),fnn))))
-def turn_to(a,b):
-    a,b=unit(np.array(a,float)),unit(np.array(b,float)); w=np.cross(a,b); c=a@b; K=np.array([[0,-w[2],w[1]],[w[2],0,-w[0]],[-w[1],w[0],0]]); return np.eye(3)+K+K@K/(1+c+1e-9)
-def ends(x):
-    p=x["v"]-x["v"].mean(0); _,_,vt=np.linalg.svd(p,full_matrices=False); s=p@vt[0]; lo,hi=x["v"][s<np.quantile(s,.04)].mean(0),x["v"][s>np.quantile(s,.96)].mean(0); return lo,hi
-def stretched(x,a,b,thick,first):
-    """Laid between a and b. `first` is a point of the skeleton near the end that goes to a."""
-    lo,hi=ends(x); 
-    if np.linalg.norm(lo-first)>np.linalg.norm(hi-first): lo,hi=hi,lo
-    R=turn_to(hi-lo,b-a); k=np.linalg.norm(b-a)/np.linalg.norm(hi-lo); d=unit(b-a)
-    def to(P): q=(P-lo)@R.T; al=(q@d)[:,None]*d; return a+al*k+(q-al)*thick
-    return to
 lift=np.array([0,-.004,0])
 def wingbones(sgn):
     m=np.array([sgn,1,1.]); L="_l" if sgn>0 else "_r"; q=lambda to:(lambda P:to(P)*m)
@@ -159,13 +126,12 @@ put(sk,head,skull_hold,(1.05,False,.35)); pieces[-1].head=True
 # legs with claws
 def leg(sgn):
     m=np.array([sgn,1,1.]); L="_l" if sgn>0 else "_r"; el,wr=np.array([.38,1.25,.45]),np.array([.45,.86,1.30]); H,Kn=np.array([.062,-.150,.030]),np.array([.075,-.262,.115])
-    R=turn_to(wr-el,Kn-H); k=np.linalg.norm(Kn-H)/np.linalg.norm(wr-el); print("claw scale",k)
+    R=turn_to(wr-el,Kn-H); k=np.linalg.norm(Kn-H)/np.linalg.norm(wr-el)
     for n_ in B:
         if n_ in("L_radius","L_ulna"): put(B[n_],lambda P:(((P-el)@R.T)*k+H)*m,"leg"+L,(.8,False,.8))
         elif n_=="L_wrist" or "finger" in n_: put(B[n_],lambda P:(((P-wr)@R.T)*k*1.1+Kn)*m,"foot"+L,(.62,False,.6))
         elif "talon" in n_: put(B[n_],lambda P:(((P-wr)@R.T)*k*1.1+Kn)*m,"foot"+L,(.8,n_.endswith("horn"),.2))
 leg(1); leg(-1)
-print("bones",sum(len(p.t) for p in pieces),round(time.time()-T0))
 # ---------- skin on the neck, sinews ----------
 def tube(path_,rad,round_,paint,hold,keep=None,both=False):
     P=path_; n_=len(P); tg=unit(np.gradient(P,axis=0)); u0=unit(np.cross(tg,[.13,.2,.97] if abs(tg[0]@[0,0,1])<.9 else [1,0,0])); w0=np.cross(tg,u0); a=np.linspace(0,2*np.pi,round_+1)
@@ -209,7 +175,7 @@ def vane(C,O,wide,hold,seed,worn=.3,left=.75,right=1.1,round_=.62,lie=.15):
         x=.90+.10*r.random(n_); j=r.random(n_)<worn*.5; x[j]=.30+.45*r.random(j.sum()); x=np.where(y>.8,x*(1-worn*r.random(n_)*.6),x); return w*x*k
     l,q=edge(left),edge(right); L=C-sd*l[:,None]-O*(l*lie)[:,None]+al*(l*.75)[:,None]*np.minimum(1,(1-y)*4)[:,None]; R=C+sd*q[:,None]-O*(q*lie)[:,None]+al*(q*.75)[:,None]*np.minimum(1,(1-y)*4)[:,None]
     v=np.concatenate([L,C,R]); i=np.arange(n_-1); f=lambda o:np.concatenate([np.stack([o+i,o+n_+i,o+n_+i+1],1),np.stack([o+i,o+n_+i+1,o+i+1],1)]); t=np.concatenate([f(0),f(n_)])
-    s2=long/.12; uv=np.concatenate([np.stack([.5-.5*l/wide,y],1),np.stack([np.full(n_,.5),y],1),np.stack([.5+.45*q/wide,y],1)]); nn=np.cross(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]])
+    uv=np.concatenate([np.stack([.5-.5*l/wide,y],1),np.stack([np.full(n_,.5),y],1),np.stack([.5+.45*q/wide,y],1)]); nn=np.cross(v[t[:,1]]-v[t[:,0]],v[t[:,2]]-v[t[:,0]])
     if (nn*O[t[:,0]%n_]).sum()<0: t=t[:,::-1]
     vn=np.concatenate([unit(O-sd*.35),O,unit(O+sd*.35)]); return v,t,uv,vn,hold(v) if callable(hold) else one(hold,len(v)),long,wide
 Q=[]; TWO=[]
@@ -257,7 +223,6 @@ for sgn in (1,-1):
                 if not ok_: break
             if not ok_: break
         if ok_: cell.setdefault(c_,[]).append(i); keep_.append(i)
-    print("coverts",len(keep_))
     for i in keep_:
         p,nn=P[i],N_[i]; a_=am[i]; dw=unit(np.array([p[0]-.165,0,p[2]-.46])); db=unit(np.array([.25*np.sign(p[0]-.02)*min(1,abs(p[0])/.05),-.35,-1])); dt=unit(np.array([.12,-1,-.55])); d=dw*a_+(1-a_)*(dt if p[1]<-.13 and p[2]>-.2 else db)
         wild=rr.random()<(.10+.5*step(.03,.0,dg[i])); d=d-nn*(d@nn); d=unit(d); sd=np.cross(d,nn); d=unit(d+sd*(rr.normal()*(.42 if wild else .13))); l=size_[i]*(1.25 if a_>.5 else 1.15); n_=5 if l<.045 else 6; y=np.linspace(-.12,1,n_)[:,None]
@@ -281,23 +246,4 @@ yy,xx=np.mgrid[0:64,0:64]/63.; SQ=np.stack([xx,1-yy,np.zeros_like(xx)],-1).astyp
 for s_ in (1,-1):
     fv_,ft,fuv,fnn,fh,which,big_=heap(Q if s_>0 else [q for q,w in zip(Q,TWO) if w]); tt=ft if s_>0 else ft[:,::-1]; w3=which if s_>0 else which; bb=big_ if s_>0 else big_; u2=np.clip(fuv,.008,.992)
     F=NS(v=fv_-(0 if s_>0 else 1)*fnn*.0005,t=tt,uv=u2[tt],n=s_*fnn[tt],m=np.zeros(len(tt),int),sheets=[{"colour":np.ones(3),"rough":.6,"metal":0.,"facing":None}],names=["feather"]); pieces.append(NS(v=F.v,t=tt,uv=fuv[tt]*bb[:,None]+w3[:,None,None]*[2.,0],n=F.n,hold=fh,f=F,paint=feather,long=bb[:,1],which=w3))
-print("all",sum(len(p.t) for p in pieces),round(time.time()-T0))
-# ---------- together ----------
-first=np.cumsum([0]+[len(p.v) for p in pieces]); count=np.cumsum([0]+[len(p.t) for p in pieces])
-v,t,uv,n,H=np.concatenate([p.v for p in pieces]),np.concatenate([p.t+a for p,a in zip(pieces,first)]),np.concatenate([p.uv for p in pieces]),np.concatenate([p.n for p in pieces]).reshape(-1,3),np.concatenate([p.hold for p in pieces])
-uv=laid_out(v,t,uv,margin=.0008); print("laid out",round(time.time()-T0))
-def lighter(x,p):
-    k,c,*r=x; return (k,np.clip(c,0,1)**(1. if p.paint.__qualname__.startswith("bone") else .70),*r)
-pic=on_one([lighter(p.paint(uv[a:b],p),p) for p,a,b in zip(pieces,count[:-1],count[1:])],WIDE); print("painted",round(time.time()-T0))
-key=np.concatenate([np.repeat(t.reshape(-1)[:,None],1,1),np.round(uv.reshape(-1,2)*1e6),np.round(n*1e3)],1).astype(np.int64); _,pick,back=np.unique(key,axis=0,return_index=True,return_inverse=True); back=back.ravel()
-vv,nn_,uu,HH=v[t.reshape(-1)[pick]],n[pick],uv.reshape(-1,2)[pick],H[t.reshape(-1)[pick]]
-top=np.argsort(-HH,1)[:,:4]; much=np.take_along_axis(HH,top,1); much/=much.sum(1,keepdims=True)
-figures.NAMES=J; figures.UP=[J.index(UPS[k]) if k in UPS else -1 for k in J]; figures.BONES=[(k,UPS.get(k),None) for k in J]
-P_=np.array([PIV[k] for k in J],float); still={'still':(np.array([0,1.]),np.zeros((2,3)),np.tile(np.eye(3),(2,len(J),1,1)))}; uu=np.clip(uu,.0002,.9998)+[3,0]
-f=NS(turns=np.tile(np.eye(3),(len(J),1,1)),here=P_,rest=P_)
-write(sys.argv[1],vv,nn_,uu,back.reshape(-1,3),top,much,f,still,pic)
-# What lies deep among bones and feathers is darker, and the sheets are as wide as a card should carry.
-subprocess.run([sys.executable,f"{HERE}/scans.py","open",sys.argv[1],f"{OUT}/open.npy"],check=True,stdout=subprocess.DEVNULL)
-a=np.asarray(Image.fromarray(np.load(f"{OUT}/open.npy").astype("f4")).resize((WIDE,WIDE),Image.BILINEAR)); a=np.clip(.30+.80*np.clip(a,0,1),0,1.05)
-half=lambda x:np.stack([np.asarray(Image.fromarray(x[...,i]).reduce(2)) for i in range(x.shape[2])],-1)
-c=pic[0].copy(); c[...,:3]=np.clip(c[...,:3]*a[...,None],0,255); write(sys.argv[1],vv,nn_,uu,back.reshape(-1,3),top,much,f,still,(half(c),half(pic[1]))); print("corners",len(vv),"triangles",len(t),round(time.time()-T0),"s")
+body.written(sys.argv[1])

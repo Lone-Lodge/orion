@@ -15,6 +15,8 @@ python folk.py first.glb ../../kits/villagers/male.glb     # goes over the peopl
 - `host.py` says what each figure is: a free model by somebody else, where its joints are, and how it is coloured. The models lie in `$FOUND` (as standard
   `/mnt/project-files/free-models`), and who made them is in the README of the kit they go to.
 - `carrion.py` builds the carrion bird out of three scans, which `scans.py` makes ready: `python carrion.py ../../kits/carrion/carrion.glb`, about a minute and a half.
+- `unwoven.py` puts the red giant's skeleton together out of two more, `python unwoven.py ../../kits/unwoven/bones.glb`. `bones.py` is what the two share: bones
+  set on joints, and dried, stained and cracked.
 - `found.py` reads such a model, lays our bones in it however it stands, and puts all its pictures on one sheet.
 - `figures.py` builds roots, gear and straps out of round shapes that melt together, paints them, and writes the figure with its movements.
 - `folk.py` takes the townspeople as they were first made (`git show ef5b131:kits/villagers/male.glb`) and gives them woven cloth, round hats and hair

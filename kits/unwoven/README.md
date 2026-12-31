@@ -1,7 +1,6 @@
 # unwoven
 
-A giant with a crown and no body: seven hundred red threads, strung between three knots and the trees round it. Cut the two knots by its sides
-and it goes down on its knees, so that its heart comes within reach. Cut that and all of it falls in a heap.
+A giant of a stag's bones, held up by seven hundred red threads between three knots and the trees round it. Cut the two knots by its sides and it goes down on its knees, so that its heart comes within reach. Cut that and all of it falls in a heap.
 
 ```orion
 edit u = unwoven(at, ahead, ground)
@@ -14,4 +13,12 @@ draw_scene(edit r, v, scene + unwoven_drawn(u, v.eye.from))
 - **A blow** takes a second and a quarter on its way up and follows whom it is meant for nearly all of it. Who goes aside then is missed.
 - **`knot_lights(u)`** are the lights of the knots, with their strength last.
 - It wants an open place with trees twelve to fifteen metres off. In a fight, `held_are` and `giant_strikes` of [`horde`](../horde) join the two.
-- All of it is drawn as one thread many times over, reckoned anew for each picture. Beyond 45 metres every second thread is left out.
+- Its threads are one thread and one cord many times over, reckoned anew for each picture. Beyond 45 metres every second one is left out.
+- `tools/wilds/unwoven.py` makes `bones.glb`.
+
+## Made of
+
+Taken apart, put together anew, made lighter and coloured anew:
+
+- [White-Tailed Deer Skull With Antlers](https://sketchfab.com/3d-models/29bccce82a184e93bea39933d33b4760) by RISDNaturelab, CC BY 4.0.
+- [Irish deer fossil](https://sketchfab.com/3d-models/33b64def1e7d40048224f589d49d68ec) by Uninspirational, CC BY 4.0: all the other bones.

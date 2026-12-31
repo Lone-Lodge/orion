@@ -35,9 +35,20 @@ def corners(o):
     return swap(v.reshape(-1, 3)), swap(n.reshape(-1, 3))
 
 
-def bone(those, many):
+def colours(o):
+    """The colour of each corner, out of the pictures its maker laid on it."""
+    many = len(o.data.vertices); c, n = np.zeros((many, 3)), np.zeros(many); at = np.empty(len(o.data.loops), "i4"); o.data.loops.foreach_get("vertex_index", at); uv = np.empty(len(at) * 2, "f4"); o.data.uv_layers.active.data.foreach_get("uv", uv); uv = uv.reshape(-1, 2) % 1
+    first, long, what = (np.empty(len(o.data.polygons), "i4") for _ in range(3)); o.data.polygons.foreach_get("loop_start", first); o.data.polygons.foreach_get("loop_total", long); o.data.polygons.foreach_get("material_index", what); of = np.empty(len(at), "i4"); of[np.repeat(first, long) + np.arange(long.sum()) - np.repeat(np.cumsum(long) - long, long)] = np.repeat(what, long)
+    for i, slot in enumerate(o.material_slots):
+        im = next(x for x in slot.material.node_tree.nodes if x.type == "BSDF_PRINCIPLED").inputs["Base Color"].links[0].from_node.image; w, h = im.size; p = np.empty(w * h * 4, "f4"); im.pixels.foreach_get(p); p = p.reshape(h, w, 4); k = of == i
+        np.add.at(c, at[k], p[np.minimum((uv[k, 1] * h).astype(int), h - 1), np.minimum((uv[k, 0] * w).astype(int), w - 1), :3]); np.add.at(n, at[k], 1)
+    return c / np.maximum(n, 1)[:, None]
+
+
+def bone(those, many, real=False):
+    """`real`: with the colours it was found with."""
     import bpy
-    o = welded(those)
+    o = welded(those); fc = colours(o) if real else None
     bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.mesh.normals_make_consistent(inside=False); bpy.ops.object.mode_set(mode="OBJECT"); fv, fn = corners(o)
     def now(kind, **how):
         m = o.modifiers.new(kind, kind)
@@ -49,7 +60,7 @@ def bone(those, many):
     o.data.uv_layers.new(name="a")
     bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.uv.smart_project(angle_limit=1.2, island_margin=.02); bpy.ops.object.mode_set(mode="OBJECT")
     v, n = corners(o); t = np.empty(len(o.data.polygons) * 3, "i4"); o.data.polygons.foreach_get("vertices", t); uv = np.empty(len(o.data.loops) * 2, "f4"); o.data.uv_layers[0].data.foreach_get("uv", uv)
-    return dict(v=v, n=n, t=t.reshape(-1, 3), uv=uv.reshape(-1, 3, 2), fv=fv, fn=fn)
+    return dict(v=v, n=n, t=t.reshape(-1, 3), uv=uv.reshape(-1, 3, 2), fv=fv, fn=fn, fc=fc)
 
 
 def half(path, out, many=34000):
@@ -77,6 +88,14 @@ def ready(folder, out):
     pickle.dump((skin, fine, bones), open(f"{out}/ready.pkl", "wb"))
 
 
+def giant(folder, out):
+    """Each bone of the giant deer by itself, and the skull of a deer with its antlers."""
+    import bpy
+    welded(opened(f"{folder}/giantdeer.glb")); bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.mesh.separate(type="LOOSE"); bpy.ops.object.mode_set(mode="OBJECT")
+    bones = [bone([o], max(260, min(len(o.data.polygons) // 14, 1100))) for o in [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.name.startswith("Icosphere") and len(o.data.polygons) > 500]]
+    pickle.dump((bones, bone(opened(f"{folder}/deerskull.glb"), 16000, True)), open(f"{out}/giant.pkl", "wb"))
+
+
 def open_to_sky(path, out, wide=1024):
     import bpy
     o = opened(path)[0]; sc = bpy.context.scene; im = bpy.data.images.new("open", wide, wide, float_buffer=True); nt = o.data.materials[0].node_tree
@@ -90,4 +109,4 @@ def open_to_sky(path, out, wide=1024):
 
 if __name__ == "__main__":
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    {"ready": ready, "open": open_to_sky}[sys.argv[1]](*sys.argv[2:4])
+    {"ready": ready, "giant": giant, "open": open_to_sky}[sys.argv[1]](*sys.argv[2:4])
