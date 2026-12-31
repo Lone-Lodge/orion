@@ -376,6 +376,7 @@ define usage():
     eprint("  compare [file.or]           " + c_dim("the last two runs with --record beside each other: what got slower or faster, and where it is written"))
     eprint("  way <report>                " + c_dim("where a game that somebody plays stopped: functions and lines, out of its report or log"))
     eprint("  debug [file.or] [args...]   " + c_dim("stop at a line, step, and see what every name is; --at file.or:12 --show x answers in text"))
+    eprint("  check [file.or] [--whole]   " + c_dim("say all that is wrong in the program, and make nothing; --whole goes through the parts of the orbs it does not use too"))
     eprint("  build [file.or] [--live]    " + c_dim("compile and link to an exe beside the source; --live lets `orbit ask` reach it"))
     eprint("  web [file.or] [--live]      " + c_dim("compile to file.wasm for a web page, with orion_host.js beside it; --quick builds sooner and runs slower, --times shows in the meter what a picture's time goes to"))
     eprint("  ask [port] <words>          " + c_dim("ask a program that is running, or change it; `orbit ask help`"))
@@ -741,6 +742,27 @@ define cmd_build():
         # guess the filename, which for a single file is the one thing you
         # actually wanted to know.
         print_line(c_bold(exe) + " " + c_green("ok"))
+
+# `orbit check` - all that is wrong in the program, without making anything of it. Of the orbs that came with orbit only
+# what it uses is gone through, as in a build; with `--whole`, or when the file is an orb itself, all of them.
+define cmd_check():
+    path = resolve_path()
+    if not ends_with(path, ".or"): die("orbit: `{path}` is not a .or file" + (if file_exists("Orbit.toml") then "" else ", and there is no Orbit.toml here"))
+    if not file_exists(path): die("orbit: no such file `{path}`")
+    if list_contains(args_after(2), "--whole") or file_exists("{path_parent(path)}/Orb.toml"): slot_set("orbit:whole", 1)
+    places = web_places()
+    fetch_what_lacks(path, places.compiler, places.dirs)
+    prepare_identity(path)
+    # In a project the compiler stays for five minutes, so the next time takes a second and not half a minute.
+    if file_exists("Orbit.toml"):
+        mkdir_all("build")
+        slot_set("orbit:stays", "build/{cli_name(path)}_check")
+        mkdir_all(slot_get("orbit:stays"))
+    turn = if slot_has("orbit:stays") then file_turn("{slot_get("orbit:stays")}/turn") else 0
+    is_right = compiled(places.compiler, [path, "check", "--quiet"] + only_used() + its_tools() + places.dirs)
+    if slot_has("orbit:stays"): _ = file_turn_over(turn)
+    if not is_right: exit_with(1)
+    print_line(c_bold(path) + " " + c_green("nothing wrong"))
 
 # `orbit web file.or` - file.wasm, and orion_host.js beside it: the imports it
 # needs from the page. The page can call `main` and the file's public functions.
@@ -1131,14 +1153,23 @@ define compiled(compiler: text, args: list of text) -> truth:
     mkdir_all("{folder}/{n}")
     # Started from where nothing may be written, as `/`: the program runs all the same.
     if write_file("{folder}/now", "{folder}/{n}\n{made_by}") is 0: return run_command(compiler, args) is 0
-    job = start_command(compiler, args + ["--stay={folder}/{n}"])
+    # Whoever reads what `orbit check` says waits until all that write there have ended, and this one stays.
+    said_in = if args[1] is "check" then "{folder}/{n}/said" else ""
+    job = if said_in is "" then start_command(compiler, args + ["--stay={folder}/{n}"]) else start_command_to_file(compiler, args + ["--stay={folder}/{n}"], said_in)
     loop:
-        if finished_within(job, 10): return command_result(job) is 0
+        if finished_within(job, 10):
+            say_what_is_in(said_in)
+            return command_result(job) is 0
         if file_exists("{folder}/{n}/ready"):
+            say_what_is_in(said_in)
             slot_set("orbit:version", "{folder}/{n} 0")
             slot_set("orbit:base", "{folder}/{n}/0.base")
             return true
     false
+
+define say_what_is_in(file: text):
+    said = if file is "" then "" else trim(read_file(file))
+    if said is not "": print_line(said)
 
 # What the compiler in `room` answers, or "" when nobody is there. It may be at work with what
 # it was started with, and takes no longer to answer than that took.
@@ -4793,6 +4824,8 @@ public define main():
             cmd_launch()
         else if command is "learn":
             cmd_learn()
+        else if command is "check":
+            cmd_check()
         else if command is "worst":
             cmd_worst()
         else if command is "ask":
@@ -4804,8 +4837,7 @@ public define main():
         else if command is "measured":
             cmd_measured()
         else:
-            if command is "check": slot_set("orbit:whole", 1)
-            if command is "build" or command is "check":
+            if command is "build":
                 cmd_build()
             else:
                 if command is "run":
