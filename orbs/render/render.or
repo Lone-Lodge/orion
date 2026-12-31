@@ -513,13 +513,14 @@ public define hour_seen() -> f32:
 
 # What is the same for all that is drawn. A look of your own reads it as `air: Air`.
 # Everything in it that is a colour is light, where twice as much is twice as much.
-# `sun_right` is right for the sun. It sees the land in rings: the first is `near_wide` metres across and
+# `sun_right` is right for the sun, x and z of it since it lies level, and `rings_by` how far its rings have been moved aside
+# (`along_the_rings`). It sees the land in rings: the first is `near_wide` metres across and
 # each of the others `ring_grows` times the one before, `shade_size` pixels each, and where their middles
 # are lies in `near_at` and `far_at` (`ring_mark`). A record in a list has room for 256 bytes, and this is 256.
 # `looks_at` is where the eye looks, along the sun in steps of two centimetres, sixteen bits each way.
 # `cloud_wide` is how many metres of land the shadows of clouds are known for, 0 without any.
 # `mist` is how far mist is counted, 0 when there is none and below 0 when blocks are drawn.
-public type Air: seen: Mat4, eye: Vec3, time: f32, ahead: Vec3, far: f32, sun: Vec3, near_wide: f32, sunlight: Vec3, ring_grows: f32, above: Vec3, fog: f32, horizon: Vec3, clouds: f32, below: Vec3, stars: f32, sun_right: Vec3, shade_size: f32, away: Vec3, sun_from: f32, near_at: Vec2, far_at: Vec2, lens: Vec2, bright: f32, haze: f32, mist: f32, lean: f32, cloud_wide: f32, looks_at: u32
+public type Air: seen: Mat4, eye: Vec3, time: f32, ahead: Vec3, far: f32, sun: Vec3, near_wide: f32, sunlight: Vec3, ring_grows: f32, above: Vec3, fog: f32, horizon: Vec3, clouds: f32, below: Vec3, stars: f32, sun_right: Vec2, rings_by: u32, shade_size: f32, away: Vec3, sun_from: f32, near_at: Vec2, far_at: Vec2, lens: Vec2, bright: f32, haze: f32, mist: f32, lean: f32, cloud_wide: f32, looks_at: u32
 
 # What a pixel is given: where in the picture, where in the world, which way it faces, its
 # colour as light, its place in a picture laid on it, its place in the thing itself in
@@ -826,14 +827,14 @@ define between(a: Vec3, b: Vec3, part: f32) -> Vec3: add(scale(a, 1 - part), sca
 # no example: runs on the card - proven by tools/screen_test.sh
 public define sun_at(place: Vec3, facing: Vec3, air: Air, near_shade: Picture, far_shade: Picture) -> f32:
     through = through_clouds(place, air, far_shade)
-    p = along_the_sun(place, air)
+    p = along_the_rings(place, air)
     f = along_the_sun(facing, air)
     through * by_the_rings(p, f, as_soft_as(p, f, air, near_shade, finest_ring(p, f, air)), air, near_shade, false)
 
 # The same for a blade of grass: so thin that nobody sees how soft the edge of a shadow is on it, and there are so many
 # that they are most of the picture. It reads five places where `sun_at` reads some thirty.
 define sun_at_blade(place: Vec3, air: Air, near_shade: Picture, far_shade: Picture) -> f32:
-    p = along_the_sun(place, air)
+    p = along_the_rings(place, air)
     f = along_the_sun(air.sun, air)
     through_clouds(place, air, far_shade) * by_the_rings(p, f, finest_ring(p, f, air), air, near_shade, true)
 
@@ -933,7 +934,43 @@ rings = 4
 ring_steps = 16
 
 # A place as the sun has it: metres to the right, up, and towards it.
-define along_the_sun(p: Vec3, air: Air) -> Vec3: vec3(dot(p, air.sun_right), dot(p, cross(air.sun, air.sun_right)), dot(p, air.sun))
+define along_the_sun(p: Vec3, air: Air) -> Vec3:
+    right = vec3(air.sun_right.x, 0, air.sun_right.y)
+    vec3(dot(p, right), dot(p, cross(air.sun, right)), dot(p, air.sun))
+
+# The same for a place among the rings. When the sun goes on, the pixels of the rings turn round what the eye looks at and not
+# round the middle of the world far off (`rings_turned`): there they would land anew each time, and the edge of every shadow twinkle.
+define along_the_rings(p: Vec3, air: Air) -> Vec3:
+    q = along_the_sun(p, air)
+    by = moved_by(air.rings_by)
+    vec3(q.x - by.x, q.y - by.y, q.z)
+
+# Two ways, each in millimetres and up to 32 metres, in one number.
+define moved_by(by: u32) -> Vec2: vec2(((by & 65535) as f32 - 32768) * 0.001, ((by >> 16) as f32 - 32768) * 0.001)
+
+not_moved = 2147516416 as u32
+
+define level_right(sun: Vec3) -> Vec2:
+    long = sqrt(sun.x * sun.x + sun.z * sun.z)
+    if long < 0.0001 then vec2(1, 0) else vec2(sun.z / long, 0 - sun.x / long)
+
+# How far the rings are moved when the sun has gone from `was` to `now`, so that they lie still where the eye looks, `at`. Beyond what there
+# is room for they begin again from nothing.
+define rings_turned(by: u32, was: Vec3, now: Vec3, at: Vec3) -> u32:
+    if not now_other(was, now): return by
+    a = level_right(was)
+    b = level_right(now)
+    a3 = vec3(a.x, 0, a.y)
+    b3 = vec3(b.x, 0, b.y)
+    x = to_whole(floor(((by & 65535) as f32) + dot(at, sub(b3, a3)) * 1000 + 0.5))
+    y = to_whole(floor(((by >> 16) as f32) + dot(at, sub(cross(now, b3), cross(was, a3))) * 1000 + 0.5))
+    if min(x, y) < 0 or max(x, y) > 65535 then not_moved else (x + y * 65536) as u32
+
+# As the sun of `air` with its rings moved so far.
+define with_rings_by(air: Air, by: u32, at: Vec3) -> Air:
+    out = Air{..air, rings_by: by}
+    on = along_the_rings(at, out)
+    Air{..out, looks_at: looks_at_of(on.x, on.y)}
 
 # Where the middle of ring `i` is, as two whole numbers of steps in one, each from 0 to 4095 and round
 # again. Below 0 when there is no such ring.
@@ -959,7 +996,7 @@ define ring_pixel(on: Vec2, i: number, air: Air) -> Vec2:
 type InRing: on: Vec2, deep: f32, texel: f32
 
 define ring_for(place: Vec3, air: Air) -> InRing:
-    p = along_the_sun(place, air)
+    p = along_the_rings(place, air)
     edit wide = air.near_wide
     deep = (air.sun_from - p.z) / sun_deep
     if deep <= 0 or deep >= 1: return InRing{on: vec2(0, 0), deep: 0, texel: 0}
@@ -4556,16 +4593,16 @@ type KeptList: stamp: number, quiet: number, rooted: number, calm: number, whole
 
 # The sun has gone a step. What stands still is drawn as it falls from there, one ring in each picture, while the picture goes
 # on with the sun it had, and when all of them are there it takes the step. `done` is how many are, and -1 when none is on its way.
-type NextSun: done: number, sun: Vec3, from: f32, shades: list of Shade
+type NextSun: done: number, sun: Vec3, from: f32, by: u32, shades: list of Shade
 
-no_next_sun = NextSun{done: -1, sun: Vec3{x: 0, y: 0, z: 0}, from: 0, shades: []}
+no_next_sun = NextSun{done: -1, sun: Vec3{x: 0, y: 0, z: 0}, from: 0, by: 2147516416 as u32, shades: []}
 
 # What the sun saw when a picture of shadows was drawn: around which middle and how wide, and
 # how many seconds ago that was.
 # What the sun saw when a ring was drawn. Each ring has its own, with its middle in steps.
 # `age` counts for what moves, and `still_age` for what stands still, which was `standing` then, with the eye at `eye`. `laid` says that it was
 # drawn, for where nothing stood still nobody has.
-type Shade: x: number, y: number, wide: f32, sun: Vec3, from: f32, age: f32, still_age: f32, eye: Vec3, standing: number, moved: truth, laid: truth
+type Shade: x: number, y: number, wide: f32, sun: Vec3, from: f32, by: u32 = 2147516416 as u32, age: f32, still_age: f32, eye: Vec3, standing: number, moved: truth, laid: truth
 
 # As many steps of 256 as the level has.
 define ring_size(dense: truth) -> number:
@@ -5202,11 +5239,12 @@ sun_deep = 288
 # `along_the_sun` and `in_ring` as a matrix, for a ring with its middle at `middle`.
 define seen_by_sun(air: Air, middle: Vec2, wide: f32) -> Mat4:
     k = 2 / wide
-    r = air.sun_right
+    r = vec3(air.sun_right.x, 0, air.sun_right.y)
     o = cross(air.sun, r)
+    by = moved_by(air.rings_by)
     d = 0 - 1 / sun_deep
     Mat4{a: vec4(r.x * k, o.x * k, air.sun.x * d, 0), b: vec4(r.y * k, o.y * k, air.sun.y * d, 0), c: vec4(r.z * k, o.z * k, air.sun.z * d, 0),
-        d: vec4(0 - middle.x * k, 0 - middle.y * k, air.sun_from / sun_deep, 1)}
+        d: vec4(0 - (middle.x + by.x) * k, 0 - (middle.y + by.y) * k, air.sun_from / sun_deep, 1)}
 
 # How many metres across the first ring is, and how many times larger each of the others. Both in
 # steps that a card counts with without rounding. A small place has fewer rings.
@@ -5234,15 +5272,15 @@ define air_of(v: View, alone: truth = false) -> Air:
     l = v.light
     at = v.eye.at
     ahead = norm(sub(at, v.eye.from))
-    right = norm(cross(if abs(l.sun.y) > 0.99 then vec3(1, 0, 0) else vec3(0, 1, 0), l.sun))
     g = rings_for(v, alone)
-    Air{
+    out = Air{
         seen: mat_times(mat_perspective(v.eye.fov, v.width / max(v.height, 1), v.eye.near, far_away), mat_view(v.eye.from, at, cross(right_of(ahead, v.eye.lean), ahead))),
         eye: v.eye.from, time: v.time, ahead: ahead, far: far_away, sun: l.sun, near_wide: g.near, sunlight: l.sunlight, ring_grows: g.grows,
         above: l.above, fog: l.fog, horizon: l.horizon, clouds: l.clouds, below: l.below, stars: l.stars,
-        sun_right: right, shade_size: ring_pixels, away: l.away, sun_from: floor(dot(at, l.sun) / 32 + 0.5) * 32 + sun_deep / 2,
+        sun_right: level_right(l.sun), rings_by: not_moved, shade_size: ring_pixels, away: l.away, sun_from: floor(dot(at, l.sun) / 32 + 0.5) * 32 + sun_deep / 2,
         near_at: vec2(-1, -1), far_at: vec2(-1, -1),
-        lens: lens_of(v), bright: l.bright, haze: l.haze, mist: 0, lean: v.eye.lean, cloud_wide: 0, looks_at: looks_at_of(dot(at, right), dot(at, cross(l.sun, right)))}
+        lens: lens_of(v), bright: l.bright, haze: l.haze, mist: 0, lean: v.eye.lean, cloud_wide: 0, looks_at: 0}
+    with_rings_by(out, not_moved, at)
 
 define give_by_name(l: Look, there: table of Given) -> list of Given:
     loop input in l.inputs:
@@ -6192,9 +6230,12 @@ public define draw_scene(edit r: Render, v: View, lists: list of Copies):
     alone = r.effort.shadows is 1
     edit air = air_of(View{..v, light: Daylight{..v.light, sun: wished}}, alone)
     if steps_softly(r, v, air):
-        air = air_of(View{..v, light: Daylight{..v.light, sun: sun_for_now(edit r, air)}}, alone)
+        air = air_of(View{..v, light: Daylight{..v.light, sun: sun_for_now(edit r, air, v.eye.at)}}, alone)
         air.sun_from = r.shades[0].from
-    else: r.next_sun = no_next_sun
+        air = with_rings_by(air, r.shades[0].by, v.eye.at)
+    else:
+        r.next_sun = no_next_sun
+        if length(r.shades) > 0 and r.shades[0].wide > 0: air = with_rings_by(air, rings_turned(r.shades[0].by, r.shades[0].sun, air.sun, v.eye.at), v.eye.at)
     if now_other(air.sun, v.light.sun) is false: r.sun_age = 0
     air.mist = choose r.fog:
         some(f) then f.mist.reach
@@ -6519,7 +6560,7 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
     still_far = loop i, c in all: collect if c.shade and is_rooted(r, i) then c else nothing_of(c)
     moves_near = loop i, c in all: collect if c.shade and (sways(c) or not stands_still(r, i)) then c else nothing_of(c)
     moves_far = loop i, c in all: collect if c.shade and not is_rooted(r, i) then c else nothing_of(c)
-    up = cross(air.sun, air.sun_right)
+    looks = along_the_rings(v.eye.at, air)
     # The step the sun has taken is there in all rings: what was drawn for it is what is kept now.
     steps = r.next_sun.done >= g.count
     if steps:
@@ -6539,8 +6580,8 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
         still = if sways_there then still_near else still_far
         moves = if sways_there then moves_near else moves_far
         standing = stamp_of_all(r, still)
-        x = ring_step(dot(v.eye.at, air.sun_right), wide)
-        y = ring_step(dot(v.eye.at, up), wide)
+        x = ring_step(looks.x, wide)
+        y = ring_step(looks.y, wide)
         off = max(abs(x - was.x), abs(y - was.y))
         lost = v.step is 0 or was.wide is not wide or now_other(was.sun, air.sun) or was.from is not air.sun_from
         # One ring at a time, unless it is late.
@@ -6552,7 +6593,7 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
         anew = lost or along or (i < 2 or not drawn_far) and (other or is_stale(was, v, i))
         if anew and i > 1: drawn_far = true
         edit now = Shade{..was, age: was.age + v.step, still_age: was.still_age + v.step}
-        if lost or along: now = Shade{..now, x: x, y: y, wide: wide, sun: air.sun, from: air.sun_from}
+        if lost or along: now = Shade{..now, x: x, y: y, wide: wide, sun: air.sun, from: air.sun_from, by: air.rings_by}
         if along: moved_along += 1
         if anew:
             laid = any_of(still) or not any_moves
@@ -6590,11 +6631,11 @@ define steps_softly(r: Render, v: View, there: Air) -> truth:
     was.wide > 0 and distance(was.sun, there.sun) < 0.06 and abs(was.from - there.sun_from) < 40 * 1.5 and (now_other(was.sun, there.sun) or was.from is not there.sun_from or r.next_sun.done >= 0)
 
 # The sun to draw this picture with, when `there` is where it is on its way to.
-define sun_for_now(edit r: Render, there: Air) -> Vec3:
-    if r.next_sun.done < 0: r.next_sun = NextSun{done: 0, sun: there.sun, from: there.sun_from, shades: []}
+define sun_for_now(edit r: Render, there: Air, at: Vec3) -> Vec3:
+    if r.next_sun.done < 0: r.next_sun = NextSun{done: 0, sun: there.sun, from: there.sun_from, by: rings_turned(r.shades[0].by, r.shades[0].sun, there.sun, at), shades: []}
     if r.next_sun.done >= length(r.shades):
         # Now it takes the step. Where the rings lie by what was drawn for it.
-        r.shades = loop s in r.shades: collect Shade{..s, sun: r.next_sun.sun, from: r.next_sun.from}
+        r.shades = loop s in r.shades: collect Shade{..s, sun: r.next_sun.sun, from: r.next_sun.from, by: r.next_sun.by}
         r.sun_age = 0
     r.shades[0].sun
 
@@ -6625,13 +6666,16 @@ define latest_ring(waited: list of number) -> number:
         if w > waited[best]: best = i
     best
 
-# A sun that goes over the sky takes small steps, as all rings are drawn for each of them. Nobody sees a
-# tenth of a degree, and a sun that goes fast takes ten steps a second.
+# A sun that goes over the sky takes small steps, as all rings are drawn for each of them, and one that goes fast takes ten a
+# second. The edge of a shadow is as wide as the sun is for whoever stands in it, so a step that is a fiftieth of that is one shade
+# more or less there, however low the sun stands and long the shadow is. With a tenth of a degree all shadows in a wood leapt at once.
+sun_step = sun_wide * 0.02
+
 define held_sun(r: Render, v: View) -> Vec3:
     if v.step is 0 or length(r.shades) is 0: return v.light.sun
     was = r.shades[0].sun
     off = distance(was, v.light.sun)
-    if off < 0.002 or off < 0.03 and r.sun_age < 0.1 then was else v.light.sun
+    if off < sun_step or off < 0.03 and r.sun_age < 0.1 then was else v.light.sun
 
 define any_of(all: list of Copies) -> truth: any(all, (c: Copies) -> truth: c.items.count > 0)
 
@@ -6676,13 +6720,13 @@ define draw_next_ring(edit r: Render, air: Air, v: View, g: Rings, near: list of
     i = r.next_sun.done
     if r.next_shade.width is not air.shade_size * 2: r.next_shade = depth_picture(air.shade_size * 2, air.shade_size * 2)
     there = air_of(View{..v, light: Daylight{..v.light, sun: r.next_sun.sun}})
-    mine = Air{..air, sun: there.sun, sun_right: there.sun_right, sun_from: r.next_sun.from}
+    mine = Air{..air, sun: there.sun, sun_right: there.sun_right, sun_from: r.next_sun.from, rings_by: r.next_sun.by}
     wide = wide_of(g, i)
     sways_there = i is 0 or i is 1 and wide / air.shade_size < sway_seen
     still = if sways_there then near else far
-    up = cross(mine.sun, mine.sun_right)
+    looks = along_the_rings(v.eye.at, mine)
     laid = any_of(still) or not (if sways_there then near_moves else far_moves)
-    s = Shade{x: ring_step(dot(v.eye.at, mine.sun_right), wide), y: ring_step(dot(v.eye.at, up), wide), wide: wide, sun: mine.sun, from: mine.sun_from, age: 0, still_age: 0, eye: v.eye.from, standing: stamp_of_all(r, still), moved: false, laid: laid}
+    s = Shade{x: ring_step(looks.x, wide), y: ring_step(looks.y, wide), wide: wide, sun: mine.sun, from: mine.sun_from, by: mine.rings_by, age: 0, still_age: 0, eye: v.eye.from, standing: stamp_of_all(r, still), moved: false, laid: laid}
     if laid:
         draw_ring(edit r, mine, v, s, still, -1)
         put_ring(i, r.rough_shade, r.next_shade)
@@ -7847,10 +7891,10 @@ define test_no_place_leaps_to_another_ring():
         v = View{..morning(), eye: eye_at(vec3(n * 0.05, 1.7, 0), vec3(n * 0.05 + 1, 1.6, 0))}
         g = rings_for(v)
         base = air_of(v)
-        up = cross(base.sun, base.sun_right)
+        looks = along_the_sun(v.eye.at, base)
         loop i in 0 until 4:
-            x = ring_step(dot(v.eye.at, base.sun_right), wide_of(g, i))
-            y = ring_step(dot(v.eye.at, up), wide_of(g, i))
+            x = ring_step(looks.x, wide_of(g, i))
+            y = ring_step(looks.y, wide_of(g, i))
             if n is 0 or max(abs(x - across[i]), abs(y - down[i])) > 1:
                 across[i] = x
                 down[i] = y
@@ -7868,11 +7912,56 @@ define test_a_sun_that_goes_slowly_takes_steps():
     sun = v.light.sun
     turned = (by: f32) -> View: View{..v, light: Daylight{..v.light, sun: norm(vec3(sun.x + by, sun.y, sun.z))}}
     r.sun_age = 1
-    require not now_other(held_sun(r, turned(0.001)), sun)
+    require not now_other(held_sun(r, turned(0.0001)), sun)
     require now_other(held_sun(r, turned(0.01)), sun)
     r.sun_age = 0.05
     require not now_other(held_sun(r, turned(0.01)), sun)
     require now_other(held_sun(r, turned(0.2)), sun)
+
+# The pixels of the rings lie still on the ground where the eye looks, far out in the world and all through a morning.
+define test_the_rings_lie_still_while_the_sun_goes():
+    at = vec3(-820, 3, -640)
+    v = View{..morning(), eye: eye_at(vec3(-820, 5, -628), at)}
+    there = (n: number) -> Air: air_of(View{..v, light: Daylight{..v.light, sun: norm(vec3(-0.94 + n * sun_step, 0.33, -0.07))}})
+    edit was = there(0)
+    edit by = was.rings_by
+    first = along_the_rings(at, was)
+    edit anew = 0
+    loop n in 1 until 200:
+        now = there(n)
+        next = rings_turned(by, was.sun, now.sun, at)
+        if next is not_moved: anew += 1
+        else:
+            before = along_the_rings(add(at, vec3(3, 0, -2)), Air{..was, rings_by: by})
+            after = along_the_rings(add(at, vec3(3, 0, -2)), Air{..now, rings_by: next})
+            # A tenth of what the smallest pixel there is measures, and it would be ten of them by itself.
+            require abs(before.x - after.x) + abs(before.y - after.y) < 0.003
+        by = next
+        was = now
+    require anew < 4 and distance(first, along_the_sun(at, there(0))) < 0.001
+
+# A day of twelve minutes an hour, with the sun low in the afternoon: no picture has a sun so far from the one before that all long
+# shadows leap at once, nor one that is left behind.
+define test_long_shadows_go_evenly_with_the_clock():
+    v = View{..morning(), step: 1 / 60}
+    edit r = a_render()
+    here = v.light.sun
+    r.shades = [Shade{x: 0, y: 0, wide: 14, sun: here, from: 0, age: 0, still_age: 0, eye: vec3(0, 0, 0), standing: 0, moved: false, laid: false}]
+    edit steps = 0
+    loop n in 0 until 1200:
+        # Fifteen degrees in twelve minutes.
+        gone = n / 60 * 0.262 / 720
+        now = View{..v, light: Daylight{..v.light, sun: norm(vec3(here.x * cos(gone) - here.y * sin(gone), here.x * sin(gone) + here.y * cos(gone), here.z))}}
+        r.sun_age += v.step
+        was = r.shades[0].sun
+        next = held_sun(r, now)
+        # The edge of a shadow is as wide as `sun_wide` for each metre it falls.
+        require distance(next, was) < sun_wide * 0.03 and distance(next, now.light.sun) < sun_wide * 0.03
+        if now_other(next, was):
+            steps += 1
+            r.sun_age = 0
+            r.shades[0].sun = next
+    require steps > 15 and steps < 60
 
 define test_a_step_of_the_sun_waits_until_all_rings_have_it():
     v = View{..morning(), step: 0.016}
@@ -7883,12 +7972,12 @@ define test_a_step_of_the_sun_waits_until_all_rings_have_it():
     turned = (by: f32) -> Air: air_of(View{..v, light: Daylight{..v.light, sun: norm(vec3(here.sun.x + by, here.sun.y, here.sun.z))}})
     require not steps_softly(r, v, here) and steps_softly(r, v, turned(0.01)) and not steps_softly(r, v, turned(0.3))
     require not steps_softly(r, View{..v, step: 0}, turned(0.01))
-    require not now_other(sun_for_now(edit r, turned(0.01)), here.sun)
+    require not now_other(sun_for_now(edit r, turned(0.01), v.eye.at), here.sun)
     # It goes on its way to where it was going, wherever the sun has come meanwhile.
     r.next_sun = NextSun{..r.next_sun, done: 1}
-    require not now_other(sun_for_now(edit r, turned(0.012)), here.sun)
+    require not now_other(sun_for_now(edit r, turned(0.012), v.eye.at), here.sun)
     r.next_sun = NextSun{..r.next_sun, done: 2}
-    require not now_other(sun_for_now(edit r, turned(0.014)), turned(0.01).sun)
+    require not now_other(sun_for_now(edit r, turned(0.014), v.eye.at), turned(0.01).sun)
 
 define test_a_picture_without_lamps_keeps_the_rest_of_the_light():
     # A function that is left out answers with the first it is given of its kind: that is the light before the lamps.
@@ -7906,12 +7995,13 @@ define test_the_matrix_of_the_sun_says_what_the_shader_does():
         wide = wide_of(g, i)
         x = ring_step(-300, wide)
         y = ring_step(41, wide)
-        air = Air{..air_of(morning()), near_at: vec2(mark_of(x, y), mark_of(x, y))}
+        air = Air{..air_of(morning()), near_at: vec2(mark_of(x, y), mark_of(x, y)), rings_by: if i % 2 is 0 then not_moved else (30000 + 41000 * 65536) as u32}
         seen = seen_by_sun(air, vec2(x * wide / ring_steps, y * wide / ring_steps), wide)
-        middle = add(scale(air.sun_right, -300), scale(cross(air.sun, air.sun_right), 41))
+        right = vec3(air.sun_right.x, 0, air.sun_right.y)
+        middle = add(scale(right, -300), scale(cross(air.sun, right), 41))
         loop p in [vec3(0, 0, 0), vec3(4, 2, -3), vec3(-5, 0.5, 1)]:
             here = add(middle, p)
-            on = in_ring(along_the_sun(here, air), air.near_at.x, wide)
+            on = in_ring(along_the_rings(here, air), air.near_at.x, wide)
             there = mat_point(seen, here)
             require abs(there.x - on.x) + abs(there.y - on.y) < 0.001 and abs(there.z - (air.sun_from - dot(here, air.sun)) / sun_deep) < 0.0001
 
