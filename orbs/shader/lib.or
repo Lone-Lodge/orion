@@ -136,15 +136,17 @@ public define read_shader(t: text) -> Shader:
     said = split(lines[1], " ")
     edit s = Shader{stage: said[1], entry: said[2] as number, name: said[3], place: join(part(said, 4, length(said)), " "), records: [], inputs: [], layouts: [], code: []}
     loop i in 2 until length(lines):
-        words = split(lines[i], " ")
-        if words[0] is "type":
+        # Nearly all of it is code, and that is taken apart where it is written out.
+        is_head = starts_with(lines[i], "type ") or starts_with(lines[i], "input ")
+        words = if is_head or contains(lines[i], " past ") then split(lines[i], " ") else []
+        if not is_head:
+            s.code = append(s.code, lines[i])
+            if length(words) > 4 and words[3] is "past": s.inputs[to_whole(words[4] as number)].deep = true
+        else if words[0] is "type":
             s.records = append(s.records, join(part(words, 2, length(words)), " "))
         else if words[0] is "input":
             s.inputs = append(s.inputs, ShaderInput{name: words[4], shape: words[3], kind: words[5], bytes: to_whole(words[6] as number), writes: words[2] is "write", slot: to_whole(words[1] as number), deep: false})
             s.layouts = append(s.layouts, join(leaves_of(s, words[5]), " "))
-        else:
-            s.code = append(s.code, lines[i])
-            if length(words) > 4 and words[3] is "past": s.inputs[to_whole(words[4] as number)].deep = true
     s
 
 # The same shader, as `shader_of` wrote it, where the functions called `names` do nothing: they answer with the first
@@ -350,8 +352,9 @@ define spot_kind(s: Shader) -> text:
     # A corner answers it, and a pixel is given it.
     edit kind = ""
     loop said in s.code:
+        if not starts_with(said, "function "): continue
         words = split(said, " ")
-        if words[0] is "function" and words[1] as number is s.entry:
+        if words[1] as number is s.entry:
             kind = if s.stage is "vertex" then words[2] else words[3]
     kind
 
@@ -649,11 +652,16 @@ define worth(s: Shader, all: list of ShaderInput, words: list of text, kind: tex
     op = words[0]
     a = if length(words) > 1 then called_now(t, words[1]) else ""
     b = if length(words) > 2 then called_now(t, words[2]) else ""
-    unsigned_a = if metal then "as_type<uint>({a})" else "bitcast<u32>({a})"
-    unsigned_b = if metal then "as_type<uint>({b})" else "bitcast<u32>({b})"
     back = if metal then "as_type<int>" else "bitcast<i32>"
     kind_word = type_word(kind, metal)
     choose op:
+        # Most of all lines are one of these.
+        "field" then "{a}.f{words[2]}"
+        "fmul" then "{a} * {b}"
+        "call" then "o{words[1]}({if metal then (if length(words) > 2 then "in, " else "in") else ""}{named(t, part(words, 2, length(words)))})"
+        "real_of" then "{kind_word}({a})"
+        "fadd" then "{a} + {b}"
+        "fsub" then "{a} - {b}"
         "given" then "g{words[1]}"
         "number" then "{kind_word}({words[1]})"
         "int" then (if words[1] is "-2147483648" then "(-2147483647 - 1)" else "{kind_word}({words[1]})")
@@ -661,39 +669,33 @@ define worth(s: Shader, all: list of ShaderInput, words: list of text, kind: tex
         "no" then "false"
         "nothing" then "{kind_word}{if metal then "\{\}" else "()"}"
         "same" then a
-        "real_of" then "{kind_word}({a})"
-        "real_of_unsigned" then "{kind_word}({unsigned_a})"
+        "real_of_unsigned" then "{kind_word}({unsigned(a, metal)})"
         "whole_of" then "{kind_word}({a})"
         "truth_of" then "({a} != 0)"
         "one_of" then (if metal then "int({a})" else "select(0, 1, {a})")
-        "fadd" then "{a} + {b}"
-        "fsub" then "{a} - {b}"
-        "fmul" then "{a} * {b}"
         "fdiv" then "{a} / {b}"
         "frem" then "o_frem({a}, {b})"
         "pow" then "o_pow({a}, {b})"
         "atan2" then "atan2({a}, {b})"
         "round" then (if metal then "round({a})" else "o_round({a})")
-        "iadd" then "{back}({unsigned_a} + {unsigned_b})"
-        "isub" then "{back}({unsigned_a} - {unsigned_b})"
-        "imul" then "{back}({unsigned_a} * {unsigned_b})"
+        "iadd" then "{back}({unsigned(a, metal)} + {unsigned(b, metal)})"
+        "isub" then "{back}({unsigned(a, metal)} - {unsigned(b, metal)})"
+        "imul" then "{back}({unsigned(a, metal)} * {unsigned(b, metal)})"
         "idiv" then "o_idiv({a}, {b})"
         "imod" then "o_imod({a}, {b})"
-        "udiv" then "{back}({unsigned_a} / o_unz({b}))"
-        "umod" then "{back}({unsigned_a} % o_unz({b}))"
+        "udiv" then "{back}({unsigned(a, metal)} / o_unz({b}))"
+        "umod" then "{back}({unsigned(a, metal)} % o_unz({b}))"
         "bit_and" then "{a} & {b}"
         "bit_or" then "{a} | {b}"
         "bit_xor" then "{a} ^ {b}"
-        "shl" then "{back}({unsigned_a} << ({unsigned_b} & 31u))"
-        "shr" then "{a} >> ({unsigned_b} & 31u)"
-        "ushr" then "{back}({unsigned_a} >> ({unsigned_b} & 31u))"
+        "shl" then "{back}({unsigned(a, metal)} << ({unsigned(b, metal)} & 31u))"
+        "shr" then "{a} >> ({unsigned(b, metal)} & 31u)"
+        "ushr" then "{back}({unsigned(a, metal)} >> ({unsigned(b, metal)} & 31u))"
         "and" then "{a} && {b}"
         "or" then "{a} || {b}"
         "not" then "!{a}"
         "make" then "{kind_word}{if metal then "\{" else "("}{named(t, part(words, 1, length(words)))}{if metal then "\}" else ")"}"
-        "field" then "{a}.f{words[2]}"
         "select" then "select({a}, {b}, {called_now(t, words[3])})"
-        "call" then "o{words[1]}({if metal then (if length(words) > 2 then "in, " else "in") else ""}{named(t, part(words, 2, length(words)))})"
         "count" then count_text(slot_of(all, s.inputs[words[1] as number].name), metal)
         "item" then:
             input = s.inputs[words[1] as number]
@@ -707,10 +709,12 @@ define worth(s: Shader, all: list of ShaderInput, words: list of text, kind: tex
         "down" then (if metal then "dfdy({a})" else "dpdy({a})")
         "past" then past_text(slot_of(all, s.inputs[words[1] as number].name), b, called_now(t, words[3]), called_now(t, words[4]), metal)
         "pixel" then four_text(kind, if is_deep(s, all, words[1]) then "{if metal then "float4" else "vec4f"}({pixel_text(slot_of(all, s.inputs[words[1] as number].name), b, called_now(t, words[3]), metal)}, 0.0, 0.0, 1.0)" else pixel_text(slot_of(all, s.inputs[words[1] as number].name), b, called_now(t, words[3]), metal))
-        _ then (if length(words) is 2 then "{op}({a})" else compared(op, a, b, unsigned_a, unsigned_b))
+        _ then (if length(words) is 2 then "{op}({a})" else compared(op, a, b, metal))
 
-define compared(op: text, a: text, b: text, unsigned_a: text, unsigned_b: text) -> text:
-    if starts_with(op, "u") then "{unsigned_a} {sign_of(op)} {unsigned_b}" else "{a} {sign_of(op)} {b}"
+define unsigned(a: text, metal: truth) -> text: if metal then "as_type<uint>({a})" else "bitcast<u32>({a})"
+
+define compared(op: text, a: text, b: text, metal: truth) -> text:
+    if starts_with(op, "u") then "{unsigned(a, metal)} {sign_of(op)} {unsigned(b, metal)}" else "{a} {sign_of(op)} {b}"
 
 define named(t: Told, ids: list of text) -> text:
     join((loop id in ids: collect called_now(t, id)), ", ")
@@ -770,9 +774,9 @@ define params_text(words: list of text, metal: truth) -> text:
 
 # --- Written out ---
 
-# One function as it is written. `said` is what is written instead of a name, `asked` how many read it and `read_in` the loop
-# they do it in, `fixed` those that are numbers known beforehand, and `loose` those that change.
-type Told: said: table of text, asked: table of number, read_in: table of number, fixed: table of truth, loose: table of truth
+# One function as it is written. `said` is what is written instead of a name and `read_in` the loop it is
+# read in, or -1 when it is read more than once; `fixed` those that are numbers known beforehand, and `loose` those that change.
+type Told: said: table of text, read_in: table of number, fixed: table of truth, loose: table of truth
 
 # As long as something may be that is said where it is read. A page reads only so many brackets inside each other.
 said_most = 240
@@ -795,18 +799,17 @@ define loops_of(lines: list of list of text) -> list of number:
 
 # Who reads what, from the last line up, so that what only something unread reads is unread too.
 define told_of(lines: list of list of text, loops: list of number) -> Told:
-    edit t = Told{said: {}, asked: {}, read_in: {}, fixed: {}, loose: {}}
+    edit t = Told{said: {}, read_in: {}, fixed: {}, loose: {}}
     loop words in lines:
         if words[0] is "var": t.loose[words[1]] = true
     loop k in 0 until length(lines):
         words = lines[length(lines) - 1 - k]
         if is_unread(t, words): continue
         loop i in read_from(words) until read_until(words):
-            t.asked[words[i]] = (if has(t.asked, words[i]) then t.asked[words[i]] else 0) + 1
-            t.read_in[words[i]] = loops[length(lines) - 1 - k]
+            t.read_in[words[i]] = if has(t.read_in, words[i]) then -1 else loops[length(lines) - 1 - k]
     t
 
-define is_unread(t: Told, words: list of text) -> truth: words[0] is "let" and words[3] is not "call" and not has(t.asked, words[1])
+define is_unread(t: Told, words: list of text) -> truth: words[0] is "let" and words[3] is not "call" and not has(t.read_in, words[1])
 
 # Whether `said` may stand where the name is read. What changes to the next pixel is asked where it was, and so is a list that is
 # written to. What is dear is not moved into a loop.
@@ -821,7 +824,7 @@ define is_said_there(t: Told, s: Shader, words: list of text, in_loop: number, s
     if is_constant(words[3]) or words[3] is "given" or words[3] is "same": return true
     if words[3] is "real_of" and has(t.fixed, words[4]): return true
     if words[3] is "field" and not contains(said, "(") and not contains(said, "["): return true
-    t.asked[words[1]] is 1 and t.read_in[words[1]] is in_loop and length(said) <= said_most
+    t.read_in[words[1]] is in_loop and length(said) <= said_most
 
 define is_between(op: text) -> truth:
     choose op:

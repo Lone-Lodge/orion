@@ -436,6 +436,8 @@ function screenCard(device, adapter, canvas, canWait, write) {
   const groups = new Map();
   const tally = pictureTally();
   const clock = passClock(device), places = new Map();   // where the shaders are written, by name
+  // Many looks share a step of the corners, and the browser reads through each one that it is given.
+  const steps = new Map(), stepOf = (code) => { if (!steps.has(code)) steps.set(code, device.createShaderModule({ code })); return steps.get(code); };
 
   // A new shader takes the browser up to a second to make ready, and made at once it holds up
   // all of the browser meanwhile. Those begun here are made side by side, and `shadersReady` waits,
@@ -1055,7 +1057,7 @@ fn word(p: vec4f) -> vec4f { return unpack4x8unorm(words[min(from_word[0] + u32(
       places.set(it.name, shaderPlace(pixels));
       const over = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
       const blend = how & 4 ? undefined : { color: { ...over, srcFactor: 'src-alpha', dstFactor: behind }, alpha: over };
-      const vertex = { module: device.createShaderModule({ code: corners }) }, module = device.createShaderModule({ code: pixels });
+      const vertex = { module: stepOf(corners) }, module = device.createShaderModule({ code: pixels });
       // A pipeline is for one kind of picture. Those it is said to be for are made beforehand, the other one when it is needed.
       const plan = (format, flat, painted = module, smooth = false) => ({
         label: it.name,
