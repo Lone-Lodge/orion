@@ -3,6 +3,7 @@
 #   TalkBook  read_talks  talk_faults  talk_asks  talk_adds  talk_lines  no_talk_book
 #   Talks  new_talks  begin_talk  next_said  answer_talk  end_talk  TalkNews
 #   said_now  SaidNow  TalkAnswer  talk_fact
+#   only_talks  once_said  talk_openings  open_talk  every one that could be said, for `stuck_quests` in `quest`
 #
 #   book = read_talks(file_read("island.talks"))
 #   news = begin_talk(edit g.talks, book, "rut", (name: text) -> number: known(g, name))
@@ -234,21 +235,32 @@ define may_say(t: Talks, talk: text, l: LineWritten, knows: function(text) -> nu
 # no example: changes what it is given - proven by test_the_line_that_suits_best
 public define begin_talk(edit t: Talks, book: TalkBook, talk: text, knows: function(text) -> number) -> TalkNews:
     end_talk(edit t)
-    if not has(book.index, talk): return TalkNews{adds: {}, tells: []}
     edit best = ""
+    loop name in talk_openings(t, book, talk, knows):
+        if best is "" or times_said(t, "{talk}.{name}") < times_said(t, "{talk}.{best}"): best = name
+    if best is "" then TalkNews{adds: {}, tells: []} else open_talk(edit t, book, talk, best)
+
+# The lines that the talk may begin with now: those that suit best, all as much. `begin_talk` takes the one said least.
+public define talk_openings(t: Talks, book: TalkBook, talk: text, knows: function(text) -> number) -> list of text:
+    # no example: needs a book - proven by test_the_line_that_suits_best
+    edit out: list of text = []
+    if not has(book.index, talk): return out
     edit top = -1
-    edit least = 0
     loop l in book.talks[book.index[talk]].lines:
         if l.opens and may_say(t, talk, l, knows):
-            worth = max(0, l.weight + 1000) * 1000 + length(l.needs) + length(l.lacks)
-            times = times_said(t, "{talk}.{l.name}")
-            if worth > top or worth is top and times < least:
-                best = l.name
-                top = worth
-                least = times
-    if best is "": return TalkNews{adds: {}, tells: []}
+            if worth_of(l) > top: out = []
+            if worth_of(l) >= top: out = append(out, l.name)
+            top = max(top, worth_of(l))
+    out
+
+# Begins with that line, whatever else there is to say.
+# no example: changes what it is given - proven by test_the_line_that_suits_best
+public define open_talk(edit t: Talks, book: TalkBook, talk: text, line: text) -> TalkNews:
+    end_talk(edit t)
     t.talk = talk
-    say_line(edit t, book, best)
+    say_line(edit t, book, line)
+
+define worth_of(l: LineWritten) -> number: max(0, l.weight + 1000) * 1000 + length(l.needs) + length(l.lacks)
 
 define line_named(book: TalkBook, talk: text, name: text) -> maybe LineWritten:
     if not has(book.index, talk): return none
@@ -349,6 +361,58 @@ public define said_now(t: Talks, book: TalkBook, knows: function(text) -> number
             answers = if last then answers_to(t, l, knows) else []
             some(SaidNow{who: l.who, face: l.face, does: l.does, says: l.says[page], page: page + 1, pages: length(l.says), more: not last or length(l.to) > 0 and length(answers) is 0, answers: answers})
 
+# What there is in the talks that has to do with `asked`, names such as "coin" or "rut.hello": the lines and answers that add to one, are one, or
+# lead there, and the lines that are said in their place. Of the other answers of a line one is left, that only ends the talk.
+public define only_talks(book: TalkBook, asked: list of text) -> TalkBook:
+    # no example: needs a book - proven by test_what_has_to_do_with_a_name
+    edit out = TalkBook{talks: [], index: {}}
+    loop t in book.talks:
+        lines = only_lines(t, asked)
+        if length(lines) > 0:
+            out.index[t.name] = length(out.talks)
+            out.talks = append(out.talks, TalkWritten{name: t.name, lines: lines})
+    out
+
+define only_lines(t: TalkWritten, asked: list of text) -> list of LineWritten:
+    gives = (name: text, adds: table of number) -> truth: has(asked, name) or any(keys(adds), (n: text) -> truth: has(asked, n))
+    edit there: list of text = []
+    # One that only comes back to the same line changes nothing.
+    returns = (n: text, home: text) -> truth: any(t.lines, (l: LineWritten) -> truth: l.name is n and length(l.answers) is 0 and l.to is [home] and not gives("{t.name}.{n}", l.adds))
+    leads = (home: text, a: AnswerWritten, there: list of text) -> truth: gives("{t.name}.{a.name}", a.adds) or any(a.to, (n: text) -> truth: has(there, n) and not returns(n, home))
+    loop _round in 0 to length(t.lines):
+        loop l in t.lines:
+            if not has(there, l.name) and (gives("{t.name}.{l.name}", l.adds) or any(l.to, (n: text) -> truth: has(there, n)) or any(l.answers, (a: AnswerWritten) -> truth: leads(l.name, a, there))): there = append(there, l.name)
+    # A way to where nothing of it is, is the end.
+    reached = there
+    on_to = (names: list of text) -> list of text: if any(names, (n: text) -> truth: has(reached, n)) then names else []
+    # Said in the place of one of them: what is worth as much or more, and what stands beside it in a `to`.
+    edit least = -1
+    edit beside: list of text = []
+    loop l in t.lines where has(there, l.name):
+        if l.opens: least = if least < 0 then worth_of(l) else min(least, worth_of(l))
+        beside = beside + on_to(l.to)
+        loop a in l.answers: if leads(l.name, a, there): beside = beside + on_to(a.to)
+    edit out: list of LineWritten = []
+    loop l in t.lines:
+        if has(there, l.name):
+            kept = loop a in l.answers where leads(l.name, a, there): collect AnswerWritten{..a, to: on_to(a.to)}
+            # Of the rest one is enough, best one that can always be given.
+            rest = sort_by(keep(l.answers, (a: AnswerWritten) -> truth: not leads(l.name, a, there)), (a, b): length(a.needs) + length(a.lacks) < length(b.needs) + length(b.lacks))
+            ends = loop i, a in rest where i is 0: collect AnswerWritten{..a, needs: {}, lacks: {}, once: false, to: [], adds: {}}
+            out = append(out, LineWritten{..l, to: on_to(l.to), answers: kept + ends})
+        else if l.opens and least >= 0 and worth_of(l) >= least or has(beside, l.name): out = append(out, LineWritten{..l, answers: [], to: []})
+    out
+
+# The names of the lines and answers that are given only once, as "rut.hello".
+public define once_said(book: TalkBook) -> list of text:
+    # no example: needs a book - proven by test_what_has_to_do_with_a_name
+    edit out: list of text = []
+    loop t in book.talks:
+        loop l in t.lines:
+            if l.once: out = append(out, "{t.name}.{l.name}")
+            loop a in l.answers: if a.once: out = append(out, "{t.name}.{a.name}")
+    out
+
 # What quests, talks and the game may ask of what has been said, by name: "rut.hello" is how many times that
 # line was said, and "rut.hello.ask" how many times that answer was given. `other` is the answer for any other name.
 public define talk_fact(t: Talks, name: text, other: number = 0) -> number:
@@ -436,3 +500,10 @@ define test_talks_list_their_names():
     book = tested()
     require talk_asks(book) is ["coin", "brave", "lit"] and talk_adds(book) is ["brave", "coin", "oil"]
     require length(talk_lines(book)) is 12 and talk_lines(book)[2] is "What swims there?"
+
+define test_what_has_to_do_with_a_name():
+    lines = (asked: text) -> list of text: loop l in only_talks(tested(), [asked]).talks[0].lines: collect "{l.name}{loop a in l.answers: collect a.name}"
+    # `oil` is given where the first answer leads, and the others only end it.
+    require lines("oil") is ["hello[\"hello.ask\", \"hello.leave\"]", "eyes[]", "again[]", "weather[]", "lit[]"]
+    require length(only_talks(tested(), ["wolf"]).talks) is 0
+    require once_said(tested()) is ["rut.hello"]

@@ -1162,6 +1162,7 @@ define compiled(compiler: text, args: list of text) -> truth:
             return command_result(job) is 0
         if file_exists("{folder}/{n}/ready"):
             say_what_is_in(said_in)
+            if file_exists("{folder}/{n}/wrong"): return false
             slot_set("orbit:version", "{folder}/{n} 0")
             slot_set("orbit:base", "{folder}/{n}/0.base")
             return true
@@ -4533,7 +4534,8 @@ define __os_orbit_test_keeping(path: text, keep: truth, is_named: truth) -> numb
             src = if list_contains(orb_files_there, f) then orb_source(path_parent(f)) else read_file(f)
             is_all = is_whole and f is path
             tested = if is_all then join([src] + loop o in own: collect read_file(o), "\n") else src
-            names = ot_test_names(tested)
+            tries = if is_all then ot_quests_tried(path, tested) else ""
+            names = ot_test_names(tested) + ot_test_names(tries)
             # An orb's own are asked by `tools/example_check.sh`.
             claims = if list_contains(orb_files_there, f) then [] else ot_examples(tested)
             if length(names) + length(claims) > 0:
@@ -4548,7 +4550,7 @@ define __os_orbit_test_keeping(path: text, keep: truth, is_named: truth) -> numb
                 asked = if length(claims) is 0 then "" else ot_asked(ot_examples(src)) + join(loop o in theirs: collect "    test_examples_of_{ot_file_stem(o)}()\n", "")
                 there = join(loop o in theirs: collect ot_asked_there(o, read_file(o)), "")
                 is_orb = list_contains(orb_files_there, f)
-                write_or_stop(driver, if is_orb then ot_asks_orb(names, tested) else ot_driver(if is_all then ot_with_files(src, own) else src, names, nb_lines(tested), asked, length(claims)) + there)
+                write_or_stop(driver, if is_orb then ot_asks_orb(names, tested) else ot_driver(if is_all then ot_with_files(src, own) else src, names, nb_lines(tested), asked, length(claims)) + there + tries)
                 print_line(c_dim(f))
                 # The orbs that a game uses have been tested where they are made.
                 slot_set("orbit:whole", if is_all or (not is_orb and file_exists(ot_dirname(f) + "Orbit.toml")) then 0 else 1)
@@ -4566,6 +4568,30 @@ define __os_orbit_test_keeping(path: text, keep: truth, is_named: truth) -> numb
             return 1
         return run_command(exe2, [])
     failed
+
+# A game with quests or talks has one test more that nobody writes: that none of them can get stuck, whatever is done first. What a talk or a quest
+# gives, and the rest of the game speaks of too, may come from there as well. One that calls `stuck_quests` itself says how it is.
+define ot_quests_tried(path: text, source: text) -> text:
+    dir = ot_dirname(path)
+    here = list_dir(if dir is "" then "." else dir)
+    files_of = (end: text) -> list of text: keep(here, (name: text) -> truth: ends_with(name, end) and not starts_with(name, "."))
+    uses = (orb: text) -> truth: any(nb_lines(source), (line: text) -> truth: starts_with("{line} ", "use {orb} "))
+    quests = if uses("quest") then files_of(".quests") else []
+    talks = if uses("dialogue") then files_of(".talks") else []
+    if length(quests + talks) is 0 or contains(source, "stuck_quests("): return ""
+    scenes = if is_dir("{dir}scenes") then loop name in list_dir("{dir}scenes") where ends_with(name, ".scene"): collect read_file("{dir}scenes/{name}") else []
+    others = join([source] + scenes + loop name in files_of(".rules") + files_of(".goods"): collect read_file(dir + name), "\n")
+    edit there: list of text = []
+    loop name in quests + talks:
+        loop line in nb_lines(read_file(dir + name)):
+            if starts_with(trim(line), "adds "):
+                loop i, word in split(line, "\""):
+                    one = "\"{word}\": -1"
+                    if i % 2 is 1 and contains(others, "\"{word}\"") and not has(there, one): there = append(there, one)
+    as_one = (names: list of text) -> text: if length(names) is 0 then "\"\"" else "texts_as_one(\{{join(loop n in names: collect "\"{n}\": embed \"{n}\"", ", ")}})"
+    head = "\ndefine test_no_quest_gets_stuck():\n    quests = read_quests({as_one(quests)})\n    talks = read_talks({as_one(talks)})\n    require is_ok(quests) and is_ok(talks)\n"
+    asks = "    choose quests:\n        error(_why) then _ = 0\n        ok(book) then:\n            choose talks:\n                error(_why) then _ = 0\n                ok(said) then:\n                    stuck = stuck_quests(book, \{{join(there, ", ")}}, said)\n"
+    "{head}{asks}                    if length(stuck) > 0: print_line(\"\\n\{join(stuck, \"\\n\")}\")\n                    require length(stuck) is 0\n"
 
 # Whether a program with a `main` beside the file uses it: then it is a part of that one, and no game of its own.
 define is_a_part(path: text) -> truth:
