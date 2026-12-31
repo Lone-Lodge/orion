@@ -155,7 +155,8 @@ define main():
     if has(arguments, "peek"): print_line(embed "data/level.scene")
 END
 "$ORBIT" package hid/hid.or $tag_said > said.txt 2>&1 || { cat said.txt; fail "a game with an embedded scene cannot be packaged"; }
-hidexe="$(find hid/dist -type f \( -name hid -o -name hid.exe \) 2>/dev/null | head -1)"
+# What is kept to be quick the next time is no program to start.
+hidexe="$(find hid/dist -path "*/kept" -prune -o -type f \( -name hid -o -name hid.exe \) -print 2>/dev/null | head -1)"
 [ -n "$hidexe" ] || { cat said.txt; fail "no program for the embedded-scene game"; }
 [ "$("$WORK/$hidexe" peek | grep -c DATALINE)" = 1 ] || fail "the embedded scene's real line is gone from the packaged game"
 grep -qa DATALINE "$hidexe" || fail "the embedded scene's data is not in the packaged game"

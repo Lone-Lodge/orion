@@ -93,11 +93,16 @@ define stand_swaying(corner: number, item: number, corners: list of PackedCorner
     place = add(add(it.at, turn(it.turned, own)), vec3(side.x, 0 - magnitude(side) * 0.25, side.z))
     seen_at(place, turn(it.turned, vec3(c.facing.x / it.size.x, c.facing.y / it.size.y, c.facing.z / it.size.z)), own, it, c.on, air)
 
-# A flower or a tuft that stands fast at y 0: it bends more the higher up, gives way for who goes there, and lies down where somebody has been.
+# A flower or a tuft that stands fast at y 0: it withers late in autumn and lies under snow, and before that it bends more the higher up, gives way for who goes there, and lies down where somebody has been.
 define stand_tender(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Copy, air: Air, now: Now, lies: list of TrackCell, trodden: TracksNow, nudges: list of Nudge) -> Surface:
-    s = stand_whole(corner, item, corners, faces, items, air)
     it = items[item]
-    high = max(s.own.y, 0)
+    whole = stand_whole(corner, item, corners, faces, items, air)
+    # One goes after the other, and not all at once.
+    order = it.at.x * 7.31 + it.at.z * 3.17
+    own = (order - floor(order)) * 0.2
+    left = soft(0.72, 0.6, now.faded + 0.2 - own) * (1 - snow_cover(now.on_snow, order - floor(order)))
+    s = if left >= 1 then whole else brought_to(whole, mix(it.at, whole.place, left), air)
+    high = max(s.own.y, 0) * left
     if high <= 0 or air.mist < 0: return s
     wind = gust_there(it.at, now)
     fast = magnitude(wind)
@@ -107,6 +112,10 @@ define stand_tender(corner: number, item: number, corners: list of PackedCorner,
     pressed = trodden_grass(it.at, lies, trodden)
     down = add(scale(vec3(pressed.x, 0, pressed.z), high * 0.75), vec3(0, 0 - pressed.y * high * 0.6, 0))
     place = add(add(s.place, vec3(side.x, 0 - dot(side, side) * 0.5 / max(high, 0.05), side.z)), add(down, scale(nudged(add(it.at, vec3(0, high, 0)), it.at, nudges), min(high * 1.4, 1))))
+    brought_to(s, place, air)
+
+# A corner that stands at another place.
+define brought_to(s: Surface, place: Vec3, air: Air) -> Surface:
     at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
     Surface{..s, at: at, place: place, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w)}
 
@@ -201,6 +210,14 @@ public define weathered(k: Skin, wet: f32, snow: f32, grain: f32) -> Skin:
     dark = 1 - wet * 0.45 * k.rough
     Skin{..k, colour: mix(scale(k.colour, dark), snow_white, white), rough: between(k.rough * (1 - wet * 0.45), 0.92, white), glow: k.glow * (1 - white), metal: k.metal * (1 - white)}
 
+# The same for what one can walk on, with prints of feet in the snow on it.
+define snowed_on(k: Skin, now: Now, grain: f32, p: Vec3, air: Air, prints: list of TrackCell, trodden: TracksNow) -> Skin:
+    w = weathered(k, now.on_wet, now.on_snow, grain)
+    away = distance(p, air.eye)
+    if now.on_snow <= 0 or trodden.feet < 0 or away > prints_until or k.facing.y < 0.4: return w
+    white = snow_cover(now.on_snow * soft(0.3, 0.75, k.facing.y + (grain - 0.5) * 0.3), grain)
+    printed_in(w, white, white, trodden_ground(p, prints, trodden), away)
+
 # Noise that lies aslant, `often` hills a metre, as much of it as `part` says. Where the hills are smaller than a pixel it is
 # even, or it would flicker, and costs nothing.
 define hills_of(grains: Layers, own: Vec3, often: f32, part: f32) -> Vec4:
@@ -210,7 +227,7 @@ define hills_of(grains: Layers, own: Vec3, often: f32, part: f32) -> Vec4:
 
 # Rock that has been outside for long: flat sides where pieces have come off, cracks, lichen on what the sun gets to and
 # moss on top. What is smaller than a pixel is let go of.
-define paint_rock(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, grains: Layers, now: Now) -> Vec4:
+define paint_rock(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, grains: Layers, now: Now, prints: list of TrackCell, trodden: TracksNow) -> Vec4:
     seen = pixel_wide(s.place, air)
     # The dearest first, while little else is kept.
     close = close_grain(s.own, seen)
@@ -236,10 +253,10 @@ define paint_rock(s: Surface, air: Air, material: Material, lamps: list of Lamp,
     moss = soft(0.72, 0.95, up.y + (large.w - 0.5) * 0.5 + (middle.w - 0.5) * 0.35 + crack * 0.2)
     grown = mix(old, scale(vec3(0.1, 0.16, 0.035), 0.6 + 0.8 * small.w), moss * 0.85)
     k = Skin{colour: grown, facing: facing, rough: clamp(material.rough + grain * 0.2 + moss * 0.1, 0.3, 1), metal: 0, glow: material.glow}
-    finished(lit(weathered(k, now.on_wet, now.on_snow, middle.w), s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
+    finished(lit(snowed_on(k, now, middle.w, s.place, air, prints, trodden), s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
 
 # As `render` draws what has no look of its own, and then the weather on it.
-define paint_outside(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, now: Now) -> Vec4:
+define paint_outside(s: Surface, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, now: Now, prints: list of TrackCell, trodden: TracksNow) -> Vec4:
     coarse = noise_slope(scale(s.own, material.fine))
     small = noise(scale(s.own, material.fine * 3.7))
     grain = coarse.w * 0.6 + small * 0.4
@@ -249,7 +266,7 @@ define paint_outside(s: Surface, air: Air, material: Material, lamps: list of La
     facing = uneven(norm(s.facing), turn(s.turned, slope), material.grain * 0.5)
     k = Skin{colour: scale(s.paint, 1 + (grain + close.w - 0.5) * 2 * material.grain), facing: facing, rough: clamp(material.rough + (grain - 0.5) * material.grain * 0.5, 0.04, 1), metal: material.metal, glow: material.glow}
     dusty = Skin{..k, colour: mix(k.colour, dust_paint, now.on_sand * soft(0.2, 0.8, k.facing.y + (coarse.w - 0.5) * 0.5) * 0.7)}
-    finished(lit(weathered(dusty, now.on_wet, now.on_snow, coarse.w), s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
+    finished(lit(snowed_on(dusty, now, coarse.w, s.place, air, prints, trodden), s, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
 
 define paint_meadow(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, now: Now, mist_picture: Picture) -> Vec4:
     fresh = scale(s.paint, (0.35 + 0.65 * s.on.y) * (1 - s.own.y * 0.3))
@@ -905,7 +922,7 @@ define clouds_of(hour: f32, sky: Sky) -> Overhead:
     # Also on a fair day some clouds go by.
     cover = 0.36 + 0.56 * much
     aloft = add(scale(sky.wind, 1.8), vec3(3, 0, 1.2))
-    Overhead{..overhead(hour, cover), heavy: clamp(much * much * 0.3 + sky.falls * 0.15 + clamp(sky.charge, 0, 1) * 0.55, 0, 1), base: 1150 - 350 * much, high: 1300 + 300 * much, wind: aloft, veil: 0.45 * (1 - much), dust: 1 + sky.falls * 1.2 + sky.mist * 2}
+    Overhead{..overhead(hour, cover), heavy: clamp(much * much * 0.3 + sky.falls * 0.15 + clamp(sky.charge, 0, 1) * 0.55, 0, 1), base: 1150 - 350 * much, high: 1300 + 300 * much, wind: aloft, veil: 0.45 * (1 - much), dust: 1 + sky.falls * 1.2 + sky.mist * 2, falls: soft(0, 0.6, sky.falls) * (if sky.warm < 1 then 1 else 0.6)}
 
 # The light under `sky_over`, in place of `sky_light`: rain takes what is far away, snow on the
 # land throws the light back up, and a flash lights all of it.
