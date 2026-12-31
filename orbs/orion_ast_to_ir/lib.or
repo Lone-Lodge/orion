@@ -1498,9 +1498,9 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     if found_id < 0:
         # Not a local - zero-payload enum variant as a bare ident
         # (`Nop`), then known global fn (fn-ref), then error.
-        bare_core = spoken_core_enum(scope, name)
+        bare_core = if has(node, "is_fn") then "" else spoken_core_enum(scope, name)
         bare_name = if bare_core is not "" then spoken_declared(name) else name
-        bare_found = if bare_core is not "" then bare_core else find_variant_enum(scope, name)
+        bare_found = if bare_core is not "" then bare_core else if has(node, "is_fn") then "" else find_variant_enum(scope, name)
         bare_enum = if otir_core_enum(bare_found) and scope_lookup_fn_ret(scope, otir_resolve(name)) is not "" then "" else bare_found
         # Same orb-local resolution a call gets: `register_system(w, "x", f)`
         # must find THIS orb's private `f`, and take its mangled address.
@@ -3527,8 +3527,11 @@ define otir_sees(orb: text, target: text) -> truth:
     # exactly one orb on the path exports. Recorded there, honoured here, so
     # an auto-use means exactly what a written `use` means - including that a
     # name two orbs export is still an error naming both.
-    if slot_has("drv:autouse:{slot_get_number(\"drv:cnum\")}:{orb}:{target}"):
-        return true
+    slot_has("drv:autouse:{slot_get_number(\"drv:cnum\")}:{orb}:{target}") or otir_is_asked(orb, target)
+
+# Does a line of `use` in `orb` lead to `target`? One that only came along gives way to it.
+define otir_is_asked(orb: text, target: text) -> truth:
+    if slot_has(otir_k2("uses", orb, target)): return true
     edit hit = false
     loop i in 0 until slot_int_or_zero(otir_k1("usen", orb)):
         f = slot_get(otir_k1("useo", orb) + ":{i}")
@@ -3664,9 +3667,11 @@ define consts_seen_by(orb: text, all: [table]) -> [table]:
             from = get(one, "orb")
             if not has(sees, from): sees[from] = otir_sees(orb, from)
             if not sees[from]: continue
+            is_asked = otir_is_asked(orb, from)
+            if not is_asked and any(const_owners(name), (other: text) -> truth: otir_is_asked(orb, other)): continue
             edit value = get_map(one, "value")
             loop other in const_owners(name):
-                if other is not get(one, "orb") and otir_sees(orb, other) and is_own_file(other) is is_own_file(get(one, "orb")):
+                if other is not get(one, "orb") and (if is_asked then otir_is_asked(orb, other) else otir_sees(orb, other)) and is_own_file(other) is is_own_file(from):
                     value = {"kind": "Error", "why": "`{name}` is a value in both `{get(one, "orb")}` and `{other}`; let one of them give it by a function, or name your own, `{name} = ...`"}
             out = append(out, set(one, "value", value))
     out
@@ -3706,6 +3711,31 @@ define apart_note(kind: text, name: text, orb: text):
         slot_set(otir_k2("apart", kind, name), append(owners, orb))
         if length(owners) > 0:
             slot_set(otir_k1("apartany", ""), 1)
+        if any(NAMED_KINDS, (other: text) -> truth: other is not kind and length(apart_owners(other, name)) > 0):
+            slot_set(otir_k1("apartmixed", name), 1)
+            slot_set(otir_k1("apartany", ""), 1)
+
+NAMED_KINDS = ["const", "fn", "choice", "type"]
+
+# What `name` is where `orb` writes it as a value, when a value, a function, a choice and a type somewhere share it: the
+# orb's own, or the one that it sees. "" when that does not say which.
+define apart_meant(name: text, orb: text) -> text:
+    if not slot_has(otir_k1("apartmixed", name)): return ""
+    own = loop kind in NAMED_KINDS where has(apart_owners(kind, name), orb): collect kind
+    if length(own) > 0: return if length(own) is 1 then own[0] else ""
+    asked = kinds_given(name, orb, otir_is_asked)
+    seen = if length(asked) > 0 then asked else kinds_given(name, orb, otir_sees)
+    if length(seen) is 1 then seen[0] else ""
+
+# What `name` is in the orbs that `sees` lets `orb` see.
+define kinds_given(name: text, orb: text, sees: function(text, text) -> truth) -> [text]:
+    edit found: [text] = []
+    loop kind in NAMED_KINDS:
+        edit gives = false
+        loop one in apart_owners(kind, name) where sees(orb, one):
+            gives = gives or (kind is "const" and one is not "") or (kind is "fn" and slot_has(otir_k2("pub", one, name))) or slot_has(otir_k3("apartgives", kind, name, one))
+        if gives: found = append(found, kind)
+    found
 
 # Does the orb see only the names it lists out of the other one?
 define is_limited(orb: text, other: text) -> truth:
@@ -3729,7 +3759,8 @@ define apart_from(kind: text, name: text, orb: text) -> [text]:
                 else if not is_limited(orb, one): seen = append(seen, one)
     if length(asked) > 0: return asked
     seen = own_files_first(seen)
-    if kind is "fn": seen = written_first(orb, seen)
+    # Which choice is meant, what is wanted there says.
+    if kind is not "choice": seen = written_first(orb, seen)
     # One that an orb keeps to itself is not meant when another orb gives the name away.
     if kind is "type" and not apart_gives(kind, name, seen) and apart_gives(kind, name, others): return apart_public(kind, name, others)
     if length(seen) > 0 or kind is "fn": return apart_public(kind, name, seen)
@@ -3738,8 +3769,9 @@ define apart_from(kind: text, name: text, orb: text) -> [text]:
 
 # The one of several that `orb` has a `use` for in writing. One that only came along for another name of it gives way.
 define written_first(orb: text, owners: [text]) -> [text]:
-    written = loop one in owners where slot_has(otir_k2("uses", orb, one)): collect one
-    if length(written) is 1 then written else owners
+    if length(owners) < 2: return owners
+    written = loop one in owners where otir_is_asked(orb, one): collect one
+    if length(written) > 0 then written else owners
 
 define apart_gives(kind: text, name: text, owners: [text]) -> truth:
     edit gives = false
@@ -4106,18 +4138,22 @@ define apart_in(node: table, hidden: [text]) -> table:
     if kind is "Ident":
         name = get(node, "name")
         if apart_is_bound(name, hidden): return node
+        meant = apart_meant(name, orb)
         either = apart_either(name, orb)
         if either is not "":
             slot_set("either:any", 1)
             return set(node, "either", either)
-        holder = apart_choice(name, orb)
+        holder = if meant is "const" or meant is "fn" then "" else apart_choice(name, orb)
         if holder is not "":
             return {"kind": "MethodCall", "receiver": {"kind": "Ident", "name": holder}, "method": name, "args": [], "line": dfv_line(node), "col": dfv_col(node)}
+        # The orb's own value goes before a function that an orb it uses has by that name.
+        if meant is "const" or (has(apart_owners("const", name), orb) and not has(apart_owners("fn", name), orb)): return node
         called = apart_fn(name, orb)
+        if meant is "fn": return set(set(node, "name", called), "is_fn", 1)
         if called is name and apart_many(name, orb):
             slot_set("either:any", 1)
             return set(node, "many", 1)
-        return set(node, "name", if called is name then apart_type(name, orb, node) else called)
+        return set(node, "name", if called is name and meant is not "choice" then apart_type(name, orb, node) else called)
     if kind is "Call":
         name = get(node, "callee")
         out = set(out, "args", apart_list(get_list(node, "args"), hidden))
@@ -9828,7 +9864,7 @@ define subst_expr(node: table, names: [text], exprs: [table]) -> table:
         return node
     edit out = node
     if kind is "Ident":
-        idx = subst_find(names, get(node, "name"))
+        idx = if has(node, "is_fn") then -1 else subst_find(names, get(node, "name"))
         if idx >= 0 and has(exprs[idx], "file"): out = node
         else if idx >= 0 and has(exprs[idx], "keeps"):
             out = held_read(exprs[idx], node)
