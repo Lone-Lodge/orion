@@ -4312,6 +4312,8 @@ define otir_resolve(name: text) -> text:
     n_def = slot_int_or_zero(otir_k1("defn", name))
     if n_def is 0:
         return name
+    # What a file keeps has one owner, and who reads it has been looked at.
+    if held_name(name) is not "": return slot_get(otir_k2("pub", slot_get(otir_k1("defo", name) + ":0") as text, name))
     # EXPLICIT BEATS IMPLICIT. A name you asked for by hand (`use option
     # (unwrap)`) outranks one that merely came along with a bare `use`, so
     # picking a side costs one line and does not force you to enumerate
@@ -7144,7 +7146,9 @@ define came_from(given: table) -> text:
         path = path_of_line(dfv_line(found))
         line = split_bytes(otir_where(dfv_line(found), 0), 58)
         place = if path is here then "on line {line[length(line) - 2]}" else "at {path}:{line[length(line) - 2]}"
-        said = said + (if step is 0 then "; `{get(found, "name")}` is {if get(node, "kind") is "Call" then "declared" else "given"} {place}" else ", from `{get(found, "name")}` {place}")
+        kept = if get(node, "kind") is "Call" then held_name(get(node, "callee")) else ""
+        called = if kept is "" then get(found, "name") else kept
+        said = said + (if step is 0 then "; `{called}` is {if get(node, "kind") is "Call" then "declared" else "given"} {place}" else ", from `{called}` {place}")
         if not has(found, "value"): return said
         node = bare_value(get_map(found, "value"))
     said
@@ -9991,30 +9995,38 @@ define subst_stmt(s: table, names: [text], exprs: [table]) -> table:
 # What `value` is sure to be, when it is a text, a number, a truth or a record written out.
 define held_seen(value: table) -> text:
     kind = get(value, "kind")
+    if has(value, "truth"): return "truth"
     if kind is "Int" or kind is "Float": return "number"
     if kind is "Str": return "text"
     if kind is "StructCons": return get(value, "name")
-    if kind is "Bool" or kind is "Ident" and (get(value, "name") is "true" or get(value, "name") is "false"): return "truth"
+    if kind is "Unary" and get(value, "op") is "not": return "truth"
     if kind is "Unary" and get(value, "op") is "-": return held_seen(get_map(value, "operand"))
     if kind is "Cast": return get_or(get_map(value, "type"), "name", "")
     if kind is not "Binary" or not has(["+", "-", "*", "/", "//", "%"], get(value, "op") as text): return ""
     left = held_seen(get_map(value, "left"))
     if left is "" then held_seen(get_map(value, "right")) else left
 
-define held_said(d: table) -> table:
+# What a kept value is: as it says, or as is sure from what it starts as.
+define held_said(d: table, decls: [table]) -> table:
     if has(d, "type"): return get_map(d, "type")
     value = get_map(d, "value")
     if get(value, "kind") is "Cast" and get_or(get_map(value, "type"), "name", "Result") is not "Result": return get_map(value, "type")
+    if get(value, "kind") is "Call":
+        # What it is said to answer, when all by that name say the same.
+        edit says: list of table = []
+        loop one in decls where get(one, "kind") is "Fn" and get(one, "name") is get(value, "callee") and length(get_list(one, "generics")) is 0:
+            if length(says) is 0 or type_src_text(says[0]) is not type_src_text(get_map(one, "ret")): says = append(says, get_map(one, "ret"))
+        if length(says) is 1 and get_or(says[0], "name", "") is not "__nothing": return says[0]
     named = held_seen(value)
     if named is "": compile_error("orion: ERROR at {otir_where(dfv_line(d), dfv_col(d))} - say what `{get(d, "name")}` is, since it is kept: `edit {get(d, "name")}: T = ..`")
     {"kind": "Named", "name": named}
 
 # The two functions that `d`, the `edit name = value` at the top of `orb`, stands for, and the value by its name.
-define held_made(d: table, orb: text, number: number) -> [table]:
+define held_made(d: table, orb: text, number: number, decls: [table]) -> [table]:
     name = get(d, "name") as text
     line = dfv_line(d)
     col = dfv_col(d)
-    said = held_said(d)
+    said = held_said(d, decls)
     if get_or(said, "name", "?") is "": return [set(d, "kind", "Const")]
     key = {"kind": "Str", "value": "held:{orb}:{name}:{type_src_text(said)}", "line": line, "col": col}
     get_it = "__held_{name}_{number}"
@@ -10049,7 +10061,7 @@ define with_held(decls: [table]) -> [table]:
             slot_set(otir_k1("heldany", ""), 1)
             before: [text] = held_of(orb)
             if has(before, get(d, "name") as text): compile_error("orion: ERROR at {otir_where(dfv_line(d), dfv_col(d))} - `{get(d, "name")}` is kept twice in this file")
-            made = held_made(d, orb, number)
+            made = held_made(d, orb, number, decls)
             if length(made) > 1:
                 slot_set(otir_k1("heldof", orb), append(before, get(d, "name") as text))
                 if length(before) is 0:
@@ -10121,9 +10133,9 @@ define held_beside(node: table, names: [text], exprs: [table]) -> table:
     if at < 0 or not has(exprs[at], "file"): return {}
     held_as(get(from, "name"), get(node, "field"))
 
-# `hits` for the function that writes it, "" for any other.
+# `hits` for the functions that read and write it, "" for any other.
 define held_name(made: text) -> text:
-    if not starts_with(made, "__keep_"): return ""
+    if not starts_with(made, "__keep_") and not starts_with(made, "__held_"): return ""
     parts = split(made, "_")
     part(made, 7, length(made) - length(parts[length(parts) - 1]) - 1)
 
@@ -13247,7 +13259,7 @@ define par_scan(node: table, far: [text], near: [text], mine: [text], places: [t
             at[name] = place
             par_reads(body, name, place, own_places, [])
         return []
-    if kind is "Call" and length(places) > 0 and held_name(get(node, "callee")) is not "":
+    if kind is "Call" and length(places) > 0 and starts_with(get(node, "callee"), "__keep_"):
         par_refuse(node, "the turns of a parallel loop run at the same time, and `{held_name(get(node, "callee"))}` is shared by them: write to a list with a place for every turn, and gather after the loop")
     edit out: [text] = []
     edit born = own_join(mine, own_binds(node))

@@ -418,6 +418,12 @@ define work() -> text:
   `json_parse(t)` stoppar, och `json_kind(o, k)` säger vad en nyckel håller innan du läser den.
 - `all_choices(Colour)` svarar med en lista av allt en egen enum kan vara, i ordning:
   `loop c in all_choices(Colour):`. Håller någon av dem ett värde vägras det.
+- `edit guld = 5` överst i en fil är något som filen minns så länge programmet går:
+  `edit hjältar: list of Hero = []`. Filens funktioner läser och ändrar det som vilket namn som
+  helst, `guld += 1`, `hjälte.hp = 3`, `f(edit guld)`. Det första värdet räknas ut när någon läser
+  det första gången. Programmets andra filer läser det med namnet och ändrar det med filens namn
+  framför, `staden.guld = 7`. Fel stavning och fel typ stoppas när programmet byggs, och under
+  `orbit run` finns värdet kvar när koden ändras. En parallell loop får läsa det men inte ändra det.
 - `slot_get("mus", d)` svarar med det som lagts i sloten, eller med `d` när den är tom.
 - Program: `arguments` (en `list of text`, ett värde - inte ett anrop).
 - Test: `assert(villkor)`. Etiketten är valfri.

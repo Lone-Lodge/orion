@@ -18,6 +18,8 @@ type House: jobs: table of list of function(number) -> number
 
 const FIRST = 3
 
+edit drawn: number = 2
+
 define half(x: number) -> number: x / 2
 
 define grow(edit xs: list of number, by: number):
@@ -76,6 +78,11 @@ put() { sed "$1" "$2" > new.txt; grep -qF "$3" new.txt || wrong "the test itself
 put 's|x / 2|x / 4|' a.or "x / 4";                   same "a function"
 put 's|FIRST = 3|FIRST = 5|' a.or "FIRST = 5";       same "a constant"
 put 's|x \* 3|x * 7|' helpers.or "x * 7";            same "another file"
+put 's|x / 4|x / 4 + drawn|' a.or "x / 4 + drawn";     same "a function that reads what the file keeps"
+printf '\ndefine draws(): drawn += 1\n' >> a.or;       same "a new one that changes it"
+put 's|drawn += 1|drawn = "one"|' a.or 'drawn = "one"'; ask
+case "$said" in wrong*'what `drawn` is given'*) ;; *) wrong "what the file keeps is given a text: $said" ;; esac
+put 's|drawn = "one"|drawn += 2|' a.or "drawn += 2";     same "after that mistake"
 printf goodbye > said.txt;                           same "a file in the program"
 put 's|x + 2|x + 4|' a.or "x + 4";                    same "a function that writes in places where functions are kept"
 grep -q goodbye "out$n.ll" || wrong "the file in the program is the old one"
@@ -90,7 +97,7 @@ case "$said" in wrong*unheard_of*) ;; *) wrong "a name that is not there: $said"
 put 's|unheard_of|"hey"|' a.or 'shout("hey")';            same "after a mistake"
 
 # What a wrong version asked for is not there when it is mended, and is made when it is asked for again.
-put 's|x / 4|x / 4 + length(pick([[[x]]], 0))|' a.or "pick([[["
+put 's|x / 4 + drawn|x / 4 + length(pick([[[x]]], 0))|' a.or "pick([[["
 put 's|{shout("hey")}|{shout(nowhere)}|' a.or "shout(nowhere)"; ask
 case "$said" in wrong*nowhere*) ;; *) wrong "a mistake beside a new copy of a function: $said" ;; esac
 put 's|shout(nowhere)|shout("a" * 2)|' a.or '"a" * 2'; ask
