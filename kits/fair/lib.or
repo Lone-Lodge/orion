@@ -1,0 +1,1725 @@
+# A market square in a town of wood in the north, where the snow is about to melt: houses with roofs of
+# planks, stalls full of goods, a stage with a pole, flags on ropes, carts and barrels. It is one
+# model of which the card draws the pieces that are seen, and a list of spots where people have
+# something to do.
+#
+#   edit m = new_materials(1024, fair_materials())
+#   load_materials(edit m)
+#   square = fair(m, 7)
+#   draw_scene(edit r, v, square.copies)
+#
+#   town = burgh(m, 7)                     a whole town with streets in two levels, after `town_materials` too
+#
+# The ground is flat at height 0, and free within `free_within` metres of the stage but for the stalls.
+
+use gpu
+use jostle (LooseKind, LooseThing)
+use material
+use math
+use patchwork (cut_model, place_model)
+use render
+use shape
+use shader
+use throng (Floor, CrowdSpot, floor_among, floor_over, no_floor, under_roofs)
+
+# `spots` is where people do something: `sit`, `buy`, `sell`, `watch`, `play`, `talk` or `carry`. `floor` is
+# where one can walk, as `new_throng` takes it.
+public type Fair: copies: list of Copies, spots: list of CrowdSpot, floor: Floor, triangles: number, wares: list of Ware
+
+# About how many seconds each takes: who sells or plays stays.
+define stay_of(does: text) -> f32: if does is "sell" or does is "play" then -1 else if does is "buy" then 14 else if does is "carry" then 2 else 50
+
+unit = Vec3{x: 1, y: 1, z: 1}
+half_turn = 3.14159265
+
+# --- Materials ---
+
+# Old wood. The grain goes to the right on the sheet, or down with `down` 1. What was painted
+# once has `left` of its paint left.
+public type OldTimber: down: f32, low: Vec3, high: Vec3, paint: Vec3, left: f32
+
+public define old_wood(at: Vec2, t: OldTimber) -> Grain:
+    p = if t.down > 0.5 then vec2(at.y, at.x) else at
+    b = bricks(p, 1, 7, 0.5, 0.01)
+    q = vec2(p.x + b.chance, p.y + floor(b.other * 40) / 40)
+    wave = bent(q, 2, 0.02)
+    rings = clouds(wave, 2, 40)
+    veins = grit(wave, 6, 260)
+    weathered = clouds(at, 5)
+    crack = soft_step(0.66, 0.74, grit(wave, 5, 120))
+    gap = soft_step(0.001, 0.005, b.edge)
+    bare = scale(mix(t.low, t.high, clamp(rings * 0.6 + b.other * 0.35 + (weathered - 0.5) * 0.5, 0, 1)), (0.78 + veins * 0.34) * (1 - crack * 0.55) * (0.3 + gap * 0.7))
+    # Paint comes off along the grain, first at the cracks.
+    holds = soft_step(0.0, 0.08, t.left - (clouds(wave, 3, 30) * 0.65 + clouds(at, 9) * 0.35) - crack * 0.4) * gap
+    painted = scale(t.paint, 0.75 + weathered * 0.3 + veins * 0.12)
+    grain(mix(bare, painted, holds), gap * 0.006 + veins * 0.0012 - crack * 0.0035 + holds * 0.0006, 0.88 - holds * 0.28)
+
+define make_wood(i: number, edit out: list of Grain, sheet: Swatch, t: OldTimber): out[i] = old_wood(spot_of(i, sheet), t)
+
+# Whitewash that has come off here and there, with grey stone and clay under it.
+define old_plaster(at: Vec2) -> Grain:
+    fine = clouds(at, 22)
+    s = stones(bent(at, 8, 0.01), 7, 0.8, 0.25)
+    rock = grain(scale(shades(s.chance, vec3(0.32, 0.3, 0.28), vec3(0.45, 0.42, 0.38), vec3(0.56, 0.5, 0.43)), (0.6 + fine * 0.5) * (0.45 + 0.55 * soft_step(0, 0.02, s.edge))), soft_step(0, 0.03, s.edge) * 0.012 + fine * 0.003, 0.9)
+    stain = soft_step(0.45, 0.8, clouds(at, 3))
+    wash = grain(scale(mix(vec3(0.82, 0.78, 0.7), vec3(0.62, 0.56, 0.47), stain), 0.86 + fine * 0.18 + grit(at, 200) * 0.05), 0.02 + clouds(at, 9) * 0.004 + fine * 0.001, 0.85)
+    over(rock, Grain{..wash, high: wash.high}, soft_step(0.34, 0.37, clouds(at, 4) * 0.75 + fine * 0.25))
+
+define make_plaster(i: number, edit out: list of Grain, sheet: Swatch): out[i] = old_plaster(spot_of(i, sheet))
+
+# Trodden earth with round stones that stick up, wheel tracks and straw.
+define trodden(at: Vec2) -> Grain:
+    fine = clouds(at, 28)
+    s = stones(bent(at, 9, 0.012), 14, 0.95, 0.3)
+    dome = 1 - pow(1 - clamp(s.edge * 14 * 2.4, 0, 1), 2.2)
+    rock = grain(scale(shades(s.chance, vec3(0.25, 0.25, 0.26), vec3(0.38, 0.36, 0.34), vec3(0.5, 0.45, 0.4)), 0.65 + fine * 0.5), dome * 0.03 * (0.4 + s.other * 0.6), 0.7)
+    mud = grain(scale(shades(fine, vec3(0.13, 0.1, 0.075), vec3(0.22, 0.17, 0.125), vec3(0.31, 0.25, 0.19)), 0.8 + grit(at, 240) * 0.35), 0.008 + clouds(at, 4) * 0.026 + fine * 0.006, 0.93)
+    blades = soft_step(0.8, 0.84, grit(bent(at, 6, 0.05), 40, 300)) * soft_step(0.5, 0.7, clouds(at, 3))
+    over(piled_grain(rock, mud, 0.004), grain(vec3(0.6, 0.5, 0.28), 0.003, 0.9), blades)
+
+define make_trodden(i: number, edit out: list of Grain, sheet: Swatch): out[i] = trodden(spot_of(i, sheet))
+
+# Straw and thatch, as it lies downwards.
+define straw(at: Vec2) -> Grain:
+    p = bent(at, 5, 0.02)
+    stems = grit(p, 260, 9) * 0.6 + grit(p, 130, 5) * 0.4
+    tufts = clouds(p, 16, 5)
+    grain(scale(shades(stems * 0.7 + tufts * 0.3, vec3(0.25, 0.18, 0.09), vec3(0.5, 0.39, 0.21), vec3(0.73, 0.61, 0.37)), 0.6 + stems * 0.5), stems * 0.012 + tufts * 0.02, 0.95)
+
+define make_straw(i: number, edit out: list of Grain, sheet: Swatch): out[i] = straw(spot_of(i, sheet))
+
+# Snow that has lain some days: sunk, with crumbs of ice and dirt.
+define old_snow(at: Vec2) -> Grain:
+    fine = clouds(at, 26)
+    dirt = soft_step(0.62, 0.85, clouds(at, 6) * 0.6 + grit(at, 180) * 0.4)
+    grain(scale(mix(vec3(0.9, 0.92, 0.95), vec3(0.62, 0.58, 0.52), dirt * 0.5), 0.92 + fine * 0.08), 0.03 + clouds(at, 5) * 0.018 + fine * 0.004, 0.55 + fine * 0.3)
+
+define make_snow(i: number, edit out: list of Grain, sheet: Swatch): out[i] = old_snow(spot_of(i, sheet))
+
+# Coarse cloth with one colour, bleached in the folds.
+public type Dyed: hue: Vec3
+
+define coarse_cloth(at: Vec2, c: Dyed) -> Grain:
+    t = weave(at, 90, 90, 1)
+    fade = clouds(at, 5)
+    grain(scale(mix(c.hue, vec3(0.7, 0.66, 0.58), fade * 0.28), 0.7 + t.high * 0.3 + grit(at, 300) * 0.1), t.high * 0.0008, 0.93)
+
+define make_cloth(i: number, edit out: list of Grain, sheet: Swatch, c: Dyed): out[i] = coarse_cloth(spot_of(i, sheet), c)
+
+grey_low = Vec3{x: 0.2, y: 0.17, z: 0.14}
+grey_high = Vec3{x: 0.53, y: 0.48, z: 0.41}
+
+define wood_of(name: text, down: f32, low: Vec3, high: Vec3, paint: Vec3, left: f32) -> Source:
+    recipe(name, shader_of(make_wood), 1.4, [keep_data([OldTimber{down: down, low: low, high: high, paint: paint, left: left}])])
+
+define cloth_of_colour(name: text, hue: Vec3) -> Source: recipe(name, shader_of(make_cloth), 0.9, [keep_data([Dyed{hue: hue}])], sheen: 0.4)
+
+# What all of the fair is made of, for `new_materials`. A game puts its own after them.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define fair_materials(snow: f32 = 1) -> list of Source:
+    brown_low = vec3(0.17, 0.11, 0.07)
+    brown_high = vec3(0.42, 0.29, 0.18)
+    none_left = vec3(0, 0, 0)
+    red = vec3(0.56, 0.1, 0.06)
+    teal = vec3(0.08, 0.4, 0.42)
+    snowed = Cover{..cover_all, amount: 0.52 * snow, up: 0.45, patchy: 1, hollow: 0.5, edge: 0.14}
+    drifts = Cover{..cover_all, amount: 0.26 * snow, up: 0.9, patchy: 1.4, hollow: 0.8, edge: 0.18}
+    wet = Cover{..cover_all, amount: 0.36, up: 0.97, patchy: 1.3, hollow: 1, edge: 0.05, thick: 0.03}
+    [
+        wood_of("boards", 0, grey_low, grey_high, none_left, 0), wood_of("boards down", 1, grey_low, grey_high, none_left, 0),
+        wood_of("timber", 0, brown_low, brown_high, none_left, 0), wood_of("timber down", 1, brown_low, brown_high, none_left, 0),
+        wood_of("red", 0, grey_low, grey_high, red, 0.62), wood_of("red down", 1, grey_low, grey_high, red, 0.62),
+        wood_of("teal", 0, grey_low, grey_high, teal, 0.6), wood_of("teal down", 1, grey_low, grey_high, teal, 0.6),
+        recipe("plaster", shader_of(make_plaster), 2.2), recipe("earth", shader_of(make_trodden), 2.4, still: true, varied: 0.35),
+        recipe("straw", shader_of(make_straw), 1), recipe("snow", shader_of(make_snow), 1.6, still: true),
+        cloth_of_colour("red cloth", vec3(0.62, 0.09, 0.07)), cloth_of_colour("teal cloth", vec3(0.07, 0.45, 0.42)), cloth_of_colour("orange cloth", vec3(0.82, 0.4, 0.1)), cloth_of_colour("sack", vec3(0.5, 0.41, 0.28)),
+        plain("water", vec3(0.2, 0.2, 0.18), 0.04, through: vec3(0.08, 0.1, 0.09)),
+        wood_of("green", 0, grey_low, grey_high, vec3(0.17, 0.33, 0.09), 0.6), wood_of("green down", 1, grey_low, grey_high, vec3(0.17, 0.33, 0.09), 0.6),
+        plain("ice", vec3(0.7, 0.8, 0.88), 0.12, through: vec3(0.2, 0.26, 0.3)), plain("dry leaf", vec3(0.42, 0.2, 0.07), 0.85),
+        plain("iron", vec3(0.17, 0.16, 0.16), 0.5, metal: 1), plain("dark", vec3(0.045, 0.04, 0.035), 0.9),
+        plain("apple", vec3(0.62, 0.1, 0.07), 0.35), plain("cabbage", vec3(0.36, 0.5, 0.2), 0.6), plain("pumpkin", vec3(0.8, 0.38, 0.08), 0.5),
+        plain("bread", vec3(0.62, 0.38, 0.17), 0.8), plain("fish", vec3(0.55, 0.6, 0.63), 0.25, metal: 0.35), plain("cheese", vec3(0.85, 0.66, 0.25), 0.55), plain("clay", vec3(0.5, 0.27, 0.17), 0.7),
+        layered("roof", "boards", "snow", snowed), layered("roof down", "boards down", "snow", snowed),
+        layered("red roof", "red", "snow", snowed), layered("red roof down", "red down", "snow", snowed),
+        layered("thatch", "straw", "snow", Cover{..snowed, amount: 0.5 * snow}),
+        layered("wet earth", "earth", "water", wet), layered("ground", "wet earth", "snow", drifts),
+        layered("heap", "earth", "snow", Cover{..cover_all, amount: 0.52 * snow, up: 0.25, patchy: 1.2, hollow: 0.6, edge: 0.22})
+    ]
+
+# --- Building ---
+
+# What is built, in the frame of the thing that is being put together: `at` and `turned` say
+# where that stands. Everything is laid down in it.
+type Site: mesh: Mesh, m: Materials, at: Vec3, turned: f32, seed: number, count: number, wares: list of Ware = [], loose: list of LooseThing = []
+
+define chance(edit s: Site) -> f32:
+    s.count += 1
+    h = wrapped((s.count + s.seed * 7919) * 6364136223846793005 + 1442695040888963407)
+    k = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (k >> 33 & 65535) / 65535
+
+define between(edit s: Site, low: f32, high: f32) -> f32: low + (high - low) * chance(edit s)
+
+define stand_at(edit s: Site, at: Vec3, turned: f32):
+    s.at = at
+    s.turned = turned
+
+define in_world(s: Site, p: Vec3) -> Vec3: add(s.at, turn(quat_about(vec3(0, 1, 0), s.turned), p))
+
+define lay(edit s: Site, mesh: Mesh, material: text, at: Vec3, turned: Quat):
+    round = quat_about(vec3(0, 1, 0), s.turned)
+    join_mesh(edit s.mesh, covered(place_mesh(mesh, mat_place(in_world(s, at), quat_times(round, turned), unit)), s.m, material))
+
+define level_turn(angle: f32) -> Quat: quat_about(vec3(0, 1, 0), angle)
+
+# The wood whose grain goes the way that is said, seen in the world: each has two sheets.
+define along_x(s: Site, name: text) -> text: if abs(cos(s.turned)) > 0.7 then name else name + " down"
+define along_z(s: Site, name: text) -> text: if abs(cos(s.turned)) > 0.7 then name + " down" else name
+
+# A block, with its edges cut off when it is large enough for that to be seen.
+define block(edit s: Site, material: text, at: Vec3, size: Vec3, turned: Quat = quat_none()):
+    lay(edit s, if min(size.x, min(size.y, size.z)) > 0.05 then stone_mesh(size, 0.012) else box_mesh(size), material, at, turned)
+
+# A beam from one place to another.
+define beam(edit s: Site, material: text, a: Vec3, b: Vec3, thick: f32):
+    way = sub(b, a)
+    long = magnitude(way)
+    flat = sqrt(way.x * way.x + way.z * way.z)
+    up = atan2(way.y, flat)
+    lay(edit s, stone_mesh(vec3(long, thick, thick), 0.015), material, scale(add(a, b), 0.5), quat_times(level_turn(0 - atan2(way.z, way.x)), quat_about(vec3(0, 0, 1), up)))
+
+# A roof of planks that run down both sides of a ridge along x, some longer than others.
+# `high` is where the walls end, and `rise` how much higher the ridge is.
+define plank_roof(edit s: Site, material: text, middle: Vec3, long: f32, wide: f32, rise: f32, plank: f32):
+    slope = atan2(rise, wide / 2)
+    down = sqrt(rise * rise + wide * wide / 4) + 0.35
+    name = along_z(s, material)
+    loop side in [1, -1]:
+        edit x: f32 = 0 - long / 2
+        loop:
+            if x > long / 2: break
+            w = plank * between(edit s, 0.8, 1.25)
+            own = down + between(edit s, -0.05, 0.22)
+            lift = between(edit s, 0, 0.035)
+            lean = slope + between(edit s, -0.012, 0.012)
+            tilt = quat_times(quat_about(vec3(1, 0, 0), side * lean), quat_about(vec3(0, 1, 0), between(edit s, -0.012, 0.012)))
+            out = own / 2 - 0.04
+            lay(edit s, stone_mesh(vec3(w * 0.96, 0.045, own), 0.01), name, add(middle, vec3(x + w / 2, rise - sin(lean) * out + lift, side * cos(lean) * out)), tilt)
+            x += w
+    block(edit s, along_x(s, material), add(middle, vec3(0, rise + 0.07, 0)), vec3(long + 0.3, 0.1, 0.24))
+    # Under it a wedge, so that nobody sees through.
+    lay(edit s, wedge_mesh(vec3(long - 1.1, rise - 0.03, wide - 0.1)), "dark", add(middle, vec3(0, rise / 2 - 0.05, 0)), quat_none())
+
+# The same with its ridge along z.
+define plank_roof_down(edit s: Site, material: text, middle: Vec3, long: f32, wide: f32, rise: f32, plank: f32):
+    was = s
+    s.at = in_world(was, middle)
+    s.turned = was.turned + half_turn / 2
+    plank_roof(edit s, material, vec3(0, 0, 0), long, wide, rise, plank)
+    s.at = was.at
+    s.turned = was.turned
+
+define round_thing(edit s: Site, material: text, at: Vec3, profile: list of Vec2, sides: number, turned: Quat = quat_none()):
+    lay(edit s, lathe(profile, sides), material, at, turned)
+
+define ball_line(r: f32, flat: f32) -> list of Vec2:
+    [vec2(0, 0 - r * flat), vec2(r * 0.71, 0 - r * flat * 0.71), vec2(r, 0), vec2(r * 0.71, r * flat * 0.71), vec2(0, r * flat)]
+
+# --- Things ---
+
+define barrel(edit s: Site, at: Vec3, size: f32):
+    r = 0.3 * size
+    h = 0.85 * size
+    round_thing(edit s, "timber down", at, [vec2(0, 0), vec2(r * 0.82, 0), vec2(r, h * 0.35), vec2(r, h * 0.65), vec2(r * 0.82, h), vec2(r * 0.76, h), vec2(r * 0.76, h - 0.05), vec2(0, h - 0.05)], 12)
+    loop part in [0.16, 0.8]:
+        wide = r * 0.955
+        round_thing(edit s, "iron", add(at, vec3(0, h * part, 0)), [vec2(wide, 0), vec2(wide + 0.012, 0), vec2(wide + 0.012, 0.05), vec2(wide, 0.05)], 12)
+
+goods = ["apple", "cabbage", "pumpkin", "bread", "fish", "cheese", "clay"]
+
+# A fish `long` metres from nose to tail, which are along y before it is turned: high over the back and thin from side to side.
+define fish(edit s: Site, at: Vec3, long: f32, turned: Quat):
+    body = lathe([vec2(0, -0.5), vec2(0.06, -0.44), vec2(0.115, -0.3), vec2(0.145, -0.1), vec2(0.13, 0.08), vec2(0.075, 0.27), vec2(0.03, 0.38), vec2(0.035, 0.41), vec2(0.12, 0.5), vec2(0, 0.45)], 8)
+    lay(edit s, place_mesh(body, mat_place(vec3(0, 0, 0), quat_none(), vec3(long * 0.5, long, long))), "fish", at, turned)
+
+# Woven of twigs, round, with a rim, and full of something.
+define basket(edit s: Site, at: Vec3, size: f32, what: text):
+    round_thing(edit s, "straw", at, [vec2(0, 0), vec2(0.17 * size, 0), vec2(0.235 * size, 0.14 * size), vec2(0.25 * size, 0.24 * size), vec2(0.27 * size, 0.25 * size), vec2(0.27 * size, 0.28 * size), vec2(0.23 * size, 0.28 * size), vec2(0.21 * size, 0.2 * size), vec2(0, 0.19 * size)], 14)
+    # The rods that stand in it, and the rounds that go before and behind them.
+    loop k in 0 until 12:
+        a = k * half_turn / 6
+        way = vec3(cos(a), 0, sin(a))
+        beam(edit s, "boards down", add(at, scale(way, 0.18 * size)), add(at, add(scale(way, 0.262 * size), vec3(0, 0.26 * size, 0))), 0.016)
+    s.wares = append(s.wares, Ware{at: in_world(s, add(at, vec3(0, 0.27 * size, 0))), what: what})
+    if what is "fish":
+        loop i in 0 until 9:
+            a = i * 0.7
+            fish(edit s, add(at, vec3(cos(a) * 0.1 * size, (0.23 + i * 0.012) * size, sin(a) * 0.1 * size)), 0.36 * size, quat_times(level_turn(a * 2.1), quat_about(vec3(0, 0, 1), half_turn / 2 - 0.25)))
+        return
+    ball = ball_of(what)
+    loop i in 0 until to_whole(0.036 / (ball.x * ball.x)):
+        a = i * 2.4
+        far = 0.2 * size * sqrt((i + 0.5) / (0.036 / (ball.x * ball.x)))
+        round_thing(edit s, what, add(at, vec3(cos(a) * far, 0.27 * size - far * 0.25, sin(a) * far)), ball_line(ball.x, ball.y), 7)
+
+# How large one of them is, and how flat.
+define ball_of(what: text) -> Vec2: vec2(if what is "apple" then 0.045 else if what is "bread" then 0.08 else if what is "cabbage" then 0.1 else if what is "pumpkin" then 0.125 else 0.09, if what is "cheese" then 0.45 else if what is "bread" then 0.6 else 0.9)
+
+# A box without a lid, full of something.
+define crate(edit s: Site, at: Vec3, turned: f32, what: text, lean: f32 = 0):
+    w = 0.62
+    d = 0.42
+    h = 0.2
+    q = quat_times(level_turn(turned), quat_about(vec3(1, 0, 0), lean))
+    wood = along_x(s, "boards")
+    loop side in [1, -1]:
+        block(edit s, wood, add(at, turn(q, vec3(0, h / 2, side * d / 2))), vec3(w, h, 0.022), q)
+        block(edit s, wood, add(at, turn(q, vec3(side * w / 2, h / 2, 0))), vec3(0.022, h, d), q)
+    block(edit s, wood, add(at, turn(q, vec3(0, 0.02, 0))), vec3(w, 0.03, d), q)
+    s.wares = append(s.wares, Ware{at: in_world(s, add(at, turn(q, vec3(0, h + 0.03, 0)))), what: what})
+    if what is "fish":
+        # In rows on crushed ice.
+        block(edit s, "ice", add(at, turn(q, vec3(0, h - 0.05, 0))), vec3(w - 0.04, 0.05, d - 0.04), q)
+        loop i in 0 until 12:
+            p = vec3((i % 6 - 2.5) * 0.098 + between(edit s, -0.01, 0.01), h + i // 6 * 0.022, between(edit s, -0.03, 0.03))
+            fish(edit s, add(at, turn(q, p)), between(edit s, 0.34, 0.42), quat_times(q, quat_times(level_turn(between(edit s, -0.2, 0.2) + i % 2 * half_turn), quat_times(quat_about(vec3(1, 0, 0), half_turn / 2), level_turn(between(edit s, 1.1, 1.5))))))
+        return
+    ball = ball_of(what)
+    r = ball.x
+    flat = ball.y
+    across = max(to_whole((w - 0.06) / (r * 2)), 1)
+    deep = max(to_whole((d - 0.05) / (r * 2)), 1)
+    loop j in 0 until deep:
+        loop i in 0 until across:
+            p = vec3((i + 0.5 - across / 2) * r * 2 + between(edit s, -0.012, 0.012), h - r * 0.25 + between(edit s, -0.02, 0.03), (j + 0.5 - deep / 2) * r * 2)
+            round_thing(edit s, what, add(at, turn(q, p)), ball_line(r, flat), 7, quat_about(vec3(1, 0, 0), between(edit s, -0.4, 0.4)))
+
+define sack(edit s: Site, at: Vec3, size: f32):
+    round_thing(edit s, "sack", at, [vec2(0, 0), vec2(0.24 * size, 0), vec2(0.3 * size, 0.16 * size), vec2(0.27 * size, 0.38 * size), vec2(0.12 * size, 0.55 * size), vec2(0.07 * size, 0.6 * size), vec2(0.13 * size, 0.7 * size), vec2(0, 0.66 * size)], 10, quat_about(vec3(0, 0, 1), between(edit s, -0.12, 0.12)))
+
+define bale(edit s: Site, at: Vec3, turned: f32):
+    block(edit s, "straw", add(at, vec3(0, 0.24, 0)), vec3(1, 0.48, 0.5), level_turn(turned))
+
+# A heap of snow that was shovelled aside.
+define heap(edit s: Site, at: Vec3, wide: f32, high: f32):
+    rings = 9
+    # It runs out thin along the ground, and is lumpy on top.
+    edit m = lathe(loop k in 0 to rings: collect vec2(wide * (1 - k / rings), high * (1 - pow(1 - k / rings, 1.7)) - 0.05 * (1 - k / rings)), 40)
+    push = between(edit s, 0, 40)
+    m = Mesh{..m, corners: loop c in m.corners: collect lumped(c, wide, push)}
+    lay(edit s, m, "heap", at, level_turn(between(edit s, 0, 6)))
+
+# A corner of a smooth heap as it is on the lumpy one, and which way the snow faces there.
+define lumped(c: Corner, wide: f32, push: f32) -> Corner:
+    flat = magnitude2(vec2(c.facing.x, c.facing.z)) < 0.01
+    beside = if flat then vec3(1, 0, 0) else norm(vec3(c.facing.z, 0, 0 - c.facing.x))
+    down = cross(c.facing, beside)
+    at = lumpy(c.at, wide, push)
+    goes = (way: Vec3) -> Vec3: sub(lumpy(add(c.at, scale(way, 0.02)), wide, push), at)
+    Corner{..c, at: at, facing: norm(cross(goes(beside), goes(down)))}
+
+define lumpy(p: Vec3, wide: f32, push: f32) -> Vec3:
+    from = vec3(p.x + push, 0, p.z + push)
+    out = 0.6 + 0.55 * noise(scale(from, 1.6 / wide)) + 0.3 * noise(scale(from, 5 / wide))
+    vec3(p.x * out, p.y * (0.45 + 0.7 * noise(scale(from, 3.2 / wide)) + 0.3 * noise(scale(from, 9 / wide))), p.z * out)
+
+define bench(edit s: Site, edit spots: list of CrowdSpot, at: Vec3, turned: f32, long: f32):
+    q = level_turn(turned)
+    block(edit s, along_x(s, "boards"), add(at, vec3(0, 0.44, 0)), vec3(long, 0.06, 0.34), q)
+    loop side in [1, -1]: block(edit s, "timber", add(at, turn(q, vec3(side * (long / 2 - 0.2), 0.2, 0))), vec3(0.08, 0.42, 0.3), q)
+    loop i in 0 until to_whole(long / 0.7):
+        spots = append(spots, spot_at(s, add(at, turn(q, vec3((i + 0.5) * 0.7 - long / 2, 0, 0.05))), turn(q, vec3(0, 0, 1)), "sit", 0.47))
+
+# Two before each other, and every third time a ring of three to five.
+define those_who_talk(edit s: Site, p: Vec3, i: number) -> list of CrowdSpot:
+    if i % 3 is not 0:
+        off = scale(norm(vec3(between(edit s, -1, 1), 0, between(edit s, -1, 1.1))), 0.45)
+        return [spot_at(s, add(p, off), norm(scale(off, -1)), "talk"), spot_at(s, sub(p, off), norm(off), "talk")]
+    ring = 3 + i % 2 + i % 5 // 3
+    loop k in 0 until ring:
+        b = k / ring * 6.2831853 + between(edit s, -0.15, 0.15)
+        to = vec3(sin(b), 0, cos(b))
+        collect spot_at(s, add(p, scale(to, 0.42 + ring * 0.09)), scale(to, -1), "talk")
+
+define spot_at(s: Site, at: Vec3, ahead: Vec3, does: text, high: f32 = 0) -> CrowdSpot:
+    p = in_world(s, at)
+    CrowdSpot{at: vec3(p.x, s.at.y, p.z), ahead: turn(level_turn(s.turned), ahead), does: does, high: high, stay: stay_of(does)}
+
+# What a stall of each kind sells, the most of the first.
+trades_at = [["fish"], ["apple", "cabbage", "pumpkin"], ["bread", "cheese"], ["clay"], ["cabbage", "pumpkin"], ["fish", "clay"], ["cheese", "apple", "bread"]]
+
+# A post that somebody has carved and painted, with a foot and a collar, and bare where shoulders have worn it.
+define carved_post(edit s: Site, paint: text, at: Vec3, high: f32, thick: f32):
+    block(edit s, "timber down", add(at, vec3(0, 0.24, 0)), vec3(thick * 1.35, 0.48, thick * 1.35))
+    block(edit s, "{paint} down", add(at, vec3(0, high / 2 + 0.2, 0)), vec3(thick, high - 0.4, thick))
+    loop y in [0.58, 1.12, high - 0.42]: block(edit s, "{paint} down", add(at, vec3(0, y, 0)), vec3(thick * 1.28, 0.13, thick * 1.28))
+    block(edit s, "timber down", add(at, vec3(0, high - 0.16, 0)), vec3(thick * 1.45, 0.2, thick * 1.45))
+
+# --- What stands loose ---
+
+# Barrels, crates and baskets that stand by themselves are pushed by whoever goes there, with the orb `jostle`.
+a_barrel = 0
+a_crate = 1
+a_basket = 2
+
+public define loose_kinds() -> list of LooseKind:
+    example length(loose_kinds()) is 3
+    [LooseKind{size: vec3(0.6, 0.85, 0.6), round: true, mass: 28}, LooseKind{size: vec3(0.64, 0.25, 0.44), round: false, mass: 11}, LooseKind{size: vec3(0.56, 0.31, 0.56), round: true, mass: 7}]
+
+define set_down(edit s: Site, kind: number, at: Vec3, turned: f32):
+    s.loose = append(s.loose, LooseThing{kind: kind, at: in_world(s, at), turned: level_turn(s.turned + turned)})
+
+# All of them where they stand, for a place where nobody pushes anything.
+define standing_loose(s: Site) -> list of Copies: loop kind, c in loose_looks(s.m):
+    here = loop t in s.loose where t.kind is kind: collect Copy{..copy(t.at, unit, unit), turned: t.turned}
+    if length(here) is 0: continue
+    collect Copies{..c, items: keep_data(here)}
+
+# What they look like, one of each kind, with nobody in the lists yet.
+define loose_looks(m: Materials) -> list of Copies: loop kind in 0 until 3:
+    edit one_of = Site{mesh: new_mesh(), m: m, at: vec3(0, 0, 0), turned: 0, seed: 3, count: 0}
+    if kind is a_barrel: barrel(edit one_of, vec3(0, 0, 0), 1)
+    else if kind is a_crate: crate(edit one_of, vec3(0, 0, 0), 0, "apple")
+    else: basket(edit one_of, vec3(0, 0, 0), 1.03, "cabbage")
+    collect Copies{..wearing(copies(model(one_of.mesh), keep_data([copy(vec3(0, 0, 0), unit, unit)]), matte), m), until: 70}
+
+# A stall: a deck of planks, four carved posts, a roof of planks or cloth that comes out over the street, a table of thick boards with crates and
+# baskets on it, and somebody behind it who reaches them.
+define stall(edit s: Site, edit spots: list of CrowdSpot, kind: number):
+    w = 3.6
+    d = 2.6
+    paint = ["teal", "red", "green"][kind % 3]
+    sells = trades_at[kind % length(trades_at)]
+    loop i in 0 until 14: block(edit s, along_z(s, "boards"), vec3((i + 0.5) * (w + 0.3) / 14 - w / 2 - 0.15, 0.03, -0.1 + between(edit s, -0.08, 0.08)), vec3(w / 14 * 1.02, 0.07, d + 0.3), level_turn(between(edit s, -0.01, 0.01)))
+    loop x in [-1.0, 1.0]:
+        carved_post(edit s, paint, vec3(x * w / 2, 0, d / 2), 2.45, 0.24)
+        carved_post(edit s, paint, vec3(x * w / 2, 0, 0 - d / 2), 2.45, 0.2)
+        beam(edit s, along_z(s, "timber"), vec3(x * w / 2, 2.5, d / 2 + 0.55), vec3(x * w / 2, 2.5, 0 - d / 2 - 0.4), 0.16)
+        # Braces cut in a bow.
+        loop k in 0 until 3:
+            bow = (t: f32) -> Vec3: vec3(x * (w / 2 - 0.62 * t * t), 1.8 + 0.62 * sqrt(t), d / 2)
+            beam(edit s, "timber down", bow(k / 3), bow((k + 1) / 3), 0.12)
+    loop z in [d / 2, 0 - d / 2]: beam(edit s, along_x(s, "timber"), vec3(0 - w / 2 - 0.3, 2.42, z), vec3(w / 2 + 0.3, 2.42, z), 0.16)
+    plank_roof(edit s, if kind % 3 is 1 then "red roof" else "roof", vec3(0, 2.56, 0.1), w + 0.9, d + 1.1, 1.05, 0.21)
+    loop i in 0 until 20:
+        long = between(edit s, 0.04, 0.34) * chance(edit s)
+        if long > 0.06: round_thing(edit s, "ice", vec3((i - 9.5) * 0.21, 2.47 - long, d / 2 + 0.72), [vec2(0.002, 0), vec2(0.017, long)], 5)
+    # The back is boarded up to the breast, with a shelf over it.
+    loop i in 0 until 15: block(edit s, "{paint} down", vec3((i + 0.5) * w / 15 - w / 2, 0.72 + between(edit s, -0.04, 0.04), 0 - d / 2), vec3(w / 15 * 0.94, 1.35, 0.035))
+    block(edit s, along_x(s, "boards"), vec3(0, 1.45, 0.16 - d / 2), vec3(w - 0.1, 0.045, 0.36))
+    loop i in 0 until 9: round_thing(edit s, "clay", vec3((i - 4) * 0.38 + between(edit s, -0.05, 0.05), 1.47, 0.16 - d / 2), [vec2(0.06, 0), vec2(0.11, between(edit s, 0.08, 0.14)), vec2(0.05, 0.21), vec2(0.065, 0.25), vec2(0.04, 0.25)], 9)
+    # The table: its top is 88 centimetres up, and all on it is within an arm's reach from both sides.
+    desk = d / 2 - 0.12
+    loop k in 0 until 4: block(edit s, along_x(s, "boards"), vec3(between(edit s, -0.04, 0.04), 0.85, desk + (k - 1.5) * 0.25), vec3(w - 0.4, 0.07, 0.24), level_turn(between(edit s, -0.006, 0.006)))
+    loop x in [-1.0, 1.0]:
+        loop z in [-0.38, 0.38]: beam(edit s, "{paint} down", vec3(x * (w / 2 - 0.42), 0.05, desk + z), vec3(x * (w / 2 - 0.42), 0.82, desk + z), 0.13)
+    block(edit s, along_x(s, paint), vec3(0, 0.68, desk + 0.42), vec3(w - 0.6, 0.24, 0.05))
+    loop i in 0 until 4:
+        x = (i - 1.5) * 0.76
+        loop row in 0 until 2:
+            what = sells[(i + row) % length(sells)]
+            z = desk + (row - 0.5) * 0.46
+            if (i * 3 + row + kind) % 4 is 1: basket(edit s, vec3(x, 0.885, z), 0.86, what)
+            else: crate(edit s, vec3(x, 0.885, z), between(edit s, -0.07, 0.07), what)
+    # What hangs under the roof: large fish by their tails, or bundles of herbs and strings of onions.
+    rail = vec3(0, 2.2, d / 2 + 0.28)
+    beam(edit s, along_x(s, "timber"), add(rail, vec3(0 - w / 2 - 0.1, 0, 0)), add(rail, vec3(w / 2 + 0.1, 0, 0)), 0.06)
+    loop i in 0 until 11:
+        x = (i - 5) * 0.31 + between(edit s, -0.05, 0.05)
+        if abs(x) < 0.32: continue
+        if sells[0] is "fish":
+            long = between(edit s, 0.42, 0.68)
+            beam(edit s, "iron", add(rail, vec3(x, 0, 0)), add(rail, vec3(x, -0.1, 0)), 0.014)
+            fish(edit s, add(rail, vec3(x, -0.08 - long / 2, 0)), long, quat_times(level_turn(between(edit s, -0.7, 0.7)), quat_about(vec3(0, 0, 1), between(edit s, -0.05, 0.05))))
+        else:
+            long = between(edit s, 0.24, 0.4)
+            loop k in 0 until 4: round_thing(edit s, if i % 3 is 0 then "bread" else if i % 3 is 1 then "cabbage" else "clay", add(rail, vec3(x + (k % 2 - 0.5) * 0.05, -0.12 - long * (k + 1) / 4, 0)), ball_line(0.048, 0.95), 6)
+            beam(edit s, "sack", add(rail, vec3(x, 0, 0)), add(rail, vec3(x, 0 - long, 0)), 0.014)
+    # Round it: sacks behind, a barrel, boxes on each other and baskets on the ground.
+    loop i in 0 until 3: sack(edit s, vec3(between(edit s, -1.5, 1.5), 0, 0 - d / 2 - between(edit s, 0.35, 0.6)), between(edit s, 0.8, 1.2))
+    set_down(edit s, a_barrel, vec3(w / 2 + 0.55, 0, 0.1), 0)
+    set_down(edit s, a_basket, vec3(w / 2 + 0.5, 0, 0.85), 0)
+    loop i in 0 until 3: set_down(edit s, a_crate, vec3(0 - w / 2 - 0.55 + between(edit s, -0.03, 0.03), i * 0.255, d / 2 - 0.4), half_turn / 2 + between(edit s, -0.12, 0.12))
+    crate(edit s, vec3(0 - w / 2 - 0.5, 0, d / 2 - 1.15), between(edit s, -0.4, 0.4), sells[0])
+    front = vec3(0, 0, 1)
+    loop x in [-0.8, 0.8]: spots = append(spots, spot_at(s, vec3(x, 0, desk - 0.75), front, "sell"))
+    loop x in [-1.15, 0, 1.15]:
+        p = vec3(x + between(edit s, -0.12, 0.12), 0, desk + 0.5 + between(edit s, 0.38, 0.48))
+        spots = append(spots, spot_at(s, p, vec3(0, 0, -1), "buy"))
+
+# A cart with two wheels and what it carries.
+define cart(edit s: Site, load: number):
+    loop i in 0 until 6: block(edit s, along_x(s, "boards"), vec3(0, 0.72, (i - 2.5) * 0.2), vec3(2.2, 0.05, 0.19))
+    loop side in [1, -1]:
+        block(edit s, along_x(s, "teal"), vec3(0, 0.93, side * 0.62), vec3(2.2, 0.32, 0.05))
+        beam(edit s, along_x(s, "timber"), vec3(0.9, 0.66, side * 0.45), vec3(2.9, 0.12, side * 0.38), 0.09)
+        flat = quat_about(vec3(1, 0, 0), 1.5708)
+        round_thing(edit s, "timber", vec3(-0.2, 0.62, side * 0.82 - 0.05), [vec2(0.5, 0), vec2(0.62, 0), vec2(0.62, 0.09), vec2(0.5, 0.09), vec2(0.5, 0)], 18, flat)
+        loop k in 0 until 4:
+            a = k * half_turn / 4 + 0.2
+            beam(edit s, "timber", vec3(-0.2 - cos(a) * 0.52, 0.62 - sin(a) * 0.52, side * 0.82), vec3(-0.2 + cos(a) * 0.52, 0.62 + sin(a) * 0.52, side * 0.82), 0.05)
+    if load is 0:
+        loop i in 0 until 3: bale(edit s, vec3((i - 1) * 0.62, 0.75 + i % 2 * 0.1, 0), 1.5 + between(edit s, -0.2, 0.2))
+    else:
+        loop i in 0 until 5: sack(edit s, vec3((i - 2) * 0.42, 0.74, between(edit s, -0.25, 0.25)), between(edit s, 0.85, 1.15))
+
+# A rope from post to post, that hangs, with flags on it.
+define flags(edit s: Site, a: Vec3, b: Vec3, sag: f32):
+    long = distance(a, b)
+    many = max(to_whole(long / 0.42), 3)
+    colours = ["red cloth", "teal cloth", "orange cloth"]
+    loop k in 0 until many:
+        p = rope_at(a, b, sag, k / many)
+        q = rope_at(a, b, sag, (k + 1) / many)
+        beam(edit s, "sack", p, q, 0.022)
+        middle = scale(add(p, q), 0.5)
+        way = scale(norm(sub(q, p)), 0.15)
+        blow = vec3(between(edit s, -0.12, 0.12), 0 - between(edit s, 0.38, 0.46), between(edit s, -0.12, 0.12))
+        put_flag(edit s, colours[k % 3], sub(middle, way), add(middle, way), add(middle, blow))
+
+define rope_at(a: Vec3, b: Vec3, sag: f32, part: f32) -> Vec3: add(mix(a, b, part), vec3(0, 0 - sag * 4 * part * (1 - part), 0))
+
+# Three corners, seen from both sides.
+define put_flag(edit s: Site, material: text, a: Vec3, b: Vec3, c: Vec3):
+    front = norm(cross(sub(b, a), sub(c, a)))
+    back = scale(front, -1)
+    off = scale(front, 0.004)
+    edit m = new_mesh()
+    loop p in [a, b, c]: m.corners = append(m.corners, Corner{at: add(p, off), facing: front, on: vec2(0, 0)})
+    loop p in [a, c, b]: m.corners = append(m.corners, Corner{at: sub(p, off), facing: back, on: vec2(0, 0)})
+    m.faces = [Face{a: 0, b: 1, c: 2}, Face{a: 3, b: 4, c: 5}]
+    lay(edit s, m, material, vec3(0, 0, 0), quat_none())
+
+# A window with a red frame, and glass that is dark by day.
+define window(edit s: Site, at: Vec3, wide: f32, high: f32, trim: text):
+    block(edit s, "dark", at, vec3(wide, high, 0.06))
+    loop x in [-0.5, 0, 0.5]: block(edit s, "{trim} down", add(at, vec3(x * wide, 0, 0.05)), vec3(0.08, high + 0.12, 0.08))
+    loop y in [-0.5, 0.05, 0.5]: block(edit s, along_x(s, trim), add(at, vec3(0, y * high, 0.05)), vec3(wide + 0.16, 0.08, 0.09))
+    block(edit s, "roof", add(at, vec3(0, high / 2 + 0.14, 0.12)), vec3(wide + 0.4, 0.05, 0.3), quat_about(vec3(1, 0, 0), 0.35))
+
+# A house with its front towards z: whitewashed below, timber and boards above, and sticks out upstairs.
+define house(edit s: Site, wide: f32, deep: f32, floors: number, trim: text, balcony: truth):
+    low = 2.9
+    block(edit s, "plaster", vec3(0, low / 2, 0), vec3(wide, low, deep))
+    # Stones at the foot, and a door.
+    loop i in 0 until to_whole(wide / 0.55): block(edit s, "plaster", vec3((i + 0.5) * 0.55 - wide / 2, 0.14, deep / 2 + 0.06), vec3(between(edit s, 0.42, 0.53), between(edit s, 0.24, 0.42), 0.22), quat_about(vec3(0, 0, 1), between(edit s, -0.05, 0.05)))
+    door = 0 - wide / 4
+    block(edit s, "dark", vec3(door, 1.08, deep / 2 + 0.02), vec3(1.1, 2.15, 0.08))
+    loop i in 0 until 5: block(edit s, "{trim} down", vec3(door + (i - 2) * 0.205, 1.05, deep / 2 + 0.07), vec3(0.195, 2.05, 0.05))
+    loop side in [1, -1]: beam(edit s, "timber down", vec3(door + side * 0.62, 0, deep / 2 + 0.08), vec3(door + side * 0.62, 2.2, deep / 2 + 0.08), 0.15)
+    beam(edit s, along_x(s, "timber"), vec3(door - 0.8, 2.27, deep / 2 + 0.08), vec3(door + 0.8, 2.27, deep / 2 + 0.08), 0.18)
+    window(edit s, vec3(wide / 4, 1.55, deep / 2 + 0.03), 1.3, 1, trim)
+    edit y: f32 = low
+    edit over: f32 = 0.35
+    loop f in 1 until floors:
+        h = 2.5
+        z = deep / 2 + over
+        # The ends of the beams that carry it.
+        loop i in 0 to to_whole(wide / 0.8): beam(edit s, along_z(s, "timber"), vec3(i * 0.8 - wide / 2 + 0.1, y - 0.02, deep / 2 - 0.3), vec3(i * 0.8 - wide / 2 + 0.1, y - 0.02, z + 0.12), 0.17)
+        block(edit s, "plaster", vec3(0, y + h / 2, 0), vec3(wide, h, deep + over * 2 - 0.06))
+        many = to_whole(wide / 0.24)
+        loop i in 0 until many:
+            loop side in [1, -1]: block(edit s, "boards down", vec3((i + 0.5) * wide / many - wide / 2, y + 0.42 + between(edit s, -0.02, 0.02), side * z), vec3(wide / many * 0.94, 0.86, 0.05))
+        loop i in 0 to 4:
+            x = (i / 4 - 0.5) * (wide - 0.16)
+            loop side in [1, -1]: beam(edit s, "timber down", vec3(x, y, side * z), vec3(x, y + h, side * z), 0.17)
+        loop side in [1, -1]:
+            loop level in [0.06, 0.92, h - 0.06]: beam(edit s, along_x(s, "timber"), vec3(0 - wide / 2, y + level, side * z), vec3(wide / 2, y + level, side * z), 0.17)
+            beam(edit s, "timber down", vec3(0 - wide / 2, y + 0.92, side * z), vec3(0 - wide / 4, y + h - 0.1, side * z), 0.13)
+            beam(edit s, "timber down", vec3(wide / 2, y + 0.92, side * z), vec3(wide / 4, y + h - 0.1, side * z), 0.13)
+            loop end in [0.92, h - 0.06]: beam(edit s, along_z(s, "timber"), vec3(side * wide / 2, y + end, 0 - z), vec3(side * wide / 2, y + end, z), 0.17)
+        loop i in 0 until 2: window(edit s, vec3((i - 0.5) * wide / 2.1, y + 1.62, z + 0.03), 1.1, 1, trim)
+        if balcony and f is 1:
+            loop i in 0 until 5: block(edit s, along_x(s, "boards"), vec3(0, y + 0.02, z + 0.2 + i * 0.24), vec3(wide, 0.06, 0.22))
+            loop i in 0 to 5:
+                x = (i / 5 - 0.5) * (wide - 0.2)
+                beam(edit s, "{trim} down", vec3(x, y, z + 1.2), vec3(x, y + 1, z + 1.2), 0.1)
+            loop level in [0.5, 1]: beam(edit s, along_x(s, trim), vec3(0 - wide / 2, y + level, z + 1.2), vec3(wide / 2, y + level, z + 1.2), 0.09)
+            loop side in [1, -1]: beam(edit s, "timber down", vec3(side * (wide / 2 - 0.15), 0, z + 1.1), vec3(side * (wide / 2 - 0.15), y, z + 1.1), 0.2)
+        y += h
+        over += 0.25
+    rise = deep * 0.55
+    plank_roof(edit s, "roof", vec3(0, y, 0), wide + 0.9, deep + over * 2 + 0.3, rise, 0.26)
+    # The ends under the roof are boarded.
+    many = to_whole(deep / 0.26)
+    loop i in 0 until many:
+        z = (i + 0.5) * deep / many - deep / 2
+        h = rise * (1 - abs(z) / (deep / 2 + over)) - 0.05
+        loop side in [1, -1]: block(edit s, "{trim} down", vec3(side * (wide / 2 + 0.02), y + h / 2, z), vec3(0.05, h, deep / many * 0.94))
+    # A chimney with snow on it.
+    block(edit s, "plaster", vec3(wide * 0.28, y + rise + 0.2, 0.7), vec3(0.7, 1.7, 0.7))
+    block(edit s, "roof", vec3(wide * 0.28, y + rise + 1.08, 0.7), vec3(0.9, 0.1, 0.9))
+    # Icicles where the snow has melted.
+    loop i in 0 until to_whole(wide / 0.17):
+        long = between(edit s, 0.04, 0.3) * chance(edit s)
+        if long > 0.05: round_thing(edit s, "fish", vec3(i * 0.17 - wide / 2, y - 0.17 - long, deep / 2 + over + 0.42), [vec2(0.002, 0), vec2(0.018, long)], 5)
+
+# The gate of the town: a white wall with an arch to go through, and a tower room over it.
+define gate(edit s: Site):
+    wide = 9.0
+    high = 5.6
+    thick = 2.6
+    way = 1.9
+    edit line = [vec3(0 - wide / 2, 0, 0), vec3(0 - way, 0, 0), vec3(0 - way, 0, -2.4)]
+    loop k in 1 until 12: line = append(line, vec3(0 - cos(k * half_turn / 12) * way, 0, -2.4 - sin(k * half_turn / 12) * way))
+    line = line + [vec3(way, 0, -2.4), vec3(way, 0, 0), vec3(wide / 2, 0, 0), vec3(wide / 2, 0, 0 - high), vec3(0 - wide / 2, 0, 0 - high)]
+    lay(edit s, raise(line, thick), "plaster", vec3(0, 0, 0 - thick / 2), quat_about(vec3(1, 0, 0), 1.5708))
+    # Stones round the arch.
+    loop k in 0 to 14:
+        a = k * half_turn / 14
+        loop side in [1, -1]: block(edit s, "plaster", vec3(0 - cos(a) * (way + 0.2), 2.4 + sin(a) * (way + 0.2), side * (thick / 2 + 0.04)), vec3(0.4, 0.36, 0.14), quat_about(vec3(0, 0, 1), 0 - a))
+    loop i in 0 to 11: beam(edit s, along_z(s, "timber"), vec3(i * 0.8 - 4.4, high, 0 - thick / 2 - 0.7), vec3(i * 0.8 - 4.4, high, thick / 2 + 0.7), 0.2)
+    top = high + 0.1
+    block(edit s, "plaster", vec3(0, top + 1.25, 0), vec3(wide - 0.1, 2.5, thick + 0.9))
+    loop side in [1, -1]:
+        z = side * (thick / 2 + 0.5)
+        loop i in 0 to 6: beam(edit s, "red down", vec3((i / 6 - 0.5) * (wide - 0.2), top, z), vec3((i / 6 - 0.5) * (wide - 0.2), top + 2.5, z), 0.2)
+        loop level in [0.1, 0.95, 2.4]: beam(edit s, along_x(s, "red"), vec3(0 - wide / 2, top + level, z), vec3(wide / 2, top + level, z), 0.2)
+        loop i in 0 until 36: block(edit s, "red down", vec3((i + 0.5) * 0.25 - 4.5, top + 0.5, z), vec3(0.235, 0.85, 0.06))
+    loop i in 0 until 6: window(edit s, vec3((i - 2.5) * 1.47, top + 1.7, thick / 2 + 0.5), 0.95, 1.2, "red")
+    plank_roof(edit s, "roof", vec3(0, top + 2.5, 0), wide + 1.4, thick + 2.6, 2.6, 0.27)
+
+# A roof on posts with a point, over a well or a scale.
+define pavilion(edit s: Site):
+    loop k in 0 until 8:
+        a = round_at(k / 8)
+        b = round_at((k + 1) / 8)
+        p = vec3(a.x * 2.6, 0, a.y * 2.6)
+        q = vec3(b.x * 2.6, 0, b.y * 2.6)
+        beam(edit s, "teal down", p, add(p, vec3(0, 3, 0)), 0.2)
+        beam(edit s, "teal", add(p, vec3(0, 3, 0)), add(q, vec3(0, 3, 0)), 0.18)
+        if k % 4 > 0: beam(edit s, "teal", add(p, vec3(0, 0.95, 0)), add(q, vec3(0, 0.95, 0)), 0.1)
+    # Rows of shingles that get fewer upwards, out to a wide skirt.
+    loop row in 0 until 16:
+        part = row / 16
+        r = mix1(3.7, 0.28, pow(part, 0.62))
+        next = mix1(3.7, 0.28, pow((row + 1) / 16, 0.62))
+        y = 2.95 + pow(part, 1.25) * 4.6
+        rise = pow((row + 1) / 16, 1.25) * 4.6 - pow(part, 1.25) * 4.6
+        lean = atan2(rise, r - next)
+        many = max(to_whole(r * 6.2832 / 0.24), 6)
+        long = sqrt(rise * rise + (r - next) * (r - next)) + 0.16
+        loop k in 0 until many:
+            a = round_at((k + row % 2 * 0.5) / many)
+            way = vec3(a.x, 0, a.y)
+            q = quat_times(facing(way), quat_about(vec3(0, 0, 1), 0 - lean + between(edit s, -0.03, 0.03)))
+            lay(edit s, box_mesh(vec3(long, 0.03, r * 6.2832 / many * 0.95)), "roof", add(scale(way, (r + next) / 2), vec3(0, y + rise / 2 + between(edit s, 0, 0.02), 0)), q)
+    round_thing(edit s, "timber", vec3(0, 7.4, 0), [vec2(0.16, 0), vec2(0.2, 0.3), vec2(0.05, 0.5), vec2(0.03, 1.1), vec2(0, 1.2)], 8)
+
+define mix1(a: f32, b: f32, part: f32) -> f32: a + (b - a) * part
+
+# The stage in the middle, with stairs, a carpet and a pole for the flags.
+define stage(edit s: Site, edit spots: list of CrowdSpot):
+    wide = 7.0
+    deep = 5.0
+    high = 1.0
+    loop i in 0 until 24: block(edit s, along_z(s, "boards"), vec3((i + 0.5) * wide / 24 - wide / 2, high, between(edit s, -0.04, 0.04)), vec3(wide / 24 * 0.95, 0.07, deep + 0.2))
+    loop x in 0 to 4:
+        loop z in 0 to 3: beam(edit s, "timber down", vec3((x / 4 - 0.5) * (wide - 0.3), 0, (z / 3 - 0.5) * (deep - 0.3)), vec3((x / 4 - 0.5) * (wide - 0.3), high, (z / 3 - 0.5) * (deep - 0.3)), 0.16)
+    loop side in [1, -1]:
+        beam(edit s, along_x(s, "timber"), vec3(0 - wide / 2, high - 0.12, side * deep / 2), vec3(wide / 2, high - 0.12, side * deep / 2), 0.17)
+        loop x in 0 until 4:
+            from = (x / 4 - 0.5) * (wide - 0.3)
+            beam(edit s, "timber", vec3(from, 0.1, side * (deep / 2 - 0.15)), vec3(from + wide / 4 - 0.1, high - 0.15, side * (deep / 2 - 0.15)), 0.08)
+    loop i in 0 until 5: block(edit s, along_x(s, "boards"), vec3(1.6, i * 0.2 + 0.02, deep / 2 + 1.5 - i * 0.3), vec3(1.7, 0.07, 0.34))
+    loop side in [1, -1]: beam(edit s, "timber", vec3(1.6 + side * 0.85, 0, deep / 2 + 1.65), vec3(1.6 + side * 0.85, high, deep / 2 + 0.05), 0.12)
+    block(edit s, "red cloth", vec3(0, high + 0.045, 0.3), vec3(3.4, 0.02, 2.2), level_turn(0.12))
+    beam(edit s, "timber down", vec3(-0.6, high, -0.8), vec3(-0.6, 7.6, -0.8), 0.24)
+    loop i in 0 until 5: round_thing(edit s, if i % 2 is 0 then "red cloth" else "orange cloth", vec3(-0.6, 2 + i * 1.1, -0.8), [vec2(0.16, 0), vec2(0.18, 0.05), vec2(0.18, 0.3), vec2(0.16, 0.35)], 10)
+    round_thing(edit s, "teal", vec3(-0.6, 7.5, -0.8), [vec2(0.1, 0), vec2(0.34, 0.25), vec2(0.06, 1.3), vec2(0, 1.4)], 10)
+    loop p in [vec3(-2.3, 0, 0.6), vec3(-1.4, 0, 1.4), vec3(0.6, 0, 0.9), vec3(2.2, 0, 0.2), vec3(1.2, 0, -1.2)]: spots = append(spots, spot_at(s, p, norm(vec3(p.x * 0.3, 0, 1)), "play", high + 0.04))
+    # Those who watch stand in rows round it, closest in front.
+    loop row in 0 until 5:
+        r = 5.4 + row * 1.05
+        many = to_whole(r * 6.2832 / 0.95)
+        loop k in 0 until many:
+            a = (k + chance(edit s) * 0.5) / many * 6.2831853
+            if sin(a) < -0.35 or chance(edit s) < 0.12 + row * 0.12: continue
+            far = r + between(edit s, -0.3, 0.3)
+            p = vec3(cos(a) * far * 1.12, 0, sin(a) * far)
+            if abs(p.x - 1.6) < 1.5 and p.z < 5.2 and p.z > 0: continue
+            spots = append(spots, spot_at(s, p, norm(scale(p, -1)), "watch"))
+
+# A gangway on posts along the edge of the square, with people who look down.
+define gangway(edit s: Site, edit spots: list of CrowdSpot, long: f32, high: f32 = 3.2):
+    n = to_whole(long / 0.26)
+    loop i in 0 until n: block(edit s, along_z(s, "roof"), vec3((i + 0.5) * long / n - long / 2, high, between(edit s, -0.05, 0.05)), vec3(long / n * 0.94, 0.07, 2.2), quat_about(vec3(0, 1, 0), between(edit s, -0.012, 0.012)))
+    posts = to_whole(long / 2.6)
+    loop i in 0 to posts:
+        x = (i / posts - 0.5) * (long - 0.4)
+        loop side in [1, -1]:
+            beam(edit s, "boards down", vec3(x, 0, side * 0.95), vec3(x, high + 1.05, side * 0.95), 0.26)
+            beam(edit s, "boards", vec3(x, high - 1.1, side * 0.95), vec3(x + 0.95, high - 0.1, side * 0.95), 0.16)
+        beam(edit s, along_z(s, "boards"), vec3(x, high - 0.18, -1.2), vec3(x, high - 0.18, 1.2), 0.24)
+        # After the last post there is nothing to stand on.
+        if i < posts: spots = append(spots, spot_at(s, vec3(x + 0.8, 0, 0.5), vec3(0, 0, 1), "watch", high + 0.04))
+    loop side in [1, -1]:
+        beam(edit s, along_x(s, "boards"), vec3(0 - long / 2, high - 0.18, side * 0.95), vec3(long / 2, high - 0.18, side * 0.95), 0.22)
+        loop level in [0.5, 1]: beam(edit s, along_x(s, "boards"), vec3(0 - long / 2, high + level, side * 0.95), vec3(long / 2, high + level, side * 0.95), 0.12)
+
+define shed(edit s: Site):
+    loop x in [-1, 1]:
+        loop z in [-1, 1]: beam(edit s, "timber down", vec3(x * 2.3, 0, z * 1.4), vec3(x * 2.3, 2.4, z * 1.4), 0.18)
+    # Thatch in thick bundles.
+    loop side in [1, -1]:
+        loop i in 0 until 14:
+            tilt = quat_about(vec3(1, 0, 0), side * (0.62 + between(edit s, -0.03, 0.03)))
+            block(edit s, "thatch", vec3((i - 6.5) * 0.4, 2.85 + between(edit s, 0, 0.05), side * 0.95), vec3(0.42, 0.26, 2.7 + between(edit s, 0, 0.25)), tilt)
+    loop i in 0 until 7: bale(edit s, vec3((i % 4 - 1.5) * 1.05, i // 4 * 0.49, -0.5 + between(edit s, -0.08, 0.08)), between(edit s, -0.08, 0.08))
+    loop i in 0 until 4: barrel(edit s, vec3((i - 1.5) * 0.8, 0, 0.8 + between(edit s, -0.1, 0.1)), between(edit s, 0.85, 1.1))
+
+# --- The whole square ---
+
+# How far from the stage the houses stand.
+public free_within = 17.0
+
+# Builds it. The same `seed` gives the same square everywhere. `m` has to have `fair_materials`.
+# The ground is `around` metres wide: 0 for none, where the game has its own.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define fair(m: Materials, seed: number, around: f32 = 160) -> Fair:
+    edit s = Site{mesh: new_mesh(), m: m, at: vec3(0, 0, 0), turned: 0, seed: seed, count: 0}
+    edit spots: list of CrowdSpot = []
+    quarter = half_turn / 2
+    if around > 0: lay(edit s, box_mesh(vec3(around, 1, around)), "ground", vec3(0, -0.5, 0), quat_none())
+    stage(edit s, edit spots)
+    # The gate in the north with a house on each side of it, and houses round the rest.
+    stand_at(edit s, vec3(1, 0, -21), 0)
+    gate(edit s)
+    stand_at(edit s, vec3(11.5, 0, -20.5), 0)
+    house(edit s, 9.5, 6.5, 3, "red", true)
+    stand_at(edit s, vec3(-14.5, 0, -22), 0)
+    house(edit s, 8, 6.5, 2, "teal", false)
+    stand_at(edit s, vec3(22.5, 0, -12), 0 - quarter)
+    house(edit s, 8, 6.5, 2, "boards", false)
+    stand_at(edit s, vec3(-22.5, 0, -14), quarter)
+    house(edit s, 9, 7, 3, "boards", true)
+    stand_at(edit s, vec3(-23, 0, 9), quarter)
+    house(edit s, 8.5, 6.5, 2, "red", true)
+    stand_at(edit s, vec3(-14, 0, 22), half_turn)
+    house(edit s, 9, 6.5, 3, "teal", false)
+    stand_at(edit s, vec3(4, 0, 23.5), half_turn)
+    house(edit s, 8.5, 7, 2, "red", false)
+    stand_at(edit s, vec3(23.5, 0, 13), 0 - quarter)
+    house(edit s, 8, 6.5, 3, "teal", true)
+    stand_at(edit s, vec3(18.4, 0, 1.5), 0 - quarter)
+    gangway(edit s, edit spots, 18)
+    stand_at(edit s, vec3(-11, 0, -13), 0)
+    pavilion(edit s)
+    stand_at(edit s, vec3(15, 0, 17), half_turn - 0.2)
+    shed(edit s)
+    # Stalls in rows on three sides, with their fronts to the stage.
+    loop i in 0 until 4:
+        stand_at(edit s, vec3(-14.6, 0, i * 5.3 - 5), quarter + between(edit s, -0.08, 0.08))
+        stall(edit s, edit spots, i)
+    loop i in 0 until 3:
+        stand_at(edit s, vec3(13.4, 0, i * 5.4 - 8), 0 - quarter + between(edit s, -0.08, 0.08))
+        stall(edit s, edit spots, i + 4)
+    loop i in 0 until 4:
+        stand_at(edit s, vec3(i * 5.6 - 9, 0, 14.6), half_turn + between(edit s, -0.08, 0.08))
+        stall(edit s, edit spots, i + 7)
+    stand_at(edit s, vec3(0, 0, 0), 0)
+    loop p in [vec3(-7.5, 0, -7.5), vec3(8.5, 0, -8.5), vec3(-8.5, 0, 10.4)]: bench(edit s, edit spots, p, atan2(0 - p.x, 0 - p.z), 2.1)
+    stand_at(edit s, vec3(7.2, 0, -12), 0.4)
+    cart(edit s, 0)
+    stand_at(edit s, vec3(11, 0, 10.6), 2.2)
+    cart(edit s, 1)
+    stand_at(edit s, vec3(0, 0, 0), 0)
+    pole = vec3(-0.6, 7.4, -0.8)
+    loop p in [vec3(-14, 5.2, -18), vec3(9, 5.4, -16.6), vec3(18.4, 4.2, -5), vec3(18.4, 4.2, 9), vec3(4, 5, 19.6), vec3(-14, 5, 18), vec3(-19, 5.2, 5)]: flags(edit s, pole, p, 1.6)
+    # What stands about along the walls, and snow in the shade of them.
+    loop i in 0 until 46:
+        a = i / 46 * 6.2831853
+        r = free_within + between(edit s, 0.2, 1.4)
+        p = vec3(cos(a) * r, 0, sin(a) * r)
+        # The way out through the gate stays free.
+        if p.z < -12 and abs(p.x - 1) < 3: continue
+        what = chance(edit s)
+        if what < 0.35: barrel(edit s, p, between(edit s, 0.8, 1.15))
+        else if what < 0.55: sack(edit s, p, between(edit s, 0.9, 1.3))
+        else if what < 0.7: bale(edit s, p, between(edit s, 0, 3))
+        else: heap(edit s, p, between(edit s, 0.8, 1.7), between(edit s, 0.45, 0.8))
+    # Those who only stand and talk, two by two, and those who carry something through the gate.
+    loop i in 0 until 16:
+        a = between(edit s, 0, 6.28)
+        r = between(edit s, 10.6, 12)
+        p = vec3(cos(a) * r, 0, sin(a) * r)
+        spots = spots + those_who_talk(edit s, p, i)
+    loop i in 0 until 8:
+        p = vec3(1 + between(edit s, -1.2, 1.2), 0, -12 - i * 1.6)
+        spots = append(spots, spot_at(s, p, vec3(0, 0, if i % 2 is 0 then 1 else -1), "carry"))
+    whole = cut_model(s.mesh)
+    Fair{copies: [wearing(copies(whole, keep_data([copy(vec3(0, 0, 0), unit, unit)]), matte), m)] + standing_loose(s), spots: under_roofs(apart_from_each_other(spots), s.mesh), floor: floor_among(s.mesh, vec3(-26, 0, -30), vec3(26, 0, 26), 0.4), triangles: length(s.mesh.faces), wares: s.wares}
+
+# Two who do different things may have been given the same bit of ground.
+define apart_from_each_other(spots: list of CrowdSpot) -> list of CrowdSpot:
+    edit out: list of CrowdSpot = []
+    loop s in spots:
+        if not any(out, (o: CrowdSpot) -> truth: distance(o.at, s.at) < 0.42 and abs(o.high - s.high) < 1): out = append(out, s)
+    out
+
+# The town has nine such squares, each turned another way. How far it is from one to the next.
+apart_by = 55
+
+public type TownSquare: at: Vec3, turned: number
+
+public define town_squares() -> list of TownSquare:
+    example length(town_squares()) is 9
+    loop i in 0 until 9: collect TownSquare{at: vec3((i % 3 - 1) * apart_by, (if i is 4 then 0 else -0.02 - i * 0.004), (i // 3 - 1) * apart_by), turned: (i * 5 + 4) % 4}
+
+define drawn(i: number, turn: number) -> f32:
+    h = wrapped((i + turn * 7919 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65535
+
+# One such square for each of them, for `items` of its copies.
+public define town_of_squares() -> list of Copy:
+    example length(town_of_squares()) is 9
+    loop b in town_squares(): collect Copy{at: b.at, turned: quat_about(vec3(0, 1, 0), b.turned * 1.5707963), size: vec3(1, 1, 1), paint: vec3(1, 1, 1)}
+
+define quarters(n: number, v: Vec3) -> Vec3: if n is 0 then v else quarters(n - 1, vec3(v.z, v.y, 0 - v.x))
+
+# What there is to do on the eight squares round the one in the middle: the same as there, and on all free ground
+# somebody who talks or watches the stage. There they stay where they are.
+# `count` is for all eight together.
+# no example: takes a whole square - proven by games/darkwood
+public define spots_round_about(square: Fair, count: number) -> list of CrowdSpot:
+    edit all: list of CrowdSpot = []
+    loop s in square.spots where s.does is not "carry": all = append(all, CrowdSpot{..s, stay: -1})
+    many = length(all)
+    f = square.floor
+    edit i = 0
+    loop:
+        i += 1
+        if i > 9000 or length(all) - many > count // 8 - many: break
+        r = 16.5 * sqrt(drawn(i, 7))
+        a = drawn(i, 8) * 6.2831853
+        p = vec3(sin(a) * r, 0, cos(a) * r)
+        cell = to_whole(floor((p.z - f.low.z) / f.cell)) * f.across + to_whole(floor((p.x - f.low.x) / f.cell))
+        # Not beside a wall, and not in somebody.
+        if to_whole(f.opens[cell]) is not 15 or any(all, (s: CrowdSpot) -> truth: distance(s.at, p) < 0.62): continue
+        looks = if drawn(i, 9) < 0.6 then vec3(0 - p.x, 0, 0 - p.z) else vec3(drawn(i, 10) - 0.5, 0, drawn(i, 11) - 0.5)
+        all = append(all, CrowdSpot{at: p, ahead: norm(add(looks, vec3(0, 0, 0.001))), does: if drawn(i, 9) < 0.6 then "watch" else "talk", high: 0, stay: -1})
+    edit out: list of CrowdSpot = []
+    loop k, b in town_squares() where k is not 4:
+        loop s in all: out = append(out, CrowdSpot{..s, at: add(quarters(b.turned, s.at), vec3(b.at.x, 0, b.at.z)), ahead: quarters(b.turned, s.ahead)})
+    out
+
+# --- A whole town ---
+#
+# The square is the middle of the lower town. A street comes in to it from the gate in the south, lanes go off to the sides, two streets
+# climb to the upper town, and stairs go straight up to the hall. All of it is planned from lines, so another town is other lines.
+
+# A house. Its front is towards z before it is `turned`, and `at` is the middle of it on the ground. `kind` is `framed`, `gabled`, `stone`,
+# `cottage`, `painted` or `inn`, and `trade` hangs over its door, or "".
+public type TownHome: at: Vec3, turned: f32, wide: f32, deep: f32, floors: number, kind: text, trade: text, seed: number
+
+# All there is of a town. `lamps` is where lanterns and fires burn.
+# `fires` is where it burns in hearths and forges.
+# `wares` is what its stalls have for sale.
+public type Burgh: copies: list of Copies, spots: list of CrowdSpot, floor: Floor, lamps: list of Vec3, fires: list of Vec3, wares: list of Ware, loose: list of LooseThing, loose_looks: list of Copies
+
+# A lantern, or a fire that is `open`.
+type Flame: at: Vec3, open: truth = false
+
+# The middle of the town, how far out its houses stand, and how high the upper town is over the lower.
+public town_middle = Vec3{x: 0, y: 0, z: 13}
+public town_round = 50.0
+upper_town = 3.6
+terrace_at = 20.0
+stairs_from = 13.0
+stairs_wide = 3.4
+
+define smooth_from(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# Where the two walks of timber go out from the upper town, on each side of the square.
+walk_west = -17.0
+walk_east = 17.4
+
+# The two streets that climb: from x to x.
+climbs = [vec2(-25, -19), vec2(20, 26)]
+
+# How high the ground of the town is: the square is at 0, and the upper town lies behind a wall with stairs and two streets up to it.
+public define town_high(x: f32, z: f32) -> f32:
+    example town_high(0, 0) is 0
+    if any(climbs, (c: Vec2) -> truth: x > c.x and x < c.y): return upper_town * smooth_from(11, 30, z)
+    if abs(x - 1) < stairs_wide and z < terrace_at: return upper_town * clamp((z - stairs_from) / (terrace_at - stairs_from), 0, 1)
+    if z < terrace_at then 0 else upper_town
+
+# --- Its plan ---
+
+# Houses side by side with their fronts on the line from `from` to `to`, and `ahead` is the way they look.
+define row(from: Vec3, to: Vec3, ahead: Vec3, kinds: list of text, trades: list of text, seed: number) -> list of TownHome:
+    way = norm(sub(to, from))
+    long = distance(from, to)
+    edit out: list of TownHome = []
+    edit x: f32 = 0
+    loop:
+        left = long - x
+        if left < 4.8: break
+        n = seed * 31 + length(out)
+        want: f32 = 5.4 + 3.4 * drawn(n, 1)
+        wide: f32 = if left - want < 4.8 then min(left, 9.6) else want
+        deep: f32 = 6.2 + 1.5 * drawn(n, 2)
+        kind = kinds[length(out) % length(kinds)]
+        front = add(add(from, scale(way, x + wide / 2)), scale(ahead, 0 - 0.5 * drawn(n, 3)))
+        at = sub(front, scale(ahead, deep / 2))
+        floors = if kind is "cottage" then 1 else if drawn(n, 4) < 0.45 then 3 else 2
+        out = append(out, TownHome{at: vec3(at.x, town_high(front.x + ahead.x, front.z + ahead.z), at.z), turned: atan2(ahead.x, ahead.z), wide: wide - 0.12, deep: deep, floors: floors, kind: kind, trade: trades[length(out) % length(trades)], seed: n})
+        x += wide
+    loop h in out where stands_within(h): collect h
+
+define corners_of(h: TownHome) -> list of Vec3:
+    q = level_turn(h.turned)
+    loop c in [vec2(1, 1), vec2(-1, 1), vec2(-1, -1), vec2(1, -1)]: collect add(h.at, turn(q, vec3(c.x * h.wide / 2, 0, c.y * h.deep / 2)))
+
+define stands_within(h: TownHome) -> truth: all(corners_of(h), (p: Vec3) -> truth: distance(vec3(p.x, 0, p.z), town_middle) < town_round - 3)
+
+# Every house of the town.
+public define homes() -> list of TownHome:
+    example length(homes()) > 20
+    east = vec3(1, 0, 0)
+    west = vec3(-1, 0, 0)
+    north = vec3(0, 0, 1)
+    none_there = ["", "", "", "boot", "", "", "loaf"]
+    rows = [
+        # The street from the gate, and round the square.
+        row(vec3(-3.4, 0, -31), vec3(-3.4, 0, -15), east, ["gabled", "stone", "gabled"], ["", "key", ""], 1),
+        row(vec3(5.4, 0, -31), vec3(5.4, 0, -15), west, ["stone", "gabled"], ["boot", ""], 2),
+        row(vec3(-20, 0, -15.5), vec3(-11, 0, -15.5), north, ["framed"], ["loaf"], 3),
+        row(vec3(13, 0, -15.5), vec3(22, 0, -15.5), north, ["stone"], [""], 4),
+        [TownHome{at: vec3(-23.6, 0, -8), turned: atan2(1, 0), wide: 12.5, deep: 9, floors: 3, kind: "inn", trade: "mug", seed: 77}],
+        row(vec3(-19.2, 0, 0.4), vec3(-19.2, 0, 6.6), east, ["painted"], [""], 5),
+        row(vec3(20.6, 0, -14), vec3(20.6, 0, -2.4), west, ["gabled", "framed"], ["shears", ""], 6),
+        row(vec3(20.6, 0, 0.8), vec3(20.6, 0, 6.8), west, ["stone"], ["fish"], 7),
+        # The lanes by the wall.
+        row(vec3(-33, 0, -14), vec3(-33, 0, 19), east, ["cottage", "framed", "cottage", "painted"], none_there, 8),
+        row(vec3(33.6, 0, -14), vec3(33.6, 0, 19), west, ["framed", "cottage", "gabled", "cottage"], none_there, 9),
+        row(vec3(-29, 0, -19), vec3(-13, 0, -25), norm(vec3(6, 0, 16)), ["cottage"], none_there, 10),
+        row(vec3(14, 0, -25), vec3(29, 0, -19), norm(vec3(-6, 0, 15)), ["cottage"], none_there, 11),
+        # The upper town.
+        row(vec3(-12.5, 0, 31), vec3(-12.5, 0, 52), west, ["gabled", "stone"], none_there, 12),
+        row(vec3(14.5, 0, 31), vec3(14.5, 0, 52), east, ["stone", "framed"], none_there, 13),
+        row(vec3(-27.5, 0, 22), vec3(-27.5, 0, 48), east, ["stone", "gabled", "framed"], none_there, 14),
+        row(vec3(28.5, 0, 22), vec3(28.5, 0, 48), west, ["gabled", "stone", "painted"], none_there, 15)
+    ]
+    edit out: list of TownHome = []
+    loop r in rows: out = out + r
+    out
+
+# The hall on the terrace: its middle, and half as wide and deep as it is.
+hall_at = Vec3{x: 1, y: 0, z: 38}
+hall_half = Vec2{x: 6.6, y: 10}
+
+# --- What it is built of ---
+
+# To put after `fair_materials`, `vale_materials` and `bulwark_materials`.
+# no example: needs a graphics card - proven by games/darkwood
+public define town_materials(snow: f32 = 1) -> list of Source:
+    snowed = Cover{..cover_all, amount: 0.4 * snow, up: 0.45, patchy: 1, hollow: 0.5, edge: 0.14}
+    mossy = Cover{..cover_all, amount: 0.26, up: 0.1, patchy: 1.6, hollow: 0.8, edge: 0.1}
+    [
+        recipe("bare tile", shader_of(make_tiles), 2.0, varied: 0.25), layered("mossy tile", "bare tile", "moss", mossy), layered("tile", "mossy tile", "snow", snowed),
+        daub_of("white daub", vec3(0.74, 0.69, 0.59)), daub_of("ochre daub", vec3(0.66, 0.48, 0.25)), daub_of("rose daub", vec3(0.60, 0.36, 0.27)), daub_of("grey daub", vec3(0.50, 0.49, 0.45)),
+        plain("bronze", vec3(0.23, 0.30, 0.25), 0.55, metal: 0.8), plain("embers", vec3(1, 0.32, 0.07), 0.9, glow: 1.4)
+    ]
+
+# Tiles of burnt clay, round at the end, each row over the one below.
+define clay_tiles(at: Vec2) -> Grain:
+    b = bricks(at, 10, 11, 0.5, 0.04)
+    fine = grit(at, 120)
+    own = shades(b.chance * 0.8 + clouds(at, 4) * 0.2, vec3(0.20, 0.085, 0.055), vec3(0.34, 0.145, 0.085), vec3(0.45, 0.23, 0.14))
+    gap = soft_step(0.0015, 0.006, b.edge)
+    round = 1 - 4 * (b.on.x - 0.5) * (b.on.x - 0.5)
+    grain(scale(own, (0.7 + 0.4 * fine) * (0.35 + 0.65 * gap)), gap * (0.006 + 0.026 * b.on.y + 0.012 * round) + fine * 0.002, 0.75 + 0.15 * fine)
+
+define make_tiles(i: number, edit out: list of Grain, sheet: Swatch): out[i] = clay_tiles(spot_of(i, sheet))
+
+# Clay and lime laid on by hand between timbers, with cracks and stains from the rain.
+define daub(at: Vec2, c: Dyed) -> Grain:
+    fine = clouds(at, 24)
+    hand = clouds(bent(at, 4, 0.03), 7)
+    crack = soft_step(0.012, 0.004, stones(bent(at, 9, 0.02), 5, 0.9, 0.0).edge) * soft_step(0.5, 0.7, clouds(at, 3))
+    rain = soft_step(0.5, 0.85, clouds(vec2(at.x * 3, at.y * 0.6), 4))
+    hue = mix(scale(c.hue, 0.86 + 0.22 * hand), scale(c.hue, 0.55), rain * 0.45)
+    grain(scale(hue, (0.9 + 0.14 * fine) * (1 - 0.5 * crack)), 0.01 + hand * 0.012 + fine * 0.002 - crack * 0.006, 0.92)
+
+define make_daub(i: number, edit out: list of Grain, sheet: Swatch, c: Dyed): out[i] = daub(spot_of(i, sheet), c)
+
+define daub_of(name: text, hue: Vec3) -> Source: recipe(name, shader_of(make_daub), 2.4, [keep_data([Dyed{hue: hue}])], varied: 0.2)
+
+# --- Roofs, walls and windows ---
+
+# A place on one side of an old roof: `x` along the ridge, and `down` from 0 there to 1 at the eaves. The ridge hangs a little, and the
+# roof bends out over the wall.
+define on_roof(long: f32, wide: f32, rise: f32, side: f32, x: f32, down: f32, seed: number) -> Vec3:
+    ends = x / long * 2
+    hangs = 0.05 * long / 3 * (1 - ends * ends) * (1 - 0.6 * down)
+    lumps = 0.05 * (noise(vec3(x * 0.9 + seed, down * 3, side)) - 0.5)
+    vec3(x, rise * (1 - down) - 0.16 * rise * down * (1 - down) - hangs + lumps, side * down * wide / 2)
+
+# Two slopes with the ridge along x, or along z when it is `turned`. `middle` is where the walls end, and it goes `out` over them.
+define old_roof(edit s: Site, of: text, middle: Vec3, long: f32, wide: f32, rise: f32, turned: truth = false, out: f32 = 0.45):
+    all_long = long + out * 1.4
+    # So that it goes on down past the wall as steep as it is.
+    down = 1 + out / (wide / 2)
+    q = if turned then level_turn(half_turn / 2) else quat_none()
+    seed = s.count % 97
+    rows = 6
+    along = max(to_whole(all_long / 1.1), 3)
+    loop side in [1.0, -1.0]:
+        p = (i: f32, k: f32) -> Vec3: on_roof(all_long, wide, rise, side, (i / along - 0.5) * all_long, k / rows * down, seed)
+        edit m = new_mesh()
+        loop under in [0.0, 1.0]:
+            first = length(m.corners)
+            loop i in 0 to along:
+                loop k in 0 to rows:
+                    a = p(i, k)
+                    facing = norm(cross(scale(sub(p(i, k + 0.2), p(i, k - 0.2)), side), sub(p(i + 0.2, k), p(i - 0.2, k))))
+                    way = if facing.y < 0 then scale(facing, -1) else facing
+                    m.corners = append(m.corners, Corner{at: sub(a, scale(way, under * 0.13)), facing: if under > 0 then scale(way, -1) else way, on: vec2(0, 0)})
+            loop i in 0 until along:
+                loop k in 0 until rows:
+                    a = first + i * (rows + 1) + k
+                    b = a + rows + 1
+                    # The one that is seen from above, and the one from below.
+                    is_up = (side > 0) is (under < 0.5)
+                    m.faces = m.faces + (if is_up then [Face{a: a, b: a + 1, c: b}, Face{a: b, b: a + 1, c: b + 1}] else [Face{a: a, b: b, c: a + 1}, Face{a: b, b: b + 1, c: a + 1}])
+        lay(edit s, m, of, middle, q)
+        # Boards along the edge of it, that hide how thick it is.
+        loop end in [0, along]:
+            loop k in 0 until rows: beam_in(edit s, "timber", middle, q, add(p(end, k), vec3(0, -0.07, 0)), add(p(end, k + 1), vec3(0, -0.07, 0)), 0.17)
+        loop i in 0 until along: beam_in(edit s, "timber", middle, q, add(p(i, rows), vec3(0, -0.07, 0)), add(p(i + 1, rows), vec3(0, -0.07, 0)), 0.13)
+    # The ridge is laid with stones.
+    loop i in 0 until along * 2:
+        at = on_roof(all_long, wide, rise, 1, ((i + 0.5) / (along * 2) - 0.5) * all_long, 0, seed)
+        lay(edit s, stone_mesh(vec3(all_long / along / 2 * 0.95, 0.15, 0.36), 0.05), of, add(middle, turn(q, add(at, vec3(0, 0.04, 0)))), q)
+
+define beam_in(edit s: Site, of: text, middle: Vec3, q: Quat, a: Vec3, b: Vec3, thick: f32): beam(edit s, of, add(middle, turn(q, a)), add(middle, turn(q, b)), thick)
+
+# The two walls under the ends of such a roof, up to where it bends.
+define gable(edit s: Site, of: text, middle: Vec3, long: f32, wide: f32, rise: f32, turned: truth):
+    edit m = new_mesh()
+    parts = 12
+    loop end in [1.0, -1.0]:
+        first = length(m.corners)
+        loop k in 0 to parts:
+            z = (k / parts - 0.5) * wide
+            down = abs(z) / (wide / 2)
+            top = max(rise * (1 - down) - 0.16 * rise * down * (1 - down) - 0.1, 0)
+            loop y in [0.0, top]: m.corners = append(m.corners, Corner{at: vec3(end * long / 2, y, z), facing: vec3(end, 0, 0), on: vec2(0, 0)})
+        loop k in 0 until parts:
+            a = first + k * 2
+            m.faces = m.faces + (if end > 0 then [Face{a: a, b: a + 1, c: a + 2}, Face{a: a + 2, b: a + 1, c: a + 3}] else [Face{a: a, b: a + 2, c: a + 1}, Face{a: a + 2, b: a + 3, c: a + 1}])
+    lay(edit s, m, of, middle, if turned then level_turn(half_turn / 2) else quat_none())
+
+# A window of small panes in lead, lit or not, with shutters thrown open and now and then a box of flowers.
+define pane(edit s: Site, at: Vec3, wide: f32, high: f32, trim: text, frame: text = "timber"):
+    lit = chance(edit s) < 0.42
+    block(edit s, if lit then "lit pane" else "dark", at, vec3(wide, high, 0.05))
+    loop x in [-0.5, 0.5]: block(edit s, if frame is "timber" then "timber down" else frame, add(at, vec3(x * wide, 0, 0.05)), vec3(0.1, high + 0.12, 0.13))
+    loop y in [-0.5, 0.5]: block(edit s, if frame is "timber" then along_x(s, frame) else frame, add(at, vec3(0, y * high, 0.06)), vec3(wide + 0.2, 0.1, 0.17))
+    loop k in 1 until max(to_whole(wide / 0.24 + 0.5), 2):
+        x = (k / max(to_whole(wide / 0.24 + 0.5), 2) - 0.5) * wide
+        lay(edit s, box_mesh(vec3(0.022, high, 0.03)), "iron", add(at, vec3(x, 0, 0.035)), quat_none())
+    loop k in 1 until 4: lay(edit s, box_mesh(vec3(wide, 0.022, 0.03)), "iron", add(at, vec3(0, (k / 4 - 0.5) * high, 0.035)), quat_none())
+    if trim is not "":
+        loop side in [1.0, -1.0]:
+            open = side * between(edit s, 0.12, 0.45)
+            half = wide / 4
+            block(edit s, "{trim} down", add(at, vec3(side * (wide / 2 + 0.06 + half * cos(open)), 0, 0.08 + half * abs(sin(open)))), vec3(half * 2, high + 0.02, 0.04), level_turn(0 - open))
+        if chance(edit s) < 0.4:
+            block(edit s, along_x(s, "timber"), add(at, vec3(0, 0 - high / 2 - 0.12, 0.2)), vec3(wide + 0.1, 0.18, 0.2))
+            loop i in 0 until 7: round_thing(edit s, if i % 3 is 0 then "apple" else "cabbage", add(at, vec3((i / 6 - 0.5) * wide, between(edit s, -0.03, 0.05) - high / 2, 0.2 + between(edit s, -0.05, 0.05))), ball_line(between(edit s, 0.05, 0.1), 0.85), 6)
+
+# A door in a frame, with a step before it, and the sign of a trade over it.
+define front_door(edit s: Site, at: Vec3, trim: text, frame: text, trade: text, edit lamps: list of Flame):
+    block(edit s, "dark", add(at, vec3(0, 1.05, 0.01)), vec3(1.05, 2.1, 0.06))
+    loop i in 0 until 5: block(edit s, "{trim} down", add(at, vec3((i - 2) * 0.2, 1.03, 0.05)), vec3(0.19, 2.02, 0.05))
+    loop y in [0.45, 1.6]: lay(edit s, box_mesh(vec3(0.92, 0.07, 0.03)), "iron", add(at, vec3(0, y, 0.085)), quat_none())
+    loop side in [1.0, -1.0]: block(edit s, if frame is "timber" then "timber down" else frame, add(at, vec3(side * 0.62, 1.1, 0.07)), vec3(0.2, 2.25, 0.24))
+    block(edit s, if frame is "timber" then along_x(s, frame) else frame, add(at, vec3(0, 2.28, 0.09)), vec3(1.6, 0.24, 0.3))
+    block(edit s, "wall stone", add(at, vec3(0, 0.02, 0.4)), vec3(1.5, 0.22, 0.6))
+    # A lantern on an iron arm.
+    if chance(edit s) < 0.55 or trade is not "":
+        hook = add(at, vec3(0.95, 2.75, 0))
+        beam(edit s, "iron", hook, add(hook, vec3(0, 0.05, 0.62)), 0.045)
+        beam(edit s, "iron", add(hook, vec3(0, -0.4, 0)), add(hook, vec3(0, 0.02, 0.45)), 0.035)
+        lamps = append(lamps, Flame{at: in_world(s, add(hook, vec3(0, -0.24, 0.58)))})
+    if trade is not "":
+        arm = add(at, vec3(-1.0, 3.1, 0))
+        beam(edit s, "iron", arm, add(arm, vec3(0, 0, 1.05)), 0.05)
+        beam(edit s, "iron", add(arm, vec3(0, -0.5, 0)), add(arm, vec3(0, -0.02, 0.7)), 0.035)
+        loop z in [0.3, 0.9]: beam(edit s, "iron", add(arm, vec3(0, -0.16, z)), add(arm, vec3(0, 0, z)), 0.02)
+        block(edit s, along_z(s, "timber"), add(arm, vec3(0, -0.5, 0.6)), vec3(0.06, 0.66, 0.8))
+        trade_sign(edit s, add(arm, vec3(0, -0.5, 0.6)), trade)
+
+# What is carved on both sides of a sign.
+define trade_sign(edit s: Site, at: Vec3, trade: text):
+    loop side in [1.0, -1.0]:
+        p = (z: f32, y: f32) -> Vec3: add(at, vec3(side * 0.05, y, z))
+        choose trade:
+            "mug" then:
+                block(edit s, "cheese", p(-0.04, -0.04), vec3(0.05, 0.34, 0.26))
+                block(edit s, "snow", p(-0.04, 0.16), vec3(0.06, 0.09, 0.3))
+                block(edit s, "cheese", p(0.16, -0.02), vec3(0.04, 0.2, 0.05))
+            "loaf" then loop i in 0 until 3: round_thing(edit s, "bread", p((i - 1) * 0.19, -0.03), ball_line(0.11, 1.3), 8)
+            "boot" then:
+                block(edit s, "clay", p(-0.06, 0.06), vec3(0.05, 0.34, 0.15))
+                block(edit s, "clay", p(0.04, -0.14), vec3(0.05, 0.12, 0.34))
+            "key" then:
+                block(edit s, "cheese", p(0, 0.02), vec3(0.04, 0.05, 0.5))
+                loop z in [0.12, 0.22]: block(edit s, "cheese", p(z, -0.07), vec3(0.04, 0.14, 0.05))
+                lay(edit s, stone_mesh(vec3(0.04, 0.2, 0.2), 0.02), "cheese", p(-0.24, 0.02), quat_about(vec3(1, 0, 0), 0.785))
+            "fish" then:
+                lay(edit s, stone_mesh(vec3(0.04, 0.18, 0.42), 0.02), "fish", p(-0.04, 0), quat_none())
+                lay(edit s, stone_mesh(vec3(0.04, 0.16, 0.16), 0.02), "fish", p(0.24, 0), quat_about(vec3(1, 0, 0), 0.785))
+            _ then loop k in [1.0, -1.0]: lay(edit s, stone_mesh(vec3(0.03, 0.06, 0.56), 0.01), "iron", p(0, 0), quat_about(vec3(1, 0, 0), k * 0.4))
+
+# A stack of stone through the roof, with pots on it.
+define chimney(edit s: Site, at: Vec3, high: f32):
+    block(edit s, "wall stone", add(at, vec3(0, high / 2, 0)), vec3(0.8, high, 0.66))
+    block(edit s, "wall stone", add(at, vec3(0, high, 0)), vec3(0.98, 0.16, 0.84))
+    loop x in [-0.2, 0.2]: round_thing(edit s, "clay", add(at, vec3(x, high + 0.05, 0)), [vec2(0.15, 0), vec2(0.12, 0.4), vec2(0.15, 0.46), vec2(0.1, 0.46)], 8)
+
+# --- Houses ---
+
+daubs = ["white daub", "ochre daub", "white daub", "rose daub", "grey daub"]
+trims = ["red", "teal", "boards"]
+
+# One floor of timber with clay between, its front at `front`. `y` is where it begins.
+define framed_floor(edit s: Site, of: text, wide: f32, back: f32, front: f32, y: f32, high: f32, trim: text):
+    deep = front - back
+    block(edit s, of, vec3(0, y + high / 2, (front + back) / 2), vec3(wide, high, deep))
+    bays = max(to_whole(wide / 1.35 + 0.5), 2)
+    loop side, z in [front, back]:
+        loop level in [0.1, high - 0.08]: beam(edit s, along_x(s, "timber"), vec3(0 - wide / 2, y + level, z), vec3(wide / 2, y + level, z), 0.22)
+        beam(edit s, along_x(s, "timber"), vec3(0 - wide / 2, y + 0.92, z), vec3(wide / 2, y + 0.92, z), 0.13)
+        loop i in 0 to bays:
+            x = (i / bays - 0.5) * (wide - 0.18)
+            beam(edit s, "timber down", vec3(x, y, z), vec3(x, y + high, z), 0.19)
+        loop i in 0 until bays:
+            a = (i / bays - 0.5) * (wide - 0.18)
+            b = ((i + 1) / bays - 0.5) * (wide - 0.18)
+            kind = chance(edit s)
+            # Under the rail a cross or a stroke, and over it a window or a brace.
+            if kind < 0.35:
+                beam(edit s, "timber down", vec3(a, y + 0.12, z), vec3(b, y + 0.9, z), 0.1)
+                beam(edit s, "timber down", vec3(b, y + 0.12, z), vec3(a, y + 0.9, z), 0.1)
+            if (i % 2 is (if bays % 2 is 0 then 0 else 1)) and side is 0: pane(edit s, vec3((a + b) / 2, y + 1.55, z + 0.05), (b - a) * 0.62, 1.0, if bays > 4 then "" else trim)
+            else if i is 0: beam(edit s, "timber down", vec3(a, y + 0.95, z), vec3(b, y + high - 0.1, z), 0.14)
+            else if i is bays - 1: beam(edit s, "timber down", vec3(b, y + 0.95, z), vec3(a, y + high - 0.1, z), 0.14)
+    loop side in [1.0, -1.0]:
+        loop level in [0.1, high - 0.08]: beam(edit s, along_z(s, "timber"), vec3(side * wide / 2, y + level, back), vec3(side * wide / 2, y + level, front), 0.2)
+        beam(edit s, "timber down", vec3(side * wide / 2, y, (front + back) / 2), vec3(side * wide / 2, y + high, (front + back) / 2), 0.17)
+
+# The walls of a room with holes in them. `side` is 0 for the front, and then on to the right as seen from above: its `at` is along the wall.
+type Hole: side: number, at: f32, wide: f32, low: f32, high: f32
+
+define room(edit s: Site, of: text, wide: f32, deep: f32, high: f32, thick: f32, holes: list of Hole):
+    loop side in 0 until 4:
+        q = level_turn(side * half_turn / 2)
+        long: f32 = if side % 2 is 0 then wide else deep - thick * 2
+        out: f32 = (if side % 2 is 0 then deep else wide) / 2 - thick / 2
+        piece = (edit s: Site, a: f32, b: f32, low: f32, top: f32):
+            if b - a > 0.02 and top - low > 0.02: block(edit s, of, turn(q, vec3((a + b) / 2, (low + top) / 2, out)), vec3(b - a, top - low, thick), q)
+        edit from: f32 = 0 - long / 2
+        loop h in holes where h.side is side:
+            piece(edit s, from, h.at - h.wide / 2, -1, high)
+            piece(edit s, h.at - h.wide / 2, h.at + h.wide / 2, -1, h.low)
+            piece(edit s, h.at - h.wide / 2, h.at + h.wide / 2, h.high, high)
+            from = h.at + h.wide / 2
+        piece(edit s, from, long / 2, -1, high)
+
+define home(edit s: Site, edit spots: list of CrowdSpot, edit lamps: list of Flame, h: TownHome):
+    stand_at(edit s, h.at, h.turned)
+    s.count = 0
+    s.seed = h.seed + 101
+    if h.kind is "painted":
+        house(edit s, h.wide, h.deep, h.floors, trims[h.seed % 2], chance(edit s) < 0.5)
+        return
+    of = daubs[to_whole(chance(edit s) * 4.99)]
+    trim = trims[to_whole(chance(edit s) * 2.99)]
+    half = h.wide / 2
+    front = h.deep / 2
+    low: f32 = if h.kind is "cottage" then 2.35 else if h.kind is "inn" then 3.3 else 2.9 + 0.3 * chance(edit s)
+    base = if h.kind is "framed" and chance(edit s) < 0.4 then of else "wall stone"
+    door = if h.kind is "inn" then 0.0 else (if chance(edit s) < 0.5 then -1.0 else 1.0) * (half - 1.15)
+    if h.kind is "inn": tavern(edit s, edit spots, edit lamps, h.wide, h.deep, low)
+    else:
+        block(edit s, base, vec3(0, (low - 1.2) / 2, 0), vec3(h.wide, low + 1.2, h.deep))
+        # A foot of larger stones, and stones up the corners.
+        loop side in [1.0, -1.0]:
+            loop k in 0 until to_whole(low / 0.46): block(edit s, "wall stone", vec3(side * (half - 0.12), 0.23 + k * 0.46, front - 0.12), vec3(if k % 2 is 0 then 0.62 else 0.42, 0.44, if k % 2 is 0 then 0.42 else 0.62))
+        block(edit s, "wall stone", vec3(0, 0.12, front + 0.03), vec3(h.wide, 0.5, 0.2))
+        front_door(edit s, vec3(door, 0, front + 0.02), trim, if h.kind is "stone" then "wall stone" else "timber", h.trade, edit lamps)
+        spots = append(spots, CrowdSpot{..spot_at(s, vec3(door, 0, front + 0.75), vec3(0, 0, -1), "home"), stay: 40, inside: true})
+        many = if h.wide > 7 then 2 else 1
+        loop i in 0 until many:
+            x = 0 - door * (if many is 1 then 0.45 else 0.75 - i * 0.62)
+            pane(edit s, vec3(x, 1.5, front + 0.02), 1.0, 1.0, if h.kind is "stone" then "" else trim, if h.kind is "stone" then "wall stone" else "timber")
+    edit y: f32 = low
+    edit out: f32 = front
+    if h.kind is "stone":
+        loop f in 1 until h.floors:
+            block(edit s, "wall stone", vec3(0, y + 1.3, 0), vec3(h.wide - 0.04, 2.6, h.deep - 0.04))
+            block(edit s, "wall stone", vec3(0, y, front + 0.03), vec3(h.wide + 0.05, 0.2, 0.2))
+            many = max(to_whole(h.wide / 2.3), 2)
+            loop i in 0 until many: pane(edit s, vec3(((i + 0.5) / many - 0.5) * h.wide, y + 1.35, front), 0.8, 1.25, if f is 1 then trim else "", "wall stone")
+            y += 2.6
+    else if h.kind is not "cottage":
+        loop f in 1 until h.floors:
+            over: f32 = if f is 1 then 0.5 else 0.32
+            # The ends of the beams that carry what sticks out.
+            loop i in 0 to to_whole(h.wide / 0.75):
+                x = (i / to_whole(h.wide / 0.75) - 0.5) * (h.wide - 0.2)
+                beam(edit s, along_z(s, "timber"), vec3(x, y - 0.08, out - 0.4), vec3(x, y - 0.08, out + over + 0.08), 0.18)
+            out += over
+            framed_floor(edit s, of, h.wide - 0.04, 0 - front, out, y, 2.45, trim)
+            y += 2.45
+    middle = vec3(0, y, (out - front) / 2)
+    span = out + front
+    slate = chance(edit s) < (if h.kind is "stone" then 0.45 else 0.12)
+    planks = h.kind is not "cottage" and not slate and chance(edit s) < 0.65
+    cover = if h.kind is "cottage" then "thatch" else if slate then "slate" else "tile"
+    to_street = h.kind is "gabled" or h.kind is "stone" and chance(edit s) < 0.4
+    if to_street:
+        rise = h.wide * 0.72
+        gable(edit s, if h.kind is "stone" then "wall stone" else of, middle, span - 0.06, h.wide - 0.04, rise, true)
+        if planks: plank_roof_down(edit s, "roof", middle, span + 0.4, h.wide + 0.3, rise, 0.27)
+        else: old_roof(edit s, cover, middle, span, h.wide, rise, true, if h.kind is "stone" then 0.12 else 0.45)
+        if h.kind is not "stone":
+            # The timbers of the gable, with a hatch and a beam to haul up sacks with.
+            loop level in [0.08, 0.42]: beam(edit s, along_x(s, "timber"), vec3(0 - half * (1 - level), y + rise * level, out), vec3(half * (1 - level), y + rise * level, out), 0.18)
+            beam(edit s, "timber down", vec3(0, y, out), vec3(0, y + rise * 0.9, out), 0.17)
+            loop side in [1.0, -1.0]: beam(edit s, "timber down", vec3(side * half * 0.62, y + 0.1, out), vec3(side * half * 0.18, y + rise * 0.42, out), 0.14)
+            beam(edit s, along_z(s, "timber"), vec3(0, y + rise * 0.8, out - 0.3), vec3(0, y + rise * 0.8, out + 1.0), 0.16)
+        pane(edit s, vec3(0, y + rise * 0.24, out + 0.05), 0.8, 0.9, "")
+    else:
+        rise = span * (if h.kind is "cottage" then 0.62 else 0.6)
+        gable(edit s, if h.kind is "stone" or h.kind is "cottage" then "wall stone" else of, middle, h.wide - 0.04, span - 0.04, rise, false)
+        if planks: plank_roof(edit s, "roof", middle, h.wide + 0.5, span + 0.5, rise, 0.27)
+        else: old_roof(edit s, cover, middle, h.wide - 0.1, span, rise, false, if h.kind is "cottage" then 0.6 else 0.4)
+        # Icicles along the eaves, longer where the snow has melted.
+        loop i in 0 until to_whole(h.wide / 0.19):
+            long = between(edit s, 0.05, 0.5) * chance(edit s) * (0.4 + 0.9 * noise(vec3(i * 0.31, h.seed, 0)))
+            if long > 0.06: round_thing(edit s, "ice", vec3(i * 0.19 - half + 0.1, y - 0.2 - long, out + 0.42), [vec2(0.002, 0), vec2(0.018, long)], 5)
+        # Small houses on the roof, with a window each.
+        many = if h.kind is "cottage" then 0 else if h.wide > 8 then 2 else 1
+        loop i in 0 until many:
+            x = if many is 1 then 0.0 else (i - 0.5) * h.wide * 0.5
+            foot = vec3(x, y + rise * 0.22, middle.z + span * 0.30)
+            block(edit s, of, add(foot, vec3(0, 0.5, -0.2)), vec3(1.35, 1.5, 1.9))
+            pane(edit s, add(foot, vec3(0, 0.55, 0.78)), 0.85, 0.9, "")
+            gable(edit s, of, add(foot, vec3(0, 1.25, -0.4)), 2.3, 1.35, 0.75, true)
+            old_roof(edit s, cover, add(foot, vec3(0, 1.25, -0.4)), 2.3, 1.35, 0.75, true, 0.18)
+    if h.kind is "stone" and to_street:
+        # The gable goes up in steps past the roof.
+        rise = h.wide * 0.72
+        steps = 6
+        loop end in [out - 0.18, 0 - front + 0.18]:
+            loop k in 0 until steps:
+                x = half * (1 - (k + 0.5) / steps)
+                loop side in [1.0, -1.0]: block(edit s, "wall stone", vec3(side * x, y + rise * (k + 0.5) / steps + 0.28, end), vec3(half / steps + 0.1, rise / steps + 0.5, 0.42))
+            block(edit s, "wall stone", vec3(0, y + rise + 0.25, end), vec3(0.6, 0.7, 0.44))
+    tall = h.wide * 0.4 + 1.6
+    chimney(edit s, vec3((if door > 0 then -1 else 1) * half * 0.55, y + 0.4, middle.z - span * 0.18), if h.kind is "cottage" then 3.6 else tall + 1.2)
+    # What stands along the wall.
+    what = chance(edit s)
+    by = vec3(0 - door * 0.2, 0, front + 0.55)
+    if h.kind is "inn": return
+    if what < 0.3: loop i in 0 until 2: barrel(edit s, add(by, vec3(i * 0.72, 0, between(edit s, -0.05, 0.05))), between(edit s, 0.8, 1.1))
+    else if what < 0.5: woodpile(edit s, add(by, vec3(0, 0, -0.15)))
+    else if what < 0.7: bench(edit s, edit spots, add(by, vec3(0, 0, -0.1)), 0, 1.5)
+
+# Split wood in a pile against a wall.
+define woodpile(edit s: Site, at: Vec3):
+    loop row in 0 until 4:
+        loop i in 0 until 9 - row % 2:
+            lay(edit s, lathe([vec2(0, 0), vec2(0.085, 0), vec2(0.085, 0.5), vec2(0, 0.5)], 6), "timber", add(at, vec3((i - 4 + row % 2 * 0.5) * 0.18, 0.09 + row * 0.155, -0.2)), quat_about(vec3(1, 0, 0), half_turn / 2))
+
+# --- Where one can go in ---
+
+# The room of the inn: its door is open, a fire burns at one end, and there is a counter at the other.
+define tavern(edit s: Site, edit spots: list of CrowdSpot, edit lamps: list of Flame, wide: f32, deep: f32, high: f32):
+    thick: f32 = 0.5
+    room(edit s, "wall stone", wide, deep, high, thick, [Hole{side: 0, at: -4.2, wide: 1.5, low: 1.0, high: 2.3}, Hole{side: 0, at: 0, wide: 1.9, low: -1, high: 2.5}, Hole{side: 0, at: 4.2, wide: 1.5, low: 1.0, high: 2.3}, Hole{side: 2, at: -3, wide: 1.2, low: 1.1, high: 2.2}])
+    in_x = wide / 2 - thick
+    in_z = deep / 2 - thick
+    # Its floor and what one sees over one's head.
+    block(edit s, along_x(s, "boards"), vec3(0, 0.0, 0), vec3(in_x * 2, 0.08, deep), quat_none())
+    block(edit s, along_x(s, "boards"), vec3(0, high - 0.1, 0), vec3(in_x * 2, 0.14, in_z * 2), quat_none())
+    loop i in 0 until 7: beam(edit s, along_z(s, "timber"), vec3((i - 3) * in_x / 3.4, high - 0.3, 0 - in_z), vec3((i - 3) * in_x / 3.4, high - 0.3, in_z), 0.24)
+    loop side in [1.0, -1.0]: beam(edit s, "timber down", vec3(side * 2.6, 0, -0.4), vec3(side * 2.6, high - 0.3, -0.4), 0.28)
+    # The frame of the door and its leaf, thrown open, and frames in the windows.
+    loop side in [1.0, -1.0]: block(edit s, "timber down", vec3(side * 1.0, 1.2, deep / 2 - 0.2), vec3(0.2, 2.6, 0.56))
+    block(edit s, along_x(s, "timber"), vec3(0, 2.55, deep / 2 - 0.2), vec3(2.4, 0.24, 0.6))
+    block(edit s, "red down", vec3(-1.05, 1.18, deep / 2 + 0.75), vec3(0.08, 2.3, 1.0))
+    loop x in [-4.2, 4.2]:
+        loop k in 0 to 3: block(edit s, "timber down", vec3(x + (k / 3 - 0.5) * 1.5, 1.65, deep / 2 - 0.2), vec3(0.08, 1.3, 0.1))
+        loop y in [1.0, 1.65, 2.3]: block(edit s, along_x(s, "timber"), vec3(x, y, deep / 2 - 0.2), vec3(1.6, 0.08, 0.12))
+    # The fire.
+    hearth = vec3(in_x - 0.45, 0, -0.6)
+    loop side in [1.0, -1.0]: block(edit s, "wall stone", add(hearth, vec3(0, 0.75, side * 1.0)), vec3(0.9, 1.5, 0.4))
+    block(edit s, "wall stone", add(hearth, vec3(0, 1.62, 0)), vec3(1.05, 0.3, 2.6))
+    block(edit s, "wall stone", add(hearth, vec3(0.1, 2.45, 0)), vec3(0.7, 1.4, 1.7))
+    block(edit s, "dark", add(hearth, vec3(0.4, 0.75, 0)), vec3(0.08, 1.4, 1.7))
+    loop i in 0 until 5: lay(edit s, lathe([vec2(0, 0), vec2(0.07, 0), vec2(0.06, 0.8), vec2(0, 0.8)], 6), if i % 2 is 0 then "embers" else "timber", add(hearth, vec3(-0.1 + i % 3 * 0.12, 0.1 + i // 3 * 0.12, -0.4)), quat_times(level_turn((i - 2) * 0.25), quat_about(vec3(1, 0, 0), half_turn / 2)))
+    lamps = append(lamps, Flame{at: in_world(s, add(hearth, vec3(-0.35, 0.3, 0))), open: true})
+    # The counter, and barrels behind it.
+    block(edit s, along_z(s, "boards"), vec3(0 - in_x + 1.9, 1.02, -0.8), vec3(0.65, 0.08, 4.2))
+    loop i in 0 until 14: block(edit s, "boards down", vec3(0 - in_x + 2.1, 0.5, -0.8 + (i - 6.5) * 0.3), vec3(0.05, 1.0, 0.28))
+    loop i in 0 until 4: barrel(edit s, vec3(0 - in_x + 0.45, 0.04, i * 0.95 - 2.4), 1.15)
+    loop i in 0 until 9: round_thing(edit s, "clay", vec3(0 - in_x + 1.85 + between(edit s, -0.15, 0.15), 1.06, i * 0.44 - 2.6), [vec2(0.05, 0), vec2(0.06, 0.13), vec2(0.045, 0.13), vec2(0.04, 0.03)], 8)
+    loop z in [-1.8, 0.2]: spots = append(spots, spot_at(s, vec3(0 - in_x + 1.2, 0, z), vec3(1, 0, 0), "sell"))
+    loop z in [-2.2, -0.8, 0.6]: spots = append(spots, spot_at(s, vec3(0 - in_x + 2.75, 0, z), vec3(-1, 0, 0), "buy"))
+    # Tables with benches.
+    loop p in [vec3(1.2, 0, -2.4), vec3(4.0, 0, 2.2), vec3(-1.9, 0, 2.5)]:
+        block(edit s, along_x(s, "boards"), add(p, vec3(0, 0.76, 0)), vec3(1.9, 0.07, 0.75))
+        loop side in [1.0, -1.0]: block(edit s, "timber", add(p, vec3(side * 0.75, 0.38, 0)), vec3(0.1, 0.74, 0.6))
+        loop i in 0 until 4: round_thing(edit s, "clay", add(p, vec3((i - 1.5) * 0.45, 0.8, between(edit s, -0.2, 0.2))), [vec2(0.045, 0), vec2(0.055, 0.12), vec2(0.04, 0.12), vec2(0.035, 0.03)], 8)
+        bench(edit s, edit spots, add(p, vec3(0, 0, 0.68)), half_turn, 1.7)
+        bench(edit s, edit spots, add(p, vec3(0, 0, -0.68)), 0, 1.7)
+    loop p in [vec3(1.2, 2.15, -2.4), vec3(-1.9, 2.15, 2.0)]:
+        beam(edit s, "iron", add(p, vec3(0, 0.2, 0)), add(p, vec3(0, 1, 0)), 0.03)
+        lamps = append(lamps, Flame{at: in_world(s, p)})
+
+# A smithy: open to the street, with a forge under its hood, an anvil and a trough. Its front is towards z.
+define smithy(edit s: Site, edit spots: list of CrowdSpot, edit lamps: list of Flame):
+    block(edit s, "wall stone", vec3(0, 0.9, -3), vec3(7, 3.8, 0.45))
+    loop side in [1.0, -1.0]:
+        block(edit s, "wall stone", vec3(side * 3.3, 0.2, -1.4), vec3(0.45, 2.4, 3))
+        beam(edit s, "timber down", vec3(side * 3.3, 0, 2.6), vec3(side * 3.3, 2.8, 2.6), 0.3)
+        beam(edit s, along_z(s, "timber"), vec3(side * 3.3, 2.75, -3.2), vec3(side * 3.3, 2.75, 3), 0.24)
+        beam(edit s, "timber down", vec3(side * 3.3, 2, 2.6), vec3(side * 2.5, 2.75, 2.6), 0.16)
+    beam(edit s, along_x(s, "timber"), vec3(-3.5, 2.75, 2.6), vec3(3.5, 2.75, 2.6), 0.26)
+    old_roof(edit s, "slate", vec3(0, 2.85, -0.2), 7, 6, 2.6)
+    loop i in 0 until 5: beam(edit s, along_z(s, "timber"), vec3((i - 2) * 1.5, 2.85, -3), vec3((i - 2) * 1.5, 2.85, 2.7), 0.16)
+    # The forge.
+    block(edit s, "wall stone", vec3(-1.2, 0.4, -2.1), vec3(1.9, 0.9, 1.3))
+    block(edit s, "embers", vec3(-1.2, 0.86, -2.0), vec3(0.8, 0.1, 0.6))
+    lay(edit s, lathe([vec2(1.05, 1.9), vec2(0.42, 2.9), vec2(0.42, 6.4), vec2(0.55, 6.4), vec2(0.55, 6.6), vec2(0.3, 6.6)], 4), "wall stone", vec3(-1.2, 0, -2.2), level_turn(half_turn / 4))
+    lamps = append(lamps, Flame{at: in_world(s, vec3(-1.2, 0.95, -2.0)), open: true})
+    # Anvil on a block, a trough and tools along the wall.
+    round_thing(edit s, "timber down", vec3(0.7, 0, -0.4), [vec2(0.3, 0), vec2(0.27, 0.55), vec2(0, 0.55)], 10)
+    block(edit s, "iron", vec3(0.7, 0.62, -0.4), vec3(0.3, 0.14, 0.2))
+    block(edit s, "iron", vec3(0.7, 0.77, -0.4), vec3(0.62, 0.16, 0.2))
+    block(edit s, along_x(s, "boards"), vec3(2.3, 0.3, -2.2), vec3(1.4, 0.6, 0.6))
+    loop i in 0 until 8: beam(edit s, "iron", vec3(0.6 + i * 0.32, 1.3, -2.72), vec3(0.62 + i * 0.32, 1.9 + between(edit s, 0, 0.35), -2.74), 0.05)
+    loop p in [vec3(0.7, 0, -1.05), vec3(-1.2, 0, -1.1)]: spots = append(spots, spot_at(s, p, vec3(0, 0, if p.x > 0 then 1 else -1), "sell"))
+    loop p in [vec3(1.6, 0, 0.8), vec3(0, 0, 1.5), vec3(-1.6, 0, 1.2)]: spots = append(spots, spot_at(s, p, norm(vec3(0.7 - p.x, 0, -0.4 - p.z)), "watch"))
+    barrel(edit s, vec3(-2.6, 0, 1.9), 1)
+    cart(edit s, 1)
+
+# The hall of the town with its bell tower, which is seen from far up the road. Its doors stand open.
+define great_hall(edit s: Site, edit spots: list of CrowdSpot, edit lamps: list of Flame):
+    w = hall_half.x * 2
+    d = hall_half.y * 2
+    high: f32 = 7.4
+    thick: f32 = 0.9
+    # The front is towards z here, so it is turned to look down on the square.
+    sides = loop side in [1, 3]: collect loop k in 0 until 4: collect Hole{side: side, at: (k - 1.5) * 4.2, wide: 1.2, low: 2.4, high: 6.2}
+    room(edit s, "plaster", w, d, high, thick, [Hole{side: 0, at: 0, wide: 3.0, low: -1, high: 4.2}] + sides[0] + sides[1])
+    in_x = w / 2 - thick
+    in_z = d / 2 - thick
+    block(edit s, "wall stone", vec3(0, 0.0, 0), vec3(in_x * 2, 0.08, d), quat_none())
+    # Tall windows, buttresses between them, and trusses over the hall.
+    loop side in [1.0, -1.0]:
+        loop k in 0 until 4:
+            z = (k - 1.5) * 4.2
+            block(edit s, "lit pane", vec3(side * (w / 2 - 0.45), 4.3, z), vec3(0.05, 3.8, 1.2))
+            loop i in 0 until 3: block(edit s, "wall stone", vec3(side * (w / 2 - 0.3), 4.3, z + (i - 1) * 0.62), vec3(0.24, 3.9, 0.13))
+            block(edit s, "wall stone", vec3(side * (w / 2 - 0.3), 5.1, z), vec3(0.24, 0.13, 1.3))
+        loop k in 0 to 4:
+            z = (k - 2) * 4.2
+            block(edit s, "wall stone", vec3(side * (w / 2 + 0.55), 1.8, z), vec3(1.3, 5.6, 1.0))
+            block(edit s, "wall stone", vec3(side * (w / 2 + 0.3), 5.4, z), vec3(0.8, 1.9, 0.86))
+            block(edit s, "wall stone", vec3(side * (w / 2 + 0.55), 4.66, z), vec3(1.36, 0.14, 1.12), quat_about(vec3(0, 0, 1), side * -0.4))
+    rise: f32 = 7.2
+    loop end in [1.0, -1.0]: lay(edit s, wedge_mesh(vec3(thick, rise - 0.7, w)), "plaster", vec3(0, high + (rise - 0.7) / 2, end * (d / 2 - thick / 2)), level_turn(half_turn / 2))
+    plank_roof_down(edit s, "roof", vec3(0, high, 0), d + 0.8, w + 0.9, rise, 0.3)
+    loop k in 0 until 6:
+        z = (k - 2.5) * 3.2
+        beam(edit s, along_x(s, "timber"), vec3(0 - w / 2 + 0.4, high, z), vec3(w / 2 - 0.4, high, z), 0.34)
+        loop side in [1.0, -1.0]:
+            beam(edit s, "timber down", vec3(side * (w / 2 - 0.4), high, z), vec3(0, high + rise - 0.6, z), 0.3)
+            beam(edit s, "timber down", vec3(side * (in_x - 0.05), high - 1.9, z), vec3(side * (in_x - 1.7), high - 0.1, z), 0.24)
+        beam(edit s, "timber down", vec3(0, high, z), vec3(0, high + rise - 0.5, z), 0.26)
+    # The door: a frame of stone in steps, two leaves thrown open, and a round window over it.
+    loop step in 0 until 3:
+        out = d / 2 + 0.12 + step * 0.22
+        off = 1.72 + step * 0.26
+        loop side in [1.0, -1.0]: block(edit s, "wall stone", vec3(side * off, 1.5, out), vec3(0.3, 5.0, 0.3))
+        loop k in 0 to 10:
+            a = k * half_turn / 10
+            block(edit s, "wall stone", vec3(cos(a) * off, 4.0 + sin(a) * off * 0.9, out), vec3(0.6, 0.3, 0.3), quat_about(vec3(0, 0, 1), a + half_turn / 2))
+    loop side in [1.0, -1.0]: block(edit s, "timber down", vec3(side * 1.4, 1.95, d / 2 - 1.8), vec3(0.14, 4.0, 1.5))
+    lay(edit s, lathe([vec2(0, 0), vec2(1.45, 0), vec2(1.45, 0.06), vec2(0, 0.06)], 24), "lit pane", vec3(0, 8.7, d / 2 + 0.02), quat_about(vec3(1, 0, 0), half_turn / 2))
+    loop k in 0 until 8:
+        a = k * half_turn / 8
+        beam(edit s, "wall stone", vec3(0 - cos(a) * 1.5, 8.7 - sin(a) * 1.5, d / 2 + 0.12), vec3(cos(a) * 1.5, 8.7 + sin(a) * 1.5, d / 2 + 0.12), 0.11)
+        loop half in [0.0, half_turn]: block(edit s, "wall stone", vec3(cos(a + half) * 1.62, 8.7 + sin(a + half) * 1.62, d / 2 + 0.12), vec3(0.68, 0.3, 0.3), quat_about(vec3(0, 0, 1), a + half_turn / 2))
+    # In there: two long tables, the high seat, and lights in a ring over them.
+    loop side in [1.0, -1.0]:
+        at = vec3(side * 2.9, 0, -0.6)
+        block(edit s, along_z(s, "boards"), add(at, vec3(0, 0.78, 0)), vec3(0.9, 0.08, 9))
+        loop k in 0 until 5: block(edit s, "timber", add(at, vec3(0, 0.38, (k - 2) * 2)), vec3(0.7, 0.76, 0.12))
+        loop k in 0 until 3:
+            bench(edit s, edit spots, add(at, vec3(0.85, 0, (k - 1) * 2.9)), 0 - half_turn / 2, 2.6)
+            bench(edit s, edit spots, add(at, vec3(-0.85, 0, (k - 1) * 2.9)), half_turn / 2, 2.6)
+        loop k in 0 until 12: round_thing(edit s, ["bread", "clay", "cheese", "apple"][k % 4], add(at, vec3(between(edit s, -0.25, 0.25), 0.86, k * 0.72 - 4)), ball_line(0.08, 0.7), 7)
+    block(edit s, "wall stone", vec3(0, 0.1, 0 - in_z + 1.6), vec3(in_x * 2, 0.3, 3.2))
+    block(edit s, "timber down", vec3(0, 1.4, 0 - in_z + 0.5), vec3(1.2, 2.4, 0.2))
+    block(edit s, along_x(s, "timber"), vec3(0, 0.75, 0 - in_z + 0.85), vec3(1.1, 0.12, 0.8))
+    block(edit s, "red cloth", vec3(0, 0.27, 0 - in_z + 2.0), vec3(1.6, 0.02, 2.4))
+    loop x in [-3.2, 3.2]: block(edit s, "red cloth", vec3(x, 4.4, 0 - in_z + 0.08), vec3(1.5, 4.2, 0.05))
+    loop z in [-4.4, 1.0]:
+        round_thing(edit s, "iron", vec3(0, 3.7, z), [vec2(1.0, 0), vec2(1.1, 0), vec2(1.1, 0.1), vec2(1.0, 0.1), vec2(1.0, 0)], 20)
+        beam(edit s, "iron", vec3(0, 3.8, z), vec3(0, high, z), 0.04)
+        loop k in 0 until 4: beam(edit s, "iron", vec3(cos(k * half_turn / 2) * 1.05, 3.8, z + sin(k * half_turn / 2) * 1.05), vec3(0, 5.2, z), 0.03)
+        loop k in 0 until 2: lamps = append(lamps, Flame{at: in_world(s, vec3(k * 2 - 1.0, 3.95, z))})
+    loop z in [3, 6]: loop x in [-1.4, 1.4]: spots = append(spots, spot_at(s, vec3(x, 0, z - 1.0), norm(vec3(0 - x, 0, 0.2)), "talk"))
+    bell_tower(edit s, vec3(w / 2 + 2.6, 0, d / 2 - 2.6))
+
+# High and square, with a clock, a bell that is seen between posts, and a roof like a spear.
+define bell_tower(edit s: Site, at: Vec3):
+    half: f32 = 2.4
+    tall: f32 = 17
+    block(edit s, "plaster", add(at, vec3(0, tall / 2 - 0.75, 0)), vec3(half * 2, tall + 1.5, half * 2))
+    block(edit s, "wall stone", add(at, vec3(0, 0.4, 0)), vec3(half * 2 + 0.7, 2.4, half * 2 + 0.7))
+    loop y in [5.8, 11.4, 16.9]: block(edit s, "wall stone", add(at, vec3(0, y, 0)), vec3(half * 2 + 0.44, 0.3, half * 2 + 0.44))
+    loop k in 0 until 4:
+        q = level_turn(k * half_turn / 2)
+        out = (p: Vec3) -> Vec3: add(at, turn(q, p))
+        # Stones up the corners, slits, and the face of the clock.
+        loop i in 0 until 19: block(edit s, "wall stone", out(vec3(half - 0.2, 1.9 + i * 0.8, half - 0.2)), vec3(if i % 2 is 0 then 0.9 else 0.56, 0.76, if i % 2 is 0 then 0.56 else 0.9), q)
+        loop y in [3.8, 8.4]: block(edit s, if k % 2 is 0 then "lit pane" else "dark", out(vec3(0, y, half + 0.01)), vec3(0.34, 1.5, 0.06), q)
+        lay(edit s, lathe([vec2(0, 0), vec2(1.25, 0), vec2(1.25, 0.1), vec2(0, 0.1)], 28), "white daub", out(vec3(0, 13.9, half)), quat_times(q, quat_about(vec3(1, 0, 0), half_turn / 2)))
+        loop i in 0 until 12:
+            a = i * half_turn / 6
+            block(edit s, "iron", out(vec3(sin(a) * 1.02, 13.9 + cos(a) * 1.02, half + 0.12)), vec3(0.07, if i % 3 is 0 then 0.3 else 0.18, 0.04), quat_times(q, quat_about(vec3(0, 0, 1), 0 - a)))
+        loop hand in [vec2(2.4, 0.62), vec2(0.5, 0.9)]: block(edit s, "iron", out(vec3(sin(hand.x) * hand.y / 2, 13.9 + cos(hand.x) * hand.y / 2, half + 0.15)), vec3(0.08, hand.y, 0.04), quat_times(q, quat_about(vec3(0, 0, 1), 0 - hand.x)))
+        # The room of the bell: a post in each corner, and arches between.
+        block(edit s, "wall stone", out(vec3(half - 0.35, tall + 1.6, half - 0.35)), vec3(0.8, 3.3, 0.8), q)
+        loop i in 0 to 8:
+            a = i * half_turn / 8
+            block(edit s, "wall stone", out(vec3(cos(a) * 1.6, tall + 1.7 + sin(a) * 1.25, half - 0.3)), vec3(0.62, 0.4, 0.5), quat_times(q, quat_about(vec3(0, 0, 1), a + half_turn / 2)))
+        block(edit s, "wall stone", out(vec3(0, tall + 3.35, half - 0.25)), vec3(half * 2 + 0.3, 0.36, 0.7), q)
+        block(edit s, along_x(s, "timber"), out(vec3(0, tall + 0.55, half - 0.2)), vec3(3.4, 0.12, 0.12), q)
+    round_thing(edit s, "bronze", add(at, vec3(0, tall + 1.0, 0)), [vec2(0.82, 0), vec2(0.86, 0.1), vec2(0.6, 0.55), vec2(0.48, 1.1), vec2(0.3, 1.32), vec2(0, 1.36)], 18)
+    beam(edit s, along_x(s, "timber"), add(at, vec3(0 - half, tall + 2.45, 0)), add(at, vec3(half, tall + 2.45, 0)), 0.26)
+    lay(edit s, lathe([vec2(0, tall + 3.5), vec2(3.95, tall + 3.3), vec2(3.95, tall + 3.42), vec2(2.6, tall + 4.9), vec2(1.1, tall + 9.4), vec2(0.06, tall + 14.2)], 4), "slate", at, level_turn(half_turn / 4))
+    beam(edit s, "iron", add(at, vec3(0, tall + 14, 0)), add(at, vec3(0, tall + 16.2, 0)), 0.07)
+    block(edit s, "cheese", add(at, vec3(0.35, tall + 15.6, 0)), vec3(0.9, 0.34, 0.04))
+
+# --- What is out in the open ---
+
+# The well of the town, in three basins, with somebody of bronze who holds up a lantern.
+define fountain(edit s: Site, edit spots: list of CrowdSpot, edit lamps: list of Flame):
+    loop k in 0 until 2: round_thing(edit s, "wall stone", vec3(0, 0, 0), [vec2(0, 0), vec2(3.9 - k * 0.5, 0), vec2(3.9 - k * 0.5, 0.18 + k * 0.18), vec2(0, 0.18 + k * 0.18)], 32)
+    round_thing(edit s, "wall stone", vec3(0, 0.3, 0), [vec2(2.6, 0), vec2(2.5, 0.12), vec2(2.45, 0.62), vec2(2.66, 0.7), vec2(2.66, 0.84), vec2(2.2, 0.84), vec2(2.15, 0.3), vec2(0, 0.3)], 32)
+    round_thing(edit s, "water", vec3(0, 0.96, 0), [vec2(0, 0), vec2(2.2, 0), vec2(2.2, -0.05)], 32)
+    round_thing(edit s, "wall stone", vec3(0, 0.6, 0), [vec2(0.62, 0), vec2(0.42, 0.3), vec2(0.34, 1.1), vec2(0.5, 1.35), vec2(1.25, 1.62), vec2(1.32, 1.8), vec2(1.12, 1.8), vec2(0.9, 1.66), vec2(0, 1.66)], 24)
+    round_thing(edit s, "water", vec3(0, 2.36, 0), [vec2(0, 0), vec2(1.12, 0), vec2(1.12, -0.04)], 24)
+    round_thing(edit s, "wall stone", vec3(0, 2.2, 0), [vec2(0.36, 0), vec2(0.26, 0.4), vec2(0.24, 1.0), vec2(0.42, 1.2), vec2(0.42, 1.34), vec2(0, 1.34)], 16)
+    # The spouts, and the water that falls from them.
+    loop k in 0 until 8:
+        a = k * half_turn / 4 + 0.2
+        way = vec3(cos(a), 0, sin(a))
+        block(edit s, "bronze", add(scale(way, 1.36), vec3(0, 2.33, 0)), vec3(0.24, 0.12, 0.12), level_turn(0 - a))
+        loop i in 0 until 5:
+            fall = (t: f32) -> Vec3: add(scale(way, 1.46 + 0.42 * t), vec3(0, 2.3 - 1.34 * t * t, 0))
+            beam(edit s, "water", fall(i / 5), fall((i + 1) / 5), 0.05)
+    # A woman in a cloak, on her way out into the dark.
+    base = vec3(0, 3.52, 0)
+    round_thing(edit s, "bronze", base, [vec2(0.36, 0), vec2(0.34, 0.1), vec2(0.27, 0.6), vec2(0.17, 1.0), vec2(0.2, 1.2), vec2(0.24, 1.36), vec2(0.17, 1.48), vec2(0.07, 1.54), vec2(0.07, 1.6)], 14)
+    round_thing(edit s, "bronze", add(base, vec3(0, 1.72, 0.02)), ball_line(0.13, 1.2), 12)
+    round_thing(edit s, "bronze", add(base, vec3(0, 1.6, -0.03)), [vec2(0.19, 0), vec2(0.18, 0.16), vec2(0.1, 0.31), vec2(0, 0.36)], 12)
+    beam(edit s, "bronze", add(base, vec3(0.2, 1.38, 0)), add(base, vec3(0.46, 1.62, 0.16)), 0.1)
+    beam(edit s, "bronze", add(base, vec3(0.46, 1.62, 0.16)), add(base, vec3(0.5, 2.05, 0.2)), 0.08)
+    beam(edit s, "bronze", add(base, vec3(-0.2, 1.36, 0)), add(base, vec3(-0.34, 0.95, 0.2)), 0.1)
+    lamps = append(lamps, Flame{at: in_world(s, add(base, vec3(0.5, 2.2, 0.2)))})
+    loop k in 0 until 10:
+        a = k * half_turn / 5 + 0.3
+        p = vec3(cos(a) * 2.95, 0, sin(a) * 2.95)
+        spots = append(spots, spot_at(s, p, norm(p), "sit", 0.52))
+
+# The wall that holds up the upper town, its stairs and the walls along the streets that climb. Low walls keep one from falling.
+define terrace(edit s: Site):
+    line = (edit s: Site, a: f32, b: f32):
+        n = max(to_whole((b - a) / 3.4 + 0.5), 1)
+        block(edit s, "wall stone", vec3((a + b) / 2, upper_town / 2 - 0.5, terrace_at + 0.25), vec3(b - a, upper_town + 0.9, 0.6))
+        block(edit s, "wall stone", vec3((a + b) / 2, upper_town + 0.42, terrace_at + 0.2), vec3(b - a, 0.86, 0.42))
+        block(edit s, "wall stone", vec3((a + b) / 2, upper_town + 0.92, terrace_at + 0.2), vec3(b - a, 0.16, 0.6))
+        block(edit s, "wall stone", vec3((a + b) / 2, 0.2, terrace_at - 0.1), vec3(b - a, 0.9, 0.5))
+        loop i in 0 to n:
+            x = a + (b - a) * i / n
+            block(edit s, "wall stone", vec3(clamp(x, a + 0.35, b - 0.35), upper_town / 2 + 0.2, terrace_at - 0.12), vec3(0.8, upper_town + 2.0, 0.6))
+            block(edit s, "wall stone", vec3(clamp(x, a + 0.35, b - 0.35), upper_town + 1.28, terrace_at - 0.05), vec3(1.0, 0.18, 0.86))
+    # Open where the walks of timber go out over the square.
+    open = (edit s: Site, a: f32, b: f32):
+        block(edit s, "wall stone", vec3((a + b) / 2, upper_town / 2 - 0.5, terrace_at + 0.25), vec3(b - a, upper_town + 0.9, 0.6))
+        block(edit s, "wall stone", vec3((a + b) / 2, 0.2, terrace_at - 0.1), vec3(b - a, 0.9, 0.5))
+    line(edit s, -19, walk_west - 1.1)
+    open(edit s, walk_west - 1.1, walk_west + 1.1)
+    line(edit s, walk_west + 1.1, 1 - stairs_wide)
+    line(edit s, 1 + stairs_wide, walk_east - 1.1)
+    open(edit s, walk_east - 1.1, walk_east + 1.1)
+    line(edit s, walk_east + 1.1, 20)
+    line(edit s, -49, -25)
+    line(edit s, 26, 49)
+    # The stairs, with a wall on each side.
+    steps = 22
+    loop i in 0 until steps:
+        y = (i + 1) / steps * upper_town
+        z = stairs_from + (i + 0.5) / steps * (terrace_at - stairs_from)
+        block(edit s, "wall stone", vec3(1, y - 0.5, z), vec3(stairs_wide * 2, 1.0, (terrace_at - stairs_from) / steps + 0.05))
+    loop side in [1.0, -1.0]:
+        x = 1 + side * (stairs_wide + 0.2)
+        loop i in 0 until 5:
+            z = stairs_from + (i + 0.5) * 1.4
+            block(edit s, "wall stone", vec3(x, (i + 1) * 0.72 / 2 - 0.1, z), vec3(0.6, (i + 1) * 0.72 + 1.7, 1.42))
+            block(edit s, "wall stone", vec3(x, (i + 1) * 0.72 + 0.78, z), vec3(0.78, 0.16, 1.5))
+        block(edit s, "wall stone", vec3(x, 0.9, stairs_from - 0.35), vec3(0.95, 2.2, 0.95))
+        round_thing(edit s, "wall stone", vec3(x, 2.0, stairs_from - 0.35), [vec2(0.5, 0), vec2(0.5, 0.12), vec2(0.16, 0.2), vec2(0.34, 0.44), vec2(0.34, 0.66), vec2(0.12, 0.9), vec2(0, 0.95)], 14)
+    # Where the climbing streets are cut in, or built up.
+    loop c in climbs:
+        loop side, x in [c.x, c.y]:
+            out = if side is 0 then -0.25 else 0.25
+            loop k in 0 until 9:
+                z = 12 + k * 2.0
+                road = town_high((c.x + c.y) / 2, z + 1)
+                beside: f32 = if z + 1 < terrace_at then 0 else upper_town
+                top = max(road, beside) + 0.75
+                low = min(road, beside) - 0.8
+                if abs(road - beside) > 0.3: block(edit s, "wall stone", vec3(x + out, (top + low) / 2, z + 1), vec3(0.5, top - low, 2.04))
+
+# Two poles and rungs, leaning against something behind it.
+define ladder(edit s: Site, at: Vec3, turned: f32, high: f32):
+    q = level_turn(turned)
+    lean = (x: f32, y: f32) -> Vec3: add(at, turn(q, vec3(x, y, 0 - y * 0.24)))
+    loop side in [1.0, -1.0]: beam(edit s, "boards down", lean(side * 0.24, 0), lean(side * 0.21, high), 0.065)
+    loop i in 1 until to_whole(high / 0.32): beam(edit s, along_x(s, "boards"), lean(-0.27, i * 0.32), lean(0.27, i * 0.32 + between(edit s, -0.02, 0.02)), 0.045)
+
+# A fence woven of thin rods between stakes.
+define wattle(edit s: Site, a: Vec3, b: Vec3):
+    long = distance(a, b)
+    stakes = max(to_whole(long / 0.42), 2)
+    side = norm(cross(vec3(0, 1, 0), sub(b, a)))
+    loop i in 0 to stakes:
+        p = mix(a, b, i / stakes)
+        beam(edit s, "timber down", p, add(p, vec3(between(edit s, -0.03, 0.03), between(edit s, 0.95, 1.15), 0)), 0.055)
+    loop row in 0 until 13:
+        loop i in 0 until stakes:
+            off = if (i + row) % 2 is 0 then 0.035 else -0.035
+            y = 0.08 + row * 0.066
+            p = add(add(mix(a, b, i / stakes), scale(side, 0 - off)), vec3(0, y + between(edit s, -0.012, 0.012), 0))
+            q = add(add(mix(a, b, (i + 1) / stakes), scale(side, off)), vec3(0, y + between(edit s, -0.012, 0.012), 0))
+            lay_rod(edit s, if (row + i) % 3 is 0 then "timber" else "boards", p, q, 0.042)
+
+# As `beam`, with so few corners that a fence may have hundreds.
+define lay_rod(edit s: Site, of: text, a: Vec3, b: Vec3, thick: f32):
+    way = norm(sub(b, a))
+    lay(edit s, box_mesh(vec3(distance(a, b), thick, thick)), of, scale(add(a, b), 0.5), quat_times(level_turn(atan2(0 - way.z, way.x)), quat_about(vec3(0, 0, 1), atan2(way.y, sqrt(way.x * way.x + way.z * way.z)))))
+
+# Straw that has been dropped and trodden about, `wide` metres across.
+define strewn_straw(edit s: Site, at: Vec3, wide: f32):
+    loop i in 0 until to_whole(70 * wide):
+        a = between(edit s, 0, 6.283)
+        far = wide * sqrt(chance(edit s)) * (0.5 + 0.5 * chance(edit s))
+        lay(edit s, box_mesh(vec3(between(edit s, 0.12, 0.34), 0.012, 0.014)), "straw", add(at, vec3(cos(a) * far, 0.03 + between(edit s, 0, 0.02), sin(a) * far)), quat_times(level_turn(between(edit s, 0, 3.14)), quat_about(vec3(0, 0, 1), between(edit s, -0.05, 0.05))))
+
+# Leaves that the wind has laid down, each folded along the middle.
+define strewn_leaves(edit s: Site, at: Vec3, wide: f32, many: number):
+    loop i in 0 until many:
+        a = between(edit s, 0, 6.283)
+        far = wide * sqrt(chance(edit s))
+        q = level_turn(between(edit s, 0, 6.283))
+        size = between(edit s, 0.05, 0.09)
+        p = add(at, vec3(cos(a) * far, 0.045, sin(a) * far))
+        tip = add(p, turn(q, vec3(size * 1.3, 0.012, 0)))
+        end = add(p, turn(q, vec3(0 - size, 0.004, 0)))
+        loop side in [1.0, -1.0]: put_flag(edit s, if i % 4 is 0 then "orange cloth" else "dry leaf", if side > 0 then end else tip, if side > 0 then tip else end, add(p, turn(q, vec3(0, 0.022, side * size * 0.75))))
+
+# A balance as high as a house, for sacks and barrels: a beam under an arm, and two plates on chains.
+define great_scale(edit s: Site):
+    loop side in [1.0, -1.0]: beam(edit s, "timber down", vec3(side * 0.7, 0, -0.2), vec3(0, 4.3, 0), 0.22)
+    beam(edit s, "timber down", vec3(0, 0, -1.3), vec3(0, 4.3, 0), 0.2)
+    block(edit s, "teal", vec3(0, 3.7, 0.25), vec3(3.0, 0.16, 0.12), quat_about(vec3(0, 0, 1), 0.09))
+    beam(edit s, "iron", vec3(0, 4.25, 0), vec3(0, 3.7, 0.25), 0.05)
+    loop side in [1.0, -1.0]:
+        top = vec3(side * 1.42, 3.7 + side * 0.13, 0.25)
+        plate = vec3(top.x, 0.75 + side * 0.13, 0.25)
+        loop k in 0 until 4: beam(edit s, "iron", top, add(plate, vec3((k % 2 - 0.5) * 0.9, 0, (k // 2 - 0.5) * 0.9)), 0.025)
+        block(edit s, "boards", plate, vec3(1.0, 0.06, 1.0))
+        if side > 0: loop k in 0 until 3: block(edit s, "iron", add(plate, vec3((k - 1) * 0.28, 0.13, 0)), vec3(0.22, 0.22, 0.22))
+        else: sack(edit s, add(plate, vec3(0, 0.03, 0)), 1.25)
+
+# Steps of planks from the end of a gangway down to the ground, towards x.
+define plank_steps(edit s: Site, high: f32, wide: f32):
+    many = to_whole(high / 0.21)
+    long = many * 0.29
+    loop i in 0 until many: block(edit s, along_z(s, "boards"), vec3((i + 0.5) * 0.29, high - (i + 1) * high / many + 0.02, between(edit s, -0.03, 0.03)), vec3(0.33, 0.06, wide))
+    loop side in [1.0, -1.0]:
+        beam(edit s, along_x(s, "timber"), vec3(0, high - 0.2, side * wide / 2), vec3(long, -0.1, side * wide / 2), 0.2)
+        beam(edit s, along_x(s, "boards"), vec3(0, high + 0.95, side * wide / 2), vec3(long, 0.95, side * wide / 2), 0.11)
+        loop x in [0.33, 0.66, 1.0]: beam(edit s, "timber down", vec3(long * x, 0, side * wide / 2), vec3(long * x, high * (1 - x) + 1.0, side * wide / 2), 0.14)
+
+# What lies and stands about in the square, where it is not in the way: straw and leaves, planks over the wet, heaps of snow, boxes, ladders and fences.
+define dressed_square(edit s: Site):
+    stand_at(edit s, vec3(0, 0, 0), 0)
+    loop p in [vec3(-10, 0, -6), vec3(-9.6, 0, 1.5), vec3(10.8, 0, -4), vec3(7.4, 0, -8.6), vec3(-3.4, 0, 9.8), vec3(3.4, 0, -13), vec3(10, 0, 12.4), vec3(-15.2, 0, 8)]: strewn_straw(edit s, p, between(edit s, 0.9, 1.9))
+    loop p in [vec3(-6, 0, -7), vec3(6.4, 0, 5), vec3(1, 0, -9), vec3(-7.4, 0, 6), vec3(9.6, 0, 0), vec3(0, 0, -20), vec3(2, 0, -27), vec3(-14.6, 0, -12)]: strewn_leaves(edit s, p, 2.6, 46)
+    loop i, p in [vec3(-4.4, 0, -11.6), vec3(8.4, 0, 9.4)]:
+        loop k in 0 until 4: block(edit s, "boards", add(p, vec3(k * 0.31, 0.045 + k % 2 * 0.03, between(edit s, -0.2, 0.2))), vec3(between(edit s, 1.4, 2.1), 0.05, 0.22), level_turn(1.2 + i + between(edit s, -0.16, 0.16)))
+    loop p in [vec3(-17.6, 0, -13), vec3(18.6, 0, -13.6), vec3(-14.9, 0, 18.3), vec3(6.2, 0, 18.6), vec3(19, 0, -0.8), vec3(-18.2, 0, -0.6), vec3(15.6, 0, 18.4), vec3(-5, 0, 18.7)]: heap(edit s, p, between(edit s, 0.9, 1.6), between(edit s, 0.4, 0.75))
+    ladder(edit s, vec3(-7.2, 0, 18.7), half_turn, 3.8)
+    ladder(edit s, vec3(16.2, 0, -14.4), 0, 3.6)
+    wattle(edit s, vec3(-15.6, 0, -4.2), vec3(-15.6, 0, 1.4))
+    wattle(edit s, vec3(16, 0, -11.8), vec3(16, 0, -6.4))
+    # Boxes and barrels against the wall under the terrace, and by the houses.
+    loop p in [vec3(5.6, 0, 18.3), vec3(-3.9, 0, 17.6), vec3(12, 0, -14.6), vec3(-12.4, 0, -14.4), vec3(18.9, 0, 3)]:
+        loop k in 0 until 3: set_down(edit s, a_crate, add(p, vec3(between(edit s, -0.04, 0.04), k * 0.255, 0)), between(edit s, -0.2, 0.2))
+        set_down(edit s, a_barrel, add(p, vec3(0.85, 0, 0.1)), 0)
+        set_down(edit s, a_basket, add(p, vec3(-0.8, 0, -0.1)), 0)
+    stand_at(edit s, vec3(-6.4, 0, -13.2), 0.25)
+    great_scale(edit s)
+
+# The ground of the whole town: cobbles in the streets and trodden earth in the yards.
+define town_ground(edit s: Site):
+    edit g = new_mesh()
+    half = to_whole(town_round) + 1
+    loop j in 0 - half until half:
+        loop i in 0 - half until half:
+            middle = vec3(i + 0.5, 0, town_middle.z + j + 0.5)
+            if distance(middle, town_middle) > town_round: continue
+            first = length(g.corners)
+            loop c in [vec2(-0.5, -0.5), vec2(0.5, -0.5), vec2(0.5, 0.5), vec2(-0.5, 0.5)]:
+                x = middle.x + c.x
+                z = middle.z + c.y
+                # Each square asks from its own side of an edge.
+                y = town_high(middle.x + c.x * 0.99, middle.z + c.y * 0.99)
+                slope = (town_high(middle.x, middle.z + 0.4) - town_high(middle.x, middle.z - 0.4)) / 0.8
+                g.corners = append(g.corners, Corner{at: vec3(x, y + 0.02 + 0.03 * (noise(vec3(x * 0.4, 5, z * 0.4)) - 0.5), z), facing: norm(vec3(0, 1, 0 - (if abs(slope) < 0.7 then slope else 0))), on: vec2(paved(x, z), 0)})
+            g.faces = append(append(g.faces, Face{a: first, b: first + 3, c: first + 1}), Face{a: first + 1, b: first + 3, c: first + 2})
+    trods = loop c in g.corners: collect c.on.x
+    edit laid = covered(g, s.m, "square")
+    laid.corners = loop i, c in laid.corners: collect Corner{..c, on: vec2(c.on.x, trods[i])}
+    join_mesh(edit s.mesh, laid)
+
+# Whether there are stones underfoot there, and not earth.
+public define is_paved(x: f32, z: f32) -> truth:
+    example is_paved(1, -20)
+    example not is_paved(-40, 0)
+    paved(x, z) < 0.85
+
+# From 0.7 on cobbles to 1 on bare earth.
+define paved(x: f32, z: f32) -> f32:
+    near = sqrt((x - 1) * (x - 1) + z * z)
+    square = 1 - smooth_from(17, 21, near)
+    street = if z < 0 then 1 - smooth_from(3.4, 4.6, abs(x - 1)) else 0
+    climb = 1 - smooth_from(2.6, 3.4, min(abs(x + 22), abs(x - 23)))
+    above = if z > terrace_at then 1 - smooth_from(15, 21, abs(x - 1)) else 0
+    1 - 0.3 * max(max(square, street), max(climb, above))
+
+# Lanterns on posts of iron along the streets.
+define street_lamps() -> list of Vec3:
+    loop p in [vec2(-2.9, -13), vec2(4.9, -13), vec2(-13, -10.5), vec2(15, -10.5), vec2(-14, 8.5), vec2(16, 8.5), vec2(-3.6, 22.5), vec2(5.6, 22.5), vec2(-17.8, 21.8), vec2(18.8, 21.8), vec2(-29, 2), vec2(30, 4), vec2(-28.5, -14), vec2(29.5, -13), vec2(-22, 47), vec2(23, 47)]: collect vec3(p.x, town_high(p.x, p.y), p.y)
+
+define lamp_post(edit s: Site, edit lamps: list of Flame, at: Vec3):
+    round_thing(edit s, "iron", at, [vec2(0.17, 0), vec2(0.17, 0.12), vec2(0.07, 0.3), vec2(0.05, 2.7), vec2(0.08, 2.74), vec2(0, 2.8)], 10)
+    beam(edit s, "iron", add(at, vec3(0, 2.7, 0)), add(at, vec3(0.5, 2.95, 0)), 0.04)
+    lamps = append(lamps, Flame{at: add(at, vec3(0.5, 2.72, 0))})
+
+# Builds all of it. `m` has to have `fair_materials`, `vale_materials`, `bulwark_materials` and `town_materials`. The wall round it is `bulwark`'s.
+# no example: needs a graphics card - proven by games/darkwood
+public define burgh(m: Materials, seed: number) -> Burgh:
+    edit s = Site{mesh: new_mesh(), m: m, at: vec3(0, 0, 0), turned: 0, seed: seed, count: 0}
+    edit spots: list of CrowdSpot = []
+    edit lamps: list of Flame = []
+    quarter = half_turn / 2
+    terrace(edit s)
+    loop p in street_lamps(): lamp_post(edit s, edit lamps, p)
+    loop h in homes(): home(edit s, edit spots, edit lamps, h)
+    s.seed = seed
+    # The square has a stage with a high pole in the middle, and the well is up by the hall.
+    stand_at(edit s, vec3(1, 0, -1), 0)
+    stage(edit s, edit spots)
+    stand_at(edit s, vec3(-8.6, upper_town, 25.4), 0)
+    fountain(edit s, edit spots, edit lamps)
+    stand_at(edit s, vec3(hall_at.x, upper_town, hall_at.z), half_turn)
+    great_hall(edit s, edit spots, edit lamps)
+    # The market: stalls in the west and the east of the square, and by the foot of the terrace.
+    loop i in 0 until 3:
+        stand_at(edit s, vec3(-12.2, 0, i * 5.2 - 9), quarter + between(edit s, -0.08, 0.08))
+        stall(edit s, edit spots, i)
+    loop i in 0 until 3:
+        stand_at(edit s, vec3(13.8, 0, i * 5.2 - 9), 0 - quarter + between(edit s, -0.08, 0.08))
+        stall(edit s, edit spots, i + 4)
+    loop i in 0 until 2:
+        stand_at(edit s, vec3(7.9 + i * 5.0, 0, 15.8), half_turn + between(edit s, -0.08, 0.08))
+        stall(edit s, edit spots, i + 7)
+    stand_at(edit s, vec3(-10.5, 0, 14.2), half_turn - 0.2)
+    pavilion(edit s)
+    # Out over the square from the upper town, with people who look down.
+    stand_at(edit s, vec3(walk_east, 0, 11), 0 - quarter)
+    gangway(edit s, edit spots, 18.4, upper_town - 0.02)
+    stand_at(edit s, vec3(walk_east, 0, 1.8), quarter)
+    plank_steps(edit s, upper_town, 1.9)
+    stand_at(edit s, vec3(walk_west, 0, 13.6), quarter)
+    gangway(edit s, edit spots, 13.2, upper_town - 0.02)
+    dressed_square(edit s)
+    stand_at(edit s, vec3(-32, 0, -20.5), 0.9)
+    shed(edit s)
+    stand_at(edit s, vec3(28.5, 0, -14.5), 0 - 0.6)
+    smithy(edit s, edit spots, edit lamps)
+    stand_at(edit s, vec3(7.4, 0, -9.5), 0.4)
+    cart(edit s, 0)
+    stand_at(edit s, vec3(-28, 0, 12), 1.8)
+    cart(edit s, 1)
+    stand_at(edit s, vec3(17, upper_town, 27), 2.4)
+    cart(edit s, 0)
+    stand_at(edit s, vec3(0, 0, 0), 0)
+    loop p in [vec3(-6.5, 0, 6.5), vec3(8.5, 0, 6.5), vec3(-5.5, 0, -9.5)]: bench(edit s, edit spots, p, atan2(1 - p.x, -1 - p.z), 2.1)
+    # Flags over the street from the gate, and over the square.
+    loop i in 0 until 3: flags(edit s, vec3(-3.0, 6.2, i * 5.5 - 29), vec3(5.0, 6.4, i * 5.5 - 27.5), 0.9)
+    loop p in [vec3(-18.6, 6, -9), vec3(20, 6, -6), vec3(walk_west, 4.6, 8), vec3(walk_east, 4.6, 6), vec3(-12, 5.2, 20), vec3(11, 5.2, 20), vec3(5.4, 6.2, -16)]: flags(edit s, vec3(0.4, 7.3, -1.8), p, 1.7)
+    # Those who stand and talk, two by two, and those who carry something from the gate.
+    loop i in 0 until 26:
+        a = between(edit s, 0, 6.28)
+        r = between(edit s, 5.4, 10.5)
+        up_there = i % 4 is 3
+        p = if up_there then vec3(between(edit s, -10, 12), upper_town, between(edit s, 21.8, 25.5)) else vec3(1 + cos(a) * r, 0, sin(a) * r - 1)
+        spots = spots + those_who_talk(edit s, p, i)
+    loop p in [vec3(1, 0, -30), vec3(0, 0, -22), vec3(2.4, 0, -16), vec3(-22, 0, 14), vec3(23, 0, 14), vec3(-30, 0, 0), vec3(31, 0, 8), vec3(-24, 0, 40), vec3(24, 0, 40), vec3(-29, 0, -12), vec3(9, 0, 23), vec3(-8, 0, 23)]:
+        spots = append(spots, spot_at(s, p, vec3(0, 0, 1), "carry"))
+    # Who looks out over the square from the terrace.
+    loop x in [-15.4, -11, -7.2, 9.3, 12, 16.3]: spots = append(spots, spot_at(s, vec3(x, 0, terrace_at + 1.1), vec3(0, 0, -1), "watch"))
+    low = sub(town_middle, vec3(town_round - 2, 0, town_round - 2))
+    high = add(town_middle, vec3(town_round - 2, 0, town_round - 2))
+    f = floor_over(s.mesh, low, high, 0.5, (p: Vec3) -> f32: if distance(vec3(p.x, 0, p.z), town_middle) > town_round - 3 then no_floor else town_high(p.x, p.z))
+    town_ground(edit s)
+    there = keep_data([copy(vec3(0, 0, 0), unit, unit)])
+    measure "the forms of the town from afar": town = place_model(s.mesh)
+    Burgh{copies: [wearing(copies(town, there, matte), m)], spots: under_roofs(on_its_ground(apart_from_each_other(spots)), s.mesh), floor: f, lamps: loop l in lamps where not l.open: collect l.at, fires: (loop l in lamps where l.open: collect l.at), wares: s.wares, loose: s.loose, loose_looks: loose_looks(m)}
+
+# Everybody on the ground where they are, up in the town as down at the square.
+define on_its_ground(spots: list of CrowdSpot) -> list of CrowdSpot: loop p in spots: collect CrowdSpot{..p, at: vec3(p.at.x, town_high(p.at.x, p.at.z), p.at.z)}
+
+define test_no_house_stands_in_another_or_in_a_street():
+    all_homes = homes()
+    loop i, h in all_homes:
+        q = level_turn(0 - h.turned)
+        loop k, o in all_homes where k is not i:
+            loop a in 0 to 4:
+                loop b in 0 to 4:
+                    p = add(o.at, turn(level_turn(o.turned), vec3((a / 4 - 0.5) * o.wide, 0, (b / 4 - 0.5) * o.deep)))
+                    own = turn(q, vec3(p.x - h.at.x, 0, p.z - h.at.z))
+                    require abs(own.x) >= h.wide / 2 - 0.05 or abs(own.z) >= h.deep / 2 - 0.05
+        # The street from the gate, the stairs and the two streets that climb are free.
+        loop z in -36 to 45:
+            loop x in [1.0, -22.0, 23.0]:
+                if x > 0 and x < 2 and z > 26 or x is not 1 and z < 9: continue
+                own = turn(q, vec3(x - h.at.x, 0, z - h.at.z))
+                require abs(own.x) > h.wide / 2 + 1.5 or abs(own.z) > h.deep / 2 + 1.5
