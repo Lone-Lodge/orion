@@ -540,6 +540,27 @@ Ordningen och resten står i [ENGINE.md](ENGINE.md).
 
 `orb` = modul. En ensam `.or` kör utan projektfil.
 
+**Orbar som andra har gjort.** `orbit add https://github.com/x/weblib` hämtar en, och frågar först vad
+den får nå på datorn. Svaret står i projektets `Orbit.toml`, så att alla som bygger det får samma:
+
+```toml
+[allow]
+weblib = "net"
+```
+
+| ord | vad det släpper fram |
+|---|---|
+| `files` | läser och skriver på disken |
+| `net` | skickar och hämtar över nätet |
+| `programs` | startar andra program |
+| `computer` | miljön, registret, mikrofonen, urklippet och andra fönster |
+| `native` | egen C-kod, som ingen kan se in i: då når den allt |
+
+Orben säger själv vad den behöver i sin `Orb.toml`, `uses = "net"`. Kompilatorn följer allt den anropar, också
+genom Orions egna orbar, och når den mer än den fått blir det inget program, bara ett fel med rad. `orbit update`
+frågar igen när en ny version vill ha mer, och behåller den gamla tills du sagt ja.
+Det stoppar inte en orb som är långsam eller som gör illa det spelet självt ger den.
+
 **Flera filer i ett projekt.** Ligger det en `Orbit.toml` bredvid programmet eller en mapp upp
 så hämtar `use heroes` filen `heroes.or` bredvid programmet. Det andra filer får använda märks
 `public`. Det projektet kallar något går före det en orb kallar likadant, och en fil får inte
