@@ -152,6 +152,9 @@ else
     judge "own top" "$work/own_top.txt" "top:"
     grep -q "hears that it closes" "$work/own_top.txt" || { echo "  own top: FAIL it closed without telling the program"; fail=1; }
     case "$(uname -s)" in MINGW* | MSYS*) grep -q "its own, and maximised" "$work/own_top.txt" || { echo "  own top: FAIL Windows did not maximise it"; fail=1; };; esac
+    build windows || exit 1
+    limit 60 "$work/windows" > "$work/windows.txt" 2>&1
+    judge windows "$work/windows.txt" "windows:"
     # A card that is lost: the program begins anew.
     real="$(ldconfig -p 2>/dev/null | sed -n 's/.*libvulkan\.so\.1 .*=> //p' | head -1)"
     if [ "$(uname -s)" = Linux ] && [ -n "$real" ]; then
@@ -172,7 +175,11 @@ if [ "$(uname -s)" = Linux ] && [ -n "${DISPLAY:-}" ] && [ -n "$real" ] && asked
     cc -shared -fPIC -o "$work/slow/libvulkan.so.1" tests/screen/slow_card.c || exit 1
     limit 100 "$work/slow_start" > /dev/null 2>&1
     REAL_VULKAN="$real" LD_LIBRARY_PATH="$PWD/$work/slow" limit 100 "$work/slow_start" > "$work/slow_start.txt" 2>&1
-    judge "slow start" "$work/slow_start.txt" "slow start: moved"
+    grep -v "a shader" "$work/slow_start.txt" > "$work/slow_said.txt"
+    judge "slow start" "$work/slow_said.txt" "slow start: moved"
+    # A look says what it is for, and the start waits for no other sort of it: 82 are made, and 179 when all sorts are.
+    made="$(grep -c "a shader" "$work/slow_start.txt")"
+    [ "$made" -le 110 ] || { echo "  slow start: FAIL $made shaders were made before the game was there, and 82 is enough"; fail=1; }
 fi
 
 # A window goes as fast as it is told, and nearly not at all while another covers it. Without a desktop both open in the same corner.

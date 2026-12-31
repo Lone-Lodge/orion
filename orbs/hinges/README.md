@@ -19,7 +19,7 @@ A game that steps its own world asks for the same thing:
 
 ```orion
 was = s
-s = swing_on(was, off, 1.1, dt)                     # `off`: where who comes is, from the foot of the doorway
+s = swing_door(was, off, 1.1, dt)                     # `off`: where who comes is, from the foot of the doorway
 leaf = swing_leaf(s, middle, turned, 1.1)           # where the leaf is now
 if swing_heard(was, s) > 0: ...                     # `hit_on("wood", n, hard)` in thuds
 ```
@@ -28,7 +28,7 @@ The leaf is in nobody's way while it is open: take its body out of the world as 
 
 | | |
 |---|---|
-| the door | `Swing` `swing_on` `swing_heard` |
+| the door | `DoorSwing` `swing_door` `swing_heard` |
 | its leaf | `SwingLeaf` `swing_leaf` |
 
 ## What it does not do
