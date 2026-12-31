@@ -6,6 +6,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **One ring for everything in the editor** - Space over a thing has what is done with it, and over the ground all there is to take. Write while it is open, and it is a search in its middle: Space, "wall", Enter, and the
+  wall is in the hand. F2, Ctrl F and Ctrl K open it too. W, E, R and Q choose between move, turn, size and all of them, Ctrl P plays and pauses, and the right button with W A S D flies. Only the scene, the values and the library stand there at first;
+  what is in the hand brings its own tool. `toolbelt` has the search for every game.
+- **A calmer editor** - a press on a thing only chooses it, and the ring comes with Space or the right button. The values lie over the picture while something is chosen, on the side where it is not and no taller than
+  they need, so the picture never jumps. The header has one button for the tools in place of five, Esc no longer shuts the editor, a copy stands beside what it was made from, and what a pen has drawn is chosen. Stop shows the whole world as it began, where it left an empty one.
 - **What one walks on remembers it** - the orb `tracks`: grass lies down where somebody goes and rises again, snow and sand keep the print of each foot
   until snow falls or a wave takes it, bushes and flowers give way and swing back, and trees are firm. It costs the card nothing before anybody has trodden.
   `scenery`, `turf`, `flora`, `woodland` and `adventure` know it, and in Bramblewick one leaves tracks on foot (P).
@@ -1181,6 +1186,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **No Menu button over a game** - nothing of the engine lies over a game in play. Escape opens the menu, or Start on a pad. Whoever plays with
+  fingers still has a small button.
 - **120 pictures a second where the screen shows them** - `render` gives up pixels, down to two thirds each way, for as many pictures as the screen shows, `aims` (120) at most.
   It was content with 60. Where nobody knows the screen's rate, as on Linux and in a page, all is as before. `window_screen_turns()` says it.
 - **A nearly empty scene costs the card less** - light that bounces is laid out a fourth as often once it has gone round and nothing changes, and a scene
