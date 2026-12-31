@@ -30,17 +30,15 @@ export ORION ORBS
 
 [ -x "$ORION" ] || { echo "no $ORION - bash tools/bootstrap.sh"; exit 1; }
 
-# shapes_of lib.or: its lines, in the file $NOW/<orb>.txt if there are any.
+# shapes_of file, any one of an orb: its lines, in the file $NOW/<orb>.txt if there are any.
 shapes_of() {
     local orb; orb="$(basename "$(dirname "$1")")"
-    # An orb compiled as the entry carries no OrbMark, so its OWN types come
-    # back with an empty orb field - which is exactly how they are told apart
-    # from the types of the orbs it uses.
+    # The last field is the orb a type is of: its own, and not those of the orbs it uses.
     "$ORION" "$1" symbols "$ORBS" 2>/dev/null | tr -d '\r' \
         | awk -v orb="$orb" -F'|' '
             # TYPE is a record, SUM is a sum type. CONST is a value and not
             # a shape, so it is not one of these.
-            /^TYPE |^SUM / && $NF == "" {
+            /^TYPE |^SUM / && $NF == orb {
                 split($1, head, " ")
                 printf "%s %s.%s %s\n", head[1], orb, head[2], $2
             }' \
@@ -51,7 +49,8 @@ export -f shapes_of
 
 export NOW="$ROOT/dist/.shapes"
 rm -rf "$NOW" "$NOW.was"; mkdir -p "$NOW" "$NOW.was"
-ls "$ORBS"/*/lib.or "$ROOT"/kits/*/lib.or 2>/dev/null \
+. "$ROOT/tools/orb_files.sh"
+for dir in "$ORBS"/*/ "$ROOT"/kits/*/; do orb_files "${dir%/}" | head -1; done \
     | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'shapes_of {}'
 types=$(cat "$NOW"/*.txt | wc -l | tr -d ' ')
 

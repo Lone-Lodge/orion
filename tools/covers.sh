@@ -16,12 +16,13 @@
 # quarter of an hour on four cores, so it is nobody's gate.
 set -eu
 
-# A place is named by its file in the tree, wherever the gate stood. `orbit test` builds a copy
-# that lies beside the orb, with the tests' own call after it.
-named() { sed -E 's#^.*/((orbs|kits)/[^/]*)/(lib|__tests_[^/]*)\.or:#\1/lib.or:#; s#^.*/(tools/orbit\.or:)#\1#'; }
+# A place is named by its file in the tree, wherever the gate stood. What `orbit test` lays beside
+# an orb to ask its tests is no part of it.
+cd "$(dirname "$0")/.."
+. tools/orb_files.sh
+named() { sed -E 's#^.*/((orbs|kits)/[^/]*/[^/]*\.or:)#\1#; s#^.*/(tools/orbit\.or:)#\1#' | grep -v '/__tests_'; }
 if [ "${1:-}" = --names ]; then named; exit; fi
 
-cd "$(dirname "$0")/.."
 ROOT="$PWD" HOME_OF="$PWD/dist/.covers" TREE="$PWD/dist/.covers/tree"
 [ -x dist/orion.exe ] && [ -x dist/orbit.exe ] || { echo "build first: bash tools/bootstrap.sh"; exit 1; }
 ulimit -s unlimited 2>/dev/null || ulimit -s 65500 2>/dev/null || true
@@ -123,8 +124,8 @@ mkdir -p "$HOME_OF/places"; rm -f "$HOME_OF"/places/*
 # An orb alone: what it says of the orbs it uses, they say themselves.
 places() {
     dist/orion.exe "$1" places orbs kits 2>/dev/null | grep -E '^(IN|AT) ' | awk -v at="$1:" '
-        /^IN / { mine = index($4, at) == 1 } mine' > "$HOME_OF/places/$(echo "$1" | tr / _)"
+        /^IN / { mine = index($4, at) == 1 } mine' > "$HOME_OF/places/$(echo "$1" | tr / +)"
 }
 export -f places
-ls orbs/*/lib.or kits/*/lib.or tools/orbit.or | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'places {}'
+{ for dir in orbs/*/ kits/*/; do orb_files "${dir%/}"; done; echo tools/orbit.or; } | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'places {}'
 [ ! -f tools/covers.or ] || dist/orbit.exe run tools/covers.or

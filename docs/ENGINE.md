@@ -153,7 +153,7 @@ system comfort_settings(it: Comfort) -> list of Setting:
 `name` is the field that is changed, so a name that leads nowhere does not build. `group` is the category, and after a `/` a heading
 in it: one that is not there comes by being said. `also` shows the same one in a second place, and `rests: true` one that means nothing just now. Besides `a_level` and `a_switch` there is
 `one_of(["Near", "Far"], it.far)` and `a_text_of(it.name)`. Any system reads the singleton as usual. It is for how a game is seen, heard and
-steered: a rule that one could cheat with belongs to the game. An orb brings its own in `systems.or`, as `adventure` has them for the mouse and the camera.
+steered: a rule that one could cheat with belongs to the game. An orb brings its own in a file that begins `with engine`, as `adventure` has them for the mouse and the camera.
 
 The engine's own rows are there without a word: the picture, its light one by one, every group that a sound is played in (`play(.., group: "music")`), and less
 shaking and flashes for a game whose camera shakes or whose sky has lightning. What else shakes or flashes asks [`gentle`](../orbs/gentle/README.md) how much is wanted.
@@ -172,7 +172,7 @@ grass, effects and textures, each only in a game that has such a thing. `game.co
 
 What is in `actions` and `modes` is there too, under Controls, each mode under a heading of its own: one presses the row and then the key.
 
-**What the game says itself** goes before what `start.or` says. All of it can be left out:
+**What the game says itself** goes before what `engine` says. All of it can be left out:
 
 | | |
 |---|---|
@@ -201,11 +201,11 @@ steps: `edit g = new_game()`, `spawn_now(edit g, Entity{life: some(10)})`, `step
 a file's systems, `component gold: number only owner` is left out of what `known_to` gives others, `only server` of all it gives,
 and `on server` after a system keeps it there.
 
-An orb or a kit can bring components and systems of its own, in a `systems.or` beside its `lib.or`. A line of `use` is all:
+An orb or a kit can bring components and systems of its own, in a file in its folder that begins `with engine`, whatever it is called. A line of `use` is all:
 
 | | what it brings |
 |---|---|
-| [`adventure`](../orbs/adventure) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own, or `walk_on_land` with [`outdoors`](../orbs/outdoors) for ice, water, trunks and steps; `lets_through` and `layer` say who goes through what; `door`, that opens for who comes, and `loose`, what is shoved, carried and thrown |
+| [`adventure`](../orbs/adventure) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own, or `walk_on_land` with [`outdoors`](../orbs/weather) for ice, water, trunks and steps; `lets_through` and `layer` say who goes through what; `door`, that opens for who comes, and `loose`, what is shoved, carried and thrown |
 | [`ability`](../orbs/ability) | `states` and `team`: health, damage, states and abilities by the `.rules` beside the program |
 | [`mind`](../orbs/mind) | `mind`: figures that see, remember, choose and act, by the `.minds`; takes in `ability` and `path` |
 | [`character`](../orbs/character) | `character = 1.75`: somebody on two legs who goes where the thing goes, whoever moves it, on feet that do not slide; `ragdoll = 8` lets the body fall when the thing is destroyed |
@@ -215,7 +215,7 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | [`dialogue`](../orbs/dialogue) | `talks`: somebody to talk with, by the `.talks` |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`terrace`](../kits/terrace) | stone with grass on it in any size, ramps, gates, arches, and hills far off |
-| [`garden`](../orbs/garden) | `plant` in the scene grows |
+| [`garden`](../orbs/foliage) | `plant` in the scene grows |
 | [`effects`](../orbs/effects) | `effect` in the scene burns, smokes or sprays |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |
 | [`tiles`](../orbs/tiles) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |

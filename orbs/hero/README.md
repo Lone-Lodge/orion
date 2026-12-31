@@ -2,7 +2,7 @@
 
 A figure that somebody steers. It walks, runs, jumps, climbs, comes up over edges, swims
 and dives, rides lifts, and lifts, carries and throws what is loose. It is one of the figures of
-[`motion`](../motion), among bodies of [`physics`](../physics).
+[`motion`](../motion/docs/motion.md), among bodies of [`physics`](../physics).
 
 ```orion
 type Game: who: World, bodies: Column<Body>, space: Space, crowd: Crowd, heroes: Column<Hero>
@@ -46,7 +46,7 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
   [`physics`](../physics) too. Hands and feet take hold of the edges that stand out from it and that the arms reach, with the fingers over them. `way` climbs, `jump` leaps
   upwards or away, and `grab` lets go.
 - **It swims** where the water is too deep to stand in. `water_over` says how high the water is
-  where it is, in each step where there are waves: [`sea`](../sea) answers that with `sea_high`.
+  where it is, in each step where there are waves: [`sea`](../water/docs/sea.md) answers that with `sea_high`.
   `jump` is up and `grab` is down for as long as they are held, and `way` may point there as well. It
   wades slowly where it is shallow, finds its feet by itself, and comes up on a quay or a boat.
 - **It weighs something.** It gathers itself for a jump, and lands softer or deeper by how fast it
@@ -55,7 +55,7 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 - **`grab`** lifts the nearest loose thing before it, up to `strength` kilos, and puts it down
   again. What is heavy makes it slow. The load is a body all the while: it stops at walls,
   and is dropped when it gets stuck. **`throws`** throws it where `aim` says, a ball far and a crate less.
-- **It falls only when the game says so**, with `fall` in [`motion`](../motion): it drops what it holds, and gets
+- **It falls only when the game says so**, with `fall` in [`motion`](../motion/docs/motion.md): it drops what it holds, and gets
   up again by itself. A hit makes it stagger, and a landing from high up goes deep in its knees. With `falls = true` a
   hard hit, and a landing faster than `hurts_at`, throw it over as they do everybody else.
 - **`rides`** is for when somebody else moves it, as [`ride`](../ride) does on a horse: it is left

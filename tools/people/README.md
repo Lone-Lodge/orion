@@ -2,7 +2,7 @@
 
 Makes the movements of real people out of recordings from Carnegie Mellon University:
 
-- `people.moves`, how one stands, walks and runs: `people_habits()` in [`mimic`](../../orbs/mimic),
+- `people.moves`, how one stands, walks and runs: `people_habits()` in [`mimic`](../../orbs/motion),
 - `people.acts`, what one does when told to: `people_who_act()` there,
 - `crowd.acts`, for many at once: each is done at one place and ends as it begins, so that it can go round,
 - `jumps.acts`, how one leaps and lands, which [`tools/moves`](../moves) puts into [`motion`](../../orbs/motion).

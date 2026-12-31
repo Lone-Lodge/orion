@@ -4517,7 +4517,7 @@ const char *folder_files(const char *folder) { (void)folder; return orion_text_e
 const char *folder_beside(const char *name) { (void)name; return orion_text_empty(); }
 const char *given_next(void) { return save_fetch(host_given_size()); }
 /* A browser reads a .jpg ten times as fast as a page's program can. Nothing where it cannot,
- * and then orbs/jpg reads it. */
+ * and then orbs/images reads it. */
 void *jpg_by_browser(const char *bytes, long long width, long long height) {
     if (width * height > 1 << 26) return orion_list_make_shaped(0, SHAPE_U32); /* a broken file may say any size */
     void *list = orion_list_make_shaped(width * height, SHAPE_U32);
