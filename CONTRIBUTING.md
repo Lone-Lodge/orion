@@ -106,6 +106,14 @@ raised, and `bash tools/cl.sh news` shows what will stand there.
 
 `bash tools/cl.sh merge 494` checks the words, writes the commit and merges. Use it and not the button.
 
+In a private repository GitHub's machines cost money, and stand still by themselves. Then the same is asked here:
+
+| When | What |
+|---|---|
+| before a merge | `bash tools/prove.sh` on Linux, in place of `gates.sh --touched`. `cl.sh merge` refuses without it |
+| once a day | `bash tools/prove.sh dev all` on Linux, `bash tools/prove.sh dev` on Windows. Red holds back all but the mend |
+| before a release | every gate on GitHub, by the pull request to `main`; the Mac by hand, under Actions |
+
 `main` only moves for a release, and only by the maintainer.
 
 What gets merged: one thing at a time, small enough to read in a sitting, with

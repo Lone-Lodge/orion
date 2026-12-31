@@ -5,19 +5,30 @@
 # more goes in on top of it: `quick` asks this for each pull request, and only one whose title
 # says "!Update Mend dev", or with the tag #Undo, passes while it is red. Macs are not asked, there may be none,
 # and a run that still goes on is read as soon as both systems have an answer, or one is red.
+# In a private repository no such run is made: there it is what `tools/prove.sh dev` said last on each system.
 # Needs `gh` and GITHUB_REPOSITORY, as on a runner.
 set -u
+red() {
+    echo "dev is RED: $1"
+    case "$title" in "!Update Mend dev"*|"!Update CL-"*" Mend dev"*) echo "this one mends it"; exit 0 ;; esac
+    bash "$(dirname "$0")/cl.sh" tags "$text" | grep -q '^#Undo CL-' && { echo "this one takes something back"; exit 0; }
+    echo "Mend it, or take back what broke it, in a pull request whose title begins with \"!Update Mend dev\" or that has the tag #Undo."
+    exit 1
+}
+title="${1:-}" text="${2:-}"
+if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true ]; then
+    said="$(bash "$(dirname "$0")/prove.sh" said | grep '^Gates on ')"
+    case "$said" in *": red at "*) red "$(printf '%s\n' "$said" | grep -m 1 ': red at ')" ;; esac
+    echo "${said:-no gates have been run on dev yet}"
+    exit 0
+fi
 runs="repos/$GITHUB_REPOSITORY/actions/workflows/green.yml/runs?branch=dev&event=push&per_page=20"
 for run in $(gh api "$runs" --jq '.workflow_runs[].id'); do
     said="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" --jq '.jobs[] | select(.name | test("whole on (Linux|Windows)$")) | .conclusion // "none yet"' | tr '\n' ' ')"
     case "$said" in
         "success success ") echo "dev is green: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"; exit 0 ;;
         *failure*)
-            echo "dev is RED: https://github.com/$GITHUB_REPOSITORY/actions/runs/$run"
-            case "${1:-}" in "!Update Mend dev"*|"!Update CL-"*" Mend dev"*) echo "this one mends it"; exit 0 ;; esac
-            bash "$(dirname "$0")/cl.sh" tags "${2:-}" | grep -q '^#Undo CL-' && { echo "this one takes something back"; exit 0; }
-            echo "Mend it, or take back what broke it, in a pull request whose title begins with \"!Update Mend dev\" or that has the tag #Undo."
-            exit 1 ;;
+            red "https://github.com/$GITHUB_REPOSITORY/actions/runs/$run" ;;
     esac
     # Cut short, or not there yet: the one before it knows.
 done

@@ -13,7 +13,7 @@
 #   bash tools/cl.sh check "title" "text"   # is it written so, and is the version what its tag says?
 #   bash tools/cl.sh tags "text"            # its tags, one on each line
 #   bash tools/cl.sh message 494            # the words it would go in with
-#   bash tools/cl.sh merge 494              # in it goes, when GitHub's checks are green
+#   bash tools/cl.sh merge 494              # in it goes, when GitHub's checks are green, or those of tools/prove.sh in a private repository
 #   bash tools/cl.sh undo 494               # takes it back, in the files here
 #   bash tools/cl.sh news                   # what is in since the changelog was last written
 #   bash tools/cl.sh version minor          # raises the version and writes the news in the changelog
@@ -74,6 +74,16 @@ check() {
     echo "cl: ok"
 }
 
+# GitHub holds a merge back in an open repository. In a private one it may not, so it is done here.
+proved() {
+    local need="bash tools/prove.sh" said
+    [ "$(gh api "repos/$REPO" --jq .private)" = true ] || return 0
+    said="$(printf '%s\n' "$3" | grep "^Gates on Linux: green at $1, ")"
+    ! tags "$3" | grep -qx '#Slow' || { need="$need all"; said="$(printf '%s\n' "$said" | grep ', every gate, ')"; }
+    [ -n "$said" ] || die "its text has no \"Gates on Linux: green\" for ${1:0:8}: $need"
+    GITHUB_REPOSITORY="$REPO" bash tools/dev_is_green.sh "$2" "$3" || exit 1
+}
+
 asked() { gh api "repos/$REPO/pulls/$1" --jq "$2"; }
 
 message() {
@@ -88,6 +98,7 @@ message() {
 merge() {
     local words sha title text
     title="$(asked "$1" .title)" && text="$(asked "$1" '.body // ""')" && sha="$(asked "$1" .head.sha)" || die "no pull request $1"
+    proved "$sha" "$title" "$text"
     git fetch -q origin dev "$sha" || die "cannot fetch pull request $1"
     # The version is read in what the pull request holds, and not in what lies here.
     local room; room="$(mktemp -d)"
