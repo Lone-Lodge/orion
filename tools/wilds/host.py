@@ -217,8 +217,8 @@ def with_hands(f, size=1., deep=.02):
 def wanderer(library):
     """A wise one from the woods: a mantle of thick fur over leather and wool, with small things that hang from the belt."""
     k = 1 / .725
-    where = {a: (x, y * k, z) for a, (x, y, z) in {"hips": (0, .425, .030), "waist": (0, .47, .030), "belly": (0, .52, .030), "chest": (0, .58, .025), "neck": (0, .70, .012), "head": (0, .745, .022), "shoulder": (.020, .685, .012), "arm": (.105, .665, .012), "fore": (.165, .575, .012),
-             "hand": (.210, .505, .040), "grip": (.232, .485, .055), "curl": (.245, .478, .062), "thigh": (.052, .41, .025), "shin": (.060, .22, .018), "foot": (.066, .045, .005), "toes": (.078, .012, .070)}.items()}
+    where = {a: (x, y * k, z) for a, (x, y, z) in {"hips": (0, .425, .030), "waist": (0, .47, .030), "belly": (0, .52, .030), "chest": (0, .58, .025), "neck": (0, .70, .012), "head": (0, .745, .022), "shoulder": (.020, .685, .012), "arm": (.105, .665, .012), "fore": (.165, .575, .004),
+             "hand": (.224, .484, .0), "grip": (.244, .4695, .003), "curl": (.259, .458, .006), "thigh": (.052, .41, .025), "shin": (.060, .22, .018), "foot": (.066, .045, .005), "toes": (.078, .012, .070)}.items()}
     where = {a: (x * k, y, z * k) for a, (x, y, z) in where.items()}
     return with_hands(headless(of_found(library, "druid", 1.47, where, in_use(.7, .95), 0, without=("Staff",), beside=("Head",)), "Head", 1.30))
 
@@ -256,19 +256,22 @@ def hulk(library):
         lines = step(.80, .93, np.sin(P[:, 1] * 38 + 5 * uneven(P, 3) + 2.5 * np.abs(P[:, 0]) * 6)) * step(.42, .58, uneven(P + 3, 4)); ash = step(.45, .75, uneven(P, 6, 4))
         hide = grey * mix(np.array([1.25, 1.10, 1.06]), np.array([2.5, 2.6, 2.7]), ash); hide = mix(hide, np.array([.028, .022, .024]), lines * .8)
         mud = np.clip(step(.80, .05, P[:, 1]) * (.3 + uneven(P, 8)), 0, .8)
-        return mix(np.where(iron, dulled(c, .4, .8), hide), np.array([.13, .10, .075]), mud), np.where(iron[:, 0], np.clip(rough + .1, .4, 1), .66 - .12 * (1 - ash)), metal * iron[:, 0], glow
+        return mix(np.where(iron, dulled(c, .4, .8), hide), np.array([.13, .10, .075]), mud), np.where(iron[:, 0], np.clip(rough + .1, .4, 1), .84 - .10 * (1 - ash)), metal * iron[:, 0], glow
     f = of_found(library, "heavy", tall, where, change, 0, without=("Icos", "material_0"), as_bound=True)
     fur = Found(f"{FOUND}/figures/druid.glb", .62, only=("Fur",)); fur.v = fur.v * [1.12, 1., 1.25] + f.here[INDEX["chest"]] + [0, -.16, .045]
     holds = held_by(fur.v, fur.t, NAMES, f.here, ends_of(f), f.wide)[0]; holds[:, [i for i, n in enumerate(NAMES) if n[:-2] in ("fore", "hand", "grip", "curl")]] = 0
     holds[:, INDEX["chest"]] += .6; holds /= holds.sum(1, keepdims=True); f.pieces.append(Piece(fur, holds, in_use(.4, .55)))
     b = f.pieces[0].f; face = b.v[b.t]; b.keeps(~((face[..., 1].min(1) > f.here[INDEX["head"]][1] - .02) & (face[..., 2].min(1) > f.here[INDEX["head"]][2] + .06)))
-    mask(f, "oxskull", .78, [0, .050, .150], -.22, (1.35, 1.24, 1.04), (1., .30, .05), [(.105, .110, .120)], .024)
+    mask(f, "oxskull", .78, [0, .050, .150], -.22, (1.35, 1.24, 1.04), (.80, .085, .008), [(.116, .112, .138)], .027)
     # The trunk: thick at its far end, with what is left of its branches, and iron round it.
     g = f.at("grip_r") + [0, -.045, 0]; f.moss, r = .05, f.r
-    f.add("bark", .012, [("hand_r", g + [0, 0, z], w, w * .94) for z, w in ((-.42, .050), (-.15, .043), (.15, .048), (.55, .072), (.95, .105), (1.30, .128), (1.55, .120), (1.66, .085))])
+    f.add("bark", .012, [("hand_r", g + [0, 0, z], w, w * .94) for z, w in ((-.42, .050), (-.15, .043), (.15, .048), (.55, .072), (.95, .105), (1.30, .128), (1.50, .124), (1.60, .108), (1.63, .060))])
     for i in range(9):
         a = i * 2.4; out = np.array([np.cos(a), np.sin(a), .5]); z = .62 + i * .11; branch(f, "hand_r", g + out * [.07, .07, 0] + [0, 0, z], out, .10 + .09 * r.random(), .020, 0)
-    for z, w in ((.42, .066), (1.12, .121), (1.42, .131)): f.add("rough", .001, [("hand_r", g + [0, 0, z - .022], w, w), ("hand_r", g + [0, 0, z + .022], w, w)])
+    # The end is broken off, in splinters.
+    for i in range(7):
+        a = i * .9 + .4; e = np.array([np.cos(a), np.sin(a), 0]) * (.030 + .045 * r.random()); f.add("bark", .004, [("hand_r", g + e + [0, 0, 1.52], .030, .024), ("hand_r", g + e * 1.1 + [0, 0, 1.64 + .12 * r.random()], .007, .006)])
+    for z, w in ((.42, .066), (1.12, .121), (1.42, .131)): f.add("worn", .001, [("hand_r", g + [0, 0, z - .022], w, w), ("hand_r", g + [0, 0, z + .022], w, w)])
     return f
 
 
@@ -279,7 +282,7 @@ def lope(library):
 
     def change(P, of, c, rough, metal, glow):
         grey = c.mean(1, keepdims=True); wet = step(.44, .70, uneven(P, 7, 4)); far = np.abs(P[:, 0]); burnt = np.clip(step(.62, 1.05, far) + step(.50, .10, P[:, 1]), 0, 1)
-        hide = grey * mix(np.array([.70, .68, .69]), np.array([.32, .28, .29]), wet); return mix(hide, np.array([.022, .018, .018]), burnt * .88), .58 - .20 * wet, metal * 0, glow
+        hide = grey * mix(np.array([.70, .68, .69]), np.array([.32, .28, .29]), wet); return mix(hide, np.array([.022, .018, .018]), burnt * .88), .74 - .22 * wet, metal * 0, glow
     f = of_found(library, "crooked", 2.05, where, change, 15000, without=("Icos",), as_bound=True, upside_down=True)
     # What is behind the skull is small, so that the skull is all of his head.
     b = f.pieces[0].f; top = f.here[INDEX["head"]]; high = step(-.06, .04, b.v[:, 1] - top[1])[:, None]; b.v = b.v * (1 - high) + (top + (b.v - top) * [.62, .55, .62]) * high
