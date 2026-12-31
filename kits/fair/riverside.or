@@ -1,0 +1,561 @@
+# riverside - a town of logs on high walls on both sides of a river in winter, with a quay by the water, stairs up from it, a bridge and gabled houses beyond.
+#
+#   Riverside  riverside       builds it, after `fair_materials`, `vale_materials`, `bulwark_materials` and `town_materials`
+#   river_materials            the stone of its walls
+#   river_high  in_river       how high one stands there, and where the water is
+#   river_water                how high the water stands
+#
+# Its own frame: the river comes from ahead, z, and runs towards one; the streets lie at 0 and the quay is on the left.
+
+use material
+use math
+use render
+use shape
+use throng (CrowdSpot)
+
+public river_water = -5.0
+river_bed = -6.4
+quay_at = -4.45
+
+# Half as wide as the river, where the walls stand, and where the quay ends at the left.
+river_half = 7.0
+quay_wall = -11.4
+# The bridge is between these two, and the river turns off to the right beyond the second.
+bridge_from = 22.0
+bridge_to = 27.0
+turn_from = 31.0
+turn_to = 43.0
+river_ends = -62.0
+stairs_low = 7.5
+stairs_top = 19.5
+stairs_out = -8.7
+
+# All there is of it. `lamps` are lanterns, and `smokes` the tops of the chimneys.
+public type Riverside: copies: list of Copies, spots: list of CrowdSpot, lamps: list of Vec3, smokes: list of Vec3
+
+# Whether there is water, or would be but for the bridge over it.
+public define in_river(x: f32, z: f32) -> truth:
+    example in_river(0, 0)
+    example not in_river(-20, 0)
+    if z > turn_to or z < river_ends - 60: return false
+    if x > river_half: return z > turn_from
+    x > (if z < stairs_top and z > -34 then stairs_out else 0 - river_half)
+
+# How high the bridge is so far across.
+define bridge_high(x: f32) -> f32: 1.3 * (1 - min(abs(x) / 9.5, 1) * min(abs(x) / 9.5, 1))
+
+# How high one stands there: 0 in the streets, lower on the quay and its stairs, and the bed of the river where there is water.
+public define river_high(x: f32, z: f32) -> f32:
+    example river_high(-20, 0) is 0
+    example river_high(-10, 0) < -4
+    if z > bridge_from and z < bridge_to and abs(x) < 9.5: return bridge_high(x)
+    if x > quay_wall and x < stairs_out and z > -34 and z < stairs_top:
+        return if z < stairs_low then quay_at else quay_at * (1 - (z - stairs_low) / (stairs_top - stairs_low))
+    if in_river(x, z) then river_bed else 0
+
+# --- What it is made of ---
+
+# Stones of the field as they were found, laid without a line, dark where the lime has washed out.
+define rubble(at: Vec2) -> Grain:
+    s = stones(bent(at, 5, 0.03), 5.5, 0.85, 0.16)
+    fine = grit(at, 150)
+    pits = clouds(at, 30)
+    dome = 1 - pow(1 - clamp(s.edge * 13, 0, 1), 2.6)
+    own = shades(s.chance * 0.75 + pits * 0.25, vec3(0.105, 0.105, 0.115), vec3(0.2, 0.185, 0.17), vec3(0.33, 0.29, 0.24))
+    lies = grain(scale(own, (0.7 + 0.4 * fine) * (0.55 + 0.5 * dome)), dome * 0.06 + pits * 0.016 + fine * 0.003, 0.8)
+    joint = grain(scale(vec3(0.075, 0.07, 0.06), 0.6 + 0.5 * fine), pits * 0.008, 0.95)
+    over(joint, lies, soft_step(0.05, 0.22, dome))
+
+define make_rubble(i: number, edit out: list of Grain, sheet: Swatch): out[i] = rubble(spot_of(i, sheet))
+
+# To put after `fair_materials`, which has the snow, and `vale_materials`, which has the moss.
+# no example: needs a graphics card - proven by games/darkwood
+public define river_materials(snow: f32 = 1) -> list of Source:
+    [
+        recipe("rubble", shader_of(make_rubble), 2.6, varied: 0.35),
+        layered("mossy rubble", "rubble", "moss", Cover{..cover_all, amount: 0.42, up: 0.1, patchy: 1.5, hollow: 0.8, edge: 0.16}),
+        layered("river wall", "mossy rubble", "snow", Cover{..cover_all, amount: 0.34 * snow, up: 0.72, patchy: 1.2, hollow: 0.5, edge: 0.12})
+    ]
+
+# --- Logs ---
+
+# A round log from `a` to `b`, which lie level: along x or along z.
+define log(edit s: Site, a: Vec3, b: Vec3, thick: f32):
+    along = abs(b.x - a.x) > abs(b.z - a.z)
+    r = thick / 2
+    q = if along then quat_about(vec3(0, 0, 1), 0 - half_turn / 2) else quat_about(vec3(1, 0, 0), half_turn / 2)
+    name = if along then along_x(s, "timber") else along_z(s, "timber")
+    round_thing(edit s, name, a, [vec2(0, 0), vec2(r * 0.9, 0), vec2(r, 0.05), vec2(r * between(edit s, 0.9, 1), distance(a, b) - 0.05), vec2(r * 0.9, distance(a, b)), vec2(0, distance(a, b))], 8, q)
+
+# The walls of one floor: logs that lie on each other and go past each other in the corners.
+define log_walls(edit s: Site, wide: f32, back: f32, front: f32, y: f32, high: f32):
+    thick = 0.3
+    rows = to_whole(high / 0.27 + 0.5)
+    step = high / rows
+    block(edit s, "dark", vec3(0, y + high / 2, (front + back) / 2), vec3(wide - 0.16, high, front - back - 0.16))
+    loop k in 0 until rows:
+        past = 0.3 + between(edit s, -0.08, 0.1)
+        up = y + (k + 0.5) * step
+        loop z in [front, back]: log(edit s, vec3(0 - wide / 2 - past, up, z), vec3(wide / 2 + past, up, z), thick)
+        loop side in [-1.0, 1.0]: log(edit s, vec3(side * wide / 2, up + step / 2, back - past), vec3(side * wide / 2, up + step / 2, front + past), thick)
+
+# A gallery that sticks out along the front: carved posts, a rail with a board under it, and struts that carry it.
+define gallery(edit s: Site, wide: f32, z: f32, y: f32, high: f32, paint: text):
+    out = 1.15
+    boards = to_whole(wide / 0.3)
+    loop i in 0 until boards: block(edit s, along_z(s, "boards"), vec3((i + 0.5) * wide / boards - wide / 2, y, z + out / 2), vec3(wide / boards * 0.95, 0.07, out + 0.1))
+    bays = max(to_whole(wide / 1.5 + 0.5), 2)
+    loop i in 0 to bays:
+        x = (i / bays - 0.5) * (wide - 0.24)
+        carved_post(edit s, paint, vec3(x, y, z + out), high, 0.2)
+        beam(edit s, along_z(s, "timber"), vec3(x, y - 0.12, z - 0.3), vec3(x, y - 0.12, z + out + 0.22), 0.2)
+        # The strut is cut in a bow.
+        loop k in 0 until 3:
+            bow = (t: f32) -> Vec3: vec3(x, y - 1.2 + 1.05 * sqrt(t), z + 0.1 + (out - 0.1) * t * t)
+            beam(edit s, "timber down", bow(k / 3), bow((k + 1) / 3), 0.14)
+        if i < bays:
+            wide_bay = (wide - 0.24) / bays
+            middle = x + wide_bay / 2
+            loop k in 0 until 6: block(edit s, "{paint} down", vec3(x + (k + 0.5) * wide_bay / 6, y + 0.48, z + out), vec3(wide_bay / 6 * 0.8, 0.8, 0.035))
+            block(edit s, along_x(s, paint), vec3(middle, y + high - 0.12, z + out), vec3(wide_bay, 0.24, 0.06))
+            loop side in [-1.0, 1.0]: block(edit s, along_x(s, paint), vec3(middle + side * wide_bay * 0.33, y + high - 0.32, z + out), vec3(wide_bay * 0.34, 0.2, 0.05), quat_about(vec3(0, 0, 1), side * -0.7))
+    loop level in [0.06, 0.94]: block(edit s, along_x(s, paint), vec3(0, y + level, z + out), vec3(wide, 0.09, 0.14))
+    block(edit s, "snow", vec3(0, y + 1.02, z + out), vec3(wide - 0.1, 0.08, 0.17))
+
+# --- Snow and ice ---
+
+# Snow that has lain on one side of a roof all winter: thick at the eaves, gone in rags where it has slid off.
+define roof_snow(edit s: Site, middle: Vec3, long: f32, wide: f32, rise: f32, turned: truth, out: f32):
+    q = if turned then level_turn(half_turn / 2) else quat_none()
+    down = 1 + out / (wide / 2)
+    seed = between(edit s, 0, 90)
+    along = max(to_whole(long / 0.45), 4)
+    rows = 9
+    all_long = long + out * 1.3
+    loop side in [1.0, -1.0]:
+        thick = (i: f32, k: f32) -> f32:
+            at_end = min(min(i, along - i) * 1.4, 1)
+            lies = noise(vec3(i * 0.33 + seed, k * 0.42, side * 3 + seed))
+            clamp((lies - 0.3) * 2.6, 0, 1) * (0.1 + 0.17 * k / rows) * at_end * (if k < 0.5 then 0.5 else 1)
+        p = (i: f32, k: f32) -> Vec3:
+            flat = on_roof(all_long, wide, rise, side, (i / along - 0.5) * all_long, min(k / rows, 1) * down, 0)
+            add(flat, vec3(0, thick(i, k) * 1.3 - 0.07 + 0.13 * max(k / rows - 0.75, 0) * 4, side * (if k > rows - 0.5 then 0.12 else 0)))
+        edit m = new_mesh()
+        loop i in 0 to along:
+            loop k in 0 to rows:
+                facing = norm(cross(scale(sub(p(i, k + 0.4), p(i, k - 0.4)), side), sub(p(i + 0.4, k), p(i - 0.4, k))))
+                m.corners = append(m.corners, Corner{at: p(i, k), facing: if facing.y < 0 then scale(facing, -1) else facing, on: vec2(0, 0)})
+            # Its edge over the eaves.
+            low = p(i, rows)
+            m.corners = append(m.corners, Corner{at: sub(low, vec3(0, thick(i, rows) * 1.5 + 0.05, side * 0.08)), facing: vec3(0, 0, side), on: vec2(0, 0)})
+        loop i in 0 until along:
+            loop k in 0 to rows:
+                a = i * (rows + 2) + k
+                b = a + rows + 2
+                m.faces = m.faces + (if side > 0 then [Face{a: a, b: a + 1, c: b}, Face{a: b, b: a + 1, c: b + 1}] else [Face{a: a, b: b, c: a + 1}, Face{a: b, b: b + 1, c: a + 1}])
+        lay(edit s, m, "snow", middle, q)
+
+# Icicles from `a` to `b`, in bunches where the water runs down.
+define icicles(edit s: Site, a: Vec3, b: Vec3, longest: f32):
+    many = to_whole(distance(a, b) / 0.13)
+    push = between(edit s, 0, 60)
+    loop i in 0 until many:
+        long = longest * (0.15 + chance(edit s)) * clamp(noise(vec3(i * 0.19 + push, push, 0)) * 2.4 - 0.75, 0, 1)
+        if long < 0.07: continue
+        round_thing(edit s, "ice", add(mix(a, b, (i + 0.5) / many), vec3(0, 0 - long, between(edit s, -0.04, 0.04))), [vec2(0.002, 0), vec2(0.012 + long * 0.02, long * 0.7), vec2(0.02 + long * 0.035, long)], 5)
+
+# --- Houses of logs ---
+
+# A house of logs with its gable to the river, which is towards its z: floors that stick out over each other, a gallery, and a steep roof far out over it.
+define log_house(edit s: Site, wide: f32, deep: f32, floors: number, paint: text, boarded: truth, across: truth, edit smokes: list of Vec3):
+    back = 0 - deep / 2
+    edit front = deep / 2
+    edit y: f32 = 0
+    loop f in 0 until floors:
+        high: f32 = if f is 0 then 2.6 else 2.45
+        if boarded and f > 0:
+            block(edit s, "boards", vec3(0, y + high / 2, (front + back) / 2), vec3(wide, high, front - back))
+            planks = to_whole(wide / 0.24)
+            loop i in 0 until planks: block(edit s, "{paint} down", vec3((i + 0.5) * wide / planks - wide / 2, y + high / 2, front + 0.02), vec3(wide / planks * 0.95, high, 0.06))
+            loop level in [0.08, high - 0.06]: beam(edit s, along_x(s, "timber"), vec3(0 - wide / 2 - 0.1, y + level, front + 0.06), vec3(wide / 2 + 0.1, y + level, front + 0.06), 0.2)
+        else: log_walls(edit s, wide, back, front, y, high)
+        # Windows in a row, or in pairs with shutters.
+        many = max(to_whole(wide / (if boarded then 1.15 else 2.1)), 2)
+        loop i in 0 until many:
+            pane(edit s, vec3(((i + 0.5) / many - 0.5) * wide * 0.92, y + 1.42, front + 0.17), if boarded then 0.62 else 0.78, 1.0, if boarded then "" else (if i % 2 is 0 then "teal" else "red"))
+            block(edit s, "snow", vec3(((i + 0.5) / many - 0.5) * wide * 0.92, y + 0.93, front + 0.27), vec3(0.95, 0.07, 0.16))
+        y += high
+        if f + 1 < floors:
+            # A gallery on one floor of them, and only the ends of the beams on the rest.
+            if f is (if across then 0 else floors - 2):
+                gallery(edit s, wide, front + 0.16, y, 2.2, if paint is "teal" then "red" else if across then "timber" else paint)
+                icicles(edit s, vec3(0 - wide / 2, y - 0.1, front + 1.3), vec3(wide / 2, y - 0.1, front + 1.3), 0.5)
+            else: loop i in 0 to to_whole(wide / 0.9): log(edit s, vec3((i / to_whole(wide / 0.9) - 0.5) * (wide - 0.3), y - 0.02, front - 0.4), vec3((i / to_whole(wide / 0.9) - 0.5) * (wide - 0.3), y - 0.02, front + 0.8), 0.24)
+            if f > 0: front += 0.45
+    if across:
+        side_roof(edit s, wide, back, front, y, paint, edit smokes)
+        return
+    # Steep, with its gable boarded and painted.
+    middle = vec3(0, y, (front + back) / 2)
+    span = front - back
+    rise = wide * 0.86
+    gable(edit s, "boards down", middle, span, wide - 0.04, rise, true)
+    slats = to_whole(wide / 0.26)
+    loop i in 0 until slats:
+        x = ((i + 0.5) / slats - 0.5) * wide
+        part = abs(x) / (wide / 2)
+        high = rise * (1 - part) - 0.16 * rise * part * (1 - part) - 0.22
+        if high > 0.1: block(edit s, "{paint} down", vec3(x, y + high / 2, front + 0.03), vec3(wide / slats * 0.93, high, 0.06))
+    pane(edit s, vec3(0, y + rise * 0.3, front + 0.09), 0.72, 0.95, "")
+    beam(edit s, along_x(s, "timber"), vec3(0 - wide / 2, y + 0.08, front + 0.1), vec3(wide / 2, y + 0.08, front + 0.1), 0.26)
+    out = 0.75
+    old_roof(edit s, "roof", middle, span + 0.8, wide, rise, true, out)
+    roof_snow(edit s, middle, span + 0.8, wide, rise, true, out)
+    # The boards along the gable, wide and carved, that cross over the ridge.
+    ahead = front + 0.98
+    loop side in [1.0, -1.0]:
+        loop k in 0 until 6:
+            edge = (t: f32) -> Vec3:
+                r = on_roof(span, wide, rise, 1, 0, t * (1 + out / (wide / 2)), 0)
+                vec3(side * r.z, y + r.y, ahead)
+            beam(edit s, "timber down", edge(k / 6), edge((k + 1) / 6), 0.3)
+            block(edit s, "{paint} down", sub(mix(edge(k / 6), edge((k + 1) / 6), 0.5), vec3(0, 0.26, 0.02)), vec3(0.26, 0.26, 0.07), quat_about(vec3(0, 0, 1), half_turn / 4))
+        beam(edit s, "timber down", vec3(0, y + rise - 0.1, ahead), vec3(side * 0.55, y + rise + 0.75, ahead), 0.2)
+        # Struts under the eaves.
+        beam(edit s, "timber down", vec3(side * wide / 2, y - 1.0, front + 0.1), vec3(side * (wide / 2 - 0.1), y + 0.5, ahead), 0.18)
+        eaves = side * (wide / 2 + out)
+        edge_at = y - rise * 2 * out / wide - 0.05
+        icicles_along(edit s, vec3(eaves, edge_at, back - 0.4), vec3(eaves, edge_at, front + 0.9), 0.9)
+    icicles(edit s, vec3(0 - wide * 0.42, y + rise * 0.12, ahead), vec3(wide * 0.42, y + rise * 0.12, ahead), 0.25)
+    stack(edit s, vec3(wide * 0.2, y + rise * 0.45, back + deep * 0.3), rise * 0.75, edit smokes)
+
+define stack(edit s: Site, at: Vec3, high: f32, edit smokes: list of Vec3):
+    chimney(edit s, at, high)
+    smokes = append(smokes, in_world(s, add(at, vec3(0, high + 0.6, 0))))
+
+# A roof whose ridge goes along the river, with its eaves out over the front and a small gable in it.
+define side_roof(edit s: Site, wide: f32, back: f32, front: f32, y: f32, paint: text, edit smokes: list of Vec3):
+    middle = vec3(0, y, (front + back) / 2)
+    span = front - back
+    rise = span * 0.72
+    out = 0.95
+    gable(edit s, "boards down", middle, wide - 0.04, span, rise, false)
+    old_roof(edit s, "roof", middle, wide + 0.5, span, rise, false, out)
+    roof_snow(edit s, middle, wide + 0.5, span, rise, false, out)
+    edge_at = y - rise * 2 * out / span - 0.05
+    loop side in [front + out, back - out]: icicles(edit s, vec3(0 - wide / 2 - 0.3, edge_at, side), vec3(wide / 2 + 0.3, edge_at, side), 1.1)
+    loop x in [-0.45, -0.15, 0.15, 0.45]: beam(edit s, "timber down", vec3(x * wide, y - 1.0, front + 0.1), vec3(x * wide, y - 0.35, front + out - 0.15), 0.17)
+    # The small gable: boarded and painted, with a hatch and a beam to haul with.
+    room = min(wide * 0.36, 2.6)
+    foot = vec3(wide * 0.1, y + 0.5, front - 1.1)
+    block(edit s, "boards", add(foot, vec3(0, 0.8, 0)), vec3(room, 1.8, 2.2))
+    loop i in 0 until 8: block(edit s, "{paint} down", add(foot, vec3(((i + 0.5) / 8 - 0.5) * room, 0.8, 1.12)), vec3(room / 8 * 0.94, 1.8, 0.06))
+    pane(edit s, add(foot, vec3(0, 0.95, 1.18)), 0.8, 1.0, "teal")
+    gable(edit s, "boards down", add(foot, vec3(0, 1.65, -0.4)), 3.0, room, room * 0.8, true)
+    old_roof(edit s, "roof", add(foot, vec3(0, 1.65, -0.4)), 3.3, room, room * 0.8, true, 0.35)
+    roof_snow(edit s, add(foot, vec3(0, 1.65, -0.4)), 3.3, room, room * 0.8, true, 0.35)
+    beam(edit s, along_z(s, "timber"), add(foot, vec3(0, 1.65 + room * 0.6, 0.6)), add(foot, vec3(0, 1.65 + room * 0.6, 2.2)), 0.18)
+    stack(edit s, vec3(0 - wide * 0.28, y + rise * 0.5, (front + back) / 2 - span * 0.12), rise * 0.75, edit smokes)
+
+# The same along z: the bunches are strewn along the way there.
+define icicles_along(edit s: Site, a: Vec3, b: Vec3, longest: f32):
+    was = s
+    s.at = in_world(was, vec3(a.x, 0, 0))
+    s.turned = was.turned - half_turn / 2
+    icicles(edit s, vec3(a.z, a.y, 0), vec3(b.z, b.y, 0), longest)
+    s.at = was.at
+    s.turned = was.turned
+
+# --- Walls and the quay ---
+
+# A high wall of rough stones along z, its face at `x` and looking towards `side`: rows of stones of their own size, with snow on the top.
+define high_wall(edit s: Site, x: f32, from: f32, to: f32, side: f32, low: f32, top: f32):
+    long = to - from
+    block(edit s, "river wall", vec3(x - side * 0.6, (low + top) / 2, (from + to) / 2), vec3(1.2, top - low, long))
+    edit y = low
+    loop:
+        high = between(edit s, 0.34, 0.62)
+        if y + high > top - 0.1: break
+        edit z = from
+        loop:
+            wide = between(edit s, 0.45, 1.25)
+            if z > to - 0.2: break
+            own = min(wide, to - z)
+            # It leans in a little on its way up.
+            out = between(edit s, 0.0, 0.16) + 0.22 * (top - y) / (top - low)
+            if chance(edit s) < 0.86: block(edit s, "river wall", vec3(x + side * out / 2, y + high / 2, z + own / 2), vec3(out + 0.2, high * 0.95, own * 0.96), quat_about(vec3(1, 0, 0), between(edit s, -0.02, 0.02)))
+            z += own
+        y += high
+    edit z = from
+    loop:
+        if z > to - 0.2: break
+        own = min(between(edit s, 0.7, 1.4), to - z)
+        lift = between(edit s, 0.38, 0.62)
+        block(edit s, "river wall", vec3(x - side * 0.12, top + lift / 2 - 0.05, z + own / 2), vec3(0.72, lift, own * 0.97), level_turn(between(edit s, -0.04, 0.04)))
+        mound(edit s, vec3(x - side * 0.12, top + lift - 0.07, z + own / 2), vec3(0.8, between(edit s, 0.13, 0.28), own * 1.08))
+        z += own
+
+# Snow that has blown together or fallen from above, round and low.
+define drift(edit s: Site, at: Vec3, wide: f32, high: f32):
+    rings = 9
+    push = between(edit s, 0, 40)
+    line = loop k in 0 to rings: collect vec2(wide * (1 - k / rings), high * (0.5 - 0.5 * cos(half_turn * k / rings)))
+    m = lathe(line, 28)
+    lay(edit s, Mesh{..m, corners: loop c in m.corners: collect lumped(c, wide, push)}, "snow", at, level_turn(between(edit s, 0, 6)))
+
+# Snow on top of something, round over it.
+define mound(edit s: Site, at: Vec3, size: Vec3):
+    ball = lathe([vec2(0.5, 0), vec2(0.5, 0.35), vec2(0.42, 0.7), vec2(0.26, 0.93), vec2(0, 1)], 8)
+    lay(edit s, place_mesh(ball, mat_place(vec3(0, 0, 0), quat_none(), size)), "snow", at, level_turn(between(edit s, -0.1, 0.1)))
+
+# A net or a sail that hangs from `a` to `b` and `long` metres down in folds.
+define hung_cloth(edit s: Site, of: text, a: Vec3, b: Vec3, long: f32, sag: f32):
+    out = norm(cross(sub(b, a), vec3(0, 1, 0)))
+    push = between(edit s, 0, 30)
+    p = (i: f32, k: f32) -> Vec3:
+        top = rope_at(a, b, sag, i / 24)
+        fold = 0.13 * sin(i * 1.15 + push) * (0.3 + 0.7 * k / 7) + 0.06 * sin(i * 2.7 + push)
+        add(top, add(scale(out, fold), vec3(0, 0 - k / 7 * long * (0.75 + 0.25 * sin(i * 0.4 + push)), 0)))
+    loop side in [1.0, -1.0]:
+        edit m = new_mesh()
+        loop i in 0 to 24:
+            loop k in 0 to 7:
+                facing = scale(norm(cross(sub(p(i + 0.3, k), p(i - 0.3, k)), sub(p(i, k + 0.3), p(i, k - 0.3)))), side)
+                m.corners = append(m.corners, Corner{at: add(p(i, k), scale(facing, 0.006)), facing: facing, on: vec2(0, 0)})
+        loop i in 0 until 24:
+            loop k in 0 until 7:
+                a0 = i * 8 + k
+                b0 = a0 + 8
+                m.faces = m.faces + (if side < 0 then [Face{a: a0, b: a0 + 1, c: b0}, Face{a: b0, b: a0 + 1, c: b0 + 1}] else [Face{a: a0, b: b0, c: a0 + 1}, Face{a: b0, b: b0 + 1, c: a0 + 1}])
+        lay(edit s, m, of, vec3(0, 0, 0), quat_none())
+    beam(edit s, "timber down", a, b, 0.05)
+
+# A post in the water with rope wound round it and snow on its head.
+define mooring(edit s: Site, at: Vec3, high: f32):
+    r = between(edit s, 0.13, 0.19)
+    lean = quat_about(vec3(0, 0, 1), between(edit s, -0.05, 0.05))
+    round_thing(edit s, "timber down", at, [vec2(r, 0), vec2(r * 0.95, high * 0.6), vec2(r * 0.86, high - 0.04), vec2(r * 0.7, high), vec2(0, high)], 10, lean)
+    loop k in 0 until 4: round_thing(edit s, "sack", add(at, vec3(0, high * 0.62 + k * 0.05, 0)), [vec2(r * 0.9, 0), vec2(r + 0.03, 0.01), vec2(r + 0.03, 0.04), vec2(r * 0.9, 0.05)], 10, lean)
+    mound(edit s, add(at, vec3(0, high - 0.03, 0)), vec3(r * 2, 0.12, r * 2))
+
+# A boat of planks that overlap, `long` metres, its bow towards z.
+define rowing_boat(edit s: Site, at: Vec3, turned: f32, long: f32):
+    q = level_turn(turned)
+    strakes = 6
+    wide = long * 0.19
+    # So far along it, from -1 to 1, and up its side, from 0 at the keel to 1.
+    hull = (t: f32, up: f32, side: f32, more: f32) -> Vec3:
+        full = pow(max(1 - pow(abs(t), 2.6), 0), 0.62)
+        bend = sin(up * half_turn / 2)
+        vec3(side * (wide * full * pow(max(bend, 0), 0.7) + 0.03 + more), 0.62 * up * up * 0.55 + 0.3 * up + 0.34 * pow(abs(t), 3) * (0.3 + 0.7 * up), t * long / 2)
+    loop side in [1.0, -1.0]:
+        loop k in 0 until strakes:
+            loop face in [1.0, -1.0]:
+                edit m = new_mesh()
+                loop i in 0 to 14:
+                    t = i / 7 - 1
+                    loop end in [0, 1]:
+                        up = (k + end * 1.12) / strakes
+                        spot = hull(t, up, side, (if end is 0 then 0.03 else 0.012) - (if face < 0 then 0.03 else 0))
+                        facing = norm(vec3(side * face, -0.5 * face * (1 - up), 0))
+                        m.corners = append(m.corners, Corner{at: spot, facing: facing, on: vec2(0, 0)})
+                loop i in 0 until 14:
+                    a = i * 2
+                    m.faces = m.faces + (if side * face > 0 then [Face{a: a, b: a + 1, c: a + 2}, Face{a: a + 2, b: a + 1, c: a + 3}] else [Face{a: a, b: a + 2, c: a + 1}, Face{a: a + 2, b: a + 3, c: a + 1}])
+                lay(edit s, m, along_z(s, if k is strakes - 1 then "teal" else "boards"), at, q)
+        loop i in 0 until 10: boat_beam(edit s, at, q, hull(i / 5 - 1, 1.02, side, 0), hull((i + 1) / 5 - 1, 1.02, side, 0), 0.07)
+    loop end in [-1.0, 1.0]: boat_beam(edit s, at, q, vec3(0, 0.02, end * long * 0.47), vec3(0, 1.35, end * long * 0.52), 0.12)
+    loop t in [-0.45, 0.05, 0.5]: block(edit s, along_x(s, "boards"), add(at, turn(q, vec3(0, 0.56, t * long / 2))), vec3(wide * 1.75, 0.05, 0.3), q)
+    loop side in [1.0, -1.0]: boat_beam(edit s, at, q, vec3(side * 0.25, 0.62, 0 - long * 0.4), vec3(side * 0.45, 0.72, long * 0.35), 0.05)
+    loop p in [vec2(-0.26, 1.1), vec2(0.28, 1.35), vec2(0, 1.85)]: barrel(edit s, add(at, turn(q, vec3(p.x, 0.16, 0 - p.y))), 1)
+
+define boat_beam(edit s: Site, at: Vec3, q: Quat, a: Vec3, b: Vec3, thick: f32): beam(edit s, "timber", add(at, turn(q, a)), add(at, turn(q, b)), thick)
+
+# Of stone, in one bow over the river, with walls to lean on.
+define stone_bridge(edit s: Site):
+    z = (bridge_from + bridge_to) / 2
+    broad = bridge_to - bridge_from
+    parts = 26
+    bow = (x: f32) -> f32: river_water + 0.2 + 4.55 * sqrt(max(1 - x * x / 30.25, 0))
+    loop i in 0 until parts:
+        a = (i / parts - 0.5) * 19
+        b = ((i + 1) / parts - 0.5) * 19
+        x = (a + b) / 2
+        top = bridge_high(x)
+        low = if abs(x) < 5.5 then bow(x) else river_bed
+        block(edit s, "river wall", vec3(x, (top + low) / 2, z), vec3(b - a + 0.02, top - low, broad))
+        loop side in [1.0, -1.0]:
+            out = z + side * (broad / 2 - 0.2)
+            block(edit s, "river wall", vec3(x, top + 0.42, out), vec3(b - a + 0.02, 0.86, 0.44))
+            block(edit s, "river wall", vec3(x, top + 0.9, out), vec3(b - a - 0.02, 0.16, 0.6))
+            mound(edit s, vec3(x, top + 0.95, out), vec3((b - a) * 1.2, between(edit s, 0.1, 0.22), 0.62))
+            # Rough stones in its sides.
+            loop k in 0 until 9:
+                y = low + 0.25 + k * 0.52
+                if y < top: block(edit s, "river wall", vec3(x + between(edit s, -0.08, 0.08), y, z + side * broad / 2), vec3((b - a) * between(edit s, 0.7, 1), 0.44, between(edit s, 0.06, 0.3)))
+    # The ring of stones round the bow, and ice that hangs from it.
+    loop k in 0 to 22:
+        a = k / 22 * half_turn
+        x = 0 - cos(a) * 5.5
+        loop side in [1.0, -1.0]: block(edit s, "river wall", vec3(x * 1.05, bow(x) + 0.18 * sin(a) + 0.05, z + side * (broad / 2 + 0.06)), vec3(0.78, 0.62, 0.42), quat_about(vec3(0, 0, 1), half_turn / 2 - a))
+    loop k in 0 until 14:
+        x = (k / 14 - 0.5) * 9
+        icicles(edit s, vec3(x, bow(x) - 0.05, bridge_from - 0.1), vec3(x + 0.64, bow(x + 0.64) - 0.05, bridge_from - 0.1), 0.8)
+
+# Down by the water: planks on posts, ropes, barrels and nets, and the stairs that go up to the bridge.
+define quay(edit s: Site, edit spots: list of CrowdSpot, edit lamps: list of Vec3):
+    middle = (quay_wall + stairs_out) / 2
+    wide = stairs_out - quay_wall
+    block(edit s, "river wall", vec3(middle, (quay_at + river_bed) / 2 - 0.05, (stairs_low - 34) / 2), vec3(wide, quay_at - river_bed - 0.1, stairs_low + 34))
+    edit z: f32 = -34
+    loop:
+        if z > stairs_low - 0.1: break
+        w = between(edit s, 0.22, 0.34)
+        if chance(edit s) < 0.95: block(edit s, along_x(s, "boards"), vec3(middle + between(edit s, -0.1, 0.25), quay_at - 0.02 + between(edit s, -0.015, 0.02), z + w / 2), vec3(wide + 0.5, 0.07, w * 0.94), level_turn(between(edit s, -0.02, 0.02)))
+        z += w
+    steps = 22
+    loop i in 0 until steps:
+        top = quay_at * (1 - (i + 1) / steps)
+        at = stairs_low + (i + 0.5) / steps * (stairs_top - stairs_low)
+        block(edit s, "river wall", vec3(middle, (top + river_bed) / 2, at), vec3(wide, top - river_bed, (stairs_top - stairs_low) / steps + 0.03))
+        if i % 2 is 0: mound(edit s, vec3(quay_wall + 0.35, top - 0.04, at), vec3(0.8, 0.14, 0.7))
+    rail = stairs_out - 0.12
+    loop i in 0 to 5:
+        at = stairs_low + i / 5 * (stairs_top - stairs_low)
+        y = quay_at * (1 - i / 5)
+        beam(edit s, "timber down", vec3(rail, y - 0.3, at), vec3(rail, y + 1.15, at), 0.16)
+    loop level in [0.55, 1.05]: beam(edit s, along_z(s, "timber"), vec3(rail, quay_at + level, stairs_low), vec3(rail, level, stairs_top), 0.13)
+    # From the head of the stairs to the bridge.
+    high_wall(edit s, stairs_out, stairs_top, bridge_from, 1, river_bed, 0)
+    loop i in 0 until 13:
+        at = -33 + i * 3.1 + between(edit s, -0.5, 0.5)
+        mooring(edit s, vec3(stairs_out + 0.35 + between(edit s, 0, 0.5), river_bed, at), 2.6 + between(edit s, 0, 0.8))
+    loop p in [vec2(-30, 1), vec2(-22, 0.9), vec2(-13.5, 1), vec2(-5, 1.1), vec2(3.2, 1)]:
+        barrel(edit s, vec3(quay_wall + 0.55, quay_at, p.x), p.y)
+        barrel(edit s, vec3(quay_wall + 0.6, quay_at, p.x + 0.75), p.y * 0.9)
+        drift(edit s, vec3(quay_wall + 0.2, quay_at - 0.05, p.x + 2.6), between(edit s, 0.9, 1.4), between(edit s, 0.35, 0.6))
+        crate(edit s, vec3(quay_wall + 0.6, quay_at, p.x - 0.9), between(edit s, -0.3, 0.3), "fish")
+    loop z0 in [-27.5, -17.0, -9.5, 4.0]:
+        coil(edit s, vec3(stairs_out - 0.6, quay_at + 0.02, z0))
+    # Nets hung to dry.
+    hung_cloth(edit s, "teal cloth", vec3(quay_wall + 0.42, -1.2, -25), vec3(quay_wall + 0.42, -1.4, -19.6), 1.3, 0.6)
+    hung_cloth(edit s, "sack", vec3(quay_wall + 0.5, -0.6, -2.4), vec3(quay_wall + 0.6, -1.1, 2.6), 2.3, 0.5)
+    hung_cloth(edit s, "sack", vec3(quay_wall + 0.6, -1.1, 2.6), vec3(quay_wall + 0.5, -0.8, 6.4), 1.9, 0.5)
+    loop at in [-24.0, -7.0, 5.6]:
+        arm = vec3(quay_wall, -1.6, at + 1.4)
+        beam(edit s, "iron", arm, add(arm, vec3(0.8, 0.1, 0)), 0.05)
+        lamps = append(lamps, in_world(s, add(arm, vec3(0.75, -0.22, 0))))
+    loop p in [vec3(-9.6, quay_at, -20), vec3(-9.8, quay_at, 1.4)]:
+        spots = append(spots, CrowdSpot{..spot_at(s, p, vec3(1, 0, 0), "watch"), at: in_world(s, p)})
+
+# Rope in a coil on the ground.
+define coil(edit s: Site, at: Vec3):
+    loop k in 0 until 5: round_thing(edit s, "sack", add(at, vec3(between(edit s, -0.02, 0.02), k * 0.05, 0)), [vec2(0.2, 0), vec2(0.3, 0), vec2(0.32, 0.03), vec2(0.3, 0.06), vec2(0.2, 0.06), vec2(0.2, 0)], 14)
+
+# --- All of it ---
+
+# A house by the river: where the middle of it is, which way its gable looks, and what it is like.
+public type RiverHouse: at: Vec3, turned: f32, wide: f32, deep: f32, floors: number, paint: text, boarded: truth = false, across: truth = false
+
+public define river_houses() -> list of RiverHouse:
+    example length(river_houses()) > 12
+    right = half_turn / 2
+    left = 0 - half_turn / 2
+    # Along the left wall, along the right one, across the end of it, and a second row behind the street on the left.
+    [
+        RiverHouse{at: vec3(-16.1, 0, -29), turned: right, wide: 7.4, deep: 7.4, floors: 2, paint: "red"}, RiverHouse{at: vec3(-16.4, 0, -19.6), turned: right, wide: 8.2, deep: 7.8, floors: 2, paint: "teal", across: true},
+        RiverHouse{at: vec3(-16.2, 0, -10.2), turned: right, wide: 7.2, deep: 7.6, floors: 3, paint: "red"}, RiverHouse{at: vec3(-16.1, 0, -1.6), turned: right, wide: 6.8, deep: 7.4, floors: 3, paint: "red", across: true},
+        RiverHouse{at: vec3(-16.3, 0, 7.2), turned: right, wide: 7.6, deep: 7.6, floors: 2, paint: "teal"}, RiverHouse{at: vec3(-16.2, 0, 15.6), turned: right, wide: 6.4, deep: 7.4, floors: 3, paint: "red"},
+        RiverHouse{at: vec3(12.6, 0, -24), turned: left, wide: 8, deep: 7.6, floors: 2, paint: "red", across: true}, RiverHouse{at: vec3(12.6, 0, -14.6), turned: left, wide: 7.4, deep: 7.6, floors: 3, paint: "teal"},
+        RiverHouse{at: vec3(12.6, 0, -5.6), turned: left, wide: 7.6, deep: 7.6, floors: 2, paint: "red", across: true}, RiverHouse{at: vec3(12.6, 0, 3.2), turned: left, wide: 7, deep: 7.6, floors: 3, paint: "red"},
+        RiverHouse{at: vec3(12.6, 0, 12), turned: left, wide: 7.6, deep: 7.6, floors: 3, paint: "teal"},
+        RiverHouse{at: vec3(-10.2, 0, 52), turned: half_turn, wide: 7.4, deep: 8, floors: 2, paint: "red", boarded: true}, RiverHouse{at: vec3(-1.6, 0, 52.4), turned: half_turn, wide: 8.4, deep: 8.4, floors: 3, paint: "red", boarded: true},
+        RiverHouse{at: vec3(7.4, 0, 52), turned: half_turn, wide: 7.6, deep: 8, floors: 2, paint: "teal", boarded: true, across: true}, RiverHouse{at: vec3(16, 0, 52.2), turned: half_turn, wide: 7.8, deep: 8, floors: 3, paint: "red", boarded: true},
+        RiverHouse{at: vec3(-19, 0, 51.6), turned: half_turn, wide: 7, deep: 7.6, floors: 3, paint: "teal", boarded: true},
+        RiverHouse{at: vec3(-30, 0, -24), turned: right, wide: 8, deep: 7.6, floors: 2, paint: "red"}, RiverHouse{at: vec3(-30.2, 0, -14), turned: right, wide: 7.6, deep: 7.6, floors: 3, paint: "teal", across: true},
+        RiverHouse{at: vec3(-30, 0, -4), turned: right, wide: 8, deep: 7.4, floors: 2, paint: "red"}, RiverHouse{at: vec3(-30.2, 0, 6), turned: right, wide: 7.6, deep: 7.6, floors: 3, paint: "red"},
+        RiverHouse{at: vec3(-30, 0, 16), turned: right, wide: 8, deep: 7.4, floors: 2, paint: "teal", across: true}
+    ]
+
+# Builds it with its own middle at `at`, turned as `turned` says: whole quarters of a turn, or the grain of the wood goes askew.
+# no example: needs a graphics card - proven by games/darkwood
+public define riverside(m: Materials, seed: number, at: Vec3 = Vec3{x: 0, y: 0, z: 0}, turned: f32 = 0) -> Riverside:
+    edit s = Site{mesh: new_mesh(), m: m, at: at, turned: turned, seed: seed, count: 0}
+    edit spots: list of CrowdSpot = []
+    edit lamps: list of Vec3 = []
+    edit smokes: list of Vec3 = []
+    high_wall(edit s, quay_wall, -34, stairs_top, 1, river_bed, 0)
+    high_wall(edit s, 0 - river_half, river_ends, -34, 1, river_bed, 0)
+    high_wall(edit s, river_half, river_ends, bridge_from, -1, river_bed, 0)
+    # Where the wall comes out into the river, higher than the rest.
+    loop b in [vec2(-15.2, 5), vec2(-37, 6)]:
+        high_wall(edit s, stairs_out - 0.7, b.x - b.y / 2, b.x + b.y / 2, 1, quay_at - 0.2, 0.9)
+        block(edit s, "river wall", vec3((stairs_out + quay_wall) / 2 - 1, (0.9 + quay_at) / 2, b.x), vec3(2.6, 0.9 - quay_at, b.y - 0.1))
+    high_wall(edit s, river_half, bridge_to, turn_from, -1, river_bed, 0)
+    high_wall(edit s, 0 - river_half, bridge_to, turn_to, 1, river_bed, 0)
+    # The wall across, under the gabled houses, and the one along the river when it has turned.
+    stand_at(edit s, in_world(s, vec3(0, 0, turn_to)), turned + half_turn / 2)
+    high_wall(edit s, 0, -8, 46, 1, river_bed, 0)
+    stand_at(edit s, at, turned)
+    stand_at(edit s, in_world(s, vec3(0, 0, turn_from)), turned + half_turn / 2)
+    high_wall(edit s, 0, 7, 46, -1, river_bed, 0)
+    stand_at(edit s, at, turned)
+    stone_bridge(edit s)
+    quay(edit s, edit spots, edit lamps)
+    rowing_boat(edit s, vec3(-6.9, river_water - 0.28, 3.4), 0.12, 5.4)
+    rowing_boat(edit s, vec3(-7.1, river_water - 0.28, -21), -0.08, 4.8)
+    rowing_boat(edit s, vec3(5.2, river_water - 0.28, 34), 1.4, 5)
+    loop i, h in river_houses():
+        stand_at(edit s, add(at, turn(level_turn(turned), h.at)), turned + h.turned)
+        s.count = 0
+        s.seed = seed + i * 13 + 5
+        log_house(edit s, h.wide, h.deep, h.floors, h.paint, h.boarded, h.across, edit smokes)
+    stand_at(edit s, at, turned)
+    # Rocks at the foot of the right wall, with snow that has fallen down on them.
+    loop i in 0 until 16:
+        z = -50 + i * 4.4 + between(edit s, -1, 1)
+        drift(edit s, vec3(river_half + 0.3, river_water - 0.15, z), between(edit s, 1.6, 2.7), between(edit s, 0.7, 1.7))
+        loop k in 0 until 3: lay(edit s, stone_mesh(vec3(between(edit s, 0.8, 1.9), between(edit s, 0.8, 1.9), between(edit s, 0.8, 2)), 0.28), "river wall", vec3(river_half - between(edit s, 0.2, 1.4), river_water + between(edit s, -0.2, 0.3), z + 1 + k * 0.9), quat_times(level_turn(between(edit s, 0, 3)), quat_about(vec3(1, 0, 0), between(edit s, -0.3, 0.3))))
+    # The streets behind, with what stands there.
+    loop z in [-26.0, -12, 2, 14]:
+        drift(edit s, vec3(-21.0, -0.05, z), between(edit s, 1.0, 1.6), between(edit s, 0.5, 0.9))
+        barrel(edit s, vec3(-25.3, 0, z + 4), 1)
+    river_ground(edit s)
+    there = keep_data([copy(vec3(0, 0, 0), unit, unit)])
+    Riverside{copies: [wearing(copies(place_model(s.mesh), there, matte), m)], spots: spots, lamps: lamps, smokes: smokes}
+
+# The streets: trodden snow over stones, and only where they are.
+define river_ground(edit s: Site):
+    edit g = new_mesh()
+    loop z in to_whole(river_ends) until 60:
+        loop x in -38 until 46:
+            if river_high(x + 0.5, z + 0.5) is not 0: continue
+            first = length(g.corners)
+            loop c in [vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 1)]:
+                y = 0.05 * (noise(vec3((x + c.x) * 0.4, 5, (z + c.y) * 0.4)) - 0.5)
+                # Bare where people go, and deep along the walls.
+                g.corners = append(g.corners, Corner{at: vec3(x + c.x, y, z + c.y), facing: vec3(0, 1, 0), on: vec2(0.8, 0.8)})
+            g.faces = append(append(g.faces, Face{a: first, b: first + 3, c: first + 1}), Face{a: first + 1, b: first + 3, c: first + 2})
+    lay(edit s, g, "square", vec3(0, 0, 0), quat_none())
+
+define test_no_house_stands_in_the_water_or_in_another():
+    all = river_houses()
+    loop i, h in all:
+        q = level_turn(h.turned)
+        loop a in 0 to 4:
+            loop b in 0 to 4:
+                p = add(h.at, turn(q, vec3((a / 4 - 0.5) * h.wide, 0, (b / 4 - 0.5) * h.deep)))
+                require river_high(p.x, p.z) is 0
+                loop k, o in all where k is not i:
+                    own = turn(level_turn(0 - o.turned), sub(p, o.at))
+                    require abs(own.x) > o.wide / 2 or abs(own.z) > o.deep / 2
+
+define test_one_can_walk_from_the_quay_up_over_the_bridge():
+    way = [vec2(-10, -30), vec2(-10, 19.4), vec2(-10, 24.5), vec2(12, 24.5)]
+    loop i in 0 until length(way) - 1:
+        edit was = river_high(way[i].x, way[i].y)
+        loop k in 1 to 200:
+            p = vec2(way[i].x + (way[i + 1].x - way[i].x) * k / 200, way[i].y + (way[i + 1].y - way[i].y) * k / 200)
+            now = river_high(p.x, p.y)
+            require abs(now - was) < 0.35
+            was = now
