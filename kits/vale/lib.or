@@ -1,0 +1,1008 @@
+# vale - a valley with a wooded slope, and a path that winds down it to a town at its foot.
+#
+#   Way  path_at  path_way  off_path      where the path goes, by how far along z
+#   land_at  open_at  wood_open           how high the ground is, and how free of trees
+#   vale_materials  vale_ground           the ground as it is drawn, in one model
+#   glades  in_glade  beside_path         where it opens
+#   wood_places                           where trees stand far off
+#   brook  brook_over                    a brook over the path, and how deep it is at a place
+#   vale_crags                            crags beside the path
+#   cave_rock  under_rock                 the rock that the path goes in under
+#   CavePlant  cave_growth  cave_ice         what grows on it, and its icicles
+#   way_lanterns  vale_fence              the lanterns and the old fence up to the gate
+#   vale_hearth                           wood laid for a large fire
+#   vale_strewn                           rocks, fallen trunks, stumps and roots, for `oldwood`
+#   vale_bars  bar_near                   what one can not go through, for what is steered without `physics`
+#
+# The town is `burgh` in `fair`, and its square lies round 0. The path comes from z = `far_end` and goes in through the gate at `gate`.
+
+use fair (town_high, town_middle, town_round)
+use gpu
+use material
+use math
+use oldwood (Lying)
+use patchwork (cut_model)
+use render
+use shape
+use shader
+
+public far_end = -620.0
+public gate = Vec3{x: 1, y: 0, z: -36.9}
+
+unit = Vec3{x: 1, y: 1, z: 1}
+
+define eased(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+# Chance that is the same every time, from 0 to 1.
+define dice(i: number, k: number, turn: number) -> f32:
+    h = wrapped((i * 73856093 + k * 19349663 + turn * 83492791 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65536
+
+# --- The path ---
+
+define path_x(z: f32) -> f32:
+    winds = eased(-34, -120, z)
+    1 + winds * (30 * sin(z * 0.0135 + 0.6) + 11 * sin(z * 0.034 + 1.1))
+
+# How high the path is: level in the town, and steepest half way up.
+define path_y(z: f32) -> f32: 52 * eased(-45, -400, z) + 0.7 * sin(z * 0.045) * eased(-70, -130, z)
+
+# The middle of the path so far along z, on the ground.
+public define path_at(z: f32) -> Vec3:
+    example path_at(-24).x is 1
+    vec3(path_x(z), path_y(z), z)
+
+# Which way it goes there, towards the town, level.
+public define path_way(z: f32) -> Vec3:
+    example path_way(-20).z is 1
+    norm(vec3(path_x(z + 0.5) - path_x(z - 0.5), 0, 1))
+
+# How many metres from the middle of the path, below 0 on the side where the slope falls.
+public define off_path(p: Vec3) -> f32:
+    example off_path(vec3(4, 0, -20)) is 3
+    way = path_way(p.z)
+    (p.x - path_x(p.z)) * way.z
+
+# --- The land ---
+
+# How high the ground is: on the very faces that are drawn, so that nobody sinks in between two corners or hangs above them.
+public define land_at(p: Vec3) -> f32:
+    example land_at(vec3(5, 0, 5)) is 0
+    if from_town(p.x, p.z) < town_round + 0.6: return town_high(p.x, p.z)
+    j = place_in(rows, p.z)
+    down = clamp((p.z - rows[j]) / (rows[j + 1] - rows[j]), 0, 1)
+    off = p.x - path_x(rows[j]) * (1 - down) - path_x(rows[j + 1]) * down
+    i = place_in(columns, off)
+    over = clamp((off - columns[i]) / (columns[i + 1] - columns[i]), 0, 1)
+    a = j * length(columns) + i
+    b = a + length(columns)
+    if over + down < 1: return laid_high[a] + (laid_high[a + 1] - laid_high[a]) * over + (laid_high[b] - laid_high[a]) * down
+    laid_high[b + 1] + (laid_high[b] - laid_high[b + 1]) * (1 - over) + (laid_high[a + 1] - laid_high[b + 1]) * (1 - down)
+
+# Which two of the numbers it is between, the first of them, in a list that rises.
+define place_in(all: list of f32, x: f32) -> number:
+    edit low = 0
+    edit high = length(all) - 1
+    loop:
+        if high - low < 2: break
+        middle = (low + high) // 2
+        if all[middle] <= x: low = middle
+        else: high = middle
+    low
+
+# How the land is shaped, before it is laid out in faces.
+define shaped(p: Vec3) -> f32:
+    town = from_town(p.x, p.z)
+    if town < town_round + 0.6: return town_high(p.x, p.z)
+    off = off_path(p)
+    aside = abs(off)
+    # A slope from right to left, that the path is cut into.
+    out = max(aside - 3, 0)
+    slope = if off > 0 then 34 * (1 - exp(0 - out / 90)) else -20 * (1 - exp(0 - out / 80))
+    far = eased(-60, -170, p.z)
+    lumps = (noise(vec3(p.x * 0.055, 4, p.z * 0.055)) - 0.5) * 5 + (noise(vec3(p.x * 0.19, 8, p.z * 0.19)) - 0.5) * 1.5
+    # Hummocks round old stems, a step or two wide.
+    banks = (noise(vec3(p.x * 0.6, 2, p.z * 0.6)) - 0.5) * 0.4 + 0.5 * eased(0.5, 0.8, noise(vec3(p.x * 0.34, 9, p.z * 0.34))) * eased(1.5, 6, out)
+    hill = path_y(p.z) + slope * far * eased(0, 40, out + 4) + (lumps * eased(1, 16, out) + banks * eased(0, 3, out)) * eased(52, 86, town)
+    # At the look-out a shelf of rock goes out from the path, and falls away.
+    ledge = (1 - eased(9, 20, abs(p.z - look_out + 8))) * eased(4, 9, 0 - off)
+    shelf = path_y(p.z) + 1.1 * eased(5, 12, 0 - off) - 17 * eased(17, 31, 0 - off) + (lumps * 0.12 + banks) * eased(5, 9, 0 - off)
+    # Hills all round, so that nobody sees the end of the world.
+    ring = 60 * eased(95, 420, town) * (0.55 + 0.9 * noise(vec3(p.x * 0.008, 1, p.z * 0.008))) * (1 - 0.75 * eased(-60, -260, p.z)) * eased(12, 90, aside)
+    # Trodden down in the middle, with a rut for each wheel.
+    ruts = 0.05 * (eased(0.35, 0.0, abs(aside - 0.75)))
+    wild = max(hill + (min(shelf, hill + 9) - hill) * ledge, -14) + ring - (0.14 * (1 - eased(0.6, 2.2, aside)) + ruts) * eased(-38, -46, p.z)
+    in_valley = by_the_brook(p, off, wild) + ridge_at(p.z, off)
+    # Up behind the town too, as its upper streets lie higher.
+    outside = eased(town_round + 0.6, town_round + 27, town)
+    in_valley * outside + town_high(0, 30) * eased(19, 32, p.z) * (1 - outside)
+
+# --- The brook ---
+
+# Where it goes over the path, and how far it is seen on each side: it comes from the right and runs to the left.
+public brook_at = -370.0
+brook_from = 72.0
+brook_to = -88.0
+
+# The middle of it, so many metres from the middle of the path.
+define brook_z(off: f32) -> f32: brook_at + 3.4 * sin(off * 0.075) + 1.3 * sin(off * 0.21 + 1)
+
+# How high its banks are there. It only ever falls.
+define bank_high(off: f32) -> f32:
+    path_y(brook_at) + 0.24 * max(off - 3, 0) - 0.11 * max(-3 - off, 0) + 0.02 * off
+
+# Where people and horses go over it is wide and shallow.
+define forded(off: f32) -> f32: 1 - eased(2.2, 5, abs(off))
+
+define brook_deep(off: f32) -> f32: 0.62 - 0.4 * forded(off)
+
+# How high the water stands: a hand over its bed at the ford, and to the knee beside it.
+define water_high(off: f32) -> f32: bank_high(off) - brook_deep(off) + 0.34 - 0.2 * forded(off)
+
+# The land, with a little valley cut into it where the brook goes.
+define by_the_brook(p: Vec3, off: f32, land: f32) -> f32:
+    if abs(p.z - brook_at) > 32 or off > brook_from + 12 or off < brook_to - 12: return land
+    away = abs(p.z - brook_z(off))
+    there = eased(brook_from + 10, brook_from - 14, off) * eased(brook_to - 10, brook_to + 14, off)
+    banks = bank_high(off) + (noise(vec3(p.x * 0.8, 21, p.z * 0.8)) - 0.5) * 0.24 * eased(1, 4, away)
+    bed = brook_deep(off) * (1 - eased(0.6, 2.1 + 0.9 * forded(off), away)) - (noise(vec3(p.x * 1.9, 23, p.z * 1.9)) - 0.5) * 0.12
+    much = there * (1 - eased(2.4, 6 + 0.17 * abs(off), away))
+    land + (banks - bed - land) * much
+
+# How deep the water is at a place, and 0 where there is none.
+public define brook_over(p: Vec3) -> f32:
+    example brook_over(vec3(0, 0, -100)) is 0
+    if abs(p.z - brook_at) > 8: return 0
+    off = p.x - path_x(p.z)
+    if off > brook_from or off < brook_to or abs(p.z - brook_z(off)) > 3: return 0
+    max(water_high(off) - land_at(p), 0)
+
+# The water: a band down the middle of its bed. `on` is how far across and how far along it is.
+# no example: needs a graphics card - proven by games/darkwood
+public define brook() -> Copies:
+    edit m = new_mesh()
+    steps = 200
+    loop i in 0 to steps:
+        off = brook_from + (brook_to - brook_from) * i / steps
+        z = brook_z(off)
+        loop k in 0 to 4:
+            side = (k - 2) * 1.35
+            y = water_high(off)
+            m.corners = append(m.corners, Corner{at: vec3(path_x(z + side) + off, y, z + side), facing: vec3(0, 1, 0), on: vec2(side, off)})
+    loop i in 0 until steps:
+        loop k in 0 until 4:
+            a = i * 5 + k
+            m.faces = append(append(m.faces, Face{a: a, b: a + 1, c: a + 6}), Face{a: a, b: a + 6, c: a + 5})
+    Copies{..copies(model(m), keep_data([copy(vec3(0, 0, 0), unit, unit)]), matte), look: some(own_look(shader_of(paint_brook))), shade: false, stays: true}
+
+# How the water ripples as it runs: how it leans, and how white it is.
+define rippled(on: Vec2, time: f32, wide: f32) -> Vec4:
+    down = on.y + time * 1.5
+    a = noise_slope(vec3(on.x * 2.2, time * 0.7, down * 1.1))
+    b = noise_slope(vec3(on.x * 6.1 + 3, time * 1.3, down * 2.6 + time * 0.8))
+    fine = soft_step(0.35, 0.08, wide)
+    # The white is drawn out by the water, but the stones under it bend it from side to side.
+    bent = on.x + 0.3 * sin(on.y * 2.3) + a.x * 0.1
+    white = noise(vec3(bent * 4, time * 0.6, down * 2.2)) * 0.45 + noise(vec3(bent * 13, time * 1.4, down * 8)) * 0.35 + noise(vec3(on.x * 0.9, 3, on.y * 0.8)) * 0.2
+    vec4(a.x * 0.2 + b.x * 0.16 * fine, 0, a.z * 0.14 + b.z * 0.14 * fine, white)
+
+define paint_brook(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+    wide = max(magnitude(vec3(change_across(s.place.x), 0, change_across(s.place.z))), magnitude(vec3(change_down(s.place.x), 0, change_down(s.place.z))))
+    r = rippled(s.on, air.time, wide)
+    facing = norm(vec3(0 - r.z, 1, 0 - r.x))
+    # The stones on its bed are seen through it, bent by the ripples.
+    seen_at = vec3(s.place.x + r.x * 0.5, 0, s.place.z + r.z * 0.5)
+    stones = 0.5 + (noise(scale(seen_at, 5)) - 0.5) * soft_step(0.3, 0.06, wide)
+    bed = mix(vec3(0.018, 0.021, 0.016), vec3(0.085, 0.075, 0.052), stones * stones)
+    # It breaks white in threads against the banks, and more where it falls.
+    rough_water = soft_step(0.66, 0.82, r.w + 0.05 * soft_step(1, 1.9, abs(s.on.x)) + 0.08 * soft_step(3, 14, s.on.y))
+    # The wood stands on both sides, and its dark is what is mirrored: the sky only between the crowns.
+    looks = norm(sub(s.place, air.eye))
+    way = sub(looks, scale(facing, 2 * dot(facing, looks)))
+    crowns = noise(vec3(way.x * 5, way.y * 3, way.z * 5)) * 0.7 + noise(vec3(way.x * 17, way.y * 9, way.z * 17)) * 0.3
+    seen = mix(vec3(0.012, 0.02, 0.016), sky(way, air), soft_step(0.55, 0.8, crowns + 0.5 * way.y))
+    k = Skin{colour: mix(bed, vec3(0.5, 0.55, 0.58), rough_water * 0.75), facing: facing, rough: 0.1 + 0.6 * rough_water, metal: 0, glow: 0}
+    finished(lit_with(k, s, seen, air, lamps, near_shade, far_shade, lamp_shade, open), s.place, air)
+
+# --- The cave ---
+
+# The path goes in under the rock here and out there, and just after that one stands at the look-out.
+public cave_from = -289.0
+public cave_to = -263.0
+
+# Room on each side of the path, and over it.
+cave_wide = 3.9
+cave_high = 5.3
+
+# From 0 outside to 1 where there is rock overhead or the rock itself stands.
+public define under_rock(p: Vec3) -> f32:
+    example under_rock(vec3(0, 0, -100)) is 0
+    if p.z < cave_from - 2 or p.z > cave_to + 2: return 0
+    1 - eased(7.8, 9.6, abs(off_path(p)))
+
+# From 0 where rain and snow come down to 1 well in under the roof.
+define dry_at(p: Vec3) -> f32: under_rock(p) * eased(cave_from + 0.5, cave_from + 4, p.z) * eased(cave_to - 0.5, cave_to - 4, p.z)
+
+# The ridge that the rock is a part of: it comes down from the slope on the right, and ends in the air on the left.
+define ridge_at(z: f32, off: f32) -> f32:
+    if z < cave_from - 9 or z > cave_to + 7: return 0
+    along = eased(cave_from - 9, cave_from + 6, z) * eased(cave_to + 7, cave_to - 7, z)
+    along * (if off > 0 then 9.5 * eased(6.2, 11, off) * eased(75, 20, off) else 6.5 * eased(6.2, 11, 0 - off) * eased(26, 13, 0 - off))
+
+# How thick the rock is `part` of the way through: thin at both ends and round between them.
+define rock_thick(part: f32) -> f32:
+    far = clamp(part * 2 - 1, -1, 1)
+    1.3 + 4.6 * sqrt(1 - far * far * far * far)
+
+# A place on the rock: `part` of the way through from 0 to 1, `turn` round from one foot over the top to the other, and
+# `deep` in the rock from 0 on the wall inside to 1 on what is seen from outside.
+define on_rock(part: f32, turn: f32, deep: f32) -> Vec3:
+    # A little below the ground on both sides.
+    a = clamp(turn, 0, 1) * 3.14159265
+    below = max(max(0 - turn, turn - 1), 0) * 30
+    out = vec2(0 - cos(a), sin(a))
+    thick = rock_thick(part) * deep
+    z = cave_from + (cave_to - cave_from) * part + (noise(vec3(turn * 5, 31, part * 1.5)) - 0.5) * 4.5
+    way = path_way(z)
+    # Wider and higher towards the way out, so that the mountains are seen in it from far inside.
+    opens = eased(0.35, 1, part)
+    wide = cave_wide + 1.3 * opens + thick * 1.15
+    high = cave_high + 3.4 * opens + thick * 0.8
+    flat = vec3(path_x(z) + out.x * wide * way.z, path_y(z) + out.y * high - below, z - out.x * wide * way.x)
+    # In large lumps, then in blocks with an edge, and shelves that go in and out.
+    lumps = noise(vec3(flat.x * 0.3, flat.y * 0.36, flat.z * 0.3))
+    blocks = noise(vec3(flat.x * 0.9 + 7, flat.y * 1.3, flat.z * 0.9))
+    shelf = flat.y * 0.8 + lumps * 3 + flat.x * 0.12
+    ledges = eased(0, 0.8, shelf - floor(shelf))
+    by = if deep < 0.5 then 1.6 * lumps + 0.9 * eased(0.25, 0.72, blocks) + 0.2 * ledges - 0.5 else 3.4 * (lumps - 0.35) + 1.5 * eased(0.35, 0.6, blocks) + 0.7 * ledges
+    vec3(flat.x + out.x * by * way.z, flat.y + out.y * by, flat.z - out.x * by * way.x)
+
+cave_round = 64
+cave_inside = 56
+cave_mouth = 5
+cave_outside = 40
+
+# The rock over the path: a skin that goes in along the walls, round the mouth, and back on the outside.
+define rock_over() -> Mesh:
+    # One turn from the inside to the outside and in again.
+    inside = loop i in 0 to cave_inside: collect vec2(i / cave_inside, 0)
+    out_there = loop i in 1 until cave_mouth: collect vec2(1, i / cave_mouth)
+    outside = loop i in 0 to cave_outside: collect vec2(1 - i / cave_outside, 1)
+    in_here = loop i in 1 until cave_mouth: collect vec2(0, 1 - i / cave_mouth)
+    ring = inside + out_there + outside + in_here
+    many = length(ring)
+    edit m = new_mesh()
+    loop k in 0 to cave_round:
+        turn = -0.1 + 1.2 * k / cave_round
+        loop q in ring: m.corners = append(m.corners, Corner{at: on_rock(q.x, turn, q.y), facing: vec3(0, 0, 0), on: vec2(q.x, q.y)})
+    loop k in 0 until cave_round:
+        loop i in 0 until many:
+            a = k * many + i
+            b = k * many + (i + 1) % many
+            m.faces = append(append(m.faces, Face{a: a, b: a + many, c: b}), Face{a: b, b: a + many, c: b + many})
+    sums = sides_of(m)
+    m.corners = loop i, c in m.corners: collect Corner{..c, facing: norm(sums[i])}
+    m
+
+# The rock that the path goes in under, for `wood_crag` of `oldwood` to paint. `on.x` is how far through it is, from 0 to 1.
+# no example: needs a graphics card - proven by games/darkwood
+public define cave_rock() -> Copies: Copies{..copies(model(rock_over()), keep_data([copy(vec3(0, 0, 0), unit, unit)]), matte), stays: true}
+
+# What grows on the rock and beside its mouths, for `stand` of `oldwood`.
+public type CavePlant: name: text, at: Vec3, size: f32, dead: truth = false
+
+public define cave_growth() -> list of CavePlant:
+    example length(cave_growth()) > 20
+    # Firs on the top, small ones, and bushes that hang out over the edge.
+    trees = loop n in 0 until 9: collect CavePlant{name: ["young_a", "fir_b", "young_c"][n % 3], at: on_top(0.1 + 0.8 * dice(n, 14, 1), 0.3 + 0.4 * dice(n, 14, 2)), size: (if n % 3 is 1 then 0.45 else 1.2) + 0.35 * dice(n, 14, 3)}
+    bushes = loop n in 0 until 26: collect CavePlant{name: ["bushes", "seedlings", "ferns", "thicket"][n % 4], at: on_top(if n % 2 is 0 then 0.02 + 0.12 * dice(n, 15, 1) else dice(n, 15, 1), 0.2 + 0.6 * dice(n, 15, 2)), size: 0.8 + 0.7 * dice(n, 15, 3)}
+    # Dead stems that lean by the way in and by the way out.
+    stems = loop n in 0 until 8:
+        z = (if n % 2 is 0 then cave_from - 2.5 - 4 * dice(n, 16, 1) else cave_to + 1.5 + 3 * dice(n, 16, 1))
+        side: f32 = if n % 4 < 2 then 1 else -1
+        collect CavePlant{name: "fir_c", at: path_side(z, side * (6 + 3.5 * dice(n, 16, 2))), size: 0.32 + 0.3 * dice(n, 16, 3), dead: true}
+    trees + bushes + stems
+
+# On the top of the rock, a little down in it.
+define on_top(part: f32, turn: f32) -> Vec3: sub(on_rock(part, turn, 1), vec3(0, 0.15, 0))
+
+# Icicles along the upper edge of both mouths, long ones and short.
+# no example: needs a graphics card - proven by games/darkwood
+public define cave_ice() -> Copies:
+    cone = lathe([vec2(0, -1), vec2(0.018, -0.82), vec2(0.036, -0.5), vec2(0.075, -0.1), vec2(0.1, 0.08), vec2(0, 0.1)], 7)
+    places = loop n in 0 until 76:
+        # They hang close together where water drips, and nowhere else.
+        turn = 0.5 + 0.3 * sin(n * 0.61) * dice(n // 7, 17, 1) + 0.03 * (dice(n, 17, 2) - 0.5) + 0.5 * (dice(n // 7, 17, 4) - 0.5)
+        part: f32 = if n // 7 % 2 is 0 then 0.004 + 0.02 * dice(n, 17, 3) else 0.996 - 0.02 * dice(n, 17, 3)
+        long = 0.3 + 1.5 * dice(n, 17, 5) * dice(n, 17, 6)
+        collect Copy{at: add(on_rock(part, clamp(turn, 0.24, 0.76), 0), vec3(0, 0.03, 0)), turned: quat_about(vec3(0, 1, 0), n), size: vec3(0.8 + 0.6 * long, long, 0.8 + 0.6 * long), paint: vec3(0.72, 0.84, 0.92)}
+    Copies{..copies(model(cone), keep_data(places), Material{..matte, rough: 0.16}), stays: true, until: 60}
+
+# What nobody goes through: its walls, in short pieces.
+define cave_bars() -> list of Bar:
+    pieces = 13
+    edit out: list of Bar = []
+    loop i in 0 until pieces:
+        z = cave_from + (cave_to - cave_from) * i / pieces
+        next = cave_from + (cave_to - cave_from) * (i + 1) / pieces
+        loop side in [-1.0, 1.0]:
+            half = (0.6 + rock_thick((i + 0.5) / pieces)) / 2
+            out = append(out, Bar{a: path_side(z, side * (cave_wide - 0.5 + half)), b: path_side(next, side * (cave_wide - 0.5 + half)), thick: half, high: 9})
+    out
+
+define path_side(z: f32, off: f32) -> Vec3:
+    p = vec3(path_x(z) + off * path_way(z).z, 0, z - off * path_way(z).x)
+    vec3(p.x, land_at(p), p.z)
+
+# How far it is from the middle of the town, seen from above.
+define from_town(x: f32, z: f32) -> f32: sqrt((x - town_middle.x) * (x - town_middle.x) + (z - town_middle.z) * (z - town_middle.z))
+
+# The place where the wood opens, and one sees the town below.
+public look_out = -240.0
+
+# Where the wood opens round a place: so many metres `wide` from its middle to the trees.
+public type Glade: at: Vec3, wide: f32
+
+# One far up in the wood, a large one in the slope below the look-out, and a small one a little way off the path.
+public define glades() -> list of Glade: laid_glades
+
+laid_glades = glades_laid()
+
+define glades_laid() -> list of Glade: [Glade{at: beside_path(-335, -15), wide: 21}, Glade{at: beside_path(-196, 20), wide: 36}, Glade{at: beside_path(-398, 25), wide: 13}]
+
+# So many metres from the middle of the path at `z`, on the ground.
+public define beside_path(z: f32, off: f32) -> Vec3:
+    example beside_path(0, 3) is vec3(4, 0, 0)
+    p = vec3(path_x(z) + off, 0, z)
+    vec3(p.x, land_at(p), z)
+
+# 1 in the middle of a glade, and 0 among the trees.
+public define in_glade(x: f32, z: f32) -> f32:
+    example in_glade(0, 0) is 0
+    edit out: f32 = 0
+    loop g in round_glades:
+        far = sqrt((x - g.x) * (x - g.x) + (z - g.y) * (z - g.y))
+        if far < g.z * 1.1: out = max(out, 1 - eased(g.z * 0.7, g.z * 1.1, far + 5 * (noise(vec3(x * 0.12, 3, z * 0.12)) - 0.5)))
+    out
+
+# The same as `glades`, worked out once: x, z and how wide.
+round_glades = glades_round()
+
+define glades_round() -> list of Vec3: loop g in glades(): collect vec3(g.at.x, g.at.z, g.wide)
+
+define from_line(p: Vec3, a: Vec3, b: Vec3) -> f32:
+    way = vec3(b.x - a.x, 0, b.z - a.z)
+    t = clamp(((p.x - a.x) * way.x + (p.z - a.z) * way.z) / dot(way, way), 0, 1)
+    distance(vec3(p.x, 0, p.z), vec3(a.x + way.x * t, 0, a.z + way.z * t))
+
+# 1 where trees would hide the town and the mountains from whoever stands at the look-out, or on the rock beside it.
+define seen_from_there(p: Vec3) -> f32:
+    much = eased(-60, -170, p.z)
+    line = 1 - eased(8 + 9 * much, 15 + 13 * much, from_line(p, path_at(look_out - 14), vec3(4, 0, -20)))
+    # From the rock one sees out to the other side too, over the slope below it.
+    max(line, 1 - eased(17, 27, from_line(p, vec3(path_x(look_out - 8) - 18, 0, look_out - 8), vec3(path_x(-130) - 34, 0, -130))))
+
+# Nothing grows in the brook, and no tree close to it.
+define brook_open(p: Vec3) -> f32:
+    off = p.x - path_x(p.z)
+    if abs(p.z - brook_at) > 9 or off > brook_from or off < brook_to: return 0
+    away = abs(p.z - brook_z(off))
+    if away < 1.6 then 1 else 0.6 * (1 - eased(2.6, 4, away))
+
+# How free of trees it is, from 0 in the wood to 1 on the path and in the town.
+public define open_at(p: Vec3) -> f32:
+    example open_at(vec3(0, 0, 0)) is 1
+    if on_crag(p, 0.2): return 1
+    town = from_town(p.x, p.z)
+    aside = abs(off_path(p))
+    free = if p.z < 0 and p.z > far_end - 20 then 1 - eased(2.4, 4.6, aside) else 0
+    seen = seen_from_there(p)
+    glade = eased(0.66, 0.76, noise(vec3(p.x * 0.03, 6, p.z * 0.03)))
+    max(max(max(max(max(free, under_rock(p)), brook_open(p)), in_glade(p.x, p.z)), 1 - eased(56, 68, town)), max(seen, glade * 0.6))
+
+# A crag stands there, and `room` metres round it.
+define on_crag(p: Vec3, room: f32) -> truth: any(crags(), (c: Crag) -> truth: abs(c.at.x - p.x) < 8 and abs(c.at.z - p.z) < 8 and distance(vec3(c.at.x, 0, c.at.z), vec3(p.x, 0, p.z)) < c.size * 0.75 + room)
+
+# The same for `oldwood`: from 0.5 there are no trees, and from 0.6 the plants get low and few.
+public define wood_open(x: f32, z: f32) -> f32:
+    example wood_open(0, 0) is 1
+    p = vec3(x, 0, z)
+    if on_crag(p, -0.2): return 1
+    town = from_town(x, z)
+    free = if z < 0 and z > far_end - 20 then 1 - eased(1.4, 4.4, abs(off_path(p))) else 0
+    seen = seen_from_there(p)
+    glade = eased(0.66, 0.76, noise(vec3(x * 0.03, 6, z * 0.03)))
+    max(max(max(max(free, under_rock(p)), brook_open(p)), 1 - eased(52, 82, town)), 0.55 * max(max(seen, glade), min(in_glade(x, z) * 2, 1)))
+
+# --- What the ground is made of ---
+
+# Needles, cones and twigs under spruces.
+define needle_floor(at: Vec2) -> Grain:
+    fine = clouds(at, 34)
+    one_way = grit(bent(at, 7, 0.05), 34, 260)
+    other = grit(bent(at, 5, 0.06), 230, 38)
+    straws = max(one_way, other)
+    twig = soft_step(0.8, 0.86, grit(bent(at, 4, 0.08), 12, 120))
+    floor_paint = scale(shades(fine * 0.5 + straws * 0.5, vec3(0.05, 0.038, 0.028), vec3(0.115, 0.08, 0.052), vec3(0.22, 0.155, 0.1)), 0.75 + 0.4 * straws)
+    over(grain(floor_paint, 0.006 + fine * 0.012 + straws * 0.006, 0.95), grain(vec3(0.3, 0.24, 0.19), 0.03, 0.9), twig)
+
+define make_needles(i: number, edit out: list of Grain, sheet: Swatch): out[i] = needle_floor(spot_of(i, sheet))
+
+# Moss in low cushions that run together, each of small stars.
+define moss(at: Vec2) -> Grain:
+    low = clouds(bent(at, 6, 0.05), 9)
+    small = clouds(bent(at, 13, 0.03), 26)
+    stars = grit(at, 300) * 0.6 + grit(at, 170) * 0.4
+    dome = clamp(low * 0.55 + small * 0.6, 0, 1)
+    old = soft_step(0.6, 0.8, clouds(bent(at, 4, 0.06), 7))
+    green = shades(stars * 0.55 + small * 0.45, vec3(0.04, 0.055, 0.018), vec3(0.105, 0.135, 0.038), vec3(0.23, 0.255, 0.08))
+    grain(scale(mix(green, vec3(0.24, 0.2, 0.09), old * 0.6), 0.5 + 0.7 * dome), dome * 0.045 + stars * 0.01, 0.95)
+
+define make_moss(i: number, edit out: list of Grain, sheet: Swatch): out[i] = moss(spot_of(i, sheet))
+
+# Granite with cracks and lichen.
+define granite(at: Vec2) -> Grain:
+    fine = clouds(at, 40)
+    speck = grit(at, 230)
+    large = clouds(at, 5)
+    crack = soft_step(0.05, 0.0, abs(ridges(bent(at, 5, 0.05), 3) - 0.86))
+    lichen = soft_step(0.62, 0.68, clouds(bent(at, 9, 0.03), 11))
+    bare = grain(scale(shades(speck, vec3(0.24, 0.24, 0.25), vec3(0.4, 0.39, 0.38), vec3(0.6, 0.57, 0.54)), (0.7 + fine * 0.4) * (1 - crack * 0.6)), large * 0.05 + fine * 0.01 - crack * 0.02, 0.85)
+    over(bare, grain(vec3(0.55, 0.57, 0.46), large * 0.05 + 0.012, 0.95), lichen * 0.75)
+
+define make_granite(i: number, edit out: list of Grain, sheet: Swatch): out[i] = granite(spot_of(i, sheet))
+
+# Earth that hooves and wheels have packed: dark and smooth where it is low, with needles trodden into it and a stone here and there.
+define trail(at: Vec2) -> Grain:
+    fine = clouds(at, 30)
+    large = clouds(bent(at, 3, 0.05), 5)
+    wet = soft_step(0.5, 0.28, large)
+    crumbs = grit(at, 210)
+    mud = grain(scale(shades(large * 0.6 + fine * 0.4, vec3(0.1, 0.062, 0.034), vec3(0.2, 0.13, 0.072), vec3(0.31, 0.21, 0.12)), 0.8 + crumbs * 0.35), large * 0.03 + fine * 0.007 + crumbs * 0.002, 0.95 - wet * 0.25)
+    litter = soft_step(0.7, 0.78, max(grit(bent(at, 7, 0.05), 34, 260), grit(bent(at, 5, 0.06), 230, 38))) * soft_step(0.4, 0.62, clouds(bent(at, 6, 0.05), 7))
+    strewn = over(mud, grain(scale(vec3(0.25, 0.165, 0.095), 0.7 + fine * 0.6), large * 0.03 + 0.012, 0.95), litter * 0.85)
+    s = stones(bent(at, 9, 0.012), 17, 0.95, 0.3)
+    lies = soft_step(0.74, 0.8, s.chance)
+    dome = 1 - pow(1 - clamp(s.edge * 17 * 2, 0, 1), 2)
+    stone = grain(scale(shades(s.other, vec3(0.12, 0.105, 0.09), vec3(0.19, 0.165, 0.135), vec3(0.27, 0.235, 0.19)), 0.7 + fine * 0.5), large * 0.03 + dome * 0.018, 0.75)
+    over(strewn, stone, soft_step(0.18, 0.4, dome) * lies)
+
+define make_trail(i: number, edit out: list of Grain, sheet: Swatch): out[i] = trail(spot_of(i, sheet))
+
+# Round stones set by hand, worn on top, with earth between.
+define cobble(at: Vec2) -> Grain:
+    s = stones(bent(at, 5, 0.012), 12, 0.75, 0.12)
+    dome = 1 - pow(1 - clamp(s.edge * 12 * 1.5, 0, 1), 3)
+    fine = grit(at, 190)
+    worn = shades(s.chance * 0.75 + fine * 0.25, vec3(0.2, 0.19, 0.185), vec3(0.34, 0.32, 0.3), vec3(0.47, 0.42, 0.37))
+    between = grain(scale(vec3(0.17, 0.125, 0.09), 0.6 + 0.6 * fine), fine * 0.004, 0.95)
+    over(between, grain(scale(worn, 0.75 + 0.35 * dome), dome * 0.035 + fine * 0.002, 0.62 + 0.2 * fine), soft_step(0.12, 0.3, dome))
+
+define make_cobble(i: number, edit out: list of Grain, sheet: Swatch): out[i] = cobble(spot_of(i, sheet))
+
+# To put after `fair_materials()`, which has the earth, water, snow and wood that these build on. `snow` is how much
+# of it lies left: 0 is summer.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define vale_materials(snow: f32 = 1) -> list of Source:
+    [
+        recipe("needles", shader_of(make_needles), 1.3, still: true, varied: 0.3), recipe("moss", shader_of(make_moss), 1.1, still: true, varied: 0.35), recipe("granite", shader_of(make_granite), 2.6, varied: 0.25), recipe("trail", shader_of(make_trail), 1.9, still: true, varied: 0.3),
+        layered("wood floor", "needles", "moss", Cover{..cover_all, amount: 0.56, patchy: 0.8, hollow: 0.35, edge: 0.14}),
+        layered("snowy floor", "wood floor", "snow", Cover{..cover_all, amount: 0.33 * snow, up: 0.6, patchy: 1.8, hollow: 0.04, edge: 0.4}),
+        # The snow is trodden away where people go.
+        layered("with a path", "snowy floor", "trail", Cover{..cover_all, amount: 0.95, patchy: 0.9, hollow: 0.5, edge: 0.22, drawn: 1}),
+        layered("vale", "with a path", "water", Cover{..cover_all, amount: 0.38, up: 0.97, patchy: 1.2, hollow: 1, edge: 0.05, thick: 0.03, drawn: 1}),
+        recipe("cobbles", shader_of(make_cobble), 2.2, still: true, varied: 0.25),
+        layered("worn cobbles", "cobbles", "earth", Cover{..cover_all, amount: 0.95, patchy: 0.8, hollow: 0.7, edge: 0.15, drawn: 1}),
+        layered("wet cobbles", "worn cobbles", "water", Cover{..cover_all, amount: 0.27, up: 0.97, patchy: 1.3, hollow: 1, edge: 0.06, thick: 0.03}),
+        layered("square", "wet cobbles", "snow", Cover{..cover_all, amount: 0.24 * snow, up: 0.75, patchy: 1.5, hollow: 0.8, edge: 0.16}),
+        layered("fallen", "timber", "moss", Cover{..cover_all, amount: 0.6, up: 0.1, patchy: 1.2, hollow: 0.4, edge: 0.12})
+    ]
+
+# How far from the middle of the path the corners of the ground are, on each side.
+# So close together where one rides, that nobody sinks into a rise that is not drawn.
+asides = asides_out()
+
+# The corners of the ground, and how high each lies: row by row down the valley, from the one side to the other.
+rows = rows_along()
+columns = columns_across()
+laid_high = heights_laid()
+
+# Each of these lists is what a function answers: then it is made once, and not anew for every place somebody asks about.
+define asides_out() -> list of f32: [0.0, 0.4, 0.75, 1.1, 1.6, 2.2, 3, 4] + (loop n in 1 to 48: collect 4 + n * 1.2) + [66, 74, 96, 126, 165, 215, 280, 360, 470]
+
+define columns_across() -> list of f32: (loop i in 1 until length(asides): collect 0 - asides[length(asides) - i]) + asides
+
+define heights_laid() -> list of f32:
+    loop z in rows:
+        loop off in columns: collect shaped(vec3(path_x(z) + off, 0, z))
+
+define slope_at(p: Vec3) -> Vec3:
+    d = 0.2
+    norm(vec3(shaped(add(p, vec3(0 - d, 0, 0))) - shaped(add(p, vec3(d, 0, 0))), 2 * d, shaped(add(p, vec3(0, 0, 0 - d))) - shaped(add(p, vec3(0, 0, d)))))
+
+# One row after the other along the path, closer together where one goes.
+define rows_along() -> list of f32:
+    edit out: list of f32 = []
+    edit z: f32 = -980
+    loop:
+        if z > 480: break
+        out = append(out, z)
+        z += if z < far_end - 30 then 12 else if abs(z - brook_at) < 8 then 0.5 else if z < 60 then 1.25 else 9
+    out
+
+# How much the path is worn there: most where hooves and wheels go, less between them, and out to an edge that is nowhere straight.
+define worn_at(p: Vec3) -> f32:
+    aside = abs(off_path(p)) + (noise(vec3(p.x * 0.7, 3, p.z * 0.7)) - 0.5) * 1.1 + (noise(vec3(p.x * 0.21, 5, p.z * 0.21)) - 0.5) * 0.9
+    (1 - eased(1, 2.1, aside)) * (0.62 + 0.38 * eased(0.1, 0.5, abs(off_path(p))))
+
+# The whole ground, one model.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define vale_ground(m: Materials) -> Copies:
+    edit g = new_mesh()
+    across = length(columns)
+    loop j, z in rows:
+        loop i, off in columns:
+            p = vec3(path_x(z) + off, 0, z)
+            town = from_town(p.x, z)
+            # In the town it lies under the ground of `burgh`.
+            y = laid_high[j * across + i] - (if town < town_round then 0.7 else 0)
+            # It never snows in the cave, and nothing grows there: it is trodden earth all over.
+            trod = max(max(if z < 0 then worn_at(p) else 0, 1 - eased(46, 58, town)), dry_at(p))
+            g.corners = append(g.corners, Corner{at: vec3(p.x, y, z), facing: slope_at(p), on: vec2(trod, 0)})
+    trods = loop c in g.corners: collect c.on.x
+    loop j in 0 until length(rows) - 1:
+        loop i in 0 until across - 1:
+            a = j * across + i
+            b = a + across
+            g.faces = append(append(g.faces, Face{a: a, b: b, c: a + 1}), Face{a: a + 1, b: b, c: b + 1})
+    edit laid = covered(g, m, "vale")
+    laid.corners = loop i, c in laid.corners: collect Corner{..c, on: vec2(c.on.x, trods[i])}
+    wearing(copies(cut_model(laid), keep_data([copy(vec3(0, 0, 0), unit, unit)]), matte), m)
+
+# --- What stands there ---
+
+# Where trees stand, `kinds` lists of them for as many kinds of tree. They stand closer by the path.
+public define wood_places(kinds: number) -> list of list of Copy:
+    example length(wood_places(2)) is 2
+    edit out: list of list of Copy = loop _k in 0 until kinds: collect []
+    loop k in 0 until 268:
+        # On the crests far out they stand in fewer rows.
+        loop i in 0 until (if k % 3 is 0 then 160 else 100):
+            z = -900 + k * 5.2 + 4.4 * dice(i, k, 1)
+            off = (if i < 100 then (i - 50) * 5.0 else if i % 2 is 0 then 250 + (i - 100) * 3.7 else -250 - (i - 100) * 3.7) + 4.2 * dice(i, k, 2)
+            p = vec3(path_x(z) + off, 0, z)
+            close = abs(off) < 60
+            if dice(i, k, 3) > (if close then 0.62 else 0.4): continue
+            if open_at(p) > 0.35 + 0.5 * dice(i, k, 4): continue
+            s = (if close then 0.75 else if i < 100 then 0.95 else 1.25) + 0.62 * dice(i, k, 5) * dice(i, k, 6)
+            light = 0.72 + 0.28 * dice(i, k, 7)
+            which = to_whole(dice(i, k, 8) * kinds)
+            c = Copy{at: vec3(p.x, land_at(p) - 0.12, z), turned: quat_times(quat_about(vec3(0, 1, 0), dice(i, k, 9) * 6.28), quat_about(vec3(1, 0, 0), (dice(i, k, 10) - 0.5) * 0.07)), size: vec3(s, s * (0.9 + 0.25 * dice(i, k, 11)), s), paint: vec3(light * 0.96, light, light * 0.98)}
+            row = out[which]
+            out[which] = append(row, c)
+    out
+
+type Rock: at: Vec3, size: f32
+
+define rocks() -> list of Rock:
+    edit out: list of Rock = []
+    loop n in 0 until 420:
+        z = far_end - 10 + 575 * dice(n, 1, 31)
+        side: f32 = if dice(n, 1, 32) < 0.42 then -1 else 1
+        big = pow(dice(n, 1, 33), 3)
+        size = 0.18 + 1.7 * big
+        off = side * (2.5 + size + 24 * dice(n, 1, 34) * dice(n, 1, 35))
+        p = vec3(path_x(z) + off / path_way(z).z, 0, z)
+        if from_town(p.x, z) < 57 or in_glade(p.x, z) > 0.05: continue
+        if brook_over(p) > 0: continue
+        out = append(out, Rock{at: vec3(p.x, land_at(p) + size * 0.12, z), size: size})
+    # What has come down from the roof lies along the walls of the cave, and most of it at its mouths.
+    loop n in 0 until 70:
+        part = dice(n, 11, 1)
+        side: f32 = if dice(n, 11, 2) < 0.5 then -1 else 1
+        size = 0.12 + 0.75 * pow(dice(n, 11, 3), 3) * (0.4 + 1.2 * abs(part * 2 - 1))
+        z = cave_from - 1 + (cave_to - cave_from + 2.5) * part
+        p = path_side(z, side * (2.7 + size + 1.3 * dice(n, 11, 4)))
+        out = append(out, Rock{at: vec3(p.x, land_at(p) + size * 0.12, p.z), size: size})
+    # What has broken off from a crag lies round its foot.
+    loop i, c in crags():
+        loop n in 0 until 6:
+            a = dice(i, n, 13) * 6.28
+            size = 0.12 + 0.13 * c.size * pow(dice(i, n, 14), 2)
+            away = c.size * 0.85 + 1.6 * dice(i, n, 15)
+            p = vec3(c.at.x + cos(a) * away, 0, c.at.z + sin(a) * away)
+            if abs(off_path(p)) < 2 + size: continue
+            out = append(out, Rock{at: vec3(p.x, land_at(p) + size * 0.12, p.z), size: size})
+    # Along the brook and in it, but not where one goes over.
+    loop n in 0 until 330:
+        off = brook_to + 14 + (brook_from - brook_to - 28) * dice(n, 9, 1)
+        if abs(off) < 3.4: continue
+        size = 0.13 + 0.62 * pow(dice(n, 9, 2), 3.5)
+        side: f32 = if dice(n, 9, 3) < 0.5 then -1 else 1
+        z = brook_z(off) + side * (0.3 + 2.5 * dice(n, 9, 4))
+        p = vec3(path_x(z) + off, 0, z)
+        out = append(out, Rock{at: vec3(p.x, if brook_over(p) > 0 then max(land_at(p), water_high(off) - size * 0.3) else land_at(p) + size * 0.1, z), size: size})
+    out
+
+# --- Crags ---
+
+# Where the bones of the hill come up through the ground: `size` is how high one stands.
+type Crag: at: Vec3, size: f32, turn: f32
+
+crag_kinds = 3
+stood_crags = crags_stood()
+
+define crags() -> list of Crag: stood_crags
+
+# Where people have cleared the ground beside the path: how far along it, how far off, and how much room they need.
+type Cleared: z: f32, off: f32, wide: f32
+cleared = [Cleared{z: -302, off: 7, wide: 7}, Cleared{z: -112, off: -8, wide: 7}, Cleared{z: -455, off: 12, wide: 6}, Cleared{z: -398, off: 25, wide: 9}, Cleared{z: -322, off: -5.4, wide: 2.5}, Cleared{z: -84, off: 5.6, wide: 2.5}, Cleared{z: -236, off: 6.2, wide: 2.5}]
+
+define is_cleared(p: Vec3, size: f32) -> truth: any(cleared, (c: Cleared) -> truth: distance(vec3(p.x, 0, p.z), level_at(path_side(c.z, c.off))) < c.wide + size)
+define level_at(p: Vec3) -> Vec3: vec3(p.x, 0, p.z)
+
+define crags_stood() -> list of Crag:
+    edit out: list of Crag = []
+    loop n in 0 until 74:
+        z = far_end + 545 * dice(n, 12, 1)
+        # More of them where the slope goes up than where it falls.
+        side: f32 = if dice(n, 12, 2) < 0.36 then -1 else 1
+        size = 1.6 + 4.2 * pow(dice(n, 12, 3), 1.6)
+        p = path_side(z, side * (3.2 + size * 0.85 + 13 * dice(n, 12, 4) * dice(n, 12, 5)))
+        if from_town(p.x, p.z) < 76 or in_glade(p.x, p.z) > 0.02 or under_rock(p) > 0 or seen_from_there(p) > 0.3 or brook_open(p) > 0 or is_cleared(p, size): continue
+        if any(out, (c: Crag) -> truth: distance(c.at, p) < c.size + size): continue
+        out = append(out, Crag{at: p, size: size, turn: dice(n, 12, 6) * 6.28})
+    out
+
+# One a metre high, with flat sides and edges as where frost has split it, and steeper on one side than on the other.
+define crag_mesh(kind: number) -> Mesh:
+    round = 56
+    up = 26
+    # The planes it is cut along: which way each looks, and how far out it lies.
+    cuts = loop n in 0 until 30:
+        a = (n * 0.618034 + 0.05 * dice(n, kind, 21)) * 6.2831853
+        y = -0.15 + 1.1 * dice(n, kind, 22)
+        flat = sqrt(max(1 - y * y, 0))
+        collect vec4(cos(a) * flat, y, sin(a) * flat, 0.66 + 0.4 * dice(n, kind, 23))
+    edit m = new_mesh()
+    loop j in 0 to up:
+        loop i in 0 until round:
+            a = i / round * 6.2831853
+            lift = -0.45 + 2.0 * j / up
+            way = vec3(cos(a) * cos(lift), sin(lift), sin(a) * cos(lift))
+            edit far: f32 = 1.15
+            loop c in cuts:
+                toward = way.x * c.x + way.y * c.y + way.z * c.z
+                if toward > 0.05: far = min(far, c.w / toward)
+            on = vec3(way.x * far * 0.92, way.y * far * 1.12, way.z * far * (if way.z > 0 then 0.98 else 0.74))
+            # Beds that stick out, and notches in them.
+            shelf = on.y * 4.6 + on.x * 1.1 + noise(vec3(on.x * 2 + kind * 9, 3, on.z * 2)) * 1.4
+            by = 1 + 0.13 * eased(0, 0.35, shelf - floor(shelf)) - 0.22 * eased(0.56, 0.7, noise(vec3(on.x * 3.3 + kind * 5, on.y * 2.2, on.z * 3.3)))
+            m.corners = append(m.corners, Corner{at: vec3(on.x * by, on.y, on.z * by), facing: vec3(0, 1, 0), on: vec2(0.5, 1)})
+    loop j in 0 until up:
+        loop i in 0 until round:
+            a = j * round + i
+            b = j * round + (i + 1) % round
+            m.faces = append(append(m.faces, Face{a: a, b: a + round, c: b}), Face{a: b, b: a + round, c: b + round})
+    sums = sides_of(m)
+    m.corners = loop i, c in m.corners: collect Corner{..c, facing: norm(sums[i])}
+    m
+
+# Where low bushes stand on the slopes, for `far_shrubs` of `oldwood` to draw where the real plants end.
+public define shrub_places() -> list of Copy:
+    example length(shrub_places()) > 5000
+    edit out: list of Copy = []
+    loop k in 0 until 250:
+        loop i in 0 until 122:
+            z = far_end - 20 + (k + dice(i, k, 41)) * 2.3
+            off = (i - 61 + dice(i, k, 42)) * 2.3
+            p = vec3(path_x(z) + off, 0, z)
+            # In drifts, with bare ground between them.
+            if noise(vec3(p.x * 0.09, 43, p.z * 0.09)) + 0.5 * dice(i, k, 43) < 0.62: continue
+            if wood_open(p.x, z) > 0.62: continue
+            s = 0.6 + 0.8 * dice(i, k, 44)
+            tone = 0.7 + 0.6 * dice(i, k, 45)
+            out = append(out, Copy{at: vec3(p.x, land_at(p) - 0.05, z), turned: quat_about(vec3(0, 1, 0), dice(i, k, 46) * 6.28), size: vec3(s, s * (0.7 + 0.6 * dice(i, k, 47)), s), paint: vec3(tone, tone, tone)})
+    out
+
+# All of them, for `wood_crag` of `oldwood` to paint.
+# no example: needs a graphics card - proven by games/darkwood
+public define vale_crags() -> list of Copies:
+    loop k in 0 until crag_kinds:
+        places = loop n, c in crags() where n % crag_kinds is k: collect Copy{at: c.at, turned: quat_about(vec3(0, 1, 0), c.turn), size: vec3(c.size, c.size, c.size), paint: unit}
+        collect Copies{..copies(model(crag_mesh(k)), keep_data(places), matte), stays: true, until: 170}
+
+# A ball pushed in and out until it is a rock, flat below and angular.
+define rock_mesh(n: number, size: f32) -> Mesh:
+    steps = if size > 0.7 then 12 else 7
+    ring = loop i in 0 to steps:
+        a = i / steps * 3.14159265 - 1.5707963
+        collect vec2(max(cos(a), 0) * size, sin(a) * size * 0.72)
+    ball_like = lathe(ring, steps * 2)
+    off = vec3(n * 3.7, n * 1.3, n * 0.7)
+    edit m = ball_like
+    m.corners = loop c in ball_like.corners:
+        way = norm(vec3(c.at.x, c.at.y / 0.72, c.at.z))
+        push = 0.62 + 0.6 * noise(add(scale(way, 1.5), off)) + 0.22 * noise(add(scale(way, 4), off))
+        # Cut off along some planes.
+        cut = min(1, min(0.9 / max(dot(way, norm(vec3(0.7, 0.5, 0.3))), 0.01), 0.82 / max(dot(way, norm(vec3(-0.5, 0.3, 0.8))), 0.01)))
+        collect Corner{..c, at: scale(c.at, push * cut)}
+    smoothed(m)
+
+# The way the faces round each corner look, the large ones most.
+define sides_of(m: Mesh) -> list of Vec3:
+    edit sums: list of Vec3 = loop _c in m.corners: collect vec3(0, 0, 0)
+    loop f in m.faces:
+        a = m.corners[f.a].at
+        side = cross(sub(m.corners[f.b].at, a), sub(m.corners[f.c].at, a))
+        loop k in [f.a, f.b, f.c]: sums[k] = add(sums[k], side)
+    sums
+
+# Facings by the faces round each corner, where corners in the same place count as one.
+define smoothed(m: Mesh) -> Mesh:
+    sums = sides_of(m)
+    edit out = m
+    out.corners = loop i, c in m.corners:
+        edit sum = sums[i]
+        loop j, d in m.corners:
+            if j is not i and distance(d.at, c.at) < 0.0001: sum = add(sum, sums[j])
+        collect Corner{..c, facing: if magnitude(sum) > 0 then norm(sum) else c.facing}
+    out
+
+# What lies in the wood, for `strewn` in `oldwood`: rocks, fallen trunks, stumps, and roots that come up beside the path and across it.
+public define vale_strewn() -> list of Lying:
+    example length(vale_strewn()) > 300
+    stones = loop n, r in rocks(): collect Lying{name: rock_names[n % 5], x: r.at.x, z: r.at.z, turn: dice(n, 2, 1) * 6.28, size: r.size / rock_wide[n % 5], up: max(r.at.y - land_at(r.at) - r.size * 0.15, 0), dry: dry_at(r.at) > 0.4}
+    logs = loop t in trunks():
+        middle = scale(add(t.a, t.b), 0.5)
+        flat = sqrt((t.b.x - t.a.x) * (t.b.x - t.a.x) + (t.b.z - t.a.z) * (t.b.z - t.a.z))
+        collect Lying{name: if t.old then "log_a" else "log_b", x: middle.x, z: middle.z, turn: atan2(t.a.z - t.b.z, t.b.x - t.a.x), size: magnitude(sub(t.b, t.a)) / log_long(t.old), up: middle.y - land_at(middle), tips: some(atan2(t.b.y - t.a.y, flat))}
+    stubs = loop n, p in stumps(): collect Lying{name: if n % 2 is 0 then "stump_a" else "stump_b", x: p.x, z: p.z, turn: dice(n, 6, 7) * 6.28, size: 0.9 + 0.5 * dice(n, 6, 8), up: 0}
+    edit roots: list of Lying = []
+    loop n in 0 until 460:
+        z = far_end + 560 * dice(n, 7, 1)
+        # Most lie along the edge, and some go straight over.
+        over_it = n % 9 is 0
+        side: f32 = if dice(n, 7, 2) < 0.5 then -1 else 1
+        off = if over_it then side * 0.7 * dice(n, 7, 3) else side * (1.5 + 1.9 * dice(n, 7, 3) + (if n % 3 is 0 then 4 * dice(n, 7, 6) else 0))
+        p = vec3(path_x(z) + off / path_way(z).z, 0, z)
+        if in_glade(p.x, z) > 0.05 or wood_open(p.x + side * 4, z) > 0.8: continue
+        roots = append(roots, Lying{name: "roots_a", x: p.x, z: z, turn: dice(n, 7, 4) * 6.28, size: (if over_it then 1.1 else 0.9) + 0.9 * dice(n, 7, 5), up: if over_it then -0.07 else -0.02})
+    stones + logs + stubs + roots
+
+rock_names = ["rock_a", "rock_b", "rock_c", "rock_d", "rock_e"]
+# How far out each of them is from its middle.
+rock_wide = [1.42, 1.15, 1.18, 0.62, 0.84]
+
+define log_long(old: truth) -> f32: if old then 4.05 else 3.05
+
+define stumps() -> list of Vec3:
+    edit out: list of Vec3 = []
+    loop n in 0 until 90:
+        z = far_end + 560 * dice(n, 6, 1)
+        side: f32 = if dice(n, 6, 2) < 0.5 then -1 else 1
+        p = vec3(path_x(z) + side * (3.4 + 15 * dice(n, 6, 3) * dice(n, 6, 4)) / path_way(z).z, 0, z)
+        if in_glade(p.x, z) < 0.05 and from_town(p.x, z) > 72: out = append(out, on_ground(p))
+    out
+
+# Where the lanterns hang on posts along the last of the path, from the look-out to the gate.
+public define way_lanterns() -> list of Vec3:
+    example length(way_lanterns()) is 9
+    loop n in 0 until 9:
+        z = -44 - n * 23.0
+        collect add(way_post(z, n), vec3((if n % 2 is 0 then -1 else 1) * 0.62, 2.36, 0))
+
+define on_ground(p: Vec3) -> Vec3: vec3(p.x, land_at(p), p.z)
+
+define way_post(z: f32, n: number) -> Vec3:
+    p = vec3(path_x(z) + (if n % 2 is 0 then 3.5 else -3.5), 0, z)
+    vec3(p.x, land_at(p), z)
+
+define pole(edit all: Mesh, m: Materials, a: Vec3, b: Vec3, r: f32):
+    half = magnitude(sub(b, a)) / 2
+    round_one = lathe([vec2(0, 0 - half), vec2(r, 0 - half), vec2(r * 0.86, half), vec2(0, half)], 7)
+    join_mesh(edit all, covered(place_mesh(round_one, mat_place(mix(a, b, 0.5), up_along(norm(sub(b, a))), unit)), m, "fallen"))
+
+# The posts of the lanterns, and an old fence along the meadows, with a gap here and there.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define vale_fence(m: Materials) -> Copies:
+    edit all = new_mesh()
+    loop n, hangs in way_lanterns():
+        foot = way_post(-44 - n * 23.0, n)
+        pole(edit all, m, add(foot, vec3(0, -0.3, 0)), add(foot, vec3(0, 2.95, 0)), 0.075)
+        pole(edit all, m, add(foot, vec3(0, 2.72, 0)), add(hangs, vec3(0, 0.36, 0)), 0.04)
+        pole(edit all, m, add(foot, vec3(0, 2.2, 0)), add(mix(foot, hangs, 0.55), vec3(0, 2.72 - 2.36 * 0.55, 0)), 0.03)
+        pole(edit all, m, add(hangs, vec3(0, 0.1, 0)), add(hangs, vec3(0, 0.38, 0)), 0.012)
+    loop f in fences():
+        n = f.n
+        a = f.a
+        b = f.b
+        side = f.side
+        pole(edit all, m, add(a, vec3(0, -0.3, 0)), add(a, vec3(0.06 * dice(n, 6, 4), 1.08 + 0.16 * dice(n, 6, 5), 0)), 0.06)
+        loop high in [0.48, 0.92]:
+            # Now and then one end has come loose.
+            down = if dice(n, to_whole(high * 10), 6) < 0.12 then high - 0.05 else 0.06 * dice(n, 6, 7)
+            pole(edit all, m, add(a, vec3(0 - side * 0.08, high, -0.18)), add(b, vec3(0 - side * 0.08, high - down, 0.2)), 0.042)
+    wearing(copies(model(all), keep_data([copy(vec3(0, 0, 0), unit, unit)]), matte), m)
+
+# Where the old fence stands: from which post to which.
+type Fence: side: number, n: number, a: Vec3, b: Vec3
+
+define fences() -> list of Fence:
+    stones = rocks()
+    edit out: list of Fence = []
+    loop side in [-1, 1]:
+        at_post = (n: number) -> Vec3: on_ground(add(path_at(-36 - n * 2.7), vec3(side * (4.4 + 0.3 * dice(n, 6, side + 2)), 0, 0)))
+        loop n in 0 until 52:
+            if noise(vec3(n * 0.23, side * 7 + 9, 1)) < 0.38: continue
+            a = at_post(n)
+            b = at_post(n + 1)
+            # Not into the wall of the town.
+            if a.z > -44: continue
+            if any(stones, (r: Rock) -> truth: distance(r.at, a) < r.size + 0.5 or distance(r.at, b) < r.size + 0.5): continue
+            out = append(out, Fence{side: side, n: n, a: a, b: b})
+    out
+
+# Wood laid for a large fire at `at`, in a ring of stones.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define vale_hearth(m: Materials, at: Vec3) -> Copies:
+    edit all = new_mesh()
+    loop i in 0 until 15:
+        a = i / 15 * 6.2831853 + 0.2 * dice(i, 5, 1)
+        size = 0.17 + 0.07 * dice(i, 5, 2)
+        by = size / 0.5
+        place = add(at, vec3(cos(a) * 0.98, size * 0.25, sin(a) * 0.98))
+        join_mesh(edit all, covered(place_mesh(rock_mesh(i % 5, 0.5), mat_place(place, quat_about(vec3(0, 1, 0), dice(i, 5, 3) * 6), vec3(by, by, by))), m, "granite"))
+    loop i in 0 until 13:
+        a = i / 13 * 6.2831853
+        r = 0.045 + 0.03 * dice(i, 5, 4)
+        foot = add(at, vec3(cos(a) * 0.68, 0.04, sin(a) * 0.68))
+        top = add(at, vec3(cos(a + 2.6) * 0.12, 0.95 + 0.3 * dice(i, 5, 5), sin(a + 2.6) * 0.12))
+        half = magnitude(sub(top, foot)) / 2
+        log_mesh = lathe([vec2(0, 0 - half), vec2(r, 0 - half), vec2(r * 0.85, half), vec2(0, half)], 9)
+        join_mesh(edit all, covered(place_mesh(log_mesh, mat_place(mix(foot, top, 0.5), up_along(norm(sub(top, foot))), unit)), m, "timber"))
+    wearing(copies(model(all), keep_data([copy(vec3(0, 0, 0), unit, unit)]), matte), m)
+
+# The turn that takes y to `way`.
+define up_along(way: Vec3) -> Quat: quat_norm(Quat{x: way.z, y: 0, z: 0 - way.x, w: 1 + max(way.y, -0.99)})
+
+# An `old` one is thick and full of moss.
+type Trunk: a: Vec3, b: Vec3, thick: f32, old: truth
+
+define trunks() -> list of Trunk:
+    edit out: list of Trunk = []
+    loop n in 0 until 46:
+        z = far_end + 540 * dice(n, 3, 1)
+        side: f32 = if dice(n, 3, 2) < 0.5 then -1 else 1
+        a = add(vec3(path_x(z), 0, z), vec3(side * (3.6 + 2 * dice(n, 3, 3)), 0, 0))
+        turned = (dice(n, 3, 4) - 0.5) * 2.2
+        old = dice(n, 3, 7) < 0.4
+        size = if old then 0.85 + 0.75 * dice(n, 3, 5) else 1.3 + 1.1 * dice(n, 3, 5)
+        b = add(a, scale(vec3(side * cos(turned), 0, sin(turned)), size * log_long(old)))
+        r = size * (if old then 0.36 else 0.13)
+        if from_town(b.x, b.z) > 72 and in_glade(b.x, b.z) < 0.05 and max(under_rock(a), under_rock(b)) <= 0: out = append(out, Trunk{a: vec3(a.x, land_at(a), a.z), b: vec3(b.x, land_at(b), b.z), thick: r, old: old})
+    # Across every other of them another has come down later, and rests on it with one end in the air.
+    edit over: list of Trunk = []
+    loop n, t in out where n % 2 is 0:
+        way = norm(vec3(t.b.x - t.a.x, 0, t.b.z - t.a.z))
+        cross_way = turn(quat_about(vec3(0, 1, 0), 1.0 + 0.9 * dice(n, 8, 1)), way)
+        rests = add(t.a, scale(sub(t.b, t.a), 0.55 + 0.3 * dice(n, 8, 2)))
+        size = 1.2 + 0.8 * dice(n, 8, 3)
+        thin = size * 0.13
+        # Its foot lies on the ground on the side away from the path.
+        away: f32 = if (cross_way.x < 0) is (off_path(rests) < 0) then 1 else -1
+        foot = add(rests, scale(cross_way, away * size * log_long(false) * 0.7))
+        a = vec3(foot.x, land_at(foot) + thin * 0.5, foot.z)
+        b = add(a, scale(norm(sub(vec3(rests.x, rests.y + t.thick * 1.7 + thin, rests.z), a)), size * log_long(false)))
+        if wood_open(b.x, b.z) < 0.9 and in_glade(a.x, a.z) < 0.05: over = append(over, Trunk{a: a, b: b, thick: thin, old: false})
+    out + over
+
+# --- What one can not go through ---
+
+# Something that stands or lies there, from `a` to `b` and `thick` metres to each side and `high` metres high: a rock, a post, a fence, a fallen trunk.
+public type Bar: a: Vec3, b: Vec3, thick: f32, high: f32 = 1
+
+# All of them. The trees are asked of the wood, see `stem_near`.
+public define vale_bars() -> list of Bar:
+    example length(vale_bars()) > 100
+    stones = loop r in rocks() where r.size > 0.3: collect Bar{a: r.at, b: r.at, thick: r.size * 0.85, high: r.size}
+    posts = loop n in 0 until length(way_lanterns()): collect Bar{a: way_post(-44 - n * 23.0, n), b: way_post(-44 - n * 23.0, n), thick: 0.08, high: 2.9}
+    rails = loop f in fences(): collect Bar{a: f.a, b: f.b, thick: 0.08}
+    logs = loop t in trunks(): collect Bar{a: t.a, b: t.b, thick: t.thick, high: t.thick * 2}
+    stubs = loop p in stumps(): collect Bar{a: p, b: p, thick: 0.45, high: 0.5}
+    stones + posts + rails + logs + stubs + cave_bars() + (loop q in cave_growth() where q.dead: collect Bar{a: q.at, b: q.at, thick: 0.2, high: 5}) + (loop c in crags(): collect Bar{a: c.at, b: c.at, thick: c.size * 0.82, high: c.size})
+
+# Whether one of them is within `room` metres of `p`, seen from above.
+public define bar_near(all: list of Bar, p: Vec3, room: f32) -> truth:
+    example bar_near([Bar{a: vec3(0, 0, 0), b: vec3(4, 0, 0), thick: 0.1}], vec3(2, 0, 0.5), 0.45)
+    example not bar_near([Bar{a: vec3(0, 0, 0), b: vec3(4, 0, 0), thick: 0.1}], vec3(5, 0, 0), 0.45)
+    clear_of(all, p) < room
+
+# How many metres there are from `p` to the nearest of them, seen from above.
+public define clear_of(all: list of Bar, p: Vec3) -> f32:
+    example clear_of([Bar{a: vec3(0, 0, 0), b: vec3(4, 0, 0), thick: 0.5}], vec3(6, 0, 0)) is 1.5
+    edit least: f32 = 100000
+    loop q in all:
+        lx = q.b.x - q.a.x
+        lz = q.b.z - q.a.z
+        long = lx * lx + lz * lz
+        part = if long > 0 then clamp(((p.x - q.a.x) * lx + (p.z - q.a.z) * lz) / long, 0, 1) else 0
+        x = p.x - q.a.x - lx * part
+        z = p.z - q.a.z - lz * part
+        least = min(least, sqrt(x * x + z * z) - q.thick)
+    least
+
+# --- Tests ---
+
+define test_the_brook_falls_all_the_way_and_has_water_in_it():
+    require bank_high(20) > bank_high(-20)
+    loop i in 0 until 78:
+        off = brook_from - 14 - i * 1.7
+        require water_high(off - 1.7) < water_high(off) + 0.3
+        z = brook_z(off)
+        require brook_over(vec3(path_x(z) + off, 0, z)) > 0.04
+
+define test_crags_leave_the_path_free():
+    require length(crags()) > 25
+    all = loop c in crags(): collect Bar{a: c.at, b: c.at, thick: c.size * 0.82, high: c.size}
+    loop i in 0 until 480: require clear_of(all, path_at(-80 - i)) > 2
+    loop k in 0 until crag_kinds:
+        m = crag_mesh(k)
+        # It faces out, and goes no farther out than what stops one.
+        loop c in m.corners: if c.at.y > 0.1 and c.at.y < 0.6: require c.facing.x * c.at.x + c.facing.z * c.at.z > -0.45
+
+define test_one_can_go_through_the_cave():
+    m = rock_over()
+    # Nothing of it hangs or sticks out where somebody on a horse goes.
+    loop c in m.corners:
+        if c.at.z < cave_from or c.at.z > cave_to: continue
+        require abs(off_path(c.at)) > 2.4 or c.at.y - land_at(c.at) > 3.6 or c.at.y < land_at(c.at)
+    # The roof looks down and the top looks up.
+    middle = cave_round // 2 * (length(m.corners) // (cave_round + 1))
+    require m.corners[middle + cave_inside // 2].facing.y < -0.3
+    require m.corners[middle + cave_inside + cave_mouth + cave_outside // 2].facing.y > 0.3
+    walls = cave_bars()
+    loop i in 0 to 26: require clear_of(walls, path_at(cave_from + i)) > 2.5
+
+define test_a_place_in_a_list_that_rises():
+    require place_in([0.0, 1.0, 3.0], 2) is 1 and place_in([0.0, 1.0, 3.0], 9) is 1
+
+define test_one_can_ride_all_the_way():
+    edit z: f32 = far_end + 30
+    edit before = land_at(path_at(z))
+    stands = vale_bars()
+    loop:
+        if z > gate.z: break
+        at = path_at(z)
+        high = land_at(at)
+        # No steps, no trees and no rocks where the horse goes.
+        require abs(high - before) < 0.5 and wood_open(at.x, at.z) > 0.99
+        require not bar_near(stands, at, 1.2)
+        before = high
+        z += 1
+
+define test_the_land_goes_up_to_the_wall_of_the_town():
+    loop a in 0 until 48:
+        way = vec3(cos(a * 0.1309), 0, sin(a * 0.1309))
+        at = add(town_middle, scale(way, 47))
+        require land_at(at) is town_high(at.x, at.z) and wood_open(at.x, at.z) > 0.99
+        # And no steps outside of it, where the wall has ended.
+        loop far in 52 until 90: require abs(land_at(add(town_middle, scale(way, far + 1))) - land_at(add(town_middle, scale(way, far)))) < 1.5
+
+define test_one_stands_on_the_ground_that_is_drawn():
+    # In the middle of a face, far out on the slope where they are large.
+    j = place_in(rows, -300)
+    i = place_in(columns, 40)
+    corner = (r: number, c: number) -> Vec3: vec3(path_x(rows[r]) + columns[c], laid_high[r * length(columns) + c], rows[r])
+    middle = scale(add(add(corner(j, i), corner(j, i + 1)), corner(j + 1, i)), 1 / 3)
+    require abs(land_at(middle) - middle.y) < 0.01
+    other = scale(add(add(corner(j + 1, i + 1), corner(j, i + 1)), corner(j + 1, i)), 1 / 3)
+    require abs(land_at(other) - other.y) < 0.01
+
+define test_lanterns_hang_over_the_side_of_the_path():
+    loop at in way_lanterns():
+        aside = abs(off_path(at))
+        require aside > 1.5 and aside < 4 and at.y - land_at(at) > 1.8
