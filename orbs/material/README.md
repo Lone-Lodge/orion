@@ -10,7 +10,7 @@ define brick(at: Vec2) -> Grain:
     b = bricks(at, 4, 12, 0.5)
     joint = grain(vec3(0.7, 0.66, 0.6), 0, 0.9)
     clay = shades(b.chance, vec3(0.33, 0.2, 0.17), vec3(0.54, 0.32, 0.25), vec3(0.65, 0.46, 0.36))
-    over(joint, grain(clay, 0.008 + 0.002 * clouds(at, 24), 0.8), soft_step(0.004, 0.01, b.edge))
+    grain_over(joint, grain(clay, 0.008 + 0.002 * clouds(at, 24), 0.8), soft_step(0.004, 0.01, b.edge))
 
 define make_brick(i: number, edit out: list of Grain, sheet: Swatch): out[i] = brick(spot_of(i, sheet))
 
@@ -37,7 +37,7 @@ is another material by the same recipe.
 | `bricks` `stones` | the `PatternPiece` at a place: how far to its `edge`, where `on` it, and a `chance` of its own |
 | `weave` | the `Thread` on top in linen, twill or satin, and how high it is there |
 | `soft_step` `shades` | an edge out of a number, and a colour out of three |
-| `over` | one painted on another, as much as a number says: rust on iron |
+| `grain_over` | one painted on another, as much as a number says: rust on iron |
 | `piled_grain` | two in the same place, where the higher is seen: sand between cobbles |
 
 All of them go round, so the sheet lies beside itself without a seam: count with whole numbers, and an even number of

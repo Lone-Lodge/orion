@@ -1,6 +1,6 @@
 # effect_tool
 
-Fire, smoke and sparks in the engine's editor. A game on [`engine`](../engine/README.md) that uses [`effects`](../effects/README.md) has it by itself.
+Fire, smoke and sparks in the engine's editor. A game on [`engine`](../engine/README.md) that uses [`effects`](../effects/docs/effects.md) has it by itself.
 
 - **Space**, then *Effects*: one is put where the hand is.
 - **Take hold of the flame** and pull, also one that is not chosen. At its foot it moves, at its edge it grows wider, and higher up it burns higher, or

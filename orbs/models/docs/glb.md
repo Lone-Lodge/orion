@@ -1,7 +1,7 @@
 # glb
 
 Models made in Blender, or in any other program that saves `.glb`, with their pictures and
-their movements. Drawn with [`render`](../../render/README.md), beside all that is made of
+their movements. Drawn with [`render`](../../render/docs/render.md), beside all that is made of
 rules.
 
 In a game on [`engine`](../../engine/README.md) a file in the folder `models` is enough, and nothing here is called. In a program with a drawing of its own:

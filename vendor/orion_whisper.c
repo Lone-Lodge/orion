@@ -1,6 +1,6 @@
 /* orion_whisper.c - the bridge between the whisper orb and whisper.cpp.
  *
- * A project that says `use whisper` links this file plus the whisper
+ * A project that says `use sound` links this file plus the whisper
  * static library in its Orbit.toml:
  *
  *     link = "vendor/orion_whisper.c dist/libwhisper.a"
