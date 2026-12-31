@@ -21,6 +21,7 @@ bash tools/gates.sh [word...]    # every gate, or the matching ones; GitHub does
 - While you work, run only what you touched: `ONLY="flat ui" bash tools/gates.sh orb_test`,
   `SCREENS=flat bash tools/screen_test.sh`, `bash tools/test.sh word`. `--touched` once at the
   end. Never the whole suite by hand, and never again what is green and has not changed.
+- Is the repository private, GitHub runs no gates: push, then `bash tools/prove.sh` in place of `--touched`.
 - Write nothing in `CHANGELOG.md`: it is made from the title and points of each pull request.
 - The binaries are named `.exe` on every platform. On Windows, run the scripts in Git Bash.
 - Everything under `dist/` is generated, and what `tools/site.sh` makes in `docs/` (not committed). So are

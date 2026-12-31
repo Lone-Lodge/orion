@@ -4,7 +4,7 @@ Orion targets new platforms through three fixed seams. Everything below each
 seam is swappable; nothing above it ever changes. This file is the contract:
 what a platform must provide, where it plugs in, and what proves it works.
 
-Proof lives in CI (`.github/workflows/green.yml`): the full gate battery runs
+Proof lives in CI (`.github/workflows/green.yml`; in a private repository `tools/prove.sh`): the full gate battery runs
 on ubuntu, windows and macos on every push to main. A platform is "supported"
 exactly when that matrix is green for it - not before.
 
