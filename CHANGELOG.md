@@ -8,6 +8,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **Trees of what one can learn** - the orb `talents`: experience, levels and points out of a `.talents` file, drawn as a tree, and what each talent does with the numbers
   of the game. In Darkwood one has a bag (I), what the warden has learnt (K) and a journal (J), and a first quest: Runa by the stairs in the town has lost her son.
+- **Something to gain in Darkwood** - the fallen are searched, herbs are picked, and what one finds is eaten, drunk, rubbed on the blade, made into something better or sold to a
+  trader. Three contracts hang on a board in the square, and what one told Runa leads to one of two more quests. What one gets is told at the edge as it comes, and the game is kept.
 - **What one walks on remembers it** - the orb `tracks`: grass lies down where somebody goes and rises again, snow and sand keep the print of each foot
   until snow falls or a wave takes it, bushes and flowers give way and swing back, and trees are firm. It costs the card nothing before anybody has trodden.
   `scenery`, `turf`, `flora`, `woodland` and `adventure` know it, and in Bramblewick one leaves tracks on foot (P).

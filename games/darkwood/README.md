@@ -41,6 +41,12 @@ them have fallen. In the glade two hosts stand before each other; the battle com
 corner and the map tell where to go. It is written in [`darkwood.quests`](darkwood.quests) and [`darkwood.talks`](darkwood.talks), and ends in two ways. What the warden can learn
 is [`darkwood.talents`](darkwood.talents), and what he can carry [`darkwood.goods`](darkwood.goods).
 
+**Who falls carries something**: F searches the fallen, and picks the bitterroot that stands pale beside the road. In the bag one eats, drinks, sharpens the blade, and makes draughts and
+black oil out of what one has found; what works on one is seen at the left edge with its time. Halla at the first stall in the east of the square buys and sells, and on the board where the street comes
+into the square hang three contracts, the last of them the battle itself. What one told Runa has something come of it: one of two quests more.
+
+**The game goes on where one left it**, with the bag, the quests and those who had fallen. "New" in the menu begins another beside it.
+
 **What one hears.** Each place has an air of its own, and one goes softly over into the next: the sough of the firs and small birds in the wood, open wind
 on the look-out, wind and crows over the snow, and many voices in the market. They are boxes in [`start.scene`](scenes/start.scene), and so is the mix: F1 in the game shows both. What moves and
 what happens is in [`heard.or`](heard.or): the horse and its harness, wolves that howl far off, owls and crows, the battle, the smith, and a band in the inn. The music
