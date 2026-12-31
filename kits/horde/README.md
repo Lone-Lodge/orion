@@ -34,7 +34,7 @@ are models that others have made and let anybody use when they are named ([CC BY
 | robber | [Medieval Guard](https://sketchfab.com/3d-models/ca548172f0984660bc4213b9404284fa) and [Bastard Sword](https://sketchfab.com/3d-models/0bb3279d41d248d59ec62bad4b6d3104) | r.taylor, avhatar |
 | brute | [Viking/Medieval Game Character](https://sketchfab.com/3d-models/a9e99a47d2a24957ab6c08c9e57ad48c), with the helm of the knight | CGenesis, Andywoodhead |
 | knight, bearded, and the same `_far` | [Saxon Warrior](https://sketchfab.com/3d-models/95bf19fa8edd42b99ec2be9f1dce4b11) | Andywoodhead |
-| footman, footman_far | [Medieval Guard](https://sketchfab.com/3d-models/ca548172f0984660bc4213b9404284fa), with the shield of the knight | r.taylor, Andywoodhead |
+| footman, footman_far | [Medieval Guard](https://sketchfab.com/3d-models/ca548172f0984660bc4213b9404284fa) and [Bastard Sword](https://sketchfab.com/3d-models/0bb3279d41d248d59ec62bad4b6d3104), with the shield of the knight | r.taylor, avhatar, Andywoodhead |
 | rotling | [Possessed undead](https://sketchfab.com/3d-models/7394bdf26d664810b42b83153411cf74) | giantSwing |
 | gnarl | [Wendigo](https://sketchfab.com/3d-models/28dea1b1f0eb4e348ab8a8afeae1b5ab) | DannyAg |
 | reed | [Hybrid](https://sketchfab.com/3d-models/39c8e26e9a9d4fca92d2dbaa1f671c81) | Robin.Mikalsen |
