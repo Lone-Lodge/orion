@@ -225,7 +225,7 @@ def wanderer(library):
 
 def mask(f, name, tall, at, tilt, tone, glow, sockets, size, most=5000, across=False):
     """The skull of a beast, tied on over a face, and what burns behind it. `at`: where its middle is from the joint of the head. `sockets`: where the eyes burn from there."""
-    s = Found(f"{FOUND}/figures/{name}.glb", 1., most=most); v = s.v - (s.v.min(0) + s.v.max(0)) / 2; n = s.n
+    s = Found(f"{FOUND}/figures/{name}.glb", 1., most=most, weld=True); v = s.v - (s.v.min(0) + s.v.max(0)) / 2; n = s.n
     if across: v, n = v[:, [2, 1, 0]] * [-1, 1, 1], n[..., [2, 1, 0]] * [-1, 1, 1]
     v = v * tall / np.ptp(v, 0).max(); a, b = np.cos(tilt), np.sin(tilt); R = np.array([[1, 0, 0], [0, a, -b], [0, b, a]]); s.v = v @ R.T + f.here[INDEX["head"]] + at; s.n = n @ R.T
 
@@ -233,15 +233,36 @@ def mask(f, name, tall, at, tilt, tone, glow, sockets, size, most=5000, across=F
         grey = c.mean(1, keepdims=True); low = step(.30, .62, uneven(P, 11, 4)); soot = step(.52, .74, uneven(P + 5, 17, 4))
         c = mix(grey * np.array(tone), grey * np.array(tone) * [.42, .34, .27], low * .75); return mix(c, np.array([.030, .024, .021]), soot * .55), np.clip(rough * 0 + .62 + .2 * soot, .3, 1), metal * 0, burns
     f.pieces.append(Piece(s, np.tile(np.eye(len(NAMES))[INDEX["head"]], (len(s.v), 1)), bone))
-    # An eye is a ball that only glows.
+    # An eye is a coal: a crust with fire in its cracks.
     u, w = np.meshgrid(np.linspace(0, 2 * np.pi, 13), np.linspace(0, np.pi, 8)); ball = np.stack([np.sin(w) * np.cos(u), np.cos(w), np.sin(w) * np.sin(u)], -1).reshape(-1, 3) * size
     i = np.arange(13 * 8).reshape(8, 13); q, r, t, y = (x.reshape(-1) for x in (i[:-1, :-1], i[:-1, 1:], i[1:, 1:], i[1:, :-1])); faces = np.concatenate([np.stack([q, r, t], 1), np.stack([q, t, y], 1)])
     burning = {"colour": np.ones((4, 4, 3), "f4") * np.array(glow, "f4"), "facing": None, "rough": 1., "metal": 0.}
+
+    def coal(P, of, c, rough, metal, burns):
+        hot = step(.50, .74, uneven(P, 2.2 / size, 3)) * .85 + .10; return c * (.04 + .96 * hot[:, None]), rough, metal, hot
     for x, y, z in sockets:
         for side in (1, -1):
             e = Found.sheet(ball + f.here[INDEX["head"]] + [side * x, y, z], faces, np.stack([u, w], -1).reshape(-1, 2) / 7, burning)
-            f.pieces.append(Piece(e, np.tile(np.eye(len(NAMES))[INDEX["head"]], (len(ball), 1)), lambda P, of, c, rough, metal, burns: (c, rough, metal, burns + .95)))
+            f.pieces.append(Piece(e, np.tile(np.eye(len(NAMES))[INDEX["head"]], (len(ball), 1)), coal))
     return f
+
+
+def tufts(f, many, where, way, long, wide, dark, pale, seed=9, stands=.30):
+    """Rough hair in locks, on what is found. `where` says how thick it grows at a point with its facing, `way` which way it falls and `long` how far. A lock is four strands
+    that part at the end, and no two are alike."""
+    p = f.pieces[0]; b = p.f; r = np.random.default_rng(seed); tri = b.v[b.t]; nn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]); area = np.linalg.norm(nn, axis=1); nn /= np.maximum(area, 1e-12)[:, None]
+    thick = area * where(tri.mean(1), nn); pick = r.choice(len(tri), many, p=thick / thick.sum()); w = r.dirichlet([1, 1, 1], many); P = (tri[pick] * w[..., None]).sum(1); N = nn[pick]; held = (p.holds[b.t[pick]] * w[..., None]).sum(1)
+    V, T, U, H = [], [], [], []; y = np.linspace(0, 1, 4)[:, None]
+    for q, n, d, l, h in zip(P, N, way(P, N), long(P), held):
+        l = l * (.55 + .75 * r.random()); d = d + r.normal(size=3) * .22; d /= np.linalg.norm(d); side = np.cross(d, n); side /= np.linalg.norm(side) + 1e-9; w0 = wide * (.6 + .8 * r.random())
+        for k in (-1.4, -.5, .5, 1.4):
+            out = n * (.012 + l * stands * np.sin(y * 2.0) * (.5 + .7 * r.random())); bend = side * (k * w0 * .55 + (k * .16 + r.normal() * .10) * l * y ** 1.7); c = q - n * .012 + d * y * l * (1 - .18 * abs(k) * r.random()) + out + bend + [0, -1, 0] * y ** 2 * l * .18
+            u = w0 * (1 - y ** 1.6) * .42 + .0007; o = len(V) * 8; V.append(np.concatenate([c - side * u, c + side * u])); i = np.arange(3); t = np.concatenate([np.stack([i, 4 + i, 5 + i], 1), np.stack([i, 5 + i, 1 + i], 1)])
+            v = V[-1]; T.append((t if (np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]) @ n).sum() > 0 else t[:, ::-1]) + o); x0 = .01 + .93 * r.random(); U.append(np.concatenate([np.concatenate([x0 + 0 * y + e, .02 + .96 * y], 1) for e in (0, .045)])); H.append(np.tile(h, (8, 1)))
+    a, d = np.meshgrid(np.arange(512) / 512, np.arange(128) / 127); hairs = uneven(np.stack([a * 170, d * 2.5, a * 0], -1).reshape(-1, 3), 1., 3).reshape(a.shape); locks = uneven(np.stack([a * 9, d, a * 0 + 4], -1).reshape(-1, 3), 1., 2).reshape(a.shape)
+    c = np.clip(hairs * 2.2 - .85 + .35 * d + .9 * (locks - .5), 0, 1)[..., None]; x = np.concatenate([np.cos(hairs * 9)[..., None] * .22, 0 * c, 1 + 0 * c], -1); x /= np.linalg.norm(x, axis=-1, keepdims=True)
+    picture = {"colour": (np.array(dark) * (1 - c) + np.array(pale) * c).astype("f4"), "facing": (x * .5 + .5).astype("f4"), "rough": .80, "metal": 0.}
+    f.pieces.append(Piece(Found.sheet(np.concatenate(V), np.concatenate(T), np.concatenate(U), picture), np.concatenate(H))); return f
 
 
 def hulk(library):
@@ -258,11 +279,13 @@ def hulk(library):
         mud = np.clip(step(.80, .05, P[:, 1]) * (.3 + uneven(P, 8)), 0, .8)
         return mix(np.where(iron, dulled(c, .4, .8), hide), np.array([.13, .10, .075]), mud), np.where(iron[:, 0], np.clip(rough + .1, .4, 1), .84 - .10 * (1 - ash)), metal * iron[:, 0], glow
     f = of_found(library, "heavy", tall, where, change, 0, without=("Icos", "material_0"), as_bound=True)
-    fur = Found(f"{FOUND}/figures/druid.glb", .62, only=("Fur",)); fur.v = fur.v * [1.12, 1., 1.25] + f.here[INDEX["chest"]] + [0, -.16, .045]
-    holds = held_by(fur.v, fur.t, NAMES, f.here, ends_of(f), f.wide)[0]; holds[:, [i for i, n in enumerate(NAMES) if n[:-2] in ("fore", "hand", "grip", "curl")]] = 0
-    holds[:, INDEX["chest"]] += .6; holds /= holds.sum(1, keepdims=True); f.pieces.append(Piece(fur, holds, in_use(.4, .55)))
+    top, mid = f.here[INDEX["neck"]], f.here[INDEX["chest"]]
+    # A pelt over neck, shoulders and back, longest between the shoulders.
+    high = lambda P: P[:, 1] - top[1]
+    tufts(f, 2000, lambda P, n: (1 - step(.24, .14, np.abs(P[:, 0])) * step(mid[2] - .02, mid[2] + .06, P[:, 2])) * step(-.52, -.30, high(P) - .30 * np.abs(P[:, 0]) * (P[:, 2] > mid[2]) - .10 * (P[:, 2] > mid[2])) * step(.68, .50, np.abs(P[:, 0])) * step(.20, .10, high(P)),
+          lambda P, n: n * .28 + np.stack([.25 * np.sign(P[:, 0]), -1 + 0 * P[:, 0], -.25 * (P[:, 2] < mid[2])], 1), lambda P: .15 + .15 * step(-.45, .0, high(P)), .011, (.030, .026, .024), (.27, .215, .165))
     b = f.pieces[0].f; face = b.v[b.t]; b.keeps(~((face[..., 1].min(1) > f.here[INDEX["head"]][1] - .02) & (face[..., 2].min(1) > f.here[INDEX["head"]][2] + .06)))
-    mask(f, "oxskull", .78, [0, .050, .150], -.22, (1.35, 1.24, 1.04), (.80, .085, .008), [(.116, .112, .138)], .027)
+    mask(f, "oxskull", .78, [0, .050, .150], -.22, (1.35, 1.24, 1.04), (.80, .085, .008), [(.108, .112, .132)], .021)
     # The trunk: thick at its far end, with what is left of its branches, and iron round it.
     g = f.at("grip_r") + [0, -.045, 0]; f.moss, r = .05, f.r
     f.add("bark", .012, [("hand_r", g + [0, 0, z], w, w * .94) for z, w in ((-.42, .050), (-.15, .043), (.15, .048), (.55, .072), (.95, .105), (1.30, .128), (1.50, .124), (1.60, .108), (1.63, .060))])
@@ -282,8 +305,15 @@ def lope(library):
 
     def change(P, of, c, rough, metal, glow):
         grey = c.mean(1, keepdims=True); wet = step(.44, .70, uneven(P, 7, 4)); far = np.abs(P[:, 0]); burnt = np.clip(step(.62, 1.05, far) + step(.50, .10, P[:, 1]), 0, 1)
-        hide = grey * mix(np.array([.70, .68, .69]), np.array([.32, .28, .29]), wet); return mix(hide, np.array([.022, .018, .018]), burnt * .88), .74 - .22 * wet, metal * 0, glow
+        hide = grey * mix(np.array([.70, .68, .69]), np.array([.32, .28, .29]), wet)
+        # Dry skin that has cracked, with sores under it.
+        dry = step(.42, .62, uneven(P * [1, .45, 1] + 2, 40, 3)); sore = step(.60, .74, uneven(P + 8, 15, 4)); hide = mix(hide * (.62 + .75 * dry[:, None]), np.array([.13, .040, .032]), sore * .75)
+        return mix(hide, np.array([.022, .018, .018]), burnt * .80), .74 - .22 * wet, metal * 0, glow
     f = of_found(library, "crooked", 2.05, where, change, 15000, without=("Icos",), as_bound=True, upside_down=True)
     # What is behind the skull is small, so that the skull is all of his head.
     b = f.pieces[0].f; top = f.here[INDEX["head"]]; high = step(-.06, .04, b.v[:, 1] - top[1])[:, None]; b.v = b.v * (1 - high) + (top + (b.v - top) * [.62, .55, .62]) * high
-    return mask(f, "horseskull", .60, [0, .010, .120], .30, (1.0, .96, .88), (.45, .85, 1.), [(.056, .108, .088)], .021, most=26000, across=True)
+    # A mane down its back, thin and uneven.
+    back = f.here[INDEX["chest"]]
+    tufts(f, 800, lambda P, n: step(.10, .02, np.abs(P[:, 0])) * step(.15, .55, -n[:, 2]) * step(-.36, .0, P[:, 1] - back[1]),
+          lambda P, n: n * .16 + np.stack([.12 * np.sign(P[:, 0]), -1 + 0 * P[:, 0], -.10 + 0 * P[:, 0]], 1), lambda P: .10 + .16 * step(-.30, .10, P[:, 1] - back[1]), .009, (.016, .014, .014), (.13, .115, .105), stands=.12)
+    return mask(f, "horseskull", .60, [0, .010, .120], .30, (1.0, .96, .88), (.45, .85, 1.), [(.050, .108, .080)], .015, most=14000, across=True)

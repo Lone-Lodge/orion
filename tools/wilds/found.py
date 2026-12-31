@@ -11,9 +11,9 @@ from scipy.spatial import cKDTree
 class Found:
     """The corners, triangles and pictures of a .glb, with its height along y and its face towards z, as tall as `tall` metres. What is `beside` it, as a sword, is not
     reckoned with where its middle is and how tall it is. `fine`: what keeps so many times more of its triangles than all else. `as_bound`: as it was when its own bones were put in,
-    and not in the pose it was left in. `upside_down`: some hang so."""
+    and not in the pose it was left in. `upside_down`: some hang so. `weld`: corners that lie in one place become one, or a coarser scan has holes."""
 
-    def __init__(self, path, tall, without=(), only=(), most=0, beside=(), fine={}, as_bound=False, upside_down=False):
+    def __init__(self, path, tall, without=(), only=(), most=0, beside=(), fine={}, as_bound=False, upside_down=False, weld=False):
         import bpy, json, struct
         raw = open(path, "rb").read(); n = struct.unpack("<I", raw[12:16])[0]; self.j, self.bin = json.loads(raw[20:20 + n]), raw[28 + n:]
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -25,6 +25,12 @@ class Found:
         V, F, U, N, M = [], [], [], [], []
         first = 0
         all_ = [o for o in bpy.context.scene.objects if o.type == "MESH" and o.data.uv_layers and o.material_slots and not any(w in x for w in without for x in [o.name] + [m.name for m in o.data.materials if m]) and (not only or any(w in x for w in only for x in [o.name] + [m.name for m in o.data.materials if m]))]
+        if weld:
+            bpy.ops.object.select_all(action="DESELECT"); bpy.context.view_layer.objects.active = all_[0]
+            for o in all_: o.select_set(True)
+            if len(all_) > 1: bpy.ops.object.join()
+            o = bpy.context.view_layer.objects.active; all_ = [o]
+            bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.mesh.remove_doubles(threshold=max(o.dimensions) * 1e-5 / max(o.matrix_world.to_scale())); bpy.ops.object.mode_set(mode="OBJECT")
         whole = sum(len(o.data.polygons) for o in all_)
         for o in all_:
             if most and whole > most and len(o.data.polygons) > 400:

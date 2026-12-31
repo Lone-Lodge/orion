@@ -1,6 +1,6 @@
 # carrion
 
-Birds with bare skulls and four metres of ragged wing. They circle over a place, and one at a time stands on its wings in the air, cries and dives.
+Birds with bare skulls and three and a half metres of ragged wing. They circle over a place, and one at a time stands on its wings in the air, cries and dives.
 
 ```orion
 edit k = flock(at, 3, ground)
@@ -13,4 +13,10 @@ draw_scene(edit r, v, scene + flock_drawn(k, v.eye.from))
 - **`birds_low(k, ground)`** says which of them a blade reaches. That is in the dive, as it goes by, and when it lies on the ground.
 - **One that is hit** falls and lies there for 2.8 seconds. A fall in `left` is what tells it.
 - In a fight, `held_are`, `bird_strikes` and `bird_cries` of [`horde`](../horde) join the two.
-- Each is drawn as one feather, about 370 times over. Beyond 45 metres it has half as many.
+- Each is one skinned model of 16 bones, posed here from what it does. The neck bends so that the skull looks at whom it is after. Far off it is simpler by itself.
+
+`carrion.glb` is made by `tools/wilds/carrion.py`. It is built on scans that others have given away, all changed: cut, torn, fitted together, painted and laid with feathers.
+
+- [Rough-legged buzzard](https://sketchfab.com/3d-models/e440e7d726f3411aa81ae37b10357124) by Wirtualne Muzea Małopolski, CC0: the shape of its body and wings, and its plumage.
+- [King Vulture Skull](https://sketchfab.com/3d-models/76bd35dac3d14263af66e0c38831e9fb) by RISD Nature Lab, CC BY 4.0.
+- [Gryphon Skeleton](https://sketchfab.com/3d-models/03a1e9900d6749429be0ccc1a6239541) by thatonenovafan, CC BY 4.0: the bones of its wings, neck, chest and feet.
