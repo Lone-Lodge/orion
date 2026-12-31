@@ -27,7 +27,7 @@ DIR="$ROOT/tests/suite/negative"
 [ -x "$ORION" ] || { echo "no dist/orion.exe - bash tools/bootstrap.sh"; exit 1; }
 
 TMP="$(mktemp -d)"
-pass=0; fail=0
+pass=0; fail=0; wrong=""
 # `negative/orbs/` holds deliberately broken library code (see orb_line.or).
 # It is passed as an EXTRA root, ahead of the real one, and nothing else in the
 # tree compiles it.
@@ -45,19 +45,19 @@ for f in "$DIR"/*.or; do
     code=$?
     if [ "$code" = "124" ]; then
         printf "  %-22s HUNG (120s timeout)\n" "$name"
-        fail=$((fail + 1))
+        fail=$((fail + 1)); wrong="$wrong $name"
         continue
     fi
     if [ "$code" = "0" ]; then
         printf "  %-22s COMPILED (must fail)\n" "$name"
-        fail=$((fail + 1))
+        fail=$((fail + 1)); wrong="$wrong $name"
     elif echo "$out" | grep -qF "$want"; then
         printf "  %-22s ok\n" "$name"
         pass=$((pass + 1))
     else
         printf "  %-22s WRONG ERROR (want: %s)\n" "$name" "$want"
         echo "$out" | grep -i error | head -2 | sed 's/^/      /'
-        fail=$((fail + 1))
+        fail=$((fail + 1)); wrong="$wrong $name"
     fi
 done
 rm -rf "$TMP"
@@ -65,6 +65,6 @@ rm -rf "$TMP"
 if [ "$fail" = "0" ]; then
     echo "  negative: all $pass rejected as expected"
 else
-    echo "  negative: $fail of $((pass + fail)) wrong"
+    echo "  negative: $fail of $((pass + fail)) wrong:$wrong"
 fi
 exit "$fail"

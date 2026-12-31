@@ -1,6 +1,6 @@
 # extras
 
-Crowds of people from Blender, in clothes that can be mixed, no two alike. On top of [`glb`](../glb) and
+Crowds of people from Blender, in clothes that can be mixed, no two alike. On top of [`glb`](../models) and
 [`render`](../render).
 
 ```orion
@@ -28,7 +28,7 @@ draw_scene(edit r, view, houses + crowd(men, [one], eye.from))
 
 | | |
 |---|---|
-| made once | `folk_of` `move_of` `move_seconds` |
+| made once | `folk_of` `move_of` `folk_move_seconds` |
 | one of them | `extra` `dye_of` `now_does` `moved_on` |
 | to draw | `crowd` `held_one` |
 

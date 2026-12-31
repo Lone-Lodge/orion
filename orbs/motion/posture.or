@@ -1,0 +1,399 @@
+# posture - what is put right in how a figure moves: a hand, a foot, the back or the head, and one move mixed into another.
+#
+#   Posture  PostureTouch  MoveMix  no_posture  with_touch  touch_of  without_touches
+#   MoveMoment  PostureWorn  not_worn  worn_on  move_names
+#   held_so  shown_in  move_seconds  stride_share  parts_of_body  part_place  part_turned
+#   turn_told  turn_as_told  turn_at  as_by  other_side_of
+#
+#   thing hero:
+#       walks = true
+#       posture = (touches: [(move: "climb", part: "left hand", by: (0, 0.03, 0.05), turned: (0, 0.1, 0))])
+#
+# It is laid on a finished `Pose` just before it is drawn, so where the figure goes is not changed by it.
+# The tool Animate writes it, see the orb `animate`.
+
+use math
+
+# --- What is in the scene's file ---
+
+# All that is put right for a figure, whatever moves it has.
+public type Posture: touches: list of PostureTouch = [], mixes: list of MoveMix = []
+
+# One thing put right. `move` is one of `move_names`, or "every". `part` is one of `parts_of_body`.
+#   by      how far it is moved, for somebody 1.75 metres tall: x to its left, y up and z ahead
+#   turned  how it is turned, about the axes of the part itself, in parts of a whole turn
+#   bent    how closed the fingers of a hand are: 0 for straight, 0.5 for over an edge and 1 for a fist
+#   when    where in the move, 0 to 1, and a little before and after. Without it, all through the move
+public type PostureTouch: move: text, part: text, by: maybe Vec3 = none, turned: maybe Vec3 = none, bent: maybe f32 = none, when: maybe f32 = none
+
+# In `move` there is as `much` of the move `with`, 0 to 1. With `arms` only the arms have it.
+public type MoveMix: move: text, with: text, much: f32 = 0.5, arms: truth = false
+
+# Which move somebody is in, and how far on, 0 to 1.
+public type MoveMoment: move: text, share: f32
+
+# The move it is in, and the one it came from while that fades.
+public type PostureWorn: now: MoveMoment, was: MoveMoment, since: f32
+
+public no_posture = Posture{touches: [], mixes: []}
+public not_worn = PostureWorn{now: MoveMoment{move: "stand", share: 0}, was: MoveMoment{move: "stand", share: 0}, since: 9}
+
+public parts_of_body = ["left hand", "right hand", "left foot", "right foot", "left elbow", "right elbow", "left knee", "right knee", "head", "chest", "hips"]
+
+public move_names = ["stand", "crouch", "walk", "run", "sprint", "sneak", "jump", "land", "climb", "climb over", "slide", "swim", "float", "carry"]
+
+# In these the hands have hold of something, and stay there when the body is moved.
+hands_hold = ["climb", "climb over", "carry"]
+# These go round and round.
+rounds = ["walk", "run", "sprint", "sneak", "climb", "swim", "float"]
+
+# How long one move goes over into another, in seconds, and how far on each side of its moment something is put right.
+fades_for = 0.2
+lasts_about = 0.18
+
+# A step on, `dt` seconds, for somebody who is at `to` in its moves.
+public define worn_on(w: PostureWorn, to: MoveMoment, dt: f32) -> PostureWorn:
+    example worn_on(not_worn, MoveMoment{move: "walk", share: 0.5}, 0.1).was.move is "stand"
+    if to.move is w.now.move then PostureWorn{..w, now: to, since: min(9, w.since + dt)} else PostureWorn{now: to, was: w.now, since: 0}
+
+# What is there for this part of this move, and at `when` if that is said.
+public define touch_of(how: Posture, move: text, part: text, when: maybe f32) -> PostureTouch:
+    example touch_of(no_posture, "walk", "head", none).move is "walk"
+    loop t in how.touches: if is_same_touch(t, move, part, when): return t
+    PostureTouch{move: move, part: part, by: none, turned: none, when: when}
+
+define is_same_touch(t: PostureTouch, move: text, part: text, when: maybe f32) -> truth:
+    if t.move is not move or t.part is not part: return false
+    choose t.when:
+        none then when is none
+        some(a) then choose when:
+            none then false
+            some(b) then apart(move, a, b) < 0.04
+
+# The same with this one in place of what was there. One that does nothing is left out.
+public define with_touch(how: Posture, new: PostureTouch) -> Posture:
+    example length(with_touch(no_posture, PostureTouch{move: "walk", part: "head", by: some(vec3(0, 1, 0))}).touches) is 1
+    rest = loop t in how.touches where not is_same_touch(t, new.move, new.part, new.when): collect t
+    Posture{..how, touches: if is_nothing(new.by) and is_nothing(new.turned) and new.bent is none then rest else append(rest, new)}
+
+define is_nothing(v: maybe Vec3) -> truth: magnitude(or_none(v)) < 0.0005
+define or_none(v: maybe Vec3) -> Vec3:
+    choose v:
+        some(it) then it
+        none then vec3(0, 0, 0)
+
+# All that is put right about a part in a move is taken away.
+public define without_touches(how: Posture, move: text, part: text) -> Posture:
+    example without_touches(no_posture, "walk", "head") is no_posture
+    Posture{..how, touches: loop t in how.touches where t.move is not move or t.part is not part: collect t}
+
+# How far apart two moments are.
+define apart(move: text, a: f32, b: f32) -> f32:
+    far = abs(a - b)
+    if contains_word(rounds, move) then min(far, abs(1 - far)) else far
+
+define contains_word(all: list of text, name: text) -> truth: any(all, (one: text) -> truth: one is name)
+
+# How much of something put right is seen at a moment.
+define much_at(t: PostureTouch, m: MoveMoment) -> f32:
+    if t.move is not m.move and t.move is not "every": return 0
+    choose t.when:
+        none then 1
+        some(when) then:
+            far = apart(m.move, when, m.share)
+            if far >= lasts_about then 0 else 0.5 + 0.5 * cos(pi * far / lasts_about)
+
+# --- On a pose ---
+
+# `bends` is how much `bent` counts for beside how the fingers were.
+type Moved: by: Vec3, turned: Vec3, bent: f32, bends: f32
+
+define moved_at(how: Posture, w: PostureWorn, part: text) -> Moved:
+    edit by = vec3(0, 0, 0)
+    edit turned = vec3(0, 0, 0)
+    edit bent: f32 = 0
+    edit bends: f32 = 0
+    new = soft_step(w.since / fades_for)
+    loop t in how.touches where t.part is part:
+        much = much_at(t, w.now) * new + (if new < 1 then much_at(t, w.was) * (1 - new) else 0)
+        if much > 0:
+            by = add(by, scale(or_none(t.by), much))
+            turned = add(turned, scale(or_none(t.turned), much))
+            choose t.bent:
+                some(it) then:
+                    bent += clamp(it, 0, 1) * much
+                    bends += much
+                none then _ = 0
+    Moved{by: by, turned: turned, bent: if bends > 0 then bent / bends else 0, bends: min(1, bends)}
+
+# The two joints of the fingers: first the knuckles go over the edge, then all of it closes.
+define fingers_so(l: Limb, hand: Moved) -> Limb:
+    if hand.bends <= 0: return l
+    over = min(1, hand.bent * 2)
+    shut = max(0, hand.bent * 2 - 1)
+    Limb{..l, knuckles: mix_of_two(l.knuckles, over * 1.05 + shut * 0.35, hand.bends), fingers: mix_of_two(l.fingers, over * 0.15 + shut * 1.35, hand.bends)}
+
+define mix_of_two(a: f32, b: f32, share: f32) -> f32: a + (b - a) * share
+
+
+define soft_step(x: f32) -> f32:
+    t = clamp(x, 0, 1)
+    t * t * (3 - 2 * t)
+
+# A turn as three numbers: its axis, as long as the turn is in parts of a whole one.
+public define turn_told(v: Vec3) -> Quat:
+    example turn_told(vec3(0, 0, 0)) is quat_none()
+    long = magnitude(v)
+    if long < 0.00001 then quat_none() else quat_about(v, long * 2 * pi)
+
+public define turn_as_told(q: Quat) -> Vec3:
+    example magnitude(turn_as_told(quat_none())) is 0
+    way = if q.w < 0 then Quat{x: 0 - q.x, y: 0 - q.y, z: 0 - q.z, w: 0 - q.w} else q
+    axis = vec3(way.x, way.y, way.z)
+    long = magnitude(axis)
+    if long < 0.00001 then vec3(0, 0, 0) else scale(axis, atan2(long, way.w) / pi / long)
+
+# How much a part is turned at a moment by all that is put right about it.
+public define turn_at(how: Posture, w: PostureWorn, part: text) -> Vec3:
+    example turn_at(no_posture, not_worn, "head") is vec3(0, 0, 0)
+    moved_at(how, w, part).turned
+
+# From the figure's own directions to the world's.
+define faces(ahead: Vec3) -> Quat: quat_about(vec3(0, 1, 0), atan2(ahead.x, ahead.z))
+
+# A finished pose with all that is put right in it. `ahead` is which way the figure goes, and `w` where it is in its moves.
+public define held_so(p: Pose, f: Figure, how: Posture, w: PostureWorn) -> Pose:
+    example held_so(rest_pose(vec3(0, 1, 0)), figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1)), no_posture, not_worn) is rest_pose(vec3(0, 1, 0))
+    if f.build.legs is not 2 or f.up < 1: return p
+    mixed = with_mixes(p, f, how, w)
+    if length(how.touches) is 0: return mixed
+    b = f.build
+    size = b.high / 1.75
+    facing = faces(f.ahead)
+    world = (v: Vec3) -> Vec3: scale(turn(facing, v), size)
+    j = joints_of(b, mixed)
+    hips = moved_at(how, w, "hips")
+    chest = moved_at(how, w, "chest")
+    head = moved_at(how, w, "head")
+    # The back goes along with the hips, and the head with both.
+    hips_to = quat_times(mixed.hips, turn_told(hips.turned))
+    by_hips = quat_times(hips_to, quat_back(mixed.hips))
+    chest_to = quat_times(quat_times(by_hips, mixed.chest), turn_told(chest.turned))
+    by_chest = quat_times(chest_to, quat_back(mixed.chest))
+    trunk = magnitude(hips.by) + magnitude(hips.turned) + magnitude(chest.turned) > 0.00001
+    body = if not trunk then mixed else Pose{..mixed, at: add(mixed.at, world(hips.by)), hips: hips_to, chest: chest_to, head: quat_times(by_chest, mixed.head), arm_left: limb_with(by_chest, mixed.arm_left), arm_right: limb_with(by_chest, mixed.arm_right)}
+    k = if trunk then joints_of(b, body) else j
+    holds = trunk and contains_word(hands_hold, w.now.move)
+    legs = (hip: Vec3, was_knee: Vec3, was_ankle: Vec3, l: Limb, foot: Moved, knee: Moved) -> Limb: limb_so(hip, was_knee, was_ankle, l, foot, knee, b.thigh, b.shin, true, trunk, world)
+    arms = (root: Vec3, elbow: Vec3, wrist: Vec3, free_elbow: Vec3, free_wrist: Vec3, was: Limb, free: Limb, hand: Moved, bend: Moved) -> Limb:
+        if holds then limb_so(root, elbow, wrist, was, hand, bend, b.arm, b.forearm, false, true, world) else limb_so(root, free_elbow, free_wrist, free, hand, bend, b.arm, b.forearm, false, false, world)
+    Pose{
+        ..body, head: quat_times(body.head, turn_told(head.turned)),
+        arm_left: arms(k.arm_left, j.elbow_left, j.wrist_left, k.elbow_left, k.wrist_left, mixed.arm_left, body.arm_left, moved_at(how, w, "left hand"), moved_at(how, w, "left elbow")),
+        arm_right: arms(k.arm_right, j.elbow_right, j.wrist_right, k.elbow_right, k.wrist_right, mixed.arm_right, body.arm_right, moved_at(how, w, "right hand"), moved_at(how, w, "right elbow")),
+        leg_left: legs(k.leg_left, j.knee_left, j.ankle_left, mixed.leg_left, moved_at(how, w, "left foot"), moved_at(how, w, "left knee")),
+        leg_right: legs(k.leg_right, j.knee_right, j.ankle_right, mixed.leg_right, moved_at(how, w, "right foot"), moved_at(how, w, "right knee"))}
+
+define limb_with(q: Quat, l: Limb) -> Limb: Limb{..l, upper: quat_times(q, l.upper), lower: quat_times(q, l.lower), tip: quat_times(q, l.tip)}
+
+# A limb whose end is moved, and its elbow or knee pulled another way. `anew` is for one whose root has gone somewhere else.
+define limb_so(root: Vec3, middle: Vec3, end: Vec3, was: Limb, tip: Moved, bend: Moved, upper: f32, lower: f32, is_leg: truth, anew: truth, world: function(Vec3) -> Vec3) -> Limb:
+    turned = quat_times(was.tip, turn_told(tip.turned))
+    if not anew and magnitude(tip.by) + magnitude(bend.by) < 0.00001: return fingers_so(Limb{..was, tip: turned}, tip)
+    to = add(end, world(tip.by))
+    # Which way it bends now, and for a straight one the way it would.
+    bends = sub(middle, mix(root, end, 0.5))
+    lies = turn(was.upper, vec3(0, 0, if is_leg then 1 else -1))
+    goes = limb_to(root, to, add(add(bends, scale(lies, 0.02)), world(bend.by)), upper, lower, turned, knee: is_leg)
+    fingers_so(Limb{..goes, knuckles: was.knuckles, fingers: was.fingers}, tip)
+
+define with_mixes(p: Pose, f: Figure, how: Posture, w: PostureWorn) -> Pose:
+    edit out = p
+    new = soft_step(w.since / fades_for)
+    loop m in how.mixes:
+        much = clamp(m.much, 0, 1) * ((if m.move is w.now.move then new else 0) + (if m.move is w.was.move then 1 - new else 0))
+        if much <= 0: continue
+        choose shown_in(m.with, w.now.share, f):
+            none then _ = 0
+            some(other) then:
+                both = mix_pose(out, Pose{..other, at: out.at}, much)
+                out = if m.arms then Pose{..out, arm_left: both.arm_left, arm_right: both.arm_right} else Pose{..both, leg_left: out.leg_left, leg_right: out.leg_right}
+    out
+
+# --- Moves to look at ---
+
+define drawn_move(name: text) -> maybe Move:
+    choose name:
+        "stand" then some(move_stand)
+        "walk" then some(move_walk)
+        "run" then some(move_run)
+        "sprint" then some(move_sprint)
+        "carry" then some(move_carry)
+        "jump" then some(move_jump)
+        "land" then some(move_land)
+        "climb over" then some(move_over)
+        "swim" then some(move_swim)
+        "float" then some(move_float)
+        _ then none
+
+# How somebody is held in a move, on the spot where it stands. None for a move that is only known where it is done, as to climb.
+public define shown_in(name: text, share: f32, f: Figure) -> maybe Pose:
+    example shown_in("walk", 0.5, figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1))) is not none
+    example shown_in("climb", 0.5, figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1))) is none
+    choose drawn_move(name):
+        none then none
+        some(m) then some(placed(move_at(m, share), f))
+
+# How long that move is, in seconds, 0 for one that `shown_in` does not know.
+public define move_seconds(name: text) -> f32:
+    example move_seconds("climb") is 0
+    choose drawn_move(name):
+        none then 0
+        some(m) then (m.count - 1) / m.rate
+
+# How far on somebody is in a stride, told from its legs: 0 with the left foot farthest behind and on its way ahead. It holds for a
+# recording as for a move that is drawn.
+public define stride_share(b: Build, p: Pose, ahead: Vec3) -> f32:
+    example stride_share(person(1.75), rest_pose(vec3(0, 1, 0)), vec3(0, 0, 1)) < 1
+    j = joints_of(b, p)
+    off = sub(j.ankle_left, j.ankle_right)
+    share = atan2(off.y / (0.08 * b.high), 0 - dot(off, ahead) / (0.25 * b.high)) / (2 * pi)
+    share - floor(share)
+
+# --- Where its parts are ---
+
+# Where a part is in the world, for a hand to take hold of.
+public define part_place(b: Build, p: Pose, part: text) -> Vec3:
+    example part_place(person(1.75), rest_pose(vec3(0, 1, 0)), "hips") is vec3(0, 1, 0)
+    j = joints_of(b, p)
+    choose part:
+        "left hand" then add(j.wrist_left, turn(p.arm_left.tip, vec3(0, 0 - b.hand * 0.5, 0)))
+        "right hand" then add(j.wrist_right, turn(p.arm_right.tip, vec3(0, 0 - b.hand * 0.5, 0)))
+        "left foot" then j.ankle_left
+        "right foot" then j.ankle_right
+        "left elbow" then j.elbow_left
+        "right elbow" then j.elbow_right
+        "left knee" then j.knee_left
+        "right knee" then j.knee_right
+        "head" then add(j.head, turn(p.head, vec3(0, b.head * 0.5, 0)))
+        "chest" then mix(j.waist, j.shoulders, 0.6)
+        _ then p.at
+
+# How it is turned in the world.
+public define part_turned(p: Pose, part: text) -> Quat:
+    example part_turned(rest_pose(vec3(0, 1, 0)), "head") is quat_none()
+    choose part:
+        "left hand" then p.arm_left.tip
+        "right hand" then p.arm_right.tip
+        "left foot" then p.leg_left.tip
+        "right foot" then p.leg_right.tip
+        "head" then p.head
+        "chest" then p.chest
+        _ then p.hips
+
+# From a way in the world to one as `by` in a `PostureTouch` says it.
+public define as_by(f: Figure, way: Vec3) -> Vec3:
+    example as_by(figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1)), vec3(0, 1, 0)) is vec3(0, 1, 0)
+    scale(turn(quat_back(faces(f.ahead)), way), 1.75 / f.build.high)
+
+# The same for the other side of the body, half a stride later.
+public define other_side_of(t: PostureTouch) -> PostureTouch:
+    example other_side_of(PostureTouch{move: "walk", part: "left hand", when: some(0.75 as f32)}).part is "right hand"
+    part_name = if starts_with(t.part, "left ") then "right {part(t.part, 5, length(t.part))}" else if starts_with(t.part, "right ") then "left {part(t.part, 6, length(t.part))}" else t.part
+    later = choose t.when:
+        some(at) then if contains_word(rounds, t.move) then some(if at >= 0.5 then at - 0.5 else at + 0.5) else some(at)
+        none then none
+    by = or_none(t.by)
+    turned = or_none(t.turned)
+    PostureTouch{..t, part: part_name, when: later, by: if t.by is none then none else some(vec3(0 - by.x, by.y, by.z)), turned: if t.turned is none then none else some(vec3(turned.x, 0 - turned.y, 0 - turned.z))}
+
+# --- Tests ---
+
+define test_figure() -> Figure: figure(person(1.75), vec3(2, 0, 1), norm(vec3(1, 0, 1)))
+define climbs(share: f32) -> PostureWorn: PostureWorn{..not_worn, now: MoveMoment{move: "climb", share: share}}
+
+define test_a_hand_goes_where_it_is_put_and_the_rest_stays():
+    f = test_figure()
+    p = placed(move_at(move_carry, 0.3), f)
+    how = with_touch(no_posture, PostureTouch{move: "climb", part: "left hand", by: some(vec3(0.03, 0.05, -0.04)), turned: some(vec3(0, 0.25, 0))})
+    q = held_so(p, f, how, climbs(0.4))
+    a = joints_of(f.build, p)
+    b = joints_of(f.build, q)
+    require distance(as_by(f, sub(b.wrist_left, a.wrist_left)), vec3(0.03, 0.05, -0.04)) < 0.002
+    require distance(b.wrist_right, a.wrist_right) < 0.0001 and distance(b.ankle_left, a.ankle_left) < 0.0001
+    require distance(turn_as_told(quat_times(quat_back(p.arm_left.tip), q.arm_left.tip)), vec3(0, 0.25, 0)) < 0.001
+    # In another move nothing is another.
+    require held_so(p, f, how, not_worn) is p
+
+define test_the_body_moves_and_feet_and_holding_hands_stay():
+    f = test_figure()
+    p = placed(move_at(move_carry, 0.3), f)
+    how = with_touch(no_posture, PostureTouch{move: "climb", part: "hips", by: some(vec3(0, -0.06, 0.04))})
+    a = joints_of(f.build, p)
+    b = joints_of(f.build, held_so(p, f, how, climbs(0)))
+    require distance(a.ankle_left, b.ankle_left) < 0.01 and distance(a.ankle_right, b.ankle_right) < 0.01
+    require distance(a.wrist_left, b.wrist_left) < 0.01 and distance(a.shoulders, b.shoulders) > 0.06
+
+define test_what_is_put_right_at_a_moment_fades_and_goes_round():
+    t = PostureTouch{move: "climb", part: "left hand", by: some(vec3(0, 0.1, 0)), when: some(0.95 as f32)}
+    require much_at(t, MoveMoment{move: "climb", share: 0.95}) > 0.999
+    # Just past the end is near it, as a climb goes round.
+    near = much_at(t, MoveMoment{move: "climb", share: 0.04})
+    require near > 0.3 and near < 0.7 and much_at(t, MoveMoment{move: "climb", share: 0.5}) is 0
+
+define test_one_move_goes_softly_over_into_another():
+    f = test_figure()
+    p = placed(move_at(move_stand, 0), f)
+    how = with_touch(no_posture, PostureTouch{move: "climb", part: "right hand", by: some(vec3(0, 0.1, 0.05))})
+    edit w = climbs(0)
+    edit last = joints_of(f.build, held_so(p, f, how, w)).wrist_right
+    first = last
+    loop _i in 0 until 20:
+        w = worn_on(w, MoveMoment{move: "stand", share: 0}, 1 / 60)
+        now = joints_of(f.build, held_so(p, f, how, w)).wrist_right
+        require distance(now, last) < 0.025
+        last = now
+    require distance(first, last) > 0.08 and distance(last, joints_of(f.build, p).wrist_right) < 0.001
+
+define test_a_stride_is_told_from_the_legs():
+    f = test_figure()
+    edit last = stride_share(f.build, placed(move_at(move_walk, 0), f), f.ahead)
+    edit gone: f32 = 0
+    loop i in 1 to 40:
+        now = stride_share(f.build, placed(move_at(move_walk, i / 40), f), f.ahead)
+        step = now - last - floor(now - last + 0.5)
+        require step > -0.03 and step < 0.15
+        gone += step
+        last = now
+    # Once round, and always ahead.
+    require abs(gone - 1) < 0.05
+
+define test_the_same_on_the_other_side():
+    t = PostureTouch{move: "walk", part: "left hand", by: some(vec3(0.1, 0.2, 0.3)), turned: some(vec3(0.1, 0.2, 0.3)), when: some(0.75 as f32)}
+    o = other_side_of(t)
+    require o.part is "right hand" and o.when is some(0.25 as f32) and o.by is some(vec3(-0.1, 0.2, 0.3)) and other_side_of(o) is t
+
+define test_arms_of_another_move_are_mixed_in():
+    f = test_figure()
+    p = placed(move_at(move_walk, 0.2), f)
+    how = Posture{touches: [], mixes: [MoveMix{move: "walk", with: "carry", much: 1, arms: true}]}
+    q = held_so(p, f, how, PostureWorn{..not_worn, now: MoveMoment{move: "walk", share: 0.2}})
+    other = placed(move_at(move_carry, 0.2), f)
+    require distance(turn(q.arm_left.lower, vec3(0, 1, 0)), turn(other.arm_left.lower, vec3(0, 1, 0))) < 0.001 and q.leg_left is p.leg_left and q.chest is p.chest
+
+define test_the_turn_is_told_and_read_back():
+    v = vec3(0.1, -0.2, 0.15)
+    require distance(turn_as_told(turn_told(v)), v) < 0.0001
+
+define test_fingers_close_and_are_kept():
+    p = rest_pose(vec3(0, 1, 0))
+    f = figure(person(1.75), vec3(0, 0, 0), vec3(0, 0, 1))
+    climbs = PostureWorn{..not_worn, now: MoveMoment{move: "climb", share: 0.4}}
+    held = Pose{..p, arm_left: Limb{..p.arm_left, knuckles: 0.8, fingers: 0.2}}
+    # A hand that is moved holds on as it did, also when the back is turned.
+    moved = held_so(held, f, Posture{..no_posture, touches: [PostureTouch{move: "climb", part: "left hand", by: some(vec3(0, 0.1, 0))}, PostureTouch{move: "climb", part: "chest", turned: some(vec3(0, 0.1, 0))}]}, climbs)
+    require moved.arm_left.knuckles is held.arm_left.knuckles and moved.arm_left.fingers is held.arm_left.fingers
+    over = held_so(held, f, Posture{..no_posture, touches: [PostureTouch{move: "climb", part: "left hand", bent: some(0.5)}]}, climbs)
+    require abs(over.arm_left.knuckles - 1.05) < 0.001 and abs(over.arm_left.fingers - 0.15) < 0.001 and over.arm_right.knuckles is 0
+    fist = held_so(held, f, Posture{..no_posture, touches: [PostureTouch{move: "climb", part: "left hand", bent: some(1)}]}, climbs)
+    require fist.arm_left.fingers > 1.4

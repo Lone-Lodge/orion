@@ -44,6 +44,9 @@ same goes for "stone surface" and "paint surface". A road that
 goes through a wall opens it. `castle_opened_up` turns the windows that a line has by itself into such things.
 `castle_solid` is what a hand and an ivy meet of a part: round where the tower is round, and as far out as its stones.
 
+A hall with a door in it is hollow, with floor, table and lanterns. `castle_doors(built)` tells of the doors that have a room behind them and `leaf_open(door, 0.5)`
+gives the leaf as it stands then, for a game that has them open. What `is_of_room` wears is drawn by itself, and `castle_rooms` is what stands still of it.
+
 ## What else it knows
 
 - `castle_feet` is where the walls stand, `off_walls` how far a place is from them, and `along_walls` gives places at
@@ -52,5 +55,5 @@ goes through a wall opens it. `castle_opened_up` turns the windows that a line h
 - `is_pane` and `is_slate` say which finished parts are windows and roof, for a look of their own.
 - `castle_panes` gives the panes of all that is built, dark glass by themselves: a game puts the sky in them by day and a light behind them by night.
 - `castle_met` answers what a look meets, without going through each stone. `grow_vine` in
-  [`vine`](../../orbs/vine) takes it, and ivy climbs the walls and leaves the windows free.
+  [`vine`](../../orbs/foliage) takes it, and ivy climbs the walls and leaves the windows free.
 - `tips_of` says where the roofs of the towers end, for flags.

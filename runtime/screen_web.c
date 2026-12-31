@@ -87,6 +87,7 @@ void PAGE(card_draw_counted)(int look, int counted);
 int PAGE(card_run)(int work, int turns);
 void PAGE(card_run_counted)(int work, int counted);
 void PAGE(card_forget)(int id, int again);
+void PAGE(card_filtering)(int most);
 int PAGE(card_there)(int id);
 
 static const char *page_text(int (*asked)(char *, int)) {
@@ -116,6 +117,12 @@ i64 wnd_most(double a_second) { page_window_most(a_second); return 0; }
 i64 wnd_ease(double a_second) { page_window_ease(a_second); return 0; }
 i64 wnd_rests(void) { return page_window_rests(); }
 i64 wnd_screen_turns(void) { return 0; }
+/* A page has one window. */
+i64 wnd_side(i64 which, i64 what) { return which ? 0 : what == 0 ? 1 : what == 3 ? page_window_width() : what == 4 ? page_window_height() : 0; }
+i64 wnd_side_open(const char *title, i64 x, i64 y, i64 wide, i64 high) { (void)title, (void)x, (void)y, (void)wide, (void)high; return 0; }
+i64 wnd_side_shut(i64 which) { (void)which; return 0; }
+i64 wnd_side_carries(i64 on) { (void)on; return 0; }
+i64 gpu_show_beside(i64 which, i64 picture) { (void)which, (void)picture; return 0; }
 /* The browser has the frame. */
 i64 wnd_own_top(i64 high) { (void)high; return 0; }
 i64 wnd_top_button(i64 x, i64 y, i64 wide, i64 high, i64 maximises) { (void)x, (void)y, (void)wide, (void)high, (void)maximises; return 0; }
@@ -278,6 +285,7 @@ i64 gpu_prompt(i64 how) { return 0; }
 /* The browser shows them in step. */
 i64 gpu_in_step(i64 on) { return 0; }
 i64 gpu_memory(i64 all) { return 0; }
+i64 gpu_filtering(i64 most) { page_card_filtering((int)most); return 1; }
 i64 gpu_smooth(i64 id) { page_card_smooth(row_of(id)); return 0; }
 i64 gpu_takes(i64 format) { return page_card_takes((int)format); }
 i64 gpu_peak(void) { return page_card_peak(); }

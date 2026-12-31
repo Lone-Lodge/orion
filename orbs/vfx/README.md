@@ -34,7 +34,7 @@ define begin(_s: Screen) -> State:
     stones = keep_data([copy(vec3(0, 1.5, -2), vec3(8, 3, 0.6), vec3(0.6, 0.56, 0.5))])
     edit fx = new_vfx()
     around(edit fx, [stands(stones)])
-    choose learn(edit fx, embed "rocket.effects"):
+    choose learn_effect(edit fx, embed "rocket.effects"):
         ok(_n) then log_info("ready")
         error(why) then stop_with(why)
     State{render: new_render(), fx: fx, wall: model(box_mesh(vec3(1, 1, 1))), stones: stones}
@@ -51,7 +51,7 @@ define frame(it: State, s: Screen) -> State:
 - **What goes on is said again for every picture**: `keep_up(edit fx, "fire", at)`. What happens
   once is said once: `set_off(edit fx, "rocket", at)`, and it ends by itself. Both take how
   `wide` it is, the `way` it goes, a `paint` that tints it and how `much` of it there is.
-- **It can be changed while it goes on.** `learn(edit fx, words)` takes the effects of a text. One
+- **It can be changed while it goes on.** `learn_effect(edit fx, words)` takes the effects of a text. One
   that has a name there is already is changed, and what flies does as the new text says from the next
   picture. What is wrong is told with its line, and then nothing is changed.
 - **One effect starts another on the card.** A mote lets others be born when it dies, when it lands
@@ -72,18 +72,18 @@ define frame(it: State, s: Screen) -> State:
 | | |
 |---|---|
 | for a program | `new_vfx` `stir` `lights` `clear_air` `busy_of` |
-| effects as text | `learn` `effect_names` `effects_made` `add_form` `points_on` `add_model` |
-| one in another way | `vary(edit fx, "camp", "fire", Tuning{high: 0.6, parts: {"smoke": 0.3}})`: larger, higher, longer, calmer, brighter, and more or less of a part |
-| once | `set_off`, and in short `burst` `dust` `sparks` `splash` |
+| effects as text | `learn_effect` `effect_names` `effects_made` `add_form` `points_on` `add_model` |
+| one in another way | `vary_effect(edit fx, "camp", "fire", Tuning{high: 0.6, parts: {"smoke": 0.3}})`: larger, higher, longer, calmer, brighter, and more or less of a part |
+| once | `set_off`, and in short `burst` `dust_cloud` `sparks` `water_splash` |
 | for every picture | `keep_up`, and in short `fire` `smoke` `spray` `gust` `blown` |
 | the world around it | `around` `stands` `on_ground` |
 | for the game to go by | `spray_reaches` |
 | an effect whose motion is code | `own_effect` `add_effect` `birth` `emit` |
-| in one | `alive` `air_at` `carried` `stopped` `chance` |
+| in one | `alive` `air_at` `mote_carried` `stopped` `chance` |
 
 There from the beginning, one metre wide each: `fire`, `smoke`, `dust`, `sparks`, `spray`, `splash`,
 `foam`, `slosh`, `steam`, `burst`, `torch`, `embers`, `magic`, `muzzle` and `firework`. They are written in [basic.effects](basic.effects) in the same
-words, and `learn` changes them as any other.
+words, and `learn_effect` changes them as any other.
 
 ## The words
 
@@ -162,16 +162,16 @@ define snow(i: number, edit motes: list of Mote, births: list of Birth, cells: l
         motes[i] = m
         return
     air = air_at(m.at, cells, room)
-    motes[i] = stopped(carried(m, add(air.go, vec3(0, -1, 0)), 3, 0, room), 0, 0, solids, heights, room)
+    motes[i] = stopped(mote_carried(m, add(air.go, vec3(0, -1, 0)), 3, 0, room), 0, 0, solids, heights, room)
 
 flakes = add_effect(edit fx, own_effect("snow", shader_of(snow), flake_look, 8192))
 emit(edit fx, flakes, Birth{..birth(vec3(0, 8, 0), 20), wide: 10, size: 0.03, life: 9})
 ```
 
 It asks for what it wants by name, in any order after `motes`: `births`, `cells`, `solids`,
-`heights`, `room`. `alive` gives a place to what is born, `air_at` is the air there, `carried`
+`heights`, `room`. `alive` gives a place to what is born, `air_at` is the air there, `mote_carried`
 takes it along and `stopped` keeps it out of walls and ground. `flake_look` is a `look` of `render`
-that reads `motes`. [`scenery`](../scenery/README.md) makes its rain and snow so.
+that reads `motes`. [`scenery`](../weather/docs/scenery.md) makes its rain and snow so.
 
 ## How it works
 

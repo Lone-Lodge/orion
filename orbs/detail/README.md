@@ -22,7 +22,7 @@ choice on the processor.
 
 ## How it works
 
-1. The triangles are laid together 128 and 128. That is a `Piece`.
+1. The triangles are laid together 128 and 128. That is a `DetailPiece`.
 2. Four pieces that have long edges in common are taken together, and made into two with half
    as many triangles. Places are put on other places, the ones that change the surface least
    first. The edge towards all other pieces is left as it is, so both sides of it still fit.
@@ -60,4 +60,4 @@ first, and mostly has no more to ask: a forest has 26 million pieces to choose a
 
 - Pieces of models that bend: the balls are counted once. `halved(mesh, bends)` makes such a mesh
   coarser as a whole, half as many triangles at a time, and lets corners go that move with
-  their neighbours before those in a knee or the corner of a mouth. [`glb`](../glb) does it.
+  their neighbours before those in a knee or the corner of a mouth. [`glb`](../models) does it.

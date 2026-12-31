@@ -31,9 +31,13 @@ versions follow [Semantic Versioning](https://semver.org/).
   gets them inside. What somebody saved there is never written over. The orb `convert`.
 - **The next start after a change is at once too** - `orbit run` begins with the last version that ran, and when only a scene or a `.ui` was changed with the one before, while the
   new one is built: 0.1 s, before 20 to 28 s for the 3D template.
+- **Tools in windows of their own** - pull a tab out of the editor and put it on another screen, with other tabs in it if you like. On Windows and Linux.
+  `window_beside` in `window`, `show_beside_window` in `gpu` and `draw_ui_beside` in `ui` do the same for any program.
 - **Four views and layouts in the editor** - see the scene from above, from the front and from the side beside the game, and choose and pull things in any of them. Set the desk
   as you like and keep it under a name, for every game. A view that is away costs nothing. `show_beside` in `render`.
 - **The 3D template starts each time again** - now and then it stopped before the first picture, for something a picture that is only gone through had given back.
+- **A packaged game does not say what files it is made of** - where it would say `foes.or:137` it says `#3f2a9c1b-12`, and `orbit way` tells its maker which line that is.
+  `licences.txt` goes along with every game, with the thanks that the fonts, faces and recordings in it ask for. `orbit get` says when an orb is somebody else's code.
 - **`orbit package` again with nothing changed is at once** - before 40 s for the 3D template on three systems.
 - **A function says which errors it can give** - `-> result number or BuyError`, where `BuyError` is a type of one's own. A `choose` must have an arm for each, and the build names the
   one that is missing. `?` hands on an error of the same type, puts it in the case that is there for it in another, and makes it a text for a plain `result T`.
@@ -122,6 +126,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   the one who runs. *Bend* and *Cloth* in the rings. The orb `swing` is how they swing, and `bent_along` in `flat` draws any picture along a line.
 - **Fire, smoke, rain and snow in 2D** - `effect = (name: "fire")` in the scene, or *Effects* in the rings, with eleven ready ones, and one's own as data. What glows lights what is round
   it, and `PlayEffect` plays one once. The orb `particles`. *Physics shapes* in the ring draws what the game really meets with over the picture.
+- **Graphics settings as other games have them** - Low, Medium, High and Epic, and each part by itself: anti-aliasing (off, FXAA, MSAA 4x, TAA), texture filtering, textures,
+  the sharpness of shadows and reflections, lamps with shadows, detail far off, grass and effects. A game has its own row with one line, `quality("crowd", low: 0.3, medium: 0.6, epic: 1.5)`,
+  that says what each level gives. In `game.config` the levels are now called `low`, `medium`, `high` and `epic`, before `simple`, `middle` and `full`.
 - **Aseprite files and sprite sheets** - `pictures()` in a 2D game names `.aseprite` files, sheets in rows and sheets with a .json from Aseprite or TexturePacker. Tags are
   moves, each picture is seen for as long as the file says, and *Pictures* and *Plays* in the rings put them out and change what they do. The orb `aseprite`.
 - **Figures in the plane are posed by hand** - *Pose* in the ring round the figure of the 2D template holds time: pull a hand and the arm follows, pull a foot and the knee bends, and
@@ -134,6 +141,11 @@ versions follow [Semantic Versioning](https://semver.org/).
   settings of every game. `key_hints` in `ui` has it for a game's own menus.
 - **Nature as it was recorded** - the orb `wilds` has wind, rain, a brook, a shore, a fire, drips, crickets, birds and thunder (CC0), as beds for the sound places of a scene. A program
   holds only those it asks for.
+- **A public name means one thing** - 118 names that two or more orbs shared have names of their own, as `CrowdPlace` in `throng` and `LandPlace` in `terrain`, so that a program that uses both need not say
+  which, and none stops building because an orb took a name. `shared_names_test` refuses new ones. 45 are left, to go when their orbs are joined.
+- **Fewer orbs, each a whole** - small orbs that one wants together are being joined, with their old names as parts of the new one. First `models`: `glb`, `convert` and `bvh`, so `use models` in their place. `images`: `png`, `jpg`, `svg`, `aseprite`, `texels` and `qr`. `water`: `water` and `sea`. `weather`: `weather`, `outdoors`, `seasons`, `climate`, `scenery` and `skydial`. `foliage`: `turf`, `flora`, `garden`, `woodland`, `vine`, `thrive` and `tracks`. `cloth`: `cloth` and `soft`. `motion`: `motion`, `mimic`, `movebook`, `puppet` and `posture`. `camera`: `camera`, `photo`, `film` and `travel`.
+- **An orb is its folder** - every `.or` file in it is a part of the orb, whatever it is called, and they see each other as one file would. Only `Orb.toml` has a name of its own.
+  A file that begins `with engine` is what a game that uses the orb is given besides, and `with no main` how a program begins that does not say it: before, they had to be called `systems.or` and `start.or`.
 - **Every orb says what it is in one form** - an `Orb.toml` holds its name, version and one line of what it is, also for the 15 that had none. The list of what an orb uses is gone from there:
   it stands in the `use` lines, and the list by hand was wrong in 19 of 90. A gate, `orb_form_test`, keeps it so.
 - **Who walks is heard** - in time with the feet and by what is underfoot, in 3D (`adventure`, with `underfoot` in the scene) and in the plane (`arches`). The orb `thuds` has 103 recorded steps and blows.
@@ -1171,6 +1183,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Changed
 - **120 pictures a second where the screen shows them** - `render` gives up pixels, down to two thirds each way, for as many pictures as the screen shows, `aims` (120) at most.
   It was content with 60. Where nobody knows the screen's rate, as on Linux and in a page, all is as before. `window_screen_turns()` says it.
+- **A nearly empty scene costs the card less** - light that bounces is laid out a fourth as often once it has gone round and nothing changes, and a scene
+  with fewer than 700,000 triangles (`Render.hides_from`) does not ask what is behind what. The stone of `terrace` is cut in pieces, so what nobody sees is left out:
+  the 3D template has 135 drawings a picture where it had 235, and 58,000 triangles that nothing culls where it had 900,000. `only_cut` in `detail` cuts without
+  making anything coarser, and `in_pieces` gives up on what hardly gets coarser, as loose stones, which took seconds.
 - **Pixels given up for nothing come back** - a picture that is late with the fewest pixels tries, now and then, whether finer ones cost anything. Before, one made
   coarse while a land was laid out could stay so.
 - **The grass of `terrace` costs less** - its blades are lit as those of a lawn and not as stone, and none lies there twice. It is most of what stands in the 3D template.

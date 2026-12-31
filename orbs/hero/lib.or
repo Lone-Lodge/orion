@@ -41,7 +41,7 @@ public type Hands: way: Vec3, face: Vec3, aim: Vec3, run: truth, jump: truth, gr
 # A hand on something: where, which way is out from it, and how much of the way there the hand is.
 public type Hold: at: Vec3, out: Vec3, share: f32
 
-public type Doing: on_ground, in_air, on_wall, over_edge, in_water, sliding
+public type HeroDoing: on_ground, in_air, on_wall, over_edge, in_water, sliding
 
 # One that is steered: a part of the same object as its `Figure`. Yours to change:
 #   hands      what it is asked to do
@@ -60,7 +60,7 @@ public type Doing: on_ground, in_air, on_wall, over_edge, in_water, sliding
 # `load` is what it carries.
 # `climbs_up` is how steep the ground is that way, metres up for each on, `posed` how it was held last and `posed_before` the step before,
 # with where it was then, and `passing` what is left of that when it went over to something else.
-public type Hero: hands: Hands, before: Hands, walks: f32, runs: f32, leaps: f32, strength: f32, climbs: truth, falls: truth, hurts_at: f32, swims: f32, water: f32, rides: truth, doing: Doing, since: f32, rising: f32, wall: Vec3, grips: Feet, from: Vec3, to: Vec3, asked_jump: f32, let_go: f32, spring_up: f32, dips: f32, eyes: f32, load: Id, tie: Id, load_pull: f32, load_turned: Quat, lifted: f32, winds: f32, thrown: f32, posed: Pose, blend: f32, stroke: f32, laid: f32, gathers: f32, peeks: f32, peek_to: f32, idle: f32, hold_left: Hold, hold_right: Hold, leans: f32, lean_on: Vec3, low: f32, pushes: f32, pressed: Vec3, walls: list of Hold = [], slides: f32 = 0, slope: Vec3 = up3, ducks: f32 = 0, climbs_up: f32 = 0, posed_before: Pose = rest_pose(zero3), posed_at: Vec3 = nowhere, posed_at_before: Vec3 = nowhere, passing: Passing = no_passing(), recorded: truth = false
+public type Hero: hands: Hands, before: Hands, walks: f32, runs: f32, leaps: f32, strength: f32, climbs: truth, falls: truth, hurts_at: f32, swims: f32, water: f32, rides: truth, doing: HeroDoing, since: f32, rising: f32, wall: Vec3, grips: Feet, from: Vec3, to: Vec3, asked_jump: f32, let_go: f32, spring_up: f32, dips: f32, eyes: f32, load: Id, tie: Id, load_pull: f32, load_turned: Quat, lifted: f32, winds: f32, thrown: f32, posed: Pose, blend: f32, stroke: f32, laid: f32, gathers: f32, peeks: f32, peek_to: f32, idle: f32, hold_left: Hold, hold_right: Hold, leans: f32, lean_on: Vec3, low: f32, pushes: f32, pressed: Vec3, walls: list of Hold = [], slides: f32 = 0, slope: Vec3 = up3, ducks: f32 = 0, climbs_up: f32 = 0, posed_before: Pose = rest_pose(zero3), posed_at: Vec3 = nowhere, posed_at_before: Vec3 = nowhere, passing: Passing = no_passing(), recorded: truth = false
 
 zero3 = Vec3{x: 0, y: 0, z: 0}
 # Where nobody has been yet.
@@ -226,8 +226,12 @@ define footing_at(f: Figure, bodies: Column<Body>, space: Space, world: World, p
 define foot_ground(f: Figure, bodies: Column<Body>, space: Space, world: World, p: Vec3, high: f32) -> f32:
     # A long step takes two stairs at once.
     choose below_at(f, bodies, space, world, p, high + 0.2, 0.8, 0):
-        some(hit) then hit.at.y
+        some(hit) then if is_shoved(f, bodies.items[hit.id.slot], hit.at.y - high) then high else hit.at.y
         none then if length(space.seen) is 0 then high else high - 0.12
+
+# Something light that slides along before the shins is not what the next step comes down on.
+define is_shoved(f: Figure, b: Body, over: f32) -> truth:
+    b.mass > 0 and over > 0.05 and b.mass < 0.6 * f.build.mass and b.still < 0.5 and magnitude(flat(b.speed)) > 0.4
 
 # How high the ground is for a foot of `f` over `p`: what it can step up on or down to from
 # where it stands. For who holds its feet by something else than `motion`, as `mimic` does.
@@ -294,11 +298,40 @@ define kept_out(bodies: Column<Body>, space: Space, world: World, f: Figure, spe
                         # What is as good as ground is walked up on, and so are the steps of a stair.
                         if into > 0 and hit.normal.y < 0.6 and not is_stair(f, bodies, space, world, hit.at):
                             b = bodies.items[hit.id.slot]
-                            loose = if b.mass > 0 and b.mass < f.build.mass * 2.5 then 1.7 / (1 + b.mass / f.build.mass) else 0.0
+                            loose = if b.mass > 0 then shoved_at(b.mass, f, into) else 0.0
                             free = most_of(0, hit.far - reaches + 0.01) / dt * (into / fast)
                             most = most_of(free, loose)
                             if into > most: v = add(v, scale(out, into - most))
     v
+
+# How fast something loose goes before who walks into it at a speed: something light as fast as that, and what is far too heavy not at all.
+define shoved_at(mass: f32, f: Figure, fast: f32) -> f32:
+    if mass > f.build.mass * 2.5 then 0 else most_of(1.7 / (1 + mass / f.build.mass), fast * (1 - mass / 15))
+
+# What lies loose on the ground is shoved along before the shins, and does not topple over for being pushed at the chest. The answer is how
+# fast it goes, or 0 when there is nothing. What is too heavy to go is stepped up on as before, and what is lower than a foot stepped over.
+define shoves(edit bodies: Column<Body>, space: Space, world: World, f: Figure, wish: Vec3, dt: f32) -> f32:
+    fast = magnitude(wish)
+    if fast < 0.3: return 0
+    way = scale(wish, 1 / fast)
+    wide = body_width(f)
+    edit least: f32 = 0
+    loop high in [0.13 * f.build.high, 0.36 * f.build.high]:
+        choose felt(f, bodies, space, world, raised(f.at, high), way, 0.2 + fast * dt, wide):
+            none then _ = 0
+            some(hit) then:
+                b = bodies.items[hit.id.slot]
+                goes = if b.mass > 0 and b.mass < 0.6 * f.build.mass and hit.normal.y < 0.6 and hit.at.y > f.at.y + 0.04 then shoved_at(b.mass, f, fast) else 0
+                along = dot(b.speed, way)
+                if goes > 0:
+                    # A ball rolls on by itself, and a box slides on the side it stands on.
+                    rolls = b.shape.round > 0
+                    # It is kept so far ahead that no foot comes down on it.
+                    more = clamp((0.16 - hit.far) * 8, 0, 0.8)
+                    bodies.items[hit.id.slot] = Body{..b, speed: add(b.speed, scale(way, most_of(0, goes + more - along))), spin: if rolls then b.spin else Vec3{x: 0, y: b.spin.y, z: 0}, still: 0}
+                    if least is 0 or goes < least: least = goes
+                    break
+    least
 
 # Whether what a ray met at `to` is a step farther up a stair: one comes up on it from `f` with no step higher than
 # those it can take, and then stands over the place that was met.
@@ -382,7 +415,7 @@ define one_moves(was: Hero, id: Id, edit crowd: Crowd, edit bodies: Column<Body>
     edit now = Moved{h: h, f: f, feet: crowd.feet.items[slot]}
     choose h.doing:
         on_ground then:
-            now = on_foot(h, f, crowd.feet.items[slot], bodies, space, world, dt)
+            now = on_foot(h, f, crowd.feet.items[slot], edit bodies, space, world, dt)
         sliding then:
             now = slid(h, f, bodies, space, world, dt)
         in_air then:
@@ -432,7 +465,7 @@ define as_ghost(edit bodies: Column<Body>, id: Id, ghost: truth):
 type Moved: h: Hero, f: Figure, feet: Feet
 
 # From one thing to another: the skeleton follows softly.
-define goes_to(h: Hero, doing: Doing, f: Figure) -> Hero:
+define goes_to(h: Hero, doing: HeroDoing, f: Figure) -> Hero:
     Hero{..h, doing: doing, since: 0, blend: 1, from: f.at, dips: 0, gathers: 0}
 
 define way_asked(h: Hero) -> Vec3: shortened(flat(h.hands.way), 1)
@@ -446,7 +479,7 @@ define pace_with(h: Hero, bodies: Column<Body>) -> f32:
 # Water is heavy to walk in: a third of the pace is left when it reaches the chest.
 define waded(h: Hero, f: Figure) -> f32: 1 - 0.66 * gently((h.water - f.at.y) / (f.build.high * too_deep))
 
-define on_foot(was: Hero, f: Figure, feet: Feet, bodies: Column<Body>, space: Space, world: World, dt: f32) -> Moved:
+define on_foot(was: Hero, f: Figure, feet: Feet, edit bodies: Column<Body>, space: Space, world: World, dt: f32) -> Moved:
     edit h = was
     picking = h.load is not no_one and h.lifted < 1
     if h.hands.crouch and not h.before.crouch and h.load is no_one and h.gathers is 0 and f.up >= 1 and f.build.legs is 2:
@@ -485,7 +518,9 @@ define on_foot(was: Hero, f: Figure, feet: Feet, bodies: Column<Body>, space: Sp
     walked = walk_alone(asked, feet, (p: Vec3) -> f32: foot_ground(f, bodies, space, world, p, f.at.y), dt, 1.4)
     edit g = walked.figure
     edit on = walked.feet
-    speed = if magnitude(g.speed) > 0.001 then kept_out(bodies, space, world, f, g.speed, more, dt) else g.speed
+    ahead_of = shoves(edit bodies, space, world, f, if held_up and magnitude(free) < 0.2 then zero3 else wish, dt)
+    kept = if magnitude(g.speed) > 0.001 then kept_out(bodies, space, world, f, g.speed, more, dt) else g.speed
+    speed = if ahead_of > 0 then shortened(kept, ahead_of) else kept
     g.speed = speed
     g.at = Vec3{x: f.at.x + speed.x * dt, y: g.at.y, z: f.at.z + speed.z * dt}
     if h.asked_jump < kindly and f.up >= 1 and not picking and not under and h.gathers is 0:
@@ -1857,7 +1892,7 @@ define does(edit c: Court, hands: Hands, steps: number):
 
 define ahead_now() -> Hands: Hands{..no_hands(), way: vec3(0, 0, 1)}
 define at_now(c: Court) -> Vec3: c.crowd.figures.items[1].at
-define doing_now(c: Court) -> Doing: c.heroes.items[1].doing
+define doing_now(c: Court) -> HeroDoing: c.heroes.items[1].doing
 
 define test_it_walks_where_it_is_asked():
     edit c = court()
@@ -2328,6 +2363,18 @@ define test_the_wall_goes_away_and_it_falls():
     _ = remove(edit c.who, wall)
     does(edit c, no_hands(), 60)
     require doing_now(c) is on_ground
+
+define test_what_lies_loose_is_shoved_along():
+    loop high in [0.25, 0.5, 1.1]:
+        edit c = court()
+        crate = add_body(edit c, Body{..body(box(vec3(0.5, high, 0.5)), vec3(0, high / 2, 1.5)), mass: 12})
+        edit top: f32 = 0
+        loop _i in 0 until 180:
+            does(edit c, ahead_now(), 1)
+            top = most_of(top, at_now(c).y)
+        b = c.bodies.items[crate.slot]
+        # It slides before who walks, on the side it stood on, and nobody goes up on it.
+        require b.at.z > 3 and b.at.z > at_now(c).z + 0.3 and top < 0.12 and turn(b.turned, up3).y > 0.95
 
 define test_it_picks_up_carries_and_throws():
     edit c = court()

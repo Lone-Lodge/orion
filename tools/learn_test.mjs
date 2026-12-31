@@ -1,6 +1,7 @@
 // node tools/learn_test.mjs [quick]: see tools/learn_test.sh.
 import fs from 'node:fs';
 import os from 'node:os';
+import { orbSource } from './orb_source.mjs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -77,7 +78,7 @@ await Promise.all(Array.from({ length: os.availableParallelism() }, async () => 
 }));
 
 if (!quick) {
-  const orbs = Object.fromEntries(['core', 'iter', 'text'].filter((orb) => fs.existsSync(path.join(ROOT, 'orbs', orb, 'lib.or'))).map((orb) => [orb, read(`orbs/${orb}/lib.or`)]));
+  const orbs = Object.fromEntries(['core', 'iter', 'text'].map((orb) => [orb, orbSource(path.join(ROOT, 'orbs', orb))]));
   const whole = newOrion({ base: module('base.wasm'), compiler: module('compiler.wasm'), orbs, orionHost, OrionExit });
   const good = whole.compile('use text\n\ndefine main():\n    print_line(trim("  hi  "))\n');
   let out = '';

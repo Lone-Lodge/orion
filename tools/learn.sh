@@ -43,7 +43,7 @@ is_new() { local it="$OUT/$1"; shift; [ -f "$it" ] && [ -z "$(cd "$ROOT" && find
 
 page() {
     # All but the compiler's own, which nobody uses in a program.
-    local orbs="${ORBS:-$(cd "$ROOT/orbs" && for it in */README.md; do case "$it" in orion_*) ;; *) [ ! -f "${it%/*}/lib.or" ] || printf '%s ' "${it%/*}" ;; esac; done)}"
+    local orbs="${ORBS:-$(cd "$ROOT/orbs" && for it in */README.md; do case "$it" in orion_*) ;; *) [ ! -f "${it%/*}/Orb.toml" ] || printf '%s ' "${it%/*}" ;; esac; done)}"
     is_new base.wasm "$ROOT/runtime" "$ROOT/docs/learn/page_base.c" || base
     # shellcheck disable=SC2046
     is_new compiler.wasm "$ROOT/runtime" "$ROOT/docs/learn/page_compiler.c" "$ROOT/tools/orion_driver.or" $(cd "$ROOT" && dist/orion.exe tools/orion_driver.or orbs orbs | tr -d '\r' | sed -n 's#^ORB \(.*\)#orbs/\1#p') || compiler

@@ -142,7 +142,7 @@ them, `bright` how strong the day is, and `lit` more lamps than those in the sce
 | `moves` | which movements in the file of its `model` it does: `"Walk"`, or `"Attack, Idle"`: see below |
 | `words` | letters in the room: `says`, `high`, `from` (`starts`, `middle`, `ends`), `carved` |
 | `line` | a wall, a house or a road along points, built of what the game gave [`mason`](../mason): then the editor has the tool Build |
-| `goes` | a way it goes by itself, with `things_go` in the game's step: see [`travel`](../travel/README.md) |
+| `goes` | a way it goes by itself, with `things_go` in the game's step: see [`travel`](../camera/docs/travel.md) |
 | `paint` `coat` | the colour, and how `rough`, `metal`, uneven (`grain`) and glowing (`glow`) it is |
 | `wears` | a material by its name, given to `new_shown` |
 | `glass` `skin` | what one sees through, and what light goes into |
@@ -156,7 +156,7 @@ them, `bright` how strong the day is, and `lit` more lamps than those in the sce
 | `thing_named` `path_in` `things_where` | finds one by its path, says the path of one, finds those that something is true of |
 | `has_now` `change_thing` | reads what a thing has, and gives it something else |
 | `move_thing` | another place and turn, the quick way: for what moves in every step |
-| `things_go` | lets what has a way in the scene go on it, say it in every step: see [`travel`](../travel/README.md) |
+| `things_go` | lets what has a way in the scene go on it, say it in every step: see [`travel`](../camera/docs/travel.md) |
 | `add_thing` `remove_thing` | makes one that the scene does not have, and takes one away with all under it |
 | `place_in` | where one is in the world |
 
@@ -198,7 +198,7 @@ the game while the editor is open is put in the folder: in a window on Windows, 
   "Attack"})`, and then it goes on with what it did.
 - **In the editor** the movements are in the ring round the thing, each as a small picture of itself. What is pointed at is seen on the thing at once, and a press writes it.
 - **Recordings for every body** lie in the folder `moves`, as `.bvh` or `.glb`: `moves = "wave"`, or `"sword/Slash"` where a file has several. Whoever has two legs can
-  do them, models and the one who is steered, and they are in the ring with the others. One that is let go over the game is put there. See [`movebook`](../movebook/README.md).
+  do them, models and the one who is steered, and they are in the ring with the others. One that is let go over the game is put there. See [`movebook`](../motion/docs/movebook.md).
 - A finished game has the same folders: `orbit package` takes them along by itself.
 - An orb whose figures wear a model takes it with `model_there(name)` and says each picture how it is held: `hold_model(path, some(actor))`.
 - A name with no file is said once in the console, and the game goes on without it.
