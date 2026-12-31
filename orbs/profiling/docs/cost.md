@@ -1,8 +1,8 @@
 # cost
 
-What each part of a game takes of a picture, on the card and in the program. A tool on the desk of [`editor`](../../editor/README.md).
+What each part of a game takes of a picture, on the card and in the program. A tool on the desk of [`editor`](../../editor/docs/editor.md).
 
-A game on [`engine`](../../engine/README.md) has it by itself while it is worked on. It says first whether the game holds **60** and **120**
+A game on [`engine`](../../engine/docs/engine.md) has it by itself while it is worked on. It says first whether the game holds **60** and **120**
 pictures a second, and with how much to spare. Press one of them, and the line under each part is as long as its share of the time
 there is for such a picture. What alone takes a quarter of that is yellow.
 

@@ -1,0 +1,451 @@
+# mixer - how loud each group of sounds is and what it goes through, written in the scene and changed on the editor's desk.
+#
+#   MixThing  mixer_from   what the things of a scene say, as a `Mixer` for the speakers
+#   mixer_turn             once a picture: the speakers do as the scene says, and the tool is told what is heard
+#   mixer_tool  is_mixed_by_scene   the tool, and whether there is anything for it to change
+#
+# `engine` has it by itself. See README.md.
+
+use bridge
+use math
+use world
+use sound
+use ui
+
+# --- What stands in the scene ---
+
+# A thing that says something of the sound. Under one with a `mood` it is only as long as that mood is there; `mood` is how many seconds it takes to come.
+public type MixThing: path: text, mix: maybe Strip, mood: maybe f32
+
+# All that is heard, as a thing is called.
+all_of_it = "everything"
+
+define last_name_of(path: text) -> text:
+    names = split(path, ".")
+    names[length(names) - 1]
+
+# The path of what it stands under, "" for nothing.
+define path_above(path: text) -> text:
+    names = split(path, ".")
+    join(part(names, 0, length(names) - 1), ".")
+
+# A thing's name is one word, and a group may be called anything.
+define thing_name(group: text) -> text: if group is "" then all_of_it else replace(group, " ", "_")
+
+define group_of(path: text, groups: list of text) -> text:
+    name = last_name_of(path)
+    if name is all_of_it: return ""
+    loop g in groups: if thing_name(g) is name: return g
+    name
+
+# The mixer that things say, each named as its group. `groups` are those there are, for names of more than one word.
+public define mixer_from(things: list of MixThing, groups: list of text = []) -> Mixer:
+    example length(mixer_from([MixThing{path: "sound.music", mix: some(no_strip()), mood: none}]).strips) is 1
+    edit strips: table of Strip = {}
+    edit moods: list of MixMood = []
+    edit places: table of number = {}
+    loop t in things:
+        choose t.mood:
+            some(seconds) then:
+                places[t.path] = length(moods)
+                moods = append(moods, MixMood{name: last_name_of(t.path), seconds: seconds, strips: {}})
+            none then _ = 0
+    loop t in things:
+        choose t.mix:
+            some(strip) then:
+                # What a mood says of itself is of all that is heard.
+                if t.mood is not none: moods[places[t.path]].strips[""] = strip
+                else if has(places, path_above(t.path)): moods[places[path_above(t.path)]].strips[group_of(t.path, groups)] = strip
+                else: strips[group_of(t.path, groups)] = strip
+            none then _ = 0
+    Mixer{strips: strips, moods: moods}
+
+# --- What the tool and the speakers tell each other ---
+
+# `looks` is whether somebody has seen the tool since the last picture, and `tries` the mood that is looked at there.
+type MixNow: looks: truth, tries: text, only: list of text, muted: list of text, things: list of MixThing, groups: list of text, levels: table of Level, comes: table of f32
+
+nothing_heard = MixNow{looks: false, tries: "", only: [], muted: [], things: [], groups: [], levels: {}, comes: {}}
+
+define mix_now() -> MixNow: slot_get("mixer:now", nothing_heard)
+
+# Once a picture, before `speak`: the speakers are given the mixer in `things`. While somebody looks at the tool each group is measured, the mood that is
+# looked at is heard, and only what is to be listened to.
+# no example: changes the whole program - proven by test_the_tool_is_told_what_is_heard
+public define mixer_turn(edit s: Speakers, things: list of MixThing):
+    was = mix_now()
+    slot_set("mixer:scene", true)
+    # A game that has none, and nobody who looks.
+    if not was.looks and length(things) is 0 and length(was.things) is 0: return
+    groups = group_names(s)
+    if things is not was.things or groups is not was.groups: set_mixer(edit s, mixer_from(things, groups))
+    set_moods(edit s, if was.looks and was.tries is not "" then [was.tries] else [], "the editor")
+    watch_levels(edit s, was.looks)
+    listen_only(edit s, if was.looks then was.only else [], if was.looks then was.muted else [])
+    edit now = MixNow{..was, looks: false, things: things, groups: groups}
+    if was.looks:
+        loop g in groups: now.levels[g] = level_of(s, g)
+        loop t in things: if t.mood is not none: now.comes[last_name_of(t.path)] = mood_now(s, last_name_of(t.path))
+    slot_set("mixer:now", now)
+
+# Whether this game is mixed by its scene, so that there is something for the tool to change.
+public define is_mixed_by_scene() -> truth:
+    example is_mixed_by_scene() is false
+    slot_get("mixer:scene", false)
+
+# --- The tool ---
+
+type MixWish: see_always, see_mood(text), pull_mix(text, text), hear_only(text), mute_it(text), open_group(text), plain_again(text), new_mood(number), pull_seconds, drop_mood
+
+# One to begin a mood from, as it is written.
+type ReadyMood: name: text, says: text, lines: text
+ready_moods = [
+    ReadyMood{name: "combat", says: "Combat", lines: "    mix_mood = 0.6\n    mix = (compress: 0.3)\n    thing music:\n        mix = (loud: 1.3)\n"},
+    ReadyMood{name: "menu", says: "Menu", lines: "    mix_mood = 0.25\n    mix = (loud: 0.6, low_pass: 900)\n"},
+    ReadyMood{name: "under_water", says: "Under water", lines: "    mix_mood = 0.35\n    mix = (low_pass: 450, reverb: 0.25, reverb_seconds: 2.5)\n"},
+    ReadyMood{name: "mood", says: "An empty one", lines: "    mix_mood = 0.5\n"}]
+
+# What can be done to a group: the field, what the slider is called, and how far it goes. Pitches go by how many times higher they are.
+type Knob: field: text, says: text, tells: text, most: f32, usual: f32
+knobs = [
+    Knob{field: "low_pass", says: "Low pass", tells: "Lets through what is under this pitch: dull, as behind a wall", most: 20000, usual: 20000},
+    Knob{field: "high_pass", says: "High pass", tells: "Lets through what is over this pitch: thin, as a small radio", most: 5000, usual: 20},
+    Knob{field: "compress", says: "Compress", tells: "Evens out what is loud and what is faint", most: 1, usual: 0},
+    Knob{field: "echo", says: "Echo", tells: "How much comes back", most: 1, usual: 0},
+    Knob{field: "echo_seconds", says: "after", tells: "Seconds until the echo", most: 1.5, usual: 0.35},
+    Knob{field: "reverb", says: "Reverb", tells: "How much it rings, in a room of its own", most: 1, usual: 0},
+    Knob{field: "reverb_seconds", says: "rings", tells: "Seconds until it is quiet", most: 8, usual: 1.8},
+    Knob{field: "room", says: "In the room", tells: "How much of it is heard in the room one stands in: 0 for music", most: 2, usual: 1}]
+
+least_pitch = 20
+most_loud = 2
+
+define is_pitch(k: Knob) -> truth: k.most > 100
+
+# Where the mark of a slider stands, from 0 to 1, for a value, and back.
+define mark_of(k: Knob, value: f32) -> f32:
+    if is_pitch(k) then clamp(ln(max(value, least_pitch) / least_pitch) / ln(k.most / least_pitch), 0, 1) else clamp(value / k.most, 0, 1)
+
+define value_at_mark(k: Knob, at: f32) -> f32:
+    if is_pitch(k) then round(least_pitch * pow(k.most / least_pitch, at)) else round(at * k.most * 100) / 100
+
+define in_words(k: Knob, value: f32) -> text:
+    if is_pitch(k): return if value >= 1000 then "{round(value / 100) / 10} kHz" else "{round(value)} Hz"
+    if ends_with(k.field, "seconds") then "{round(value * 100) / 100} s" else "{round(value * 100)} %"
+
+# As those who mix sound say it. 1 is 0 dB, and half of it 6 less.
+define in_decibels(loud: f32) -> text: if loud < 0.001 then "off" else "{round(200 * ln(loud) / ln(10)) / 10} dB"
+
+# From silence to full, so that what the ear hears as half as loud is about half as long.
+define meter_long(level: f32) -> f32: if level < 0.001 then 0 else clamp(1 + ln(level) / ln(10) / 2.5, 0, 1)
+
+# What a thing says, as text, "" for nothing. `mood` is "" for what is always.
+define strip_in(all: list of MixThing, mood: text, group: text) -> maybe MixThing:
+    loop t in all:
+        if t.mix is none: continue
+        if t.mood is not none:
+            if mood is not "" and group is "" and last_name_of(t.path) is mood: return some(t)
+            continue
+        if last_name_of(t.path) is thing_name(group) and mood_above(all, t.path) is mood: return some(t)
+    none
+
+define mood_above(all: list of MixThing, path: text) -> text:
+    above = path_above(path)
+    loop t in all: if t.mood is not none and t.path is above: return last_name_of(above)
+    ""
+
+define mood_thing(all: list of MixThing, mood: text) -> maybe MixThing:
+    loop t in all: if t.mood is not none and last_name_of(t.path) is mood: return some(t)
+    none
+
+define field_of(strip: Strip, field: text) -> maybe f32:
+    choose field:
+        "loud" then strip.loud
+        "low_pass" then strip.low_pass
+        "high_pass" then strip.high_pass
+        "compress" then strip.compress
+        "echo" then strip.echo
+        "echo_seconds" then strip.echo_seconds
+        "reverb" then strip.reverb
+        "reverb_seconds" then strip.reverb_seconds
+        "room" then strip.room
+        _ then none
+
+# What is said of a group in a mood, and else what is said of it always.
+define said_of(all: list of MixThing, mood: text, group: text, field: text) -> maybe f32:
+    choose strip_in(all, mood, group):
+        some(t) then:
+            choose t.mix:
+                some(strip) then: if field_of(strip, field) is not none: return field_of(strip, field)
+                none then _ = 0
+        none then _ = 0
+    if mood is "" then none else said_of(all, "", group, field)
+
+define is_said_here(all: list of MixThing, mood: text, group: text) -> truth: strip_in(all, mood, group) is not none
+
+define value_or(x: maybe f32, otherwise: f32) -> f32:
+    choose x:
+        some(y) then y
+        none then otherwise
+
+# The groups there are, everything first: those that have been heard, and those that the scene speaks of.
+define groups_seen(now: MixNow) -> list of text:
+    edit out = [""]
+    loop g in now.groups: if not has(out, g): out = append(out, g)
+    loop t in now.things where t.mix is not none and t.mood is none:
+        g = group_of(t.path, now.groups)
+        if not has(out, g): out = append(out, g)
+    out
+
+# How loud each group is, what it goes through, and the moods that lie over it.
+public define mixer_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
+    # no example: needs a running game - proven by test_a_group_is_turned_down_in_the_file
+    made: Tool<game, parts> = tool("Mixer", ToolSide.under_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<MixWish>: mix_looked_at(kept_note(w.desk, "mixer mood"), kept_note(w.desk, "mixer open"), w.desk.inside.said_wrong, room.x - 14), (w: Worked<game, parts>, did: Did<MixWish>) -> Worked<game, parts>: mix_did(w, did), sign: "audio")
+    made
+
+define mix_looked_at(mood: text, open: text, wrong: text, wide: f32) -> list of Part<MixWish>:
+    was = mix_now()
+    there = if mood_thing(was.things, mood) is none then "" else mood
+    now = MixNow{..was, looks: true, tries: there}
+    slot_set("mixer:now", now)
+    mix_shown(now, there, open, wrong, wide)
+
+define mix_shown(now: MixNow, mood: text, open: text, wrong: text, wide: f32) -> list of Part<MixWish>:
+    moods = loop t in now.things where t.mood is not none: collect last_name_of(t.path)
+    news = loop i, r in ready_moods where not has(moods, r.name): collect button(r.says, new_mood(i))
+    edit tops: list of Part<MixWish> = [mood_tab("Always", see_always, mood is "")]
+    loop name in moods: tops = append(tops, mood_tab(mixer_as_said(name), see_mood(name), mood is name))
+    edit out: list of Part<MixWish> = [row(tops + [menu_button("New mood", news, wide: 150)], gap: 2)]
+    if wrong is not "": out = append(out, small(toned(words(wrong), bad_tint)))
+    choose mood_thing(now.things, mood):
+        some(t) then out = append(out, row([grow(shows(slider("Comes in", min(value_or(t.mood, 0.5), 5), pull_seconds, low: 0, high: 5), "{round(value_or(t.mood, 0.5) * 100) / 100} s")), button("Take it away", drop_mood)], gap: 8))
+        none then _ = 0
+    in_two = wide > 760
+    each = if in_two then (wide - 24) / 2 else wide
+    rows = loop g in groups_seen(now): collect column(group_shown(now, mood, g, open is thing_name(g), each), wide: each, gap: 2)
+    if in_two:
+        half = (length(rows) + 1) // 2
+        return append(out, row([column(part(rows, 0, half), wide: each, gap: 4), gap(24), column(part(rows, half, length(rows)), wide: each, gap: 4)], gap: 0))
+    out + rows
+
+define mixer_as_said(name: text) -> text: "{upper(part(name, 0, 1))}{replace(part(name, 1, length(name)), "_", " ")}"
+
+define mood_tab(says: text, does: MixWish, on: truth) -> Part<MixWish>: Part{..quiet(card([small(words(says))], does, on: on)), pad: 6}
+
+define group_shown(now: MixNow, mood: text, group: text, is_open: truth, wide: f32) -> list of Part<MixWish>:
+    all = now.things
+    name = thing_name(group)
+    loud = value_or(said_of(all, mood, group, "loud"), 1)
+    says = mixer_as_said(thing_name(group))
+    is_own = mood is "" or is_said_here(all, mood, group)
+    level = get_or(now.levels, group, Level{left: 0, right: 0, pressed: 1})
+    only = tip(Part{..quiet(card([small(words("S"))], hear_only(group), on: has(now.only, group))), pad: 5}, "Listen to this one alone")
+    muted = tip(Part{..quiet(card([small(words("M"))], mute_it(group), on: has(now.muted, group))), pad: 5}, "Do not hear this one")
+    named = Part{..quiet(card([broad(if is_own then words(says) else toned(words(says), quiet_tint), 96)], open_group(name), on: is_open)), pad: 4}
+    pulls = grow(shows(slider("", loud, pull_mix(group, "loud"), low: 0, high: most_loud), in_decibels(loud)))
+    head = broad(row([named, pulls, gap(2), meter(level, 90), only, muted], gap: 4), wide)
+    if not is_open: return [head]
+    edit out = [head]
+    loop k in knobs:
+        value = value_or(said_of(all, mood, group, k.field), k.usual)
+        # When it comes back is of no use to one who has no echo.
+        if k.field is "echo_seconds" and value_or(said_of(all, mood, group, "echo"), 0) is 0 or k.field is "reverb_seconds" and value_or(said_of(all, mood, group, "reverb"), 0) is 0: continue
+        out = append(out, broad(row([gap(12), grow(tip(shows(slider(k.says, mark_of(k, value), pull_mix(group, k.field)), in_words(k, value)), k.tells))], gap: 0), wide))
+    if is_said_here(all, mood, group): out = append(out, row([gap(12), button(if mood is "" then "As it was made" else "As always", plain_again(group))], gap: 0))
+    out
+
+# One line for each ear, that turns when it is as loud as the speakers can be, and how far down it is pressed.
+define meter(level: Level, wide: f32) -> Part<MixWish>:
+    lines = loop x in [level.left, level.right]:
+        long = max(1, meter_long(x) * wide)
+        collect layers(wide, 3, [stands(wide / 2, 1.5, toned(patch(wide, 1), quiet_tint)), stands(long / 2, 1.5, toned(patch(long, 3), if x > 0.9 then warning_tint else good_tint))])
+    tip(column(lines, wide: wide, gap: 2), if level.pressed < 0.99 then "Pressed down {in_decibels(level.pressed)}" else "How loud it is now")
+
+define mix_did given game, parts (w: Worked<game, parts>, did: Did<MixWish>) -> Worked<game, parts>:
+    now = mix_now()
+    all = now.things
+    mood = if mood_thing(all, kept_note(w.desk, "mixer mood")) is none then "" else kept_note(w.desk, "mixer mood")
+    choose did.what:
+        see_always then with_note(w, "mixer mood", "")
+        see_mood(name) then with_note(w, "mixer mood", if mood is name then "" else name)
+        open_group(name) then with_note(w, "mixer open", if kept_note(w.desk, "mixer open") is name then "" else name)
+        hear_only(group) then
+            slot_set("mixer:now", MixNow{..now, only: flipped(now.only, group)})
+            w
+        mute_it(group) then
+            slot_set("mixer:now", MixNow{..now, muted: flipped(now.muted, group)})
+            w
+        pull_mix(group, field) then mix_pulled(w, all, mood, group, field, did.value)
+        plain_again(group) then
+            choose strip_in(all, mood, group):
+                some(t) then mix_written(w, [step_set(t.path, "mix", "none")], "")
+                none then w
+        pull_seconds then
+            choose mood_thing(all, mood):
+                some(t) then mix_written(w, [step_set(t.path, "mix_mood", "{round(did.value * 100) / 100}")], "{t.path} mix_mood")
+                none then w
+        drop_mood then
+            choose mood_thing(all, mood):
+                some(t) then mix_written(w, [step_out(t.path)], "")
+                none then w
+        new_mood(i) then
+            edit steps: list of BridgeStep = []
+            under = where_mixes_are(w, all)
+            if not stands_there(w, under): steps = append(steps, step_in("", "thing {under}"))
+            made = free_mood(all, ready_moods[i].name)
+            with_note(mix_written(w, append(steps, step_in(under, "thing {made}:\n{ready_moods[i].lines}")), ""), "mixer mood", made)
+
+define flipped(all: list of text, one: text) -> list of text: if has(all, one) then keep(all, (x: text) -> truth: x is not one) else append(all, one)
+
+define free_mood(all: list of MixThing, name: text) -> text:
+    edit out = name
+    edit i = 2
+    loop:
+        if mood_thing(all, out) is none: return out
+        out = "{name}_{i}"
+        i += 1
+
+# The thing that the strips stand in: where there is one already, and else a new one called `sound`.
+define where_mixes_are given game, parts (_w: Worked<game, parts>, all: list of MixThing) -> text:
+    loop t in all: if path_above(t.path) is not "" and mood_above(all, t.path) is "": return path_above(t.path)
+    "sound"
+
+define stands_there given game, parts (w: Worked<game, parts>, path: text) -> truth: any(w.live.scene.things, (t: Thing<parts>) -> truth: t.path is path)
+
+define mix_pulled given game, parts (w: Worked<game, parts>, all: list of MixThing, mood: text, group: text, field: text, at: f32) -> Worked<game, parts>:
+    edit value = round(at * 100) / 100
+    loop k in knobs: if k.field is field: value = value_at_mark(k, at)
+    under = where_mixes_are(w, all)
+    edit steps: list of BridgeStep = []
+    edit path = "{under}.{thing_name(group)}"
+    edit above = under
+    if mood is "" and not stands_there(w, under): steps = append(steps, step_in("", "thing {under}"))
+    if mood is not "":
+        choose mood_thing(all, mood):
+            some(t) then:
+                above = t.path
+                path = if group is "" then t.path else "{t.path}.{thing_name(group)}"
+            none then: return w
+    choose strip_in(all, mood, group):
+        some(t) then path = t.path
+        none then:
+            if not stands_there(w, path): steps = append(steps, step_in(above, "thing {thing_name(group)}"))
+    mix_written(w, append(steps, step_set(path, "mix.{field}", "{value}")), "{path} {field}")
+
+define mix_written given game, parts (w: Worked<game, parts>, steps: list of BridgeStep, about: text) -> Worked<game, parts>:
+    edit out = w
+    edit live = w.live
+    edit desk = w.desk
+    desk.inside.said_wrong = ""
+    choose change_all(edit live, steps, about):
+        ok(_) then _ = 0
+        error(why) then:
+            desk.inside.said_wrong = why
+    out.live = live
+    out.desk = desk
+    out
+
+# --- Tests ---
+
+type MixTestHas: mix: maybe Strip, mix_mood: maybe f32
+type MixTestGame: scene: Scene<MixTestHas>
+
+define mix_test_begun(source: text) -> Worked<MixTestGame, MixTestHas>:
+    edit live: Bridge<MixTestGame, MixTestHas> = open_bridge("", 0)
+    require live.is_on
+    give_text(edit live, source)
+    edit w = Worked{game: MixTestGame{scene: Scene{things: []}}, live: live, desk: new_desk("nobody has this title")}
+    mix_test_met(edit w)
+    w
+
+define mix_test_things(s: Scene<MixTestHas>) -> list of MixThing: loop t in s.things: collect MixThing{path: t.path, mix: t.has.mix, mood: t.has.mix_mood}
+
+define mix_test_met(edit w: Worked<MixTestGame, MixTestHas>):
+    edit live = w.live
+    edit g = w.game
+    _ = meet(edit live, edit g, (_g: MixTestGame, scene: Scene<MixTestHas>) -> MixTestGame: MixTestGame{scene: scene}, (_g: MixTestGame, _path: text) -> maybe MixTestHas: none)
+    w.live = live
+    w.game = g
+    slot_set("mixer:now", MixNow{..mix_now(), things: mix_test_things(g.scene)})
+
+define mix_test_did(edit w: Worked<MixTestGame, MixTestHas>, what: MixWish, value: f32 = 0):
+    w = mix_did(w, Did{what: what, name: "", value: value, on: false, pick: 0, written: "", carried: [], place: vec2(0, 0)})
+    require w.desk.inside.said_wrong is ""
+    mix_test_met(edit w)
+
+mix_test_scene = "thing sound:\n    thing everything:\n        mix.loud = 0.9\n    thing music:\n        mix = (loud: 0.5, low_pass: 8000)\n    thing combat:\n        mix_mood = 0.6\n        mix.compress = 0.3\n        thing music:\n            mix.loud = 1.2\n"
+
+define test_a_scene_says_how_it_is_mixed():
+    slot_set("mixer:now", nothing_heard)
+    w = mix_test_begun(mix_test_scene)
+    m = mixer_from(mix_test_things(w.game.scene), ["", "music"])
+    require length(m.strips) is 2 and m.strips[""].loud is some(0.9) and m.strips["music"].low_pass is some(8000)
+    require length(m.moods) is 1 and m.moods[0].name is "combat" and m.moods[0].seconds is 0.6
+    require m.moods[0].strips["music"].loud is some(1.2) and m.moods[0].strips[""].compress is some(0.3)
+    # A group may be called by more than one word, and a thing may not.
+    named = mixer_from([MixThing{path: "sound.far_away", mix: some(no_strip()), mood: none}], ["far away"])
+    require has(named.strips, "far away")
+
+define test_a_group_is_turned_down_in_the_file():
+    slot_set("mixer:now", nothing_heard)
+    edit w = mix_test_begun("thing lamp:\n    mix = none\n")
+    before = bridge_text(w.live)
+    mix_test_did(edit w, pull_mix("far away", "loud"), 0.504)
+    mix_test_did(edit w, pull_mix("", "low_pass"), 0.5)
+    m = mixer_from(mix_test_things(w.game.scene), ["far away"])
+    require m.strips["far away"].loud is some(0.5) and value_or(m.strips[""].low_pass, 0) is 632
+    edit live = w.live
+    _ = undo_change(edit live)
+    _ = undo_change(edit live)
+    require bridge_text(live) is before
+
+define test_a_mood_is_made_changed_and_taken_away():
+    slot_set("mixer:now", nothing_heard)
+    edit w = mix_test_begun(mix_test_scene)
+    mix_test_did(edit w, new_mood(2))
+    require kept_note(w.desk, "mixer mood") is "under_water"
+    mix_test_did(edit w, pull_mix("steps", "loud"), 0.2)
+    mix_test_did(edit w, pull_mix("", "reverb"), 0.5)
+    mix_test_did(edit w, pull_seconds, 1.5)
+    m = mixer_from(mix_test_things(w.game.scene))
+    require length(m.moods) is 2 and m.moods[1].seconds is 1.5 and m.moods[1].strips["steps"].loud is some(0.2) and m.moods[1].strips[""].reverb is some(0.5)
+    # What is said only in a mood is not said always.
+    require not has(m.strips, "steps") and said_of(mix_now().things, "under_water", "music", "loud") is some(0.5)
+    mix_test_did(edit w, plain_again("steps"))
+    require not has(mixer_from(mix_test_things(w.game.scene)).moods[1].strips, "steps")
+    # One more knob on a strip that is said in one line.
+    mix_test_did(edit w, pull_mix("", "compress"), 0.5)
+    require mixer_from(mix_test_things(w.game.scene)).moods[1].strips[""].compress is some(0.5) and mixer_from(mix_test_things(w.game.scene)).moods[1].strips[""].reverb is some(0.5)
+    mix_test_did(edit w, drop_mood)
+    require length(mixer_from(mix_test_things(w.game.scene)).moods) is 1
+
+define test_the_tool_is_told_what_is_heard():
+    slot_set("mixer:now", nothing_heard)
+    edit s = new_speakers()
+    things = [MixThing{path: "sound.music", mix: some(Strip{..no_strip(), loud: some(0.5)}), mood: none}, MixThing{path: "sound.menu", mix: some(Strip{..no_strip(), loud: some(0)}), mood: some(0.1)}]
+    _ = play(edit s, tone(440), 0.4, "music")
+    mixer_turn(edit s, things)
+    _ = heard(edit s, 9600)
+    # Nobody looks, so nothing is measured.
+    mixer_turn(edit s, things)
+    require length(mix_now().levels) is 0
+    _ = mix_looked_at("", "music", "", 900)
+    mixer_turn(edit s, things)
+    _ = heard(edit s, 9600)
+    _ = mix_looked_at("menu", "", "", 400)
+    mixer_turn(edit s, things)
+    require abs(mix_now().levels["music"].left - 0.2) < 0.01
+    _ = heard(edit s, 9600)
+    require mood_now(s, "menu") is 1
+    # The mood was only tried.
+    mixer_turn(edit s, things)
+    _ = mix_looked_at("", "", "", 400)
+    mixer_turn(edit s, things)
+    _ = heard(edit s, 9600)
+    require mood_now(s, "menu") is 0
+
+define test_every_slider_goes_there_and_back():
+    loop k in knobs:
+        loop at in [0, 0.25, 0.5, 1]: require abs(mark_of(k, value_at_mark(k, at)) - at) < 0.02
+    require in_decibels(1) is "0 dB" and in_decibels(0.5) is "-6 dB" and in_decibels(0) is "off"
+    require meter_long(1) is 1 and meter_long(0) is 0

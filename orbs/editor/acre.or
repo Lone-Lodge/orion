@@ -1,0 +1,481 @@
+# acre - the land of a scene, that is shaped with the tool Build while the game goes on.
+#
+#   build_on_land                                             what one builds with, and the land it is on
+#   Acre  new_acre  acre_up  acre_rose                        to stand on, for `physics` and whoever walks there
+#   AcreDrawn  new_acre_drawn  acre_drawn  acre_waters        to see
+#   acre_land  acre_high  acre_water                          to ask
+#
+#   build_on_land(new_terrain(11), (land: Terrain) -> Masonry: my_kit(land))
+#
+# A hill, a river and a wood are lines in the scene's file as a wall is, and come from the pens of `terrain`.
+# Where the ground is pulled too steep to hold any earth, rock sticks out of it. See README.md.
+
+use tasks (Job, aside, brought, helpers)
+use engine (Things, lines_laid)
+use math
+use physics (Body, Shape, Space, ball, body, box, fixed, hills, hills_again, new_space, piece, simulate, standing_shape, take_down)
+use render (Copies, Copy, Eye, Material, Model, copies, eye_in_use, model)
+use terrain (Home, Square, LandPatch, Terrain, changed_places, draw_land, ground_at, ground_of, high_at, in_ground, land_pens, land_rules, lines_seen, lines_to_build, new_terrain, terrain_in, usual_nature, with_lines, LandStyle, Vista, changed_in, is_ground_new, new_vista, scenery, see, waters)
+use building
+use world
+use math (SurfaceHit, rock_mesh)
+use foliage (Nook, Stone, come_up, stone_taste, stones_of, thrives)
+use world (Column, Id, World, create, exists, new_column, new_world, put, remove)
+
+# --- What one builds with ---
+
+# As `build_with` in `mason`, on a land: say it once, in `before_start()`. `make` is what one builds with where the land is so, for a kit whose houses
+# stand on it. The pens of the land come after those of the kit, roads go on bridges, and the kit is given every line as wide as it reaches.
+# no example: changes what the program builds with - proven by test_what_is_built_goes_up_with_the_land
+public define build_on_land(land: Terrain, make: function(Terrain) -> Masonry):
+    slot_set("acre:land", land)
+    build_on((lines: list of Line) -> Masonry: kit_on(land_with(lines), make))
+
+# The land with these lines. Only where they are others than the last time is it worked out again.
+define land_with(lines: list of Line) -> Terrain:
+    was: Terrain = slot_get("acre:land")
+    if was.lines is lines: return was
+    new = with_lines(was, lines)
+    slot_set("acre:land", new)
+    new
+
+define kit_on(land: Terrain, make: function(Terrain) -> Masonry) -> Masonry:
+    kit: Masonry = make(land)
+    usual = kit.rules
+    stands = kit.stands
+    shows = kit.shows
+    Masonry{
+        ..kit, shows: (p: building.Pen) -> list of Miniature: (if has(land_names, p.name) then bit_of_land(p) else shows(p)), pens: kit.pens + land_pens(), ground: ground_of(land), rules: land_rules(land, usual),
+        stands: (lines: list of Line) -> list of Line: stands(lines_to_build(Terrain{..land, lines: lines}))
+    }
+
+# --- The pictures of the pens ---
+
+land_names = ["Land", "River", "Lake", "Wood"]
+
+# So many columns each way make a bit of land in the picture of a pen.
+bit_across = 44
+
+# What the pen does to a bit of land, one wide each way.
+define bit_of_land(p: building.Pen) -> list of Miniature:
+    side: f32 = 1 / bit_across
+    e = side
+    edit columns: list of building.ShownPart = []
+    loop k in 0 until bit_across:
+        loop i in 0 until bit_across:
+            x = (i + 0.5) * side - 0.5
+            z = (k + 0.5) * side - 0.5
+            high = bit_high(p.name, x, z)
+            is_wet = (p.name is "River" or p.name is "Lake") and high < bit_water
+            facing = norm(vec3(bit_high(p.name, x - e, z) - bit_high(p.name, x + e, z), 2 * e, bit_high(p.name, x, z - e) - bit_high(p.name, x, z + e)))
+            # Each column is flat on top, so the light on the slope is in its paint.
+            light = 0.35 + 0.95 * max(0, dot(facing, norm(vec3(-0.35, 0.8, 0.45))))
+            grass = if p.name is "Land" and facing.y < 0.62 then vec3(0.42, 0.39, 0.35) else if is_wet then vec3(0.1, 0.3, 0.42) else vec3(0.2, 0.36, 0.1)
+            top = if is_wet then bit_water else high
+            columns = append(columns, building.ShownPart{at: vec3(x, (top - 0.12) * 0.5, z), turned: quat_none(), size: vec3(side * 1.02, top + 0.12, side * 1.02), paint: if is_wet then grass else scale(grass, light)})
+    land = [Miniature{form: building.Form.block, pieces: columns}]
+    if p.name is not "Wood": return land
+    spots = [vec3(-0.28, 1, -0.25), vec3(0.08, 1.15, -0.3), vec3(0.32, 0.85, -0.08), vec3(-0.1, 0.95, 0), vec3(-0.34, 0.8, 0.14), vec3(0.2, 1, 0.24), vec3(-0.08, 0.8, 0.33)]
+    trees = loop t in spots: collect building.ShownPart{at: vec3(t.x, 0.1 + 0.25 * t.y, t.z), turned: quat_none(), size: vec3(0.25 * t.y, 0.5 * t.y, 0.25 * t.y), paint: vec3(0.1, 0.27, 0.09)}
+    stems = loop t in spots: collect building.ShownPart{at: vec3(t.x, 0.05, t.z), turned: quat_none(), size: vec3(0.05, 0.14, 0.05), paint: vec3(0.25, 0.15, 0.08)}
+    land + [Miniature{form: building.Form.cone, pieces: trees}, Miniature{form: building.Form.pillar, pieces: stems}]
+
+bit_water = -0.035
+
+# How high the bit of land is with what the pen made there: a ridge, or the bed of some water.
+define bit_high(name: text, x: f32, z: f32) -> f32:
+    far = sqrt(x * x + z * z)
+    bumps = 0.05 * sin(x * 13) * cos(z * 11 + 1)
+    if name is "Land": return 0.55 * exp(0 - (x * x * 5 + z * z * 16)) + 0.12 * exp(0 - ((x - 0.25) * (x - 0.25) + z * z) * 40) + bumps * 0.4
+    if name is "River": return bumps * 0.4 - 0.1 * soft_edge(0.17, 0.08, abs(z - 0.13 * sin(x * 7)))
+    if name is "Lake": return bumps * 0.4 - 0.1 * soft_edge(0.38, 0.24, far + 0.05 * sin(atan2(z, x) * 3))
+    0
+
+# 1 nearer than `near`, 0 further away than `off`, and soft between.
+define soft_edge(off: f32, near: f32, far: f32) -> f32:
+    t = clamp((off - far) / (off - near), 0, 1)
+    t * t * (3 - 2 * t)
+
+# --- To ask ---
+
+# The land as it is now: the one that is seen, where there is somebody who sees.
+# no example: needs a land - proven by test_what_is_built_goes_up_with_the_land
+public define acre_land() -> Terrain:
+    land: Terrain = if slot_has("acre:seen") then slot_get("acre:seen") else slot_get("acre:land")
+    land
+
+# How high the ground is.
+# no example: needs a land - proven by test_what_is_built_goes_up_with_the_land
+public define acre_high(p: Vec3) -> f32: high_at(acre_land(), p)
+
+# How high the water stands, and far under the ground where it is dry: for `water_at` in `adventure`.
+# no example: needs a land - proven by test_a_lake_has_water
+public define acre_water(p: Vec3) -> f32:
+    g = ground_at(acre_land(), p)
+    if g.water > g.high then g.water else g.high - 100
+
+# --- Rock ---
+
+# The rock in one square of the ground, `acre_wide` metres each way. It comes of the land alone, so that what is seen is what one stands on.
+define crags_in(land: Terrain, i: number, k: number) -> list of Stone:
+    low = vec3(i * acre_wide, 0, k * acre_wide)
+    top = vec3(low.x + acre_wide, 1, low.z + acre_wide)
+    look = (from: Vec3, way: Vec3) -> maybe SurfaceHit: if way.y > -0.9 then none else open_ground(land, from)
+    places = come_up(low, top, 1.7, 5, look, (h: SurfaceHit) -> f32: thrives(stone_taste(), Nook{damp: 0, shade: 0, foot: 0, flat: h.facing.y}))
+    # A place on the border is met from both sides of it.
+    inside = keep(places, (d): d.at.x >= low.x and d.at.x < top.x and d.at.z >= low.z and d.at.z < top.z)
+    stones_of(inside)
+
+# The ground where it is dry and nothing is built, whatever the height one looks from.
+define open_ground(land: Terrain, p: Vec3) -> maybe SurfaceHit:
+    g = ground_at(land, p)
+    if g.water > g.high - 0.2 or g.bare > 0.3: return none
+    e: f32 = 0.6
+    facing = norm(vec3(g.high - high_at(land, vec3(p.x + e, 0, p.z)), e, g.high - high_at(land, vec3(p.x, 0, p.z + e))))
+    some(SurfaceHit{at: vec3(p.x, g.high, p.z), facing: facing, far: 0, path: ""})
+
+# --- To stand on ---
+
+# Squares of the ground round somebody, `acre_wide` metres each, which are written over as one goes. `was` is the land they were made of, and `before` the one that was there
+# until the last step, if it was another.
+public type Acre: squares: list of AcreSquare, was: list of Terrain, before: list of Terrain
+
+type AcreSquare: i: number, k: number, is_new: truth, shape: maybe Shape, id: maybe Id, rock: maybe Shape, rock_id: maybe Id
+
+acre_wide = 24
+acre_rows = 3
+
+public define new_acre() -> Acre:
+    example length(new_acre().was) is 0
+    Acre{squares: loop _n in 0 until acre_rows * acre_rows: collect AcreSquare{i: 0, k: 0, is_new: false, shape: none, id: none, rock: none, rock_id: none}, was: [], before: []}
+
+# The ground round `about` is there to stand on, as the land is now. What stood where the land has risen goes up with it. Call it in each step:
+# when nobody has moved to another square and nothing was changed it costs nothing, and else it makes one square, or those that somebody is about to tread on.
+# no example: changes what it is given - proven by test_one_is_lifted_by_a_hill
+public define acre_up(edit a: Acre, edit who: World, edit bodies: Column<Body>, edit space: Space, about: Vec3):
+    land = acre_land()
+    if length(a.was) is 0: a.was = [land]
+    old = a.was[0]
+    a.before = []
+    if old.stamp is not land.stamp or old.lines is not land.lines:
+        places = changed_places(old, land)
+        loop n, q in a.squares:
+            loop place in places:
+                if place.low.x <= (q.i + 1) * acre_wide and place.top.x >= q.i * acre_wide and place.low.z <= (q.k + 1) * acre_wide and place.top.z >= q.k * acre_wide: a.squares[n].is_new = false
+        if length(places) > 0:
+            carry_up(edit bodies, old, land, places)
+            a.before = [old]
+        a.was = [land]
+    mid_i = to_whole(floor(about.x / acre_wide))
+    mid_k = to_whole(floor(about.z / acre_wide))
+    edit left = 1
+    loop far in 0 to 2:
+        loop n in 0 until acre_rows * acre_rows:
+            i = mid_i + n % acre_rows - 1
+            k = mid_k + n // acre_rows - 1
+            if abs(i - mid_i) + abs(k - mid_k) is not far: continue
+            slot = place_among(i) * acre_rows + place_among(k)
+            q = a.squares[slot]
+            if q.is_new and q.i is i and q.k is k: continue
+            is_near = about.x > i * acre_wide - 2 and about.x < (i + 1) * acre_wide + 2 and about.z > k * acre_wide - 2 and about.z < (k + 1) * acre_wide + 2
+            if left < 1 and not is_near: continue
+            left -= 1
+            a.squares[slot] = made_square(AcreSquare{..q, i: i, k: k, is_new: true}, land, edit who, edit bodies, edit space)
+
+# How far the ground at a place rose in the last step, never less than 0: for figures, that keep to themselves where they stand, as `lift_all` in `adventure` wants it.
+# no example: needs a land - proven by test_one_is_lifted_by_a_hill
+public define acre_rose(a: Acre, p: Vec3) -> f32:
+    if length(a.before) is 0 then 0 else max(high_at(a.was[0], p) - high_at(a.before[0], p), 0)
+
+define place_among(i: number) -> number: ((i % acre_rows) + acre_rows) % acre_rows
+
+define made_square(q: AcreSquare, land: Terrain, edit who: World, edit bodies: Column<Body>, edit space: Space) -> AcreSquare:
+    across = acre_wide + 1
+    heights = loop n in 0 until across * across: collect high_at(land, vec3(q.i * acre_wide + n % across, 0, q.k * acre_wide + n // across))
+    shape = choose q.shape:
+        some(s) then hills_again(edit space, s, heights, across, 1)
+        none then hills(edit space, heights, across, 1)
+    b = fixed(shape, vec3((q.i + 0.5) * acre_wide, 0, (q.k + 0.5) * acre_wide))
+    edit id = choose q.id:
+        some(it) then it
+        none then create(edit who)
+    if not exists(who, id): id = create(edit who)
+    put(edit bodies, who, id, b)
+    # The rock that was there gives its stones back, or a slope that is pulled would keep all it has had.
+    choose q.rock:
+        some(old) then:
+            take_down(edit space, old)
+        none then _ = 0
+    choose q.rock_id:
+        some(old) then:
+            if exists(who, old): _ = remove(edit who, old)
+        none then _ = 0
+    stones = loop c in crags_in(land, q.i, q.k): collect piece(box(scale(c.size, 0.86)), c.at, c.turned)
+    if length(stones) is 0: return AcreSquare{..q, shape: some(shape), id: some(id), rock: none, rock_id: none}
+    rock = standing_shape(edit space, stones)
+    rock_id = create(edit who)
+    put(edit bodies, who, rock_id, fixed(rock, vec3(0, 0, 0)))
+    AcreSquare{..q, shape: some(shape), id: some(id), rock: some(rock), rock_id: some(rock_id)}
+
+# Ground only carries what comes from above, so whoever stood there is lifted as far as it has risen, and wakes where it has sunk.
+define carry_up(edit bodies: Column<Body>, old: Terrain, land: Terrain, places: list of LandPatch):
+    loop slot, b in bodies.items:
+        if b.mass <= 0: continue
+        edit is_there = false
+        loop place in places:
+            if b.at.x >= place.low.x and b.at.x <= place.top.x and b.at.z >= place.low.z and b.at.z <= place.top.z: is_there = true
+        if is_there:
+            up = high_at(land, b.at) - high_at(old, b.at)
+            if up is not 0: bodies.items[slot] = Body{..b, at: vec3(b.at.x, b.at.y + max(up, 0), b.at.z), still: 0}
+
+# --- To see ---
+
+# `land` is what is drawn, `due` where the ground has yet to be made, and `waited` for how long the land has been another.
+# `land` is the last that was asked for, `seen` its lines when it is there to see, and `calm` how many seconds the lines have been `asked`.
+public type AcreDrawn: vista: Vista, land: list of Terrain, due: list of LandPatch, waited: f32, pictures: number, rock: AcreRock, seen: list of Line, asked: list of Line, calm: f32
+
+# The rock that is drawn: `there` by its square, `todo` the squares that are to be gone through, the nearest first, and `mid` the square the eye was in then.
+type AcreRock: stone: Model, there: table of list of Stone, todo: list of AcrePlace, sent: list of AcreSent, mid: AcrePlace, is_new: truth, rows: list of Copies
+type AcrePlace: i: number, k: number
+type AcreSent: place: AcrePlace, job: Job<list of Stone>
+
+# A land that is seen `far` metres away. `style` is how it looks, as in `vista`.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define new_acre_drawn(far: f32 = 1500, style: maybe LandStyle = none) -> AcreDrawn:
+    AcreDrawn{vista: new_vista(far, 400, style: style), land: [], due: [], waited: 0, pictures: 0, rock: AcreRock{stone: model(rock_mesh(3)), there: {}, todo: [], sent: [], mid: AcrePlace{i: 1000000, k: 0}, is_new: false, rows: []}, seen: [], asked: [], calm: 0}
+
+# The ground and what grows on it, for `also` of `show_things`: call it before that in each picture, with the seconds since the last. What stands on the
+# ground follows the hand in every picture, and the ground under it is made again when the hand rests. A hill, a river and a road are seen, with what stands on
+# them, when the ground is made, a few pictures after the hand.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define acre_drawn given own (edit d: AcreDrawn, t: Things<own>, given_eye: Eye, seconds: f32) -> list of Copies:
+    eye = eye_in_use(given_eye)
+    d.pictures += 1
+    d.waited += seconds
+    if d.pictures is 1: lay_masonry(lines_laid(t))
+    if length(d.due) > 0 and are_new(d.vista, d.due):
+        edit rock = d.rock
+        rock.todo = rock.todo + squares_near(rock.mid, d.due)
+        d.rock = rock
+        d.due = []
+        d.seen = d.land[0].lines
+    lines = masonry_lines()
+    if length(d.land) is 0:
+        land = land_with(lines)
+        d.land = [land]
+        d.seen = lines
+    d.calm = if lines is d.asked then d.calm + seconds else 0
+    d.asked = lines
+    if d.land[0].lines is not lines and (d.calm > at_rest or in_ground(d.land[0], lines) is not in_ground(d.land[0], d.land[0].lines)):
+        land = land_with(lines)
+        places = changed_places(d.land[0], land)
+        if length(places) is 0 and length(d.due) is 0:
+            d.land = [land]
+            d.seen = lines
+        # The next change waits until the one before is seen, but not for ever.
+        else if length(d.due) is 0 or d.waited > 0.4:
+            loop place in places:
+                changed_in(edit d.vista, place.low, place.top)
+            d.due = d.due + places
+            d.land = [land]
+            d.waited = 0
+    now = d.land[0]
+    show_masonry_as(lines_seen(now, d.seen, lines))
+    # Where a picture takes long, more of the ground may be made in it, or it would never be done.
+    slot_set("acre:seen", now)
+    see(edit d.vista, Home{east: 0, south: 0}, eye.from, vec3(0, 0, 0), if d.pictures < 4 then 300 else clamp(seconds * 200, 8, 60), (_s: Square) -> Terrain: now)
+    edit rock = d.rock
+    rock_followed(edit rock, now, eye.from, if d.pictures < 4 then 300 else clamp(seconds * 100, 4, 30))
+    d.rock = rock
+    scenery(d.vista) + rock.rows
+
+# So long a hand has to hold still before the ground is made again under what it moves, in seconds.
+at_rest = 0.15
+
+rock_far = 6
+rock_stuff = Material{rough: 0.95, metal: 0, glow: 0, grain: 0.5, fine: 3}
+
+define rock_key(p: AcrePlace) -> text: "{p.i} {p.k}"
+
+# The squares round `mid` that some of these places touch.
+define squares_near(mid: AcrePlace, places: list of LandPatch) -> list of AcrePlace:
+    loop p in squares_round(mid):
+        if any(places, (o: LandPatch) -> truth: o.low.x <= (p.i + 1) * acre_wide and o.top.x >= p.i * acre_wide and o.low.z <= (p.k + 1) * acre_wide and o.top.z >= p.k * acre_wide): collect p
+
+# All that rock is seen in, the nearest first.
+define squares_round(mid: AcrePlace) -> list of AcrePlace:
+    edit out: list of AcrePlace = []
+    loop far in 0 to rock_far:
+        loop k in 0 - far to far:
+            loop i in 0 - far to far:
+                if max(abs(i), abs(k)) is far: out = append(out, AcrePlace{i: mid.i + i, k: mid.k + k})
+    out
+
+# Goes through the squares that are new or changed for about `ms` milliseconds. What was there is seen until then.
+define rock_followed(edit r: AcreRock, land: Terrain, eye: Vec3, ms: f32):
+    mid = AcrePlace{i: to_whole(floor(eye.x / acre_wide)), k: to_whole(floor(eye.z / acre_wide))}
+    if mid is not r.mid:
+        round = squares_round(mid)
+        edit left: table of list of Stone = {}
+        edit todo: list of AcrePlace = []
+        loop p in round:
+            if has(r.there, rock_key(p)): left[rock_key(p)] = r.there[rock_key(p)]
+            if has(r.todo, p) or not has(r.there, rock_key(p)): todo = append(todo, p)
+        r.there = left
+        r.todo = todo
+        r.mid = mid
+        r.is_new = true
+    if helpers() > 0:
+        rock_aside(edit r, land)
+        return
+    began = monotonic_ms()
+    edit done = 0
+    loop p in r.todo:
+        if done > 0 and monotonic_ms() - began > ms: break
+        rock_found(edit r, p, crags_in(land, p.i, p.k))
+        done += 1
+    r.todo = part(r.todo, done, length(r.todo))
+    rock_laid(edit r)
+
+define rock_found(edit r: AcreRock, p: AcrePlace, stones: list of Stone):
+    if has(r.there, rock_key(p)) and r.there[rock_key(p)] is stones: return
+    r.there[rock_key(p)] = stones
+    r.is_new = true
+
+# The same on other cores, so that no picture waits for it. A square is asked for again only when its last answer is there.
+define rock_aside(edit r: AcreRock, land: Terrain):
+    edit left: list of AcreSent = []
+    loop one in r.sent:
+        choose brought(one.job):
+            some(stones) then rock_found(edit r, one.place, stones)
+            none then left = append(left, one)
+    edit todo: list of AcrePlace = []
+    loop p in r.todo:
+        if length(left) >= rock_jobs or any(left, (o: AcreSent) -> truth: o.place is p): todo = append(todo, p)
+        else:
+            low = vec2(p.i * acre_wide - 2, p.k * acre_wide - 2)
+            near = terrain_in(land, low, vec2(low.x + acre_wide + 4, low.y + acre_wide + 4))
+            left = append(left, AcreSent{place: p, job: aside((t: Terrain) -> list of Stone: crags_in(t, p.i, p.k), near)})
+    r.sent = left
+    r.todo = todo
+    rock_laid(edit r)
+
+rock_jobs = 3
+
+define rock_laid(edit r: AcreRock):
+    if not r.is_new or length(r.todo) > 0 or length(r.sent) > 0: return
+    r.is_new = false
+    edit all: list of Copy = []
+    loop key in keys(r.there):
+        loop i, c in r.there[key]: all = append(all, Copy{at: c.at, turned: c.turned, size: c.size, paint: mix(vec3(0.46, 0.42, 0.36), vec3(0.62, 0.57, 0.48), (i * 37 % 10) * 0.1)})
+    r.rows = if length(all) > 0 then [copies(r.stone, keep_data(all), rock_stuff)] else []
+
+define are_new(v: Vista, places: list of LandPatch) -> truth:
+    loop place in places:
+        if not is_ground_new(v, place.low, place.top): return false
+    true
+
+# The water, for the end of `also`: one sees through it.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define acre_waters(d: AcreDrawn) -> list of Copies: waters(d.vista)
+
+# --- Tests ---
+
+define test_every_pen_of_the_land_has_a_picture():
+    require (loop p in land_pens(): collect p.name) is land_names
+    loop p in land_pens(): require length(bit_of_land(p)) > 0
+    # Water lies in the river, and nowhere on the hill.
+    wet = (n: number) -> number: length(keep(bit_of_land(land_pens()[n])[0].pieces, (s: building.ShownPart) -> truth: s.paint.z > s.paint.y))
+    require wet(1) > 100 and wet(0) is 0
+
+define acre_test_land() -> Terrain: new_terrain(3, Nature{..usual_nature(), high: 0})
+
+define acre_test_kit(land: Terrain) -> Masonry:
+    rules_for = (_site: Site) -> list of Rule: []
+    Masonry{..plain_masonry([pen("Wall", "Build", PenWay.draws, drawn(0, "wall", [], 3, 1))], rules_for), ground: ground_of(land)}
+
+define acre_test_lift(high: f32) -> Line: Line{..draw_land(1, "lift", [vec3(-4, 0, 0), vec3(4, 0, 0)]), high: high}
+
+define acre_test_begun():
+    build_on_land(acre_test_land(), (land: Terrain) -> Masonry: acre_test_kit(land))
+
+define test_what_is_built_goes_up_with_the_land():
+    acre_test_begun()
+    low = acre_high(vec3(0, 0, 0))
+    kit = kit_on(land_with([acre_test_lift(3)]), (land: Terrain) -> Masonry: acre_test_kit(land))
+    high = acre_high(vec3(0, 0, 0))
+    require high > low + 2 and kit.ground(vec3(0, 0, 0)) is high
+    # The kit is told how far a line of the land reaches, and has its pens before those of the land.
+    told: list of Line = kit.stands([acre_test_lift(3)])
+    require told[0].wide >= 18 and kit.pens[0].name is "Wall" and any(kit.pens, (p: Pen) -> truth: p.name is "River")
+
+define test_a_lake_has_water():
+    acre_test_begun()
+    at = vec3(0, 0, 0)
+    require acre_water(at) < acre_high(at)
+    _ = land_with([draw_land(2, "lake", [vec3(-20, 0, -20), vec3(20, 0, -20), vec3(20, 0, 20), vec3(-20, 0, 20), vec3(-20, 0, -20)])])
+    require acre_water(at) > acre_high(at) + 1
+
+define test_one_is_lifted_by_a_hill():
+    acre_test_begun()
+    edit a = new_acre()
+    edit who = new_world()
+    edit bodies: Column<Body> = new_column()
+    edit space = new_space(vec3(0, -9.8, 0))
+    me = create(edit who)
+    put(edit bodies, who, me, body(ball(0.5), vec3(0, acre_high(vec3(0, 0, 0)) + 1, 0)))
+    stands_at = (all: Column<Body>, id: Id) -> f32: all.items[id.slot].at.y
+    loop _ in 0 until 60:
+        acre_up(edit a, edit who, edit bodies, edit space, bodies.items[me.slot].at)
+        simulate(edit bodies, edit space, who, 1 / 60)
+    require abs(stands_at(bodies, me) - acre_high(vec3(0, 0, 0)) - 0.5) < 0.1
+    many = length(space.forms.threes)
+    before = stands_at(bodies, me)
+    loop high in 1 to 5:
+        _ = land_with([acre_test_lift(high)])
+        loop n in 0 until 12:
+            acre_up(edit a, edit who, edit bodies, edit space, bodies.items[me.slot].at)
+            require (acre_rose(a, vec3(0, 0, 0)) > 0.5) is (n is 0)
+            simulate(edit bodies, edit space, who, 1 / 60)
+    require stands_at(bodies, me) > before + 4 and abs(stands_at(bodies, me) - acre_high(bodies.items[me.slot].at) - 0.5) < 0.3
+    require length(space.forms.threes) is many
+
+define test_a_steep_slope_is_rock():
+    acre_test_begun()
+    gentle = land_with([Line{..draw_land(1, "ridge", [vec3(-40, 0, 0), vec3(40, 0, 0)]), high: 3, wide: 60}])
+    steep = land_with([Line{..draw_land(1, "ridge", [vec3(-40, 0, 0), vec3(40, 0, 0)]), high: 40, wide: 60}])
+    count = (land: Terrain) -> number: length(crags_in(land, 0, 0)) + length(crags_in(land, 0, -1))
+    require count(gentle) is 0 and count(steep) > 20
+    # None lies in two squares, and those that somebody walks on are taken back when the slope is.
+    loop c in crags_in(steep, 0, 0): require not has(crags_in(steep, 0, -1), c)
+    edit a = new_acre()
+    edit who = new_world()
+    edit bodies: Column<Body> = new_column()
+    edit space = new_space(vec3(0, -9.8, 0))
+    loop _ in 0 until 9: acre_up(edit a, edit who, edit bodies, edit space, vec3(12, 0, 12))
+    require length(space.forms.stones) > 20
+    _ = land_with([])
+    loop _ in 0 until 9: acre_up(edit a, edit who, edit bodies, edit space, vec3(12, 0, 12))
+    require length(space.forms.stones) is 0
+
+# As it is before anything has been looked for.
+define acre_test_rock() -> AcreRock:
+    nothing = Given{id: 0, shape: "list", bytes: 0, count: 0, width: 0, height: 0, kept: none}
+    AcreRock{stone: Model{corners: nothing, faces: nothing, count: 0, reach: 0, cut: none}, there: {}, todo: [], sent: [], mid: AcrePlace{i: 1000000, k: 0}, is_new: false, rows: []}
+
+define test_rock_is_looked_for_round_the_eye():
+    acre_test_begun()
+    land = land_with([])
+    edit r = acre_test_rock()
+    # The square one stands in is the first of them.
+    rock_followed(edit r, land, vec3(5, 2, 5), 0)
+    many = length(squares_round(AcrePlace{i: 0, k: 0}))
+    require many is (rock_far * 2 + 1) * (rock_far * 2 + 1) and squares_round(r.mid)[0] is AcrePlace{i: 0, k: 0}
+    # Other cores may do it, and are given all the time they need.
+    loop:
+        if length(r.todo) + length(r.sent) is 0: break
+        rock_followed(edit r, land, vec3(5, 2, 5), 1000)
+    require length(r.there) is many and length(r.rows) is 0 and not r.is_new
+    # One square farther on only the row that came is looked for, and the one that was left is forgotten.
+    rock_followed(edit r, land, vec3(5 + acre_wide, 2, 5), 0)
+    require length(r.there) + length(r.todo) + length(r.sent) >= many and not has(r.there, rock_key(AcrePlace{i: 0 - rock_far, k: 0}))

@@ -41,4 +41,4 @@ pose = held_so(pose, f, how, worn)                                              
 | on a pose | `held_so` `turn_at` `parts_of_body` `part_place` `part_turned` `turn_told` `turn_as_told` `as_by` |
 | moves to look at | `shown_in` `move_seconds` |
 
-The tool that writes it is [`animate`](../../animate/README.md).
+The tool that writes it is [`animate`](../../editor/docs/animate.md).

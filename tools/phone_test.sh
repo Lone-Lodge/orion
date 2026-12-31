@@ -13,7 +13,7 @@ wrong() { echo "  FAIL  $1"; fail=1; }
 "$ORBIT" build "$ROOT/tools/launcher/launcher.or" > launcher.txt 2>&1 & launcher=$!
 
 cat > boat.or <<'END'
-use play
+use engine
 
 type Parts: at: maybe f32
 type Game: at: f32

@@ -24,7 +24,7 @@ _ = rebuild(edit built, town_stands(h.craft.now.lines, ground), ground, town_rul
 - **What was drawn last is chosen**, so that it can be pulled at once.
 - **Anything is pulled where one takes hold of it**, chosen or not: a house by its wall, its roof by the ridge, a river
   near its middle. Nothing lies over the picture to look for. `hand_signs(h, screen, looker, a)` are the small white arrows that
-  show what the hand can do where it is, for `draw_signs` in [`signs`](../../signs).
+  show what the hand can do where it is, for `draw_signs` in [`signs`](../../editor/docs/signs.md).
 - **What comes near something is joined to it**, with both its ends: a wall to a wall or into a house, a road to a road, a
   house against a house. How near is near depends on how far off one looks, and a finger is given more room than a mouse.
   [`joins`](joins.md) has how it is done.

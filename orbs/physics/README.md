@@ -21,3 +21,4 @@ simulate(edit g.bodies, edit g.space, g.who, 1 / 60)
 | [`firm`](docs/firm.md) | the things of a scene can be stood on and walked into |
 | [`threaded`](docs/threaded.md) | the same on a thread of its own, for many bodies |
 | [`drawn`](docs/drawn.md) | a mesh as drawn, a whole town, can be walked into |
+| [`jostle`](docs/jostle.md) | barrels and boxes pushed by who goes there |

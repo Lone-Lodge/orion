@@ -1766,7 +1766,7 @@ const cardMissing = ({ userAgent: name = '', maxTouchPoints: fingers = 0, langua
 // "Measure all"), `whole` (the long one), `worst` (what is slow or wrong now, with file and line), `picture` (what the canvas shows, `wide` pixels),
 // `text` (all as text, by function with --times), `dials` (what can be turned in the program), `dial`
 // (`layer`, `name`, `to`: turns one), `compare` (`layer`, `name`: measures each value of it in turns,
-// where the program has the orb `palette`), or `call` (one of the page's own functions,
+// where the program has the orb `editor`), or `call` (one of the page's own functions,
 // `name` with `given`, so that two ways of drawing can be compared).
 const orionSends = {
   db: null, visit: '', worst: '', first: null, rows: [], exports: null, looks: null, shown: 0,
@@ -1896,7 +1896,7 @@ const orionSends = {
         const text = this.said('orion_page_compared');
         if (text !== before) return { text };
       }
-      return { fault: 'nothing in the program compares: it needs the orb `palette`' };
+      return { fault: 'nothing in the program compares: it needs the orb `editor`' };
     }
     if (one.what === 'call') return { gave: String(await this.exports[one.name](...(one.given || []))) };
     return { fault: `nobody knows what ${one.what} is` };

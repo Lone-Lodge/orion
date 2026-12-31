@@ -21,7 +21,7 @@ stands in, by itself. The first run of the line makes the dial, so a part of the
 
 ## Who turns them
 
-- **You**, with the orb [`palette`](../../palette/README.md): one key, or a small button on a telephone.
+- **You**, with the orb [`palette`](../../editor/docs/palette.md): one key, or a small button on a telephone.
 - **A terminal or an AI**: `orbit ask dials`, `orbit ask dial wind 5`, `orbit ask compare sky`, in a program with a
   [`bridge`](bridge.md).
 - **Whoever works on a page**, through its database: see the end of [`meter`](../../profiling/docs/meter.md).

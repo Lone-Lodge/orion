@@ -29,7 +29,7 @@ draw_scene(edit r, v, [ground_copies(seen, ground), outside(seen, houses), swayi
   trembles: `vec2(1, 0)` for a trunk, `vec2(1, 1)` for leaves.
 - **Rain stops where something stands** if `vfx` knows of it: `around(edit fx, [stands(houses)])`.
 - **Burning grass** gets its flames here. What else burns gets them with `fire` from `vfx`.
-- **Clouds with volume** come from [`heaven`](../../heaven/README.md): `over = sky_over(hour, sky, seen)`
+- **Clouds with volume** come from [`heaven`](../../sky/README.md): `over = sky_over(hour, sky, seen)`
   is what `show_heaven` asks for, and `light_over(over, sky, seen)` takes the place of `sky_light`.
 - **The time of the year** comes from [`seasons`](seasons.md): `follow_year(edit seen, year)` before `show_weather`.
   Grass fades in autumn, leaves lie under the trees (`let_fall` brings them down) and a lake freezes.

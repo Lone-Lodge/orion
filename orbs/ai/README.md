@@ -23,3 +23,4 @@ mind villager:
 | [`birds`](docs/birds.md) | small birds that peck and fly up |
 | [`brain`](docs/brain.md) | small neural nets that learn |
 | [`tester`](docs/tester.md) | plays the game by itself and finds what breaks |
+| [`company`](docs/company.md) | people who haggle, talk in turns and hand things over |

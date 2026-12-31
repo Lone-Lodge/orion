@@ -16,7 +16,7 @@ define frame(it: State, s: Screen) -> State:
     now
 ```
 
-A game on [`engine`](../engine/README.md) puts its files in the folder `models` and calls nothing here.
+A game on [`engine`](../engine/docs/engine.md) puts its files in the folder `models` and calls nothing here.
 
 | | |
 |---|---|

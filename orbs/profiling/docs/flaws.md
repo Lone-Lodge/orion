@@ -2,7 +2,7 @@
 
 Finds what flickers and trails in the pictures of a game, and which part of the drawing it comes from.
 
-A game made with [`engine`](../../engine/README.md) needs nothing more:
+A game made with [`engine`](../../engine/docs/engine.md) needs nothing more:
 
 ```sh
 orbit run game.or -- flaws                     # as on a computer and as on a telephone
@@ -51,7 +51,7 @@ A game with a drawing of its own has to draw with `draw_tried`, or `late` and `t
 ## One part alone
 
 The dial `picture` takes the picture apart while one plays: only the light, only the shadows, only dark corners, only light that
-bounces. Turn it in the [palette](../../palette/README.md) (F2), or with `orbit ask dial picture shadows`. In code it is
+bounces. Turn it in the [palette](../../editor/docs/palette.md) (F2), or with `orbit ask dial picture shadows`. In code it is
 `show_only("shadows")`, and `show_only("whole")` for all of it.
 
 | | |

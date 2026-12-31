@@ -1,0 +1,350 @@
+# tinker - what a hand does when it builds is heard: a knock for each piece, a soft thud when something is
+# set down, a rumble while land rises, a stroke for the brush and air when one looks about.
+#
+#   Tinker  new_tinker  hear_tinker
+#   tap  taps  stroking  looks_about  hear_craft
+#   tinker_tune
+#
+#   hear_craft(edit t, craft, "stone")          # what the hand takes, joins, sets down, undoes
+#   taps(edit t, "tiles", at, 40, 0.4)          # forty tiles are laid in 0.4 seconds
+#   looks_about(edit t, eye, ahead)             # the camera
+#   hear_tinker(edit t, edit ears, seconds)     # once a turn, after `listen_from`
+#
+# What each sounds like is said in hand.tune, a text that a game may change. See README.md.
+
+use building
+use log (log_warn)
+use math
+use sound
+use window (Event, Screen)
+
+# Every sound of the hand, as a text of the orb `sound`.
+public tinker_tune = embed "hand.tune"
+
+# --- What waits to be heard ---
+
+type Tap: name: text, at: maybe Vec3, large: f32, along: f32, wait: f32
+type Heard: name: text, wait: f32
+# `way` is metres since the last turn, for what does not know its speed.
+type Stroke: name: text, at: maybe Vec3, speed: f32, way: f32
+type Going: name: text, id: number, quiet: f32
+type TinkerLook: from: Vec3, ahead: Vec3
+type TinkerDid: begun: truth, at: maybe Vec3, moment: number, kept: number, over: truth, caught: Caught
+
+# `tune` is all it can say, `waits` what is still to be heard, and `strokes` what goes on this turn.
+public type Tinker: tune: Tune, waits: list of Tap, heard: list of Heard, strokes: list of Stroke, going: list of Going, look: maybe TinkerLook, looked: maybe TinkerLook, did: TinkerDid, missing: list of text
+
+# The words are a text as `tinker_tune`: change a line of that with `change_tune`, or add a sound of your own. A text that
+# is wrong is told in the log, with its line, and the hand sounds as it always did.
+public define new_tinker(words: text = tinker_tune) -> Tinker:
+    example has(new_tinker().tune.sound_names, "joined") is true
+    choose read_tune(words):
+        ok(tune) then tinker_with(tune)
+        error(why) then:
+            log_warn("the sounds of the hand: {why}")
+            if words is tinker_tune: require false
+            new_tinker()
+
+define tinker_with(tune: Tune) -> Tinker:
+    did = TinkerDid{begun: false, at: none, moment: 0, kept: 0, over: false, caught: uncaught}
+    Tinker{tune: tune, waits: [], heard: [], strokes: [], going: [], look: none, looked: none, did: did, missing: []}
+
+# The same sound again sooner than this is only a buzz, in seconds: what comes in between is heard as one.
+least_apart = 0.045
+# So many pieces at the most are heard one by one in what is built up.
+most_taps = 40
+# A stroke that is told of no longer dies away after so many seconds, since a hand is not told of in every turn.
+strokes_on = 0.12
+
+# One sound, once: a piece that is laid, or what the hand did. `name` is a sound of the text, or a material that
+# `material_of` knows. `large` is 1 for a brick and 4 for a beam. Without `at` it is heard in the middle, as a button is.
+public define tap(edit t: Tinker, name: text, at: maybe Vec3 = none, large: f32 = 1):
+    t.waits = append(t.waits, Tap{name: name, at: at, large: large, along: 0, wait: 0})
+
+# Something that is built up by itself: `many` pieces about `at` in `seconds`. What is taken away again goes `back`.
+public define taps(edit t: Tinker, name: text, at: Vec3, many: number, seconds: f32, large: f32 = 1, back: truth = false):
+    long = max(seconds, 0)
+    # As many as can be told apart, and heavier the more of them each one stands for.
+    fits = max(1, min(most_taps, to_whole(long / (least_apart * 1.2)) + 1))
+    count = min(max(many, 0), fits)
+    heavy = large * min(sqrt(sqrt(max(many, 1) / fits)), 1.6)
+    loop i in 0 until count:
+        part_of: f32 = if count > 1 then i / (count - 1) else 0
+        # Nobody lays stones as a clock.
+        uneven = if i > 0 and i < count - 1 then ((i * 37 % 11) / 11 - 0.45) * 0.5 * long / count else 0
+        t.waits = append(t.waits, Tap{name: name, at: some(at), large: if many > fits then heavy else large, along: if back then 1 - part_of else part_of, wait: part_of * long + uneven})
+
+# What goes on: tell of it each turn that it does. `speed` is 1 for a calm stroke. It dies away by itself.
+public define stroking(edit t: Tinker, name: text, speed: f32 = 1, at: maybe Vec3 = none):
+    t.strokes = append(t.strokes, Stroke{name: name, at: at, speed: speed, way: 0})
+
+# Where the eye is and which way it looks: turning, coming nearer and going along are heard as air.
+public define looks_about(edit t: Tinker, from: Vec3, ahead: Vec3):
+    t.look = some(TinkerLook{from: from, ahead: norm(ahead)})
+
+# All that a hand of `craft` does, once a turn after `craft_turn`: what it is over, takes, pulls, joins and sets down, and
+# undo and redo. `stroke` is what is heard while it pulls or draws: "pull", "brush", "leafing", "land", "flow", or ""
+# for nothing.
+public define hear_craft given made, mark (edit t: Tinker, c: Craft<made, mark>, stroke: text = "pull"):
+    was = t.did
+    at = held_place(c)
+    held = was.at is not none
+    over = c.near is not none
+    caught = choose c.hold:
+        some(h) then h.tug.caught
+        none then uncaught
+    way = way_between(was.at, at)
+    choose at:
+        some(_place) then
+            if not held: tap(edit t, "taken", at)
+            else if caught is by_net and way > 0: tap(edit t, "over", at)
+            else if caught is not by_net and caught is not uncaught and was.caught is not caught: tap(edit t, "joined", at)
+            if stroke is not "": t.strokes = append(t.strokes, Stroke{name: stroke, at: at, speed: 0, way: way})
+        none then
+            # When there are as many moments as are kept, a new one takes the place of the first.
+            is_new = c.moment > was.moment or c.moment is was.moment and c.moment >= most_moments - 1
+            if held and is_new: tap(edit t, "set", was.at)
+            else if held: _ = 0
+            else if over and not was.over: tap(edit t, "over")
+            else if was.begun and c.moment < was.moment: tap(edit t, "undone")
+            else if was.begun and c.moment > was.moment: tap(edit t, if length(c.kept) is was.kept then "redone" else "set")
+    t.did = TinkerDid{begun: true, at: at, moment: c.moment, kept: length(c.kept), over: over, caught: caught}
+
+# As many as `craft` keeps.
+most_moments = 400
+
+define way_between(a: maybe Vec3, b: maybe Vec3) -> f32:
+    choose a:
+        some(p) then
+            choose b:
+                some(q) then distance(p, q)
+                none then 0
+        none then 0
+
+# --- Hearing it ---
+
+# Lets it all be heard, `seconds` after the last time: once a turn, after `listen_from` and before `speak`. `set_loud`
+# with the same `group` says how loud.
+public define hear_tinker(edit t: Tinker, edit s: Speakers, seconds: f32, group: text = "hand"):
+    turn = clamp(seconds, 0.001, 0.25)
+    t.heard = loop h in t.heard where h.wait > turn: collect Heard{..h, wait: h.wait - turn}
+    edit later_on: list of Tap = []
+    loop w in t.waits:
+        if w.wait > turn: later_on = append(later_on, Tap{..w, wait: w.wait - turn})
+        else: hear_tap(edit t, edit s, w, group)
+    t.waits = later_on
+    air = air_of(t, turn)
+    if air > 0: t.strokes = append(t.strokes, Stroke{name: "air", at: none, speed: air, way: 0})
+    t.looked = t.look
+    hear_strokes(edit t, edit s, turn, group)
+    t.strokes = []
+
+define hear_tap(edit t: Tinker, edit s: Speakers, w: Tap, group: text):
+    if any(t.heard, (h): h.name is w.name): return
+    name = said_by(edit t, w.name)
+    if name is "": return
+    large = clamp(w.large, 0.2, 8)
+    sound = with_dial(with_dial(sound_in(t.tune, name), "along", w.along), "large", large)
+    loud = 0.75 + 0.25 * sqrt(large)
+    _ = choose w.at:
+        some(at) then play_at(edit s, sound, tinker_near_by(s.ear, at), loud, group)
+        none then play(edit s, sound, loud, group)
+    t.heard = append(t.heard, Heard{name: w.name, wait: least_apart})
+
+# Who builds looks on from far off, and is to hear the hand and not the distance: 4 metres are heard as 1, 36 as 3, from
+# the same side.
+define tinker_near_by(ear: Vec3, at: Vec3) -> Vec3:
+    far = distance(ear, at)
+    if far < 1 then at else add(ear, scale(sub(at, ear), max(1, 0.5 * sqrt(far)) / far))
+
+# The sound of the text with that name, or of what is most like a material with that name.
+define said_by(edit t: Tinker, name: text) -> text:
+    if has(t.tune.sound_names, name): return name
+    if has(material_names(), name):
+        like = choose name:
+            "planks" then "wood"
+            "bark" then "wood"
+            "iron" then "metal"
+            "grating" then "metal"
+            "ice" then "glass"
+            "mud" then "earth"
+            "sand" then "earth"
+            "snow" then "earth"
+            "gravel" then "earth"
+            "grass" then "leaves"
+            "carpet" then "cloth"
+            "rubber" then "cloth"
+            _ then "stone"
+        if has(t.tune.sound_names, like): return like
+    if not has(t.missing, name):
+        t.missing = append(t.missing, name)
+        log_warn("the hand has no sound called `{name}`; it has {t.tune.sound_names}")
+    ""
+
+# Slower than this is nothing one does oneself.
+least_air = 0.06
+
+define air_of(t: Tinker, turn: f32) -> f32:
+    choose t.look:
+        some(now) then
+            choose t.looked:
+                some(was) then:
+                    # A whole turn about in six seconds is 1, and so is twelve metres in one.
+                    speed = (distance(now.ahead, was.ahead) + distance(now.from, was.from) / 12) / turn
+                    # Another picture from another place is a cut, and nothing that moves.
+                    if speed < least_air or speed > 30 then 0 else min(speed, 3)
+                none then 0
+        none then 0
+
+define hear_strokes(edit t: Tinker, edit s: Speakers, turn: f32, group: text):
+    edit now: list of Going = []
+    loop g in t.going:
+        if not any(t.strokes, (k): k.name is g.name):
+            if g.quiet + turn > strokes_on: hush(edit s, g.id, 0.15)
+            else: now = append(now, Going{..g, quiet: g.quiet + turn})
+    loop k in t.strokes:
+        if any(now, (g): g.name is k.name): continue
+        edit id = 0
+        loop g in t.going:
+            if g.name is k.name: id = g.id
+        if id is 0 or not is_playing(s, id):
+            name = said_by(edit t, k.name)
+            if name is "": continue
+            sound = sound_in(t.tune, name)
+            id = choose k.at:
+                some(at) then play_at(edit s, sound, tinker_near_by(s.ear, at), 1, group)
+                none then play(edit s, sound, 1, group)
+        speed = choose k.at:
+            some(at) then:
+                move_sound(edit s, id, tinker_near_by(s.ear, at))
+                # As fast as it is seen to go: half as far as one stands off, in a second, is 1.
+                k.speed + 2 * k.way / (turn * max(distance(s.ear, at), 1))
+            none then k.speed
+        set_dial(edit s, id, "speed", clamp(speed, 0, 3))
+        now = append(now, Going{name: k.name, id: id, quiet: 0})
+    t.going = now
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_loudest(samples: list of f32) -> f32:
+    edit most: f32 = 0
+    loop x in samples: most = max(most, abs(x))
+    most
+
+# So many turns of a sixtieth, and how loud the loudest was.
+define test_turns(edit t: Tinker, edit s: Speakers, turns: number) -> f32:
+    edit most: f32 = 0
+    loop _i in 0 until turns:
+        hear_tinker(edit t, edit s, 1 / 60)
+        most = max(most, test_loudest(heard(edit s, 800)))
+    most
+
+define test_all_the_text_says_is_heard_and_never_too_loud():
+    t = new_tinker()
+    loop name in t.tune.sound_names:
+        most = test_loudest(samples_of(with_dial(sound_in(t.tune, name), "speed", 1), 0.6))
+        require most > 0.02 and most < 0.7
+
+define test_forty_tiles_are_a_row_of_knocks():
+    edit t = new_tinker()
+    edit s = new_speakers()
+    taps(edit t, "tiles", vec3(0, 0, -5), 40, 0.4)
+    # More than eight in that time nobody tells apart, and each is the heavier.
+    require length(t.waits) is 8 and t.waits[7].along is 1 and t.waits[0].large > 1
+    require test_turns(edit t, edit s, 6) > 0.01
+    require length(t.waits) > 0
+    _ = test_turns(edit t, edit s, 120)
+    require length(t.waits) is 0 and length(s.voices) is 0
+
+define test_what_comes_at_once_is_one_sound():
+    edit t = new_tinker()
+    edit s = new_speakers()
+    loop i in 0 until 30: tap(edit t, "stone", some(vec3(i, 0, 0)))
+    tap(edit t, "joined")
+    hear_tinker(edit t, edit s, 1 / 60)
+    require length(s.voices) is 2
+
+define test_a_stroke_goes_on_as_long_as_it_is_told_of():
+    edit t = new_tinker()
+    edit s = new_speakers()
+    loop _i in 0 until 60:
+        stroking(edit t, "brush", 1, some(vec3(0, 0, -3)))
+        _ = test_turns(edit t, edit s, 1)
+    require length(s.voices) is 1 and how_loud(s, t.going[0].id) > 0.005
+    _ = test_turns(edit t, edit s, 40)
+    require length(s.voices) is 0 and length(t.going) is 0
+
+define test_the_camera_is_air_and_a_cut_is_not():
+    edit t = new_tinker()
+    edit s = new_speakers()
+    loop i in 0 until 40:
+        a: f32 = i * 0.004
+        looks_about(edit t, vec3(0, 9, 0), vec3(sin(a), 0, cos(a)))
+        _ = test_turns(edit t, edit s, 1)
+    require length(t.going) is 1 and t.going[0].name is "air"
+    _ = test_turns(edit t, edit s, 40)
+    looks_about(edit t, vec3(500, 9, 0), vec3(0, 0, -1))
+    _ = test_turns(edit t, edit s, 1)
+    require length(t.going) is 0
+
+define test_far_off_is_heard_too():
+    require distance(tinker_near_by(vec3(0, 0, 0), vec3(0, 0, -36)), vec3(0, 0, -3)) < 0.001
+    require tinker_near_by(vec3(0, 0, 0), vec3(0.5, 0, 0)) is vec3(0.5, 0, 0)
+
+define test_a_material_has_a_sound_and_a_misspelled_name_none():
+    edit t = new_tinker()
+    require said_by(edit t, "planks") is "wood" and said_by(edit t, "brick") is "stone"
+    require said_by(edit t, "jioned") is "" and t.missing is ["jioned"]
+
+define test_hand_did(edit t: Tinker, c: Craft<number, text>) -> list of text:
+    t.waits = []
+    hear_craft(edit t, c)
+    loop w in t.waits: collect w.name
+
+define test_undo_and_a_new_step_are_told_apart():
+    edit t = new_tinker()
+    edit c = new_craft(0, "corner")
+    require test_hand_did(edit t, c) is []
+    craft_set(edit c, 1)
+    require test_hand_did(edit t, c) is ["set"] and test_hand_did(edit t, c) is []
+    undo(edit c)
+    require test_hand_did(edit t, c) is ["undone"]
+    redo(edit c)
+    require test_hand_did(edit t, c) is ["redone"]
+    c.near = some("corner")
+    require test_hand_did(edit t, c) is ["over"] and test_hand_did(edit t, c) is []
+
+define test_event(what: text, x: f32) -> Screen:
+    e = Event{what: what, key: "mouse_left", x: x, y: 300}
+    Screen{width: 800, height: 600, scale: 1, time: 0, step: 0.016, events: [e], down: [], mouse_x: x, mouse_y: 300}
+
+define test_a_pull_is_taken_drawn_and_set_down():
+    edit t = new_tinker()
+    edit c = new_craft(0, "corner")
+    l = looker(vec3(0, 10, 10), vec3(0, 0, 0), 60, 800, 600)
+    ground = (_from: Vec3, _way: Vec3) -> maybe Vec3: some(vec3(0, 0, 0))
+    change = (n: number, _t: Tug<text>) -> number: n + 1
+    _ = craft_turn(edit c, test_event("mouse_down", 400), l, [], ground, change)
+    require test_hand_did(edit t, c) is ["taken"] and length(t.strokes) is 1
+    _ = craft_turn(edit c, test_event("mouse_up", 460), l, [], ground, change)
+    require test_hand_did(edit t, c) is ["set"]
+
+define test_what_snaps_is_joined_once():
+    edit t = new_tinker()
+    edit c = new_craft(0, "corner")
+    l = looker(vec3(0, 10, 10), vec3(0, 0, 0), 60, 800, 600)
+    ground = (_from: Vec3, _way: Vec3) -> maybe Vec3: some(vec3(0, 0, 0))
+    change = (n: number, _t: Tug<text>) -> number: n + 1
+    snap = Snap{..no_snap(), points: [vec3(0.1, 0, 0)], within: 20}
+    _ = craft_turn(edit c, test_event("mouse_down", 400), l, [], ground, change, snap)
+    _ = test_hand_did(edit t, c)
+    _ = craft_turn(edit c, test_event("mouse_move", 440), l, [], ground, change, snap)
+    require test_hand_did(edit t, c) is ["joined"] and test_hand_did(edit t, c) is []
+
+define test_every_material_there_is_has_a_sound():
+    edit t = new_tinker()
+    known = t.tune.sound_names
+    loop name in material_names():
+        like = said_by(edit t, name)
+        require has(known, like)
+    require t.missing is []

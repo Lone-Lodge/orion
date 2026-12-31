@@ -28,5 +28,5 @@ A meadow is one thing: `plant = (kind: "daisy", many: 200, within: 8)` spreads s
 - **They grow on another core**, one kind at a time, and stand there when they are done. No picture waits for them.
 - **All that are alike share one plant on the card.** A wood is a few seeds of a few kinds, turned and of different size.
 - **It is ordinary drawing**: what `growing` gives back are `Copies`, so sun, lamps, shadows, mist and motion are the engine's.
-- The tool "Plants" of [`nursery`](../../nursery/README.md) puts them into a scene from the editor, and shapes them there: what is
+- The tool "Plants" of [`nursery`](../../editor/docs/nursery.md) puts them into a scene from the editor, and shapes them there: what is
   written in a `.plant` or a `.style` is seen in the running game at once.

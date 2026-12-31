@@ -16,3 +16,5 @@ thing wolf:
 | [`dialogue`](docs/dialogue.md) | talks with answers to choose |
 | [`inventory`](docs/inventory.md) | bags, clothes, making and trade |
 | [`story`](docs/story.md) | keys, errands and lines, said on the thing itself |
+| [`swordplay`](docs/swordplay.md) | blows that follow on each other, guard, parry, leap aside |
+| [`talents`](docs/talents.md) | levels, points and trees of what a figure can learn |

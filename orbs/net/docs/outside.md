@@ -2,7 +2,7 @@
 
 How a game talks with other programs and services while it goes on: a line that stays open, and
 requests over HTTPS. [`viewers`](../../streaming/docs/viewers.md), [`discord`](../../streaming/docs/discord.md), [`share`](../../streaming/docs/share.md),
-[`tally`](../../tally), [`fault`](../../profiling/docs/fault.md) and [`modstore`](../../mods/docs/modstore.md) stand on it. A program that uses none of them has nothing
+[`tally`](../../analytics/README.md), [`fault`](../../profiling/docs/fault.md) and [`modstore`](../../mods/docs/modstore.md) stand on it. A program that uses none of them has nothing
 of it inside.
 
 ```orion
@@ -22,7 +22,7 @@ loop it in news_from(edit line):
 - **`ws://`** gives whole messages, **`tcp://`** and **`pipe:`** the bytes that have come so far.
   `pipe:` is another program on the same computer.
 - **`wss://` works in a page only.** A program has no TLS of its own.
-- **`claude:` works in a page that Claude shows only**: a line to Claude itself, see [`helper`](../../helper/README.md). Elsewhere it is lost at once.
+- **`claude:` works in a page that Claude shows only**: a line to Claude itself, see [`helper`](../../editor/docs/helper.md). Elsewhere it is lost at once.
 - **Requests** in a program are made by `curl`, which Windows, Mac and most Linux have. Without it the
   answer has status 0 and says why. What is sent is never seen in the list of what runs.
 - **An answer is at most 4 MB**, and a longer one is none. Say `most` to `ask_out` for a file.

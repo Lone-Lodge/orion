@@ -61,6 +61,6 @@ the game was packaged in: the report has only addresses, and `orbit package` kee
 
 ## What there was already
 
-`orbit debug` shows the way to a mistake on the maker's own computer, [`inspect`](../../inspect) what stands in
+`orbit debug` shows the way to a mistake on the maker's own computer, [`inspect`](../../editor/docs/inspect.md) what stands in
 a running game, [`bridge`](../../bridge/docs/bridge.md) changes it and goes back in time, `orbit run --times` and the meter
 tell what is slow. A game made with `orbit package` for Windows writes a log and shows a box.

@@ -1,4 +1,4 @@
-"""Makes the deer and the wolf of kits/wilds, with muscles under the skin: python animals.py <deer|wolf> <out folder> [step] [many]
+"""Makes the deer and the wolf of orbs/nature_sounds, with muscles under the skin: python animals.py <deer|wolf> <out folder> [step] [many]
 
 They are the horse of `anatomy.py` drawn to other measures, so its gaits fit them: worked out as large as a horse, and written
 in their own size. Needs numpy, scipy, numba, libigl and bpy."""

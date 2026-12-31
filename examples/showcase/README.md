@@ -47,7 +47,7 @@ the stand costs.
 | `wonders.or` | the great thing of a room, `wonder`: the cradle, the pool one stirs by walking, the wall that dances, the invaders |
 | `doors.or` | the doors between the rooms, `leaf`: they slide open for one who comes |
 | `rooms_heard.or` `scenes/rooms.tune` | steps by what the floor is made of, the doors, and what each room sounds like by itself |
-| `recipes.or` | the materials, each a few lines run on the card, for [`material`](../../orbs/material) |
+| `recipes.or` | the materials, each a few lines run on the card, for [`material`](../../orbs/materials) |
 
 There is no `main`: a thing in a scene has components, as `plays = tower`, and a system runs for each thing that has those it asks for.
 The first file of a pair has the systems, and the second what they do, for any program to use.
