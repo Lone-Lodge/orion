@@ -116,7 +116,7 @@ define volume_corner(corner: number, item: number, volumes: list of Volume, air:
     at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
     VolumeSeen{at: at, place: place, across: vec3(at.x, at.y, at.w), which: item}
 
-define stream_open(v: Volume, s: f32) -> f32: 0.07 + (v.wide - 0.07) * pow(clamp(s * 1.12, 0, 1), 0.85)
+define stream_open(v: Volume, s: f32) -> f32: 0.1 + (v.wide - 0.1) * pow(clamp(s * 1.12, 0, 1), 0.85)
 
 # How wide a stream is at `s` of its way: a root as wide as a hand, then it opens, and it is round at its end.
 define stream_wide(v: Volume, s: f32) -> f32:
@@ -167,10 +167,12 @@ define stream_heat(v: Volume, q: Vec3, folds: Picture) -> Vec2:
     lumps = (0.62 - large.x) * 0.9 + (slow.y - 0.5) * 1.5 + (0.5 - small.x) * 0.45 + (0.45 - fine.x) * 0.4 * clamp(aside * 1.3 + 0.2, 0, 1)
     vec2(0.98 - aside * 0.95 + lumps * torn * 1.25 - cools, clamp(large.x * 0.72 + small.x * 0.36 + fine.x * 0.1, 0, 1))
 
-# How hot the wall of a dome is, and how sharp the string of fire there: fire that flows over it from where it is struck and up, in two turns that take
-# over from each other. `wall` is 0 in the middle of its thickness and 1 at its sides.
-define dome_heat(v: Volume, p: Vec3, wall: f32, from: Vec3, folds: Picture) -> Vec2:
-    out = scale(p, 1 / max(magnitude(p), 0.001))
+# The fire of a dome where a line of sight goes through its wall: how sharp its strings are there, how full it is, how much of it there is at its open
+# side, and how near it is to where it is struck. It flows from there and up, in two turns that take over from each other.
+define dome_fire(v: Volume, out: Vec3, from: Vec3, folds: Picture) -> Vec4:
+    held = dot(out, v.ahead)
+    # Behind who holds it there is nothing.
+    if held < -0.75: return vec4(0, 0.5, 0, 0)
     away = sub(out, from)
     goes = add(sub(away, scale(out, dot(away, out))), vec3(0, 0.5, 0))
     f = v.folds * 0.0625
@@ -183,20 +185,25 @@ define dome_heat(v: Volume, p: Vec3, wall: f32, from: Vec3, folds: Picture) -> V
         t = turns + k * 0.5
         part = t - floor(t)
         weight = 1 - abs(part * 2 - 1)
-        n = add(sub(scale(out, f * 1.6), scale(goes, (part - 0.5) * v.flows * f * 0.8)), add(bent, vec3(floor(t) * 0.37 + k * 0.21, v.seed, wall * 0.03)))
+        n = add(sub(scale(out, f * 1.6), scale(goes, (part - 0.5) * v.flows * f * 0.8)), add(bent, vec3(floor(t) * 0.37 + k * 0.21, v.seed, 0)))
         large = folds_at(n, folds)
         small = folds_at(add(scale(aslant(n), 2.3), scale(bent, 1.2)), folds)
         sharp += clamp(large.x * 0.75 + small.x * 0.45, 0, 1) * weight
         even += large.y * weight
     # It opens towards who holds it, and is ragged there.
-    held = dot(out, v.ahead)
     edge = soft(-0.12, 0.36, held + (even - 0.5) * 1.1 + (sharp - 0.4) * 0.4)
+    vec4(sharp, even, edge, exp(0 - dot(away, away) * 5))
+
+# How hot it is at a place in the wall, and how sharp the string there. `wall` is 0 in the middle of its thickness and 1 at its sides. The dear looks are
+# made once where the line goes through, and only how the wall lies is looked at on the way.
+define dome_heat(v: Volume, p: Vec3, wall: f32, fire: Vec4, folds: Picture) -> Vec2:
+    f = v.folds * 0.0625
+    slow = folds_at(add(scale(p, f / v.wide), vec3(v.seed, 0 - v.time * 0.09, v.time * 0.05)), folds)
     # Thin over most of it, in strings that run out from where it is met, and full there. No compass drew it: it lies now further out and now
     # further in, and thins out to both sides.
-    strings = clamp((sharp - 0.4) * 2.2, 0, 1)
-    lies = wall * 1.5 + (slow.y - 0.5) * 2.6 + (even - 0.5) * 1.6
-    hot = exp(0 - dot(away, away) * 5)
-    vec2((0.06 + strings * 0.42 + (even - 0.5) * 0.6 + hot * 0.7 - lies * lies * 0.34) * edge - (1 - edge) * 0.4, sharp)
+    strings = clamp((fire.x - 0.4) * 2.2, 0, 1)
+    lies = wall * 1.5 + (slow.y - 0.5) * 2.6 + (fire.y - 0.5) * 1.6
+    vec2((0.06 + strings * 0.42 + (fire.y - 0.5) * 0.6 + fire.w * 0.7 - lies * lies * 0.34) * fire.z - (1 - fire.z) * 0.4, fire.x)
 
 # The light of a fire in the air it stands in. What a line of sight gathers from a point of light is known without going along it; its dust is looked at
 # in a few places near the fire. What stands before the fire is dark against it, since the line ends there.
@@ -247,7 +254,7 @@ define volume_paint(s: VolumeSeen, volumes: list of Volume, hits: list of Struck
     x = floor((s.across.x / s.across.z * 0.5 + 0.5) * depths.width)
     y = floor((0.5 - s.across.y / s.across.z * 0.5) * depths.height)
     dice = part_of(52.9829189 * part_of(0.06711056 * x + 0.00583715 * y) + part_of(air.time * 37.082))
-    steps = if v.form is 1 then 0.14 else if v.form is 0 then 0.06 else 0.05
+    steps = if v.form is 1 then 0.17 else if v.form is 0 then 0.06 else 0.05
     edit t = max(along - half, 0.05)
     edit left: f32 = 1
     edit light = vec3(0, 0, 0)
@@ -259,6 +266,22 @@ define volume_paint(s: VolumeSeen, volumes: list of Volume, hits: list of Struck
         h = hits[0]
         there = norm(sub(h.at, v.at))
         struck_from = norm(mix(v.ahead, there, clamp(h.hard * (1 - h.age * 0.6), 0, 1)))
+    # Its wall is gone through twice, on this side and on the other.
+    edit wall_near = vec4(0, 0, 0, 0)
+    edit wall_far = vec4(0, 0, 0, 0)
+    if v.form is 1:
+        # Where it lies it wavers, so that no circle is seen where one looks along it.
+        f = v.folds * 0.0625
+        nearest = norm(add(from, scale(way, along)))
+        wavers = folds_at(add(scale(nearest, f * 0.8), vec3(0.2, v.seed - v.time * 0.25, v.time * 0.08)), folds)
+        lies = v.wide * (1.04 + (wavers.y - 0.5) * 0.2)
+        through = sqrt(max(lies * lies - aside, 0))
+        seen_along = blend(0.25, 1, soft(0, 0.62, through / v.wide))
+        if along + through > 0 and solid > along - through - v.thick * v.wide * 2:
+            if along > 0: wall_near = dome_fire(v, norm(add(from, scale(way, along - through))), struck_from, folds)
+            wall_far = dome_fire(v, norm(add(from, scale(way, along + through))), struck_from, folds)
+            wall_near.x = 0.46 + (wall_near.x - 0.46) * seen_along
+            wall_far.x = 0.46 + (wall_far.x - 0.46) * seen_along
     loop _i in 0 until 72:
         if t >= ends or left < 0.02: break
         p = add(from, scale(way, t))
@@ -270,7 +293,7 @@ define volume_paint(s: VolumeSeen, volumes: list of Volume, hits: list of Struck
             continue
         if first:
             first = false
-            t += step * (if v.form is 1 then dice else 0.36 + dice * 0.28)
+            t += step * (if v.form is 1 then 0.28 + dice * 0.44 else 0.36 + dice * 0.28)
             continue
         edit heat: f32 = 0
         edit sharp: f32 = 0
@@ -279,7 +302,7 @@ define volume_paint(s: VolumeSeen, volumes: list of Volume, hits: list of Struck
             heat = both.x
             sharp = both.y
         else if v.form is 1:
-            both = dome_heat(v, p, (magnitude(p) - v.wide) / there.y, struck_from, folds)
+            both = dome_heat(v, p, (magnitude(p) - v.wide) / there.y, if t < along then wall_near else wall_far, folds)
             heat = both.x
             sharp = both.y
         else:
@@ -296,8 +319,12 @@ define volume_paint(s: VolumeSeen, volumes: list of Volume, hits: list of Struck
         loop k in 0 until v.hits:
             h = hits[k]
             off = magnitude(sub(add(p, v.at), h.at))
-            ring = (off - h.out) / (0.06 + h.out * 0.16)
-            flash += h.hard * (exp(0 - off * off * 7) * exp(0 - h.age * 3.2) * 1.5 + exp(0 - ring * ring) * exp(0 - h.age * 4) * 0.7)
+            ring = (off - h.out) / (0.12 + h.out * 0.2)
+            flash += h.hard * (exp(0 - off * off * 7) * exp(0 - h.age * 3.2) * 1.5 + exp(0 - ring * ring) * exp(0 - h.age * 4) * 0.5)
+        # A wall that is struck has no hard rim: it is hottest within and ragged out to its sides.
+        if v.form is 1:
+            inner = (magnitude(p) - v.wide) / there.y
+            flash = flash * clamp(1 - inner * inner * (0.75 + sharp * 0.5), 0, 1) * (0.35 + sharp * 1.1)
         # One that burns low is torn open first where it is thin.
         heat = heat * v.strong - (1 - v.strong) * 0.22 * (1 - clamp(flash, 0, 1)) + flash * v.strong
         if heat > 0.02:
