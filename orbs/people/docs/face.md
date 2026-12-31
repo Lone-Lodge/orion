@@ -30,7 +30,7 @@ draw_scene(edit r, v, append(scene + drawn_face(form, f, head, v, look), drawn_h
 - **`Likeness`**: `ways` is how far the head goes in each of 32 ways that heads differ, from about -1.5 to 1.5. The first goes
   from a man's to a woman's. Then come the colours, `age`, `freckles`, `beard` (shaved but seen up to 1, and above that it
   has grown: 2 is two centimetres), `ruddy`, brows and
-  lashes. `some_likeness()` is the mean of all, and `made_up(seed)` somebody nobody has seen.
+  lashes, and `dirt` (soot and earth) and `wet` (sweat that shines), 0 to 1. `some_likeness()` is the mean of all, and `made_up(seed)` somebody nobody has seen.
 - **`new_head(likeness, fine, neck, tucked)`** makes the head: skin down to the collarbones, eyes, teeth, tongue, lashes and
   brows. `fine` below 1 leaves out some hairs. `neck` is how many metres of it are kept below the middle of the head, for clothes,
   and `tucked` draws its foot in, to go down in a collar.
@@ -96,7 +96,7 @@ for a face than anything else. In a dark room, with one warm lamp and cold light
 
 [`folk`](folk.md) puts the head on a body.
 
-Left out: tears and sweat, and `cut_hair` goes with the
+Left out: tears, and `cut_hair` goes with the
 head without lying on the shoulders, which `combed_hair` does.
 
 ## Where the heads come from
