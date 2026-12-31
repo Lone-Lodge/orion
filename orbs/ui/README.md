@@ -137,7 +137,8 @@ What a game does in its own way it says with `hear_in_ui("press")`, and `heard_i
 
 **What one presses** is said by the name of the action, and not by a key: `[jump]` in the text of `words` is the key that jumps, drawn as
 it looks on the keyboard, the mouse or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways,
-`[sideways]` left and right. With fingers there is none. `action = "jump"` on a `button`, `card` or `slot` has it pressed with that key too:
+`[sideways]` left and right. With fingers there is none, and in a game that says `touch = true` a prompt, `[talk] Talk`, is itself what one presses:
+`key_button("Talk", "e")` is such a button, and `rest_of` gives the game its key. `action = "jump"` on a `button`, `card` or `slot` has it pressed with that key too:
 
 ```
 panel how:

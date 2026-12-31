@@ -33,4 +33,4 @@ belt_shown(belt, s)
 | a sign by itself | `sign_part` |
 | each step | `Toolbelt` `new_toolbelt` `belt_turn` `open_ring` |
 | each picture | `belt_shown`, with `shows: true` while the picture shows what is pointed at; `belt_place` says where it is |
-| what a key does just now | `key_hint("Ctrl", "Draw over")` |
+| what a key does just now, and with `touch = true` a button for fingers | `key_hint("Ctrl", "Draw over")` |
