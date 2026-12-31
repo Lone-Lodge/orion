@@ -1,0 +1,154 @@
+# play - a whole game in one call: a window, the scene from its file, and sixty steps a
+# second. While it is worked on it is also live: `orbit run` puts new code and new scenes
+# in the running game, and `orbit ask` looks at it, changes it and goes back in time.
+#
+#   play  play_with  Play  Around  Sight  pace_of  nobody_looks  steps_a_second
+
+use bridge
+use gpu
+use log
+use editor
+use ui (Settings, no_settings, show_by)
+use window (window_is_seen)
+
+# What `play_game` was given, for `play_with`, where `more` is what is around the game. The last
+# that `step` gets is which step of this picture it is, from 0.
+public type Play given game, parts, art, more: title: text, settings: Settings, scene: Scene<parts>, file: text, fresh: function() -> game, stand: function(game, Scene<parts>) -> game, has_now: function(game, text) -> maybe parts, step: function(game, more, Screen, number) -> game, prepare: function(Screen) -> art, draw: function(Sight<game>, more, art) -> art
+
+# What there is to see: the game as it is `now` and as it `was` a step ago. A screen shows more
+# pictures than there are steps, or fewer, and `part` is how far this one is from the one to
+# the other, 0 to 1. What moves is drawn at `mix(it was, it is now, part)`.
+public type Sight given game: was: game, now: game, part: f32, screen: Screen
+
+# What is around a game and not in it, as a menu that belongs to the one who makes it: what
+# it keeps itself, the bridge, and what of the screen is left for the game. `stepped` is how
+# many steps the picture before took, and none are taken while it is `still`. With `is_other`
+# it is another game than in the picture before, and nothing is drawn as on its way from the one to the other.
+public type Around given game, parts, more: now: game, kept: more, live: Bridge<game, parts>, left: Screen, stepped: number, still: truth, is_other: truth
+
+type Played given game, parts, art, more: was: game, now: game, live: Bridge<game, parts>, art: art, more: more, owed: f32, events: list of Event, stepped: number, drawn: number, each_ms: f32
+
+# How many steps there are in a second when the game says nothing else.
+usual_steps = 60
+
+# Says how many there are to be, before the game begins.
+# no example: changes what the next steps are - proven by tests/suite/tests/test_60_steps_as_said.or
+public define steps_are(a_second: number):
+    require a_second > 0
+    slot_set("play:steps", a_second)
+
+public define steps_a_second() -> number:
+    example steps_a_second() is 60
+    slot_get("play:steps", usual_steps)
+
+# A computer that cannot keep up gets a slower game, not ever longer turns.
+most_steps = 5
+
+# How many steps there are to take after `seconds` more, and what is left over for the
+# next picture, when `owed` was left from the one before.
+public define pace_of(owed: number, seconds: number) -> list of number:
+    example pace_of(0, 0.05)[0] is 3
+    example pace_of(0, 10)[0] is 5
+    all = owed + seconds * steps_a_second()
+    # Screens keep time only nearly, and are not to miss a step for it.
+    steps = floor(all + 0.01)
+    if steps > most_steps then [most_steps, 0] else [steps, max(0, all - steps)]
+
+# How many of them to take where each takes `each_ms` milliseconds. Steps that take longer than what they cover never catch
+# up, and five of them for each picture only make the pictures few as well as the game slow.
+define most_at(each_ms: f32) -> number:
+    if each_ms <= 0 then most_steps else clamp(floor(50 / each_ms), 1, most_steps)
+
+define paced(owed: number, seconds: number, most: number) -> list of number:
+    all = pace_of(owed, seconds)
+    if all[0] > most then [most, 0] else all
+
+# The first picture after a rest has old light and shadows in it, so one that is given to somebody waits for this many.
+enough_drawn = 10
+
+# Is the window hidden, and nobody has asked for a picture either? Then `draw` may leave out all that is only to be looked at,
+# with `no_picture` in `gpu`. The game goes on, and what is heard of it.
+# no example: needs a window - proven by tools/screen_test.sh
+public define nobody_looks() -> truth: slot_get("play:unseen", false)
+
+define nothing_to_say given game, parts (_g: game, _path: text) -> maybe parts: none
+
+# Runs the game until its window is closed, or in a page for as long as it is open. `game`
+# is all that changes while it is played, and only that: it is what is kept, taken back in
+# time and handed on to the next version of the code. `art` is what is on the card, which
+# each version makes for itself in `prepare`.
+#
+#   scene, file   the scene as it was when the game was built, and the file it came from
+#   stand         puts a scene in the game, at the start and each time the file changes
+#   step          a sixtieth of a second; `events` in the Screen come to one step only
+#   draw          one picture, and what it wants to keep of what is on the card
+#   settings      the window it is played in, and `title` where they say none
+#   has_now       what the thing with a path has in the game now, for `orbit ask`
+# no example: opens a window - proven by tools/page_live_test.sh
+public define play_game given game, parts, art (title: text, scene: Scene<parts>, file: text, fresh: function() -> game, stand: function(game, Scene<parts>) -> game, step: function(game, Screen) -> game, prepare: function(Screen) -> art, draw: function(game, art, Screen) -> art, has_now: function(game, text) -> maybe parts = nothing_to_say, settings: Settings = no_settings()):
+    made = Play{title: title, settings: settings, scene: scene, file: file, fresh: fresh, stand: stand, has_now: has_now, step: (g: game, _m: truth, s: Screen, _i: number) -> game: step(g, s), prepare: prepare, draw: (see: Sight<game>, _m: truth, a: art) -> art: draw(see.now, a, see.screen)}
+    play_with(made, true, (around: Around<game, parts, truth>) -> Around<game, parts, truth>: around, (kept: truth, _s: Screen) -> truth: kept)
+
+# The same with something around the game. `before` is called once for each picture, before the
+# steps, and `over` when the picture is drawn. What `before` lets out of `left` the game
+# never sees. The orb `editor` is made with it.
+# no example: opens a window - proven by tools/screen_test.sh
+public define play_with given game, parts, art, more (made: Play<game, parts, art, more>, more: more, before: function(Around<game, parts, more>) -> Around<game, parts, more>, over: function(more, Screen) -> more):
+    show_by(made.settings, (s: Screen) -> Played<game, parts, art, more>: begun(made, more, s), (was: Played<game, parts, art, more>, s: Screen) -> Played<game, parts, art, more>: next_picture(made, was, s, before, over), title: made.title)
+
+define begun given game, parts, art, more (made: Play<game, parts, art, more>, more: more, s: Screen) -> Played<game, parts, art, more>:
+    fresh: function() -> game = made.fresh
+    stand: function(game, Scene<parts>) -> game = made.stand
+    prepare: function(Screen) -> art = made.prepare
+    first = stand(fresh(), made.scene)
+    edit live: Bridge<game, parts> = open_bridge(made.file, usual_port())
+    # The game is asked once a picture, and `meet` is called once a step.
+    live.patience = 30
+    # The scene the program was built with can be worked on all the same, but what is changed is not kept.
+    if live.is_on and made.file is not "" and not has_file(live):
+        # A page never has one, and that is no fault.
+        if in_page(): log_info("what is changed in the scene is there until the page is closed")
+        else: log_warn("there is no file `{made.file}` from here, so what is changed in the scene is not kept")
+        give_scene(edit live, made.scene)
+    # In what is handed over there is no bridge, and then no tools either.
+    if live.is_on: palette(made.title)
+    measure "made ready": art = prepare(s)
+    Played{was: first, now: first, live: live, art: art, more: more, owed: 0, events: [], stepped: 0, drawn: enough_drawn, each_ms: 0}
+
+define next_picture given game, parts, art, more (made: Play<game, parts, art, more>, was: Played<game, parts, art, more>, s: Screen, before: function(Around<game, parts, more>) -> Around<game, parts, more>, over: function(more, Screen) -> more) -> Played<game, parts, art, more>:
+    # With their types: without them, what they answer is taken for a number.
+    step: function(game, more, Screen, number) -> game = made.step
+    draw: function(Sight<game>, more, art) -> art = made.draw
+    around = before(Around{now: was.now, kept: was.more, live: was.live, left: s, stepped: was.stepped, still: false, is_other: false})
+    left = around.left
+    # A tool that lies beside the game has made its screen smaller.
+    seen = if left.width is s.width and left.height is s.height then s else left
+    edit live = around.live
+    edit now = around.now
+    edit old = if around.is_other then around.now else was.was
+    edit events = was.events + left.events
+    pace = if around.still then [0, was.owed] else paced(was.owed, s.step, most_at(was.each_ms))
+    steps = to_whole(pace[0])
+    began = monotonic_ms()
+    measure "the game's steps":
+        # Who asks something of a game that stands still, as behind its menu, is answered too.
+        if around.still: meet_still(edit live, edit now, made.stand, made.has_now)
+        loop i in 0 until steps:
+            old = now
+            if meet(edit live, edit now, made.stand, made.has_now): now = step(now, around.kept, Screen{..left, step: 1 / steps_a_second(), events: events}, i)
+            events = []
+    # One slow step is not a slow computer, so it goes by what they take for a while.
+    each_ms = if steps is 0 then was.each_ms else was.each_ms + ((monotonic_ms() - began) / steps - was.each_ms) * 0.1
+    asked = picture_asked(live)
+    unseen = not window_is_seen() and not asked
+    slot_set("play:unseen", unseen)
+    drawn = if unseen then 0 else min(was.drawn + 1, enough_drawn)
+    measure "the game draws":
+        art = draw(Sight{was: old, now: now, part: clamp(pace[1], 0, 1), screen: seen}, around.kept, was.art)
+        more = over(around.kept, s)
+    if asked and drawn is enough_drawn: give_picture(edit live, s.width, s.height, screen_pixels())
+    Played{was: old, now: now, live: live, art: art, more: more, owed: pace[1], events: events, stepped: steps, drawn: drawn, each_ms: each_ms}
+
+define test_a_slow_computer_takes_fewer_steps_for_each_picture():
+    require most_at(0) is 5 and most_at(8) is 5 and most_at(25) is 2 and most_at(400) is 1
+    require paced(0, 0.05, 5)[0] is 3 and paced(0, 0.05, 2)[0] is 2 and paced(0, 0.05, 2)[1] is 0

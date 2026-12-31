@@ -19,7 +19,7 @@ It says the same as the meter of a page (`<canvas data-meter>`), which is made i
 canvas is shown in it when it is open, so that one can tell which build it was. In a page this one
 is an empty place. On a Mac the numbers are not known yet.
 
-Whoever plays chooses whether to see it: a game on [`engine`](../../engine/README.md) has it in its menu under Settings,
+Whoever plays chooses whether to see it: a game on [`engine`](../../engine/docs/engine.md) has it in its menu under Settings,
 **Show the speed**, also in a page, and keeps what was chosen. A page begins with it when it has `data-meter`, and
 `data-meter="hidden"` begins without. In a program of your own `show_page_meter(false)` hides the one of the page, and
 `orionMeter.see(false)` does it from the page itself. The numbers below are sent just the same.

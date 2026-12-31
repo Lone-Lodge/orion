@@ -42,7 +42,7 @@ Pictures without a window: `bramblewick still views` (day, dusk and night), `sti
 `bramblewick count` says how long a pull takes.
 
 The castle is the kit [`castle`](../../kits/castle), the houses are [`town`](../../kits/town), and all that is drawn by
-hand goes through [`handwork`](../../orbs/building) and [`toolbelt`](../../orbs/toolbelt).
+hand goes through [`handwork`](../../orbs/building) and [`toolbelt`](../../orbs/editor).
 
 Small birds look for food in the yard, by the gate, in the garden and by the water. They fly up for who comes, and leave at night and in hard rain (the orb [`birds`](../../orbs/ai)).
 

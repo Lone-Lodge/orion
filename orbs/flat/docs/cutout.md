@@ -25,7 +25,7 @@ each key. `planted` keeps the lowest sole on the ground, whatever the legs do. H
 with it if something is.
 
 A key comes when `at` says, from 0 to 1, and without it they are spread evenly. `mixes` gives a move something of another:
-`(move: "run", with: "wave", from: "near_upper_arm", much: 1)`. [`poser`](../../poser/README.md) makes both by hand, in the picture.
+`(move: "run", with: "wave", from: "near_upper_arm", much: 1)`. [`poser`](../../editor/docs/poser.md) makes both by hand, in the picture.
 
 `pulled_pose` is a pose with a hand or a foot pulled somewhere, and the limb that follows. `figure_with` is the figure with moves that are said elsewhere, as in a scene.
 

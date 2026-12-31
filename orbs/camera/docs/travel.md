@@ -10,7 +10,7 @@ thing cart:
     goes = (over: 6, how: back_and_forth, ahead: true, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (9, 0, 0))])
 ```
 
-A game on [`engine`](../../engine/README.md) lets them go with one line in its step, and what stands on them goes along:
+A game on [`engine`](../../engine/docs/engine.md) lets them go with one line in its step, and what stands on them goes along:
 
 ```orion
 things_go(edit g.things, t.step)
@@ -48,6 +48,6 @@ and nothing is turned until one asks for `ahead`, which turns its right side to 
 
 ## Watch out for
 
-- **Walls, houses and roads stay where they are.** They are built where they stand, see [`mason`](../../mason/README.md).
+- **Walls, houses and roads stay where they are.** They are built where they stand, see [`mason`](../../editor/docs/mason.md).
 - **It is no solid thing by itself.** One who is to stand on a lift needs a body in `physics` that is moved to `place_in` in every step.
 - A game that moves the same thing with `move_thing` takes turns with its way. Let one of them do it.

@@ -1,6 +1,6 @@
 # wilds
 
-Nature as it was recorded, for the [sound places](../../ambience/README.md) of a scene.
+Nature as it was recorded, for the [sound places](../../editor/docs/ambience.md) of a scene.
 
 ```orion
 ambience_sounds(wild_sounds())      # once, when the game begins

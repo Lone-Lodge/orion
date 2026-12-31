@@ -1,0 +1,775 @@
+# toolbelt - tools in a ring round the mouse when Space is pressed, and gone again when one is chosen. Point at one, or write what it is called.
+#
+#   Toolbelt  new_toolbelt
+#   ToolKind  ToolSign     what there is to choose: kinds in a ring, and the tools of one of them in a ring outside it
+#   BeltFound              what was found by writing, in place of the ring
+#   picture_sign  sign_part    a sign that is a picture, and any sign as a part by itself
+#   sign_or                    the sign of a picture, or another until there is one
+#   open_ring              one that comes by itself round what was pressed, and is in nobody's way
+#   belt_turn              the hand and the keys, before anything else in the game gets them
+#   belt_shown             what is seen, for a `screen` of `ui`, and `belt_place` where that is
+#   key_hint               what a key does just now, small at the edge
+#
+# Nothing lies over the game while one builds. A finger that rests in one place is Space. See README.md.
+
+use math
+use ui
+use window (Event, Screen, take_key)
+
+# One tool: its `name` is what `chose` answers, and `sign` its picture, as `icon` in `ui` takes it. `key` is what does the same
+# without the ring, to be seen beside its name.
+public type ToolSign: name: text, sign: text, key: text = ""
+
+# A `sign` such as "#a05a3c" is a round of that colour, and one from `picture_sign` is a picture.
+# Tools that belong together, in a colour of their own.
+public type ToolKind: name: text, sign: text, paint: Vec3, tools: list of ToolSign
+
+# `at` is where it is open, in pixels, `kind` the one whose tools are seen, and `over` the name of the tool under the hand. `rest`
+# is where a finger lies still, and since when. One that `is_loose` came by `open_ring`. `wanted` is what is written while it is open, `found`
+# what is called that, the best first, `found_at` the one that Enter takes, and `took` one that was found and is not in the ring.
+# `beside` is how much of the picture something else lies over, to the left in `x` and to the right in `y`, in pixels: the ring keeps out of it.
+public type Toolbelt: kinds: list of ToolKind, at: maybe Vec2, kind: number, over: text, since: f32, by_finger: truth, rest: maybe Rest, now: text, chose: maybe text, is_loose: truth, wanted: text = "", found: list of BeltFound = [], found_at: number = 0, took: maybe BeltFound = none, beside: Vec2 = Vec2{x: 0, y: 0}, slides: maybe Vec2 = none
+
+# One that is found by writing. `kind` is what it belongs to, seen beside its name.
+public type BeltFound: name: text, kind: text, sign: text, key: text = ""
+
+type Rest: at: Vec2, since: f32
+
+# How much room each has in the ring, in the designer's pixels, and how far from the middle nothing is pointed at.
+room = 54
+still = 24
+
+# How far beside a loose ring the hand goes before it shuts, in the designer's pixels.
+leaves = 70
+
+# How long a finger rests before the tools come, and how long Space is held when letting go of it chooses.
+rests_for = 0.42
+holds_for = 0.25
+
+# All the kinds there are, and `now` as the tool in the hand.
+public define new_toolbelt(kinds: list of ToolKind, now: text = "") -> Toolbelt:
+    example new_toolbelt([ToolKind{name: "Hand", sign: "", paint: vec3(1, 1, 1), tools: []}]).at is none
+    require length(kinds) > 0
+    Toolbelt{kinds: kinds, at: none, kind: 0, over: "", since: 0, by_finger: false, rest: none, now: now, chose: none, is_loose: false}
+
+# Opens it round a place in the picture, for what can be done with a thing that was pressed. It leaves the game all of the mouse but
+# a press on one of its own, and shuts when the hand goes away from it, presses beside it or presses in the middle, where the thing is. Space is not for it.
+# no example: changes what it is given - proven by test_a_loose_ring_is_in_nobodys_way
+public define open_ring(edit b: Toolbelt, at: Vec2, time: f32, by_finger: truth = false):
+    open_at(edit b, at, time, b.kinds, by_finger)
+    b.is_loose = true
+
+define finds_no_more(_wanted: text) -> list of BeltFound: []
+
+# A step of it. Answers with what is left of the window for the game: nothing of the mouse while it is open. `chose` is the name of
+# a tool in the step when it is chosen. A finger that rests opens it when `may_rest`, which is when the hand holds nothing.
+# What is written while it is open is looked for among its tools, and in what `finds` answers for it: more that is not in the ring, which comes in `took`.
+# no example: changes what it is given - proven by test_space_opens_it_where_the_mouse_is
+public define belt_turn(edit b: Toolbelt, s: Screen, may_rest: truth = true, finds: function(text) -> list of BeltFound = finds_no_more) -> Screen:
+    left = belt_hears(edit b, s, may_rest, finds)
+    # While it is open the keys are its own: a letter is written in it, and escape closes it.
+    if b.at is not none: take_key(s)
+    left
+
+define belt_hears(edit b: Toolbelt, s: Screen, may_rest: truth, finds: function(text) -> list of BeltFound) -> Screen:
+    b.took = none
+    if b.is_loose: return loose_turn(edit b, s)
+    commands = any(s.down, (key: text) -> truth: has(["control", "right_control", "super"], key))
+    kinds = b.kinds
+    b.chose = none
+    edit events: list of Event = []
+    loop e in s.events:
+        p = vec2(e.x, e.y)
+        was_open = b.at is not none
+        edit is_mine = false
+        choose e.what:
+            "key_down" then:
+                if was_open and not commands and e.key is not "space" and e.key is not "escape":
+                    is_mine = true
+                    belt_key(edit b, e.key, finds)
+                # Between two words it is only that.
+                if e.key is "space" and b.wanted is not "": is_mine = true
+                else if e.key is "space":
+                    is_mine = true
+                    if was_open: b.at = none
+                    # A finger that pressed it is on a button at the edge, so the ring comes in the middle.
+                    else if has(tapped_keys(), "space"): open_at(edit b, vec2(s.width / 2, s.height / 2), s.time, kinds, true)
+                    else: open_at(edit b, vec2(s.mouse_x, s.mouse_y), s.time, kinds, false)
+                if e.key is "escape" and was_open:
+                    is_mine = true
+                    # First what is written goes, and the ring is there again.
+                    if b.wanted is not "": toolbelt_look(edit b, "", finds)
+                    else: b.at = none
+            "text" then:
+                if was_open and not commands:
+                    is_mine = true
+                    if b.wanted is not "" or trim(e.key) is not "": toolbelt_look(edit b, b.wanted + e.key, finds)
+            "key_up" then:
+                if e.key is "space" and was_open and b.wanted is "":
+                    is_mine = true
+                    if s.time - b.since > holds_for and b.over is not "": toolbelt_take(edit b, b.over)
+            "finger_down" then:
+                # The others come for two fingers that look about, or three.
+                b.rest = if e.key is "1" and not was_open then some(Rest{at: p, since: s.time}) else none
+                if was_open: b.by_finger = true
+            "finger_up" then:
+                b.rest = none
+            "finger_move" then:
+                choose b.rest:
+                    some(r) then if distance2(r.at, p) > 9 * unit_of(s): b.rest = none
+                    none then _ = 0
+            "mouse_move" then:
+                if was_open and b.wanted is not "":
+                    i = found_under(b, s, p)
+                    if i >= 0: b.found_at = i
+                else if was_open and not is_still(b, s, p): point(edit b, s, p, kinds)
+            "mouse_up" then:
+                # A finger chooses where it lets go, so it can slide until the name in the middle is the right one.
+                if was_open and b.wanted is "" and b.slides is not none and not is_still(b, s, p):
+                    point(edit b, s, p, kinds)
+                    if b.over is not "" and is_in_ring(b, s, p, leaves * unit_of(s)): toolbelt_take(edit b, b.over)
+                b.slides = none
+            "mouse_down" then:
+                if was_open and b.wanted is not "":
+                    i = found_under(b, s, p)
+                    if i >= 0: take_found(edit b, i)
+                    else if not toolbelt_is_in_box(found_box(b, s), p): b.at = none
+                else if was_open and e.key is "mouse_left":
+                    point(edit b, s, p, kinds)
+                    if b.by_finger and is_in_ring(b, s, p, 0): b.slides = some(vec2(-1000, -1000))
+                    else if b.over is not "" and not b.by_finger: toolbelt_take(edit b, b.over)
+                    else if not is_in_ring(b, s, p, 0): b.at = none
+                else if was_open: b.at = none
+            _ then _ = 0
+        # Whoever was told that a finger came is told that it went.
+        if e.what is "finger_up" or not is_mine and not (was_open and (starts_with(e.what, "mouse") or starts_with(e.what, "finger") or e.what is "wheel")): events = append(events, e)
+    choose b.rest:
+        some(r) then:
+            if not may_rest: b.rest = none
+            else if s.time - r.since > rests_for and b.at is none:
+                open_at(edit b, r.at, s.time, kinds, true)
+                b.slides = some(r.at)
+                b.rest = none
+        none then _ = 0
+    if b.at is none: return Screen{..s, events: events}
+    # Nor does it get the letters.
+    Screen{..s, events: events, down: keep(s.down, (key: text) -> truth: not starts_with(key, "mouse") and (commands or length(key) > 1))}
+
+# A finger that opened the ring and has not slid from there points at nothing yet.
+define is_still(b: Toolbelt, s: Screen, p: Vec2) -> truth:
+    choose b.slides:
+        some(from) then distance2(from, p) < 14 * unit_of(s)
+        none then false
+
+# --- Found by writing ---
+
+toolbelt_most_found = 8
+
+define belt_key(edit b: Toolbelt, key: text, finds: function(text) -> list of BeltFound):
+    many = length(b.found)
+    choose key:
+        "backspace" then: if b.wanted is not "": toolbelt_look(edit b, part(b.wanted, 0, length(b.wanted) - 1), finds)
+        "down" then: if many > 0: b.found_at = (b.found_at + 1) % many
+        "up" then: if many > 0: b.found_at = (b.found_at + many - 1) % many
+        "enter" then:
+            if many > 0: take_found(edit b, b.found_at)
+            else if b.wanted is "" and b.over is not "": toolbelt_take(edit b, b.over)
+        _ then _ = 0
+
+define toolbelt_look(edit b: Toolbelt, wanted: text, finds: function(text) -> list of BeltFound):
+    b.wanted = wanted
+    b.found_at = 0
+    b.over = ""
+    b.found = if trim(wanted) is "" then [] else found_in(b.kinds, trim(wanted), finds(trim(wanted)))
+
+# Those of the ring and those `more`, the best first and each once.
+define found_in(kinds: list of ToolKind, wanted: text, more: list of BeltFound) -> list of BeltFound:
+    edit all: list of BeltFound = []
+    loop k in kinds: all = all + loop t in k.tools: collect BeltFound{name: t.name, kind: if k.name is t.name then "" else k.name, sign: t.sign, key: t.key}
+    all = all + more
+    fits = loop f in all: collect how_well(f, lower(wanted))
+    edit out: list of BeltFound = []
+    loop well in 0 until 5: loop i, f in all where fits[i] is well and length(out) < toolbelt_most_found:
+        if not any(out, (o: BeltFound) -> truth: o.name is f.name): out = append(out, f)
+    out
+
+# 0 is best and 5 is not at all: the whole name, how it begins, how each of its words begins, what is somewhere in it, and what it belongs to.
+define how_well(f: BeltFound, wanted: text) -> number:
+    name = lower(f.name)
+    if name is wanted: return 0
+    if starts_with(name, wanted): return 1
+    begins = split(replace("{lower(f.kind)} {name}", ":", " "), " ")
+    own = split(name, " ")
+    asked = split(replace(wanted, ":", " "), " ")
+    if all(asked, (a: text) -> truth: any(own, (w: text) -> truth: starts_with(w, a))): return 2
+    # One letter is in nearly everything.
+    if length(wanted) < 2: return 5
+    if contains(name, wanted): return 3
+    if all(asked, (a: text) -> truth: any(begins, (w: text) -> truth: starts_with(w, a))) then 4 else 5
+
+define take_found(edit b: Toolbelt, i: number):
+    f = b.found[i]
+    b.wanted = ""
+    b.found = []
+    loop n, k in b.kinds where f.kind is k.name or f.kind is "" and f.name is k.name:
+        if any(k.tools, (t: ToolSign) -> truth: t.name is f.name):
+            b.kind = n
+            toolbelt_take(edit b, f.name)
+            return
+    b.took = some(f)
+    b.at = none
+
+# The field stands in the middle of the ring with what is found under it, in the designer's pixels.
+found_wide = 340
+field_high = 38
+line_high = 30
+
+# From left and top to right and bottom, in pixels.
+define found_box(b: Toolbelt, s: Screen) -> Vec4:
+    unit = unit_of(s)
+    wide = min(found_wide * unit, s.width - 16 * unit)
+    high = (field_high + line_high * max(1, length(b.found)) + 6) * unit
+    mid = middle_of(b, s)
+    # It keeps its place while there are more or fewer.
+    most = (field_high + line_high * toolbelt_most_found + 6) * unit
+    left = clamp(mid.x - wide / 2, 8 * unit, max(8 * unit, s.width - wide - 8 * unit))
+    top = clamp(mid.y - field_high * unit / 2, 8 * unit, max(8 * unit, s.height - most - 8 * unit))
+    vec4(left, top, left + wide, top + high)
+
+define toolbelt_is_in_box(box: Vec4, p: Vec2) -> truth: p.x >= box.x and p.x <= box.z and p.y >= box.y and p.y <= box.w
+
+# Which of the lines the hand is on, or -1.
+define found_under(b: Toolbelt, s: Screen, p: Vec2) -> number:
+    box = found_box(b, s)
+    if not toolbelt_is_in_box(box, p): return -1
+    i = to_whole(floor((p.y - box.y - field_high * unit_of(s)) / (line_high * unit_of(s))))
+    if i >= 0 and i < length(b.found) then i else -1
+
+define found_shown given wish (b: Toolbelt, s: Screen) -> list of Part<wish>:
+    unit = unit_of(s)
+    box = found_box(b, s)
+    wide = (box.z - box.x) / unit
+    high = (box.w - box.y) / unit
+    faint = vec4(1, 1, 1, 0.5)
+    pale = vec4(0.97, 0.97, 0.97, 1)
+    is_lit = s.time * 1.6 - floor(s.time * 1.6) < 0.6
+    caret: Part<wish> = tinted(patch(1.5, 17), Vec4{..pale, w: if is_lit then 1 else 0})
+    edit faces: list of Part<wish> = [stands(wide / 2, high / 2, tinted(patch(wide, high, 4), vec4(0.149, 0.149, 0.149, 0.97))), stands(wide / 2, field_high, tinted(patch(wide, 1), vec4(1, 1, 1, 0.12))),
+        stands(wide / 2, field_high / 2, broad(row([tinted(words(b.wanted), pale), caret], gap: 1), wide - 24))]
+    middle = (i: number) -> f32: field_high + 3 + line_high * (i + 0.5)
+    if length(b.found) is 0: faces = append(faces, stands(wide / 2, middle(0), tinted(small(words("Nothing is called that")), faint)))
+    loop i, f in b.found:
+        if i is b.found_at: faces = append(faces, stands(wide / 2, middle(i), tinted(patch(wide - 6, line_high, 4), vec4(1, 1, 1, 0.11))))
+        beside = if f.key is "" then f.kind else f.key
+        faces = append(faces, stands(wide / 2, middle(i), broad(row([tinted(sign_part(f.sign, 16), pale), grow(tinted(words(f.name), pale)), tinted(small(words(beside)), faint)], gap: 10), wide - 24)))
+    [over((box.x + box.z) / 2, box.w, layers(wide, high, faces))]
+
+define loose_turn(edit b: Toolbelt, s: Screen) -> Screen:
+    b.chose = none
+    if b.at is none: return s
+    edit events: list of Event = []
+    loop e in s.events:
+        p = vec2(e.x, e.y)
+        edit is_mine = false
+        if b.at is not none:
+            if e.what is "mouse_move":
+                point(edit b, s, p, b.kinds)
+                if not is_in_ring(b, s, p, leaves * unit_of(s)): b.at = none
+            else if e.what is "mouse_down":
+                point(edit b, s, p, b.kinds)
+                if e.key is "mouse_left" and b.over is not "" and is_in_ring(b, s, p, 0):
+                    is_mine = true
+                    toolbelt_take(edit b, b.over)
+                # In the middle it is the thing itself that is pressed, to pull it.
+                else if e.key is "mouse_left" and is_in_ring(b, s, p, 0) and distance2(p, middle_of(b, s)) >= still / room * toolbelt_step_of(b, s): is_mine = true
+                else: b.at = none
+            else if e.what is "key_down" and e.key is "escape":
+                is_mine = true
+                b.at = none
+            else if e.what is "wheel": b.at = none
+        if not is_mine: events = append(events, e)
+    Screen{..s, events: events}
+
+define unit_of(s: Screen) -> f32: max(0.25, s.scale)
+
+define open_at(edit b: Toolbelt, at: Vec2, time: f32, kinds: list of ToolKind, by_finger: truth):
+    b.at = some(at)
+    b.since = time
+    b.over = ""
+    b.wanted = ""
+    b.found = []
+    b.by_finger = by_finger
+    loop i, k in kinds:
+        if any(k.tools, (t: ToolSign) -> truth: t.name is b.now): b.kind = i
+
+define toolbelt_take(edit b: Toolbelt, name: text):
+    b.now = name
+    b.chose = some(name)
+    b.at = none
+
+# It is the way from the middle that points, so nobody has to hit anything: near the middle at a kind, and further out at a tool
+# of the kind that is open.
+define point(edit b: Toolbelt, s: Screen, p: Vec2, kinds: list of ToolKind):
+    b.over = ""
+    mid = middle_of(b, s)
+    out = distance2(p, mid)
+    step = toolbelt_step_of(b, s)
+    if out < still / room * step: return
+    angle = atan2(p.y - mid.y, p.x - mid.x)
+    tools = kinds[b.kind].tools
+    if length(tools) > 1 and out > (near_by(kinds) + 0.6) * step:
+        # With several rows it is the nearest of them that is pointed in.
+        row = clamp(round((out / step - far_by(kinds)) / toolbelt_row_high), 0, row_of(kinds, length(tools) - 1).row)
+        edit least = half_turn / row_by(kinds, row)
+        loop i, t in tools where row_of(kinds, i).row is row:
+            off = abs(turned_from(angle, tool_angle(kinds, b.kind, i)))
+            if off < least:
+                least = off
+                b.over = t.name
+        if b.over is not "": return
+    edit nearest: f32 = 100
+    loop i, _k in kinds:
+        off = abs(turned_from(angle, kind_angle(kinds, i)))
+        if off < nearest:
+            nearest = off
+            b.kind = i
+    # One that is alone in its kind needs no other press.
+    if length(kinds[b.kind].tools) is 1: b.over = kinds[b.kind].tools[0].name
+
+half_turn = 3.1415927
+
+# From one angle to another the short way round.
+define turned_from(a: f32, b: f32) -> f32:
+    off = (a - b) / (2 * half_turn)
+    (off - floor(off + 0.5)) * 2 * half_turn
+
+# The rings, in rooms from the middle: that of the kinds is as wide as it takes for each to have its own.
+define near_by(kinds: list of ToolKind) -> f32: max(1.7, length(kinds) * 1.12 / (2 * half_turn))
+
+define far_by(kinds: list of ToolKind) -> f32: near_by(kinds) + 1.4
+
+define is_deep(kinds: list of ToolKind) -> truth: any(kinds, (k: ToolKind) -> truth: length(k.tools) > 1)
+
+# Where there are more tools than a ring has room for, the rest stand in another row outside it.
+type ToolRow: row: number, first: number, room: number
+
+toolbelt_row_high = 1.04
+
+define row_by(kinds: list of ToolKind, row: number) -> f32: far_by(kinds) + row * toolbelt_row_high
+
+define row_of(kinds: list of ToolKind, i: number) -> ToolRow:
+    edit row = 0
+    edit first = 0
+    loop:
+        has_room = to_whole(2 * half_turn * row_by(kinds, row))
+        if i < first + has_room: return ToolRow{row: row, first: first, room: has_room}
+        first += has_room
+        row += 1
+
+define rows_in_ring(kinds: list of ToolKind) -> number:
+    edit most = 0
+    loop k in kinds where length(k.tools) > 1: most = max(most, row_of(kinds, length(k.tools) - 1).row)
+    most
+
+define all_by(kinds: list of ToolKind) -> f32: if is_deep(kinds) then row_by(kinds, rows_in_ring(kinds)) + 0.5 else near_by(kinds) + 0.5
+
+# The first stands at the top and the others follow the clock, always in the same place, so that the hand learns the way.
+define kind_angle(kinds: list of ToolKind, i: number) -> f32: (i / length(kinds) - 0.25) * 2 * half_turn
+
+# The tools of a kind stand outside it, as many to each side.
+define tool_angle(kinds: list of ToolKind, kind: number, i: number) -> f32:
+    its = row_of(kinds, i)
+    in_row = min(its.room, length(kinds[kind].tools) - its.first)
+    kind_angle(kinds, kind) + (i - its.first - (in_row - 1) * 0.5) * 1.0 / row_by(kinds, its.row)
+
+define is_in_ring(b: Toolbelt, s: Screen, p: Vec2, beside: f32) -> truth: distance2(p, middle_of(b, s)) <= all_by(b.kinds) * toolbelt_step_of(b, s) + beside
+
+# As large as the window has room for.
+define toolbelt_step_of(b: Toolbelt, s: Screen) -> f32:
+    unit = unit_of(s)
+    min(room * unit * (if b.by_finger then 1.15 else 1), (min(s.width, s.height) - 44 * unit) * 0.5 / all_by(b.kinds))
+
+# Where its middle is in the picture and how far out it goes, in pixels, for one who shows something beside it. None while it is shut.
+# no example: needs one that is open - proven by orbs/editor
+public define belt_place(b: Toolbelt, s: Screen) -> maybe (Vec2, f32):
+    if b.at is none then none else some((middle_of(b, s), all_by(b.kinds) * toolbelt_step_of(b, s)))
+
+# Round the hand, or as near it as the whole ring is seen.
+define middle_of(b: Toolbelt, s: Screen) -> Vec2:
+    half = all_by(b.kinds) * toolbelt_step_of(b, s) + 8 * unit_of(s)
+    at = choose b.at:
+        some(p) then p
+        none then vec2(s.width * 0.5, s.height * 0.5)
+    least = b.beside.x + half
+    most = max(least, s.width - b.beside.y - half)
+    mid = vec2(clamp(at.x, least, most), clamp(at.y, half, max(half, s.height - half)))
+    # One round a thing leaves that free to be pulled: at the edge of the picture it stands beside it, and not with a tool over it.
+    if not b.is_loose or distance2(mid, at) < still / room * toolbelt_step_of(b, s): return mid
+    if abs(mid.y - at.y) >= abs(mid.x - at.x):
+        y = if mid.y > at.y then at.y + half else at.y - half
+        if y >= half and y <= s.height - half: return vec2(mid.x, y)
+    x = if mid.x > at.x then at.x + half else at.x - half
+    if x >= least and x <= most then vec2(x, mid.y) else mid
+
+# Where one stands, in pixels: its middle in x and y, and how wide and high it is.
+define kind_box(b: Toolbelt, s: Screen, kinds: list of ToolKind, i: number) -> Vec4: box_at(b, s, kind_angle(kinds, i), near_by(kinds))
+
+define tool_box(b: Toolbelt, s: Screen, kinds: list of ToolKind, i: number) -> Vec4: box_at(b, s, tool_angle(kinds, b.kind, i), row_by(kinds, row_of(kinds, i).row))
+
+define box_at(b: Toolbelt, s: Screen, angle: f32, out: f32) -> Vec4:
+    mid = middle_of(b, s)
+    step = toolbelt_step_of(b, s)
+    vec4(mid.x + cos(angle) * out * step, mid.y + sin(angle) * out * step, step, step)
+
+# What is seen of it, for a `screen` of `ui`: nothing while it is shut. It is pressed through `belt_turn`, and
+# says no words of its own. It is a constellation: a star where the hand was, and lines from that to all that comes out of it. Between them the picture is as it was.
+# no example: needs a type for its words - proven by test_what_is_seen_is_where_it_is_pressed
+public define belt_shown given wish (b: Toolbelt, s: Screen) -> list of Part<wish>:
+    kinds = b.kinds
+    if b.at is none: return []
+    if b.wanted is not "": return found_shown(b, s)
+    unit = unit_of(s)
+    mid = middle_of(b, s)
+    step = toolbelt_step_of(b, s)
+    since = s.time - b.since
+    wide = step / unit
+    tools = kinds[b.kind].tools
+    is_deep_one = length(tools) > 1
+    is_lit = is_deep_one or b.over is not ""
+    # Each comes out along its line.
+    along = (box: Vec4, from: Vec2, there: f32) -> Vec4: vec4(from.x + (box.x - from.x) * there, from.y + (box.y - from.y) * there, box.z, box.w)
+    boxes = loop i, _k in kinds: collect along(kind_box(b, s, kinds, i), mid, come(since, 0.012 * i))
+    edit lines: list of Part<wish> = loop i, box in boxes: collect star_line(mid, vec2(box.x, box.y), unit, i is b.kind and is_lit)
+    edit rounds: list of Part<wish> = []
+    edit tag: list of Part<wish> = []
+    edit says = if is_deep_one then kinds[b.kind].name else ""
+    if is_deep_one:
+        its = boxes[b.kind]
+        from = vec2(its.x, its.y)
+        loop i, t in tools:
+            there = come(since, 0.05 + 0.012 * i)
+            box = along(tool_box(b, s, kinds, i), from, there)
+            on = t.name is b.over
+            # Those in the rows outside the first have a line only when the hand is there, or there would be nothing but lines.
+            if on or row_of(kinds, i).row is 0: lines = append(lines, star_line(from, vec2(box.x, box.y), unit, on))
+            if on:
+                says = ""
+                tag = name_beside(if b.by_finger then ToolSign{..t, key: ""} else t, box, mid, s, wide)
+            else: rounds = rounds + sign_at(box, unit, there, t.sign, false, t.name is b.now)
+        loop i, t in tools where t.name is b.over: rounds = rounds + sign_at(tool_box(b, s, kinds, i), unit, 1, t.sign, true, t.name is b.now)
+    loop i, k in kinds:
+        on = i is b.kind and is_lit
+        rounds = rounds + sign_at(boxes[i], unit, come(since, 0.012 * i), k.sign, on, any(k.tools, (t: ToolSign) -> truth: t.name is b.now))
+        if on and not is_deep_one: tag = name_beside(if b.by_finger then ToolSign{..tools[0], key: ""} else tools[0], boxes[i], mid, s, wide)
+    # Before anything is pointed at it says what else one can do.
+    if says is "" and b.over is "" and not b.is_loose and not b.by_finger: says = "Type"
+    star: list of Part<wish> = [round_at(mid.x, mid.y, unit, 30, dark), over(mid.x, mid.y + 11 * unit, tinted(icon("=star", 22), light))]
+    under: list of Part<wish> = if says is "" then [] else [over(mid.x, mid.y + 41 * unit, name_tag(says, "", says is "Type"))]
+    lines + rounds + star + under + tag
+
+# Solid, so that a sign is as easy to see over a white wall as over the night.
+dark = Vec4{x: 0.102, y: 0.102, z: 0.102, w: 1}
+light = Vec4{x: 0.97, y: 0.97, z: 0.97, w: 1}
+
+# A line of the constellation, in pixels from one place to another: thin, and firmer to what the hand is on.
+public define star_line given wish (from: Vec2, to: Vec2, unit: f32, on: truth = false) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_what_is_seen_is_where_it_is_pressed
+    least = vec2(min(from.x, to.x), min(from.y, to.y))
+    wide = max(2, abs(to.x - from.x) / unit)
+    tall = max(2, abs(to.y - from.y) / unit)
+    in_it = (p: Vec2) -> Vec2: vec2((p.x - least.x) / unit, (p.y - least.y) / unit)
+    over(least.x + wide * unit / 2, least.y + tall * unit, tinted(trace(wide, tall, [in_it(from), in_it(to)], if on then 2 else 1), Vec4{..light, w: if on then 1 else 0.55}))
+
+define tag_wide(says: text, key: text) -> f32: letters_in(says) * 7.4 + 20 + (if key is "" then 0 else letters_in(key) * 6.8 + 10)
+
+define name_tag given wish (says: text, key: text, faint: truth = false) -> Part<wish>:
+    wide = tag_wide(says, key)
+    edit inside: list of Part<wish> = [tinted(small(words(says)), if faint then Vec4{..light, w: 0.6} else light)]
+    if key is not "": inside = append(inside, tinted(small(words(key)), Vec4{..light, w: 0.6}))
+    # The row stands in the middle of its own room, whatever letters it has.
+    layers(wide, 24, [stands(wide / 2, 12, tinted(patch(wide, 24, 2), dark)), stands(wide / 2, 12, centred(row(inside, gap: 8)))])
+
+# What it is called, on the side away from the middle, or on the other where the picture ends.
+define name_beside given wish (t: ToolSign, box: Vec4, mid: Vec2, s: Screen, wide: f32) -> list of Part<wish>:
+    unit = unit_of(s)
+    half = tag_wide(t.name, t.key) * unit / 2
+    off = wide * unit * 0.62 + 8 * unit + half
+    fits = (x: f32) -> truth: x - half >= 0 and x + half <= s.width
+    first = if box.x >= mid.x - 1 then box.x + off else box.x - off
+    x = if fits(first) then first else 2 * box.x - first
+    if fits(x): return [over(x, box.y + 12 * unit, name_tag(t.name, t.key))]
+    # Where neither side has room it stands over it.
+    [over(clamp(box.x, half, max(half, s.width - half)), box.y - wide * unit * 0.62 - 6 * unit, name_tag(t.name, t.key))]
+
+# What a key does just now, small at the edge of the picture: the key as a light cap, and what it does beside it on a band that
+# lets the picture through. Show only those that hold now, one to three.
+# no example: needs a type for its words - proven by test_a_hint_is_as_wide_as_its_words
+public define key_hint given wish (key: text, does: text) -> Part<wish>:
+    pressed_as = if length(key) is 1 then lower(key) else if key is "Esc" then "escape" else if has(["Space", "Tab", "Enter"], key) then lower(key) else ""
+    # With fingers there is no key, so what it does is pressed where it stands.
+    if plays_by_touch() and pressed_as is not "": return key_button(does, pressed_as)
+    cap = letters_in(key) * 7.4 + 14
+    wide = cap + letters_in(does) * 6.6 + 26
+    faces: list of Part<wish> = [stands(wide / 2, 14, tinted(patch(wide, 28, 4), vec4(0.1, 0.1, 0.13, 0.42))), stands(cap / 2 + 5, 14, tinted(patch(cap, 20, 4), vec4(0.94, 0.92, 0.87, 0.95))),
+        stands(cap / 2 + 5, 14, tinted(small(words(key)), vec4(0.16, 0.15, 0.17, 1))), stands(cap + (wide - cap) / 2 + 1, 14, tinted(small(words(does)), vec4(1, 1, 1, 1)))]
+    layers(wide, 28, faces)
+
+define letters_in(what: text) -> f32: length(what) as f32
+
+# How much of a tile there is so many seconds after it opened: quickly there, a little too large, and back.
+define come(time: f32, waits: f32) -> f32:
+    t = clamp((time - waits) / 0.16, 0, 1)
+    1 - (1 - t) * (1 - t) * (1 - 2.4 * t)
+
+define round_at given wish (x: f32, y: f32, unit: f32, wide: f32, paint: Vec4) -> Part<wish>:
+    across = max(1, wide)
+    over(x, y + across * unit * 0.5, tinted(patch(across, across, across * 0.5), paint))
+
+# A sign that is a picture from the orb `gpu`, for what is told by how it looks, as a material. `name` is its own among all such signs: a picture
+# that is given with the same name takes its place.
+public define picture_sign(name: text, sheet: Given) -> text:
+    # no example: needs a picture - proven by test_a_picture_is_a_sign
+    edit all = sign_pictures()
+    all[name] = sheet
+    slot_set("toolbelt:pictures", all)
+    "@{name}"
+
+# The sign for what `picture_sign` was given under that name, and `other` as long as there is no such picture.
+public define sign_or(name: text, other: text) -> text:
+    example sign_or("form nobody has", "mesh") is "mesh"
+    if has(sign_pictures(), name) then "@{name}" else other
+
+define sign_pictures() -> table of Given:
+    none_yet: table of Given = {}
+    if not slot_has("toolbelt:pictures"): return none_yet
+    all: table of Given = slot_get("toolbelt:pictures")
+    all
+
+# A sign as a part by itself, whichever kind it is of. One whose picture is gone is an empty room as large.
+public define sign_part given wish (sign: text, size: f32) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_picture_is_a_sign
+    if starts_with(sign, "#"): return tinted(patch(size, size, size * 0.5), colour_from(sign, vec4(1, 1, 1, 1)))
+    if not starts_with(sign, "@"): return icon(sign, size)
+    all = sign_pictures()
+    name = part(sign, 1, length(sign))
+    if has(all, name) then image(all[name], size, size) else gap(size)
+
+define sign_at given wish (box: Vec4, unit: f32, large: f32, sign: text, on: truth, is_now: truth) -> list of Part<wish>:
+    wide = max(1, box.z / unit * 0.88 * large * (if on then 1.2 else 1))
+    # A colour or a picture is what one chooses by, so that stays as it is under the hand and only grows. Any other sign turns white.
+    is_seen = starts_with(sign, "#") or starts_with(sign, "@")
+    edit out: list of Part<wish> = [round_at(box.x, box.y, unit, wide, if on and not is_seen then light else dark)]
+    if is_now or on and is_seen: out = append(out, over(box.x, box.y + wide * unit * 0.5, tinted(patch(wide, wide, wide * 0.5, false), Vec4{..light, w: if on then 1 else 0.7})))
+    if starts_with(sign, "#"): return append(out, round_at(box.x, box.y, unit, wide * 0.86, colour_from(sign, light)))
+    if starts_with(sign, "@"):
+        across = wide * 0.9
+        return append(out, over(box.x, box.y + across * unit * 0.5, sign_part(sign, across)))
+    size = wide * (if on then 0.44 else 0.48)
+    append(out, over(box.x, box.y + size * unit * 0.5, tinted(icon(sign, size), if on then dark else light)))
+
+# ----- Tests (`orbit test` runs these) -----
+
+define some_kinds() -> list of ToolKind:
+    [ToolKind{name: "Hand", sign: "pull", paint: vec3(0.8, 0.8, 0.7), tools: [ToolSign{name: "Pull", sign: "pull"}]},
+        ToolKind{name: "Build", sign: "house", paint: vec3(0.8, 0.5, 0.3), tools: [ToolSign{name: "Wall", sign: "wall"}, ToolSign{name: "House", sign: "house"}, ToolSign{name: "Road", sign: "road"}, ToolSign{name: "Fence", sign: "fence"}]}]
+
+define at_with(x: f32, y: f32, time: f32, events: list of Event) -> Screen:
+    Screen{width: 800, height: 600, scale: 1, time: time, step: 0.016, events: events, down: ["mouse_left"], mouse_x: x, mouse_y: y}
+
+define did_key(what: text, key: text) -> Event: Event{what: what, key: key, x: 0, y: 0}
+
+define test_space_opens_it_where_the_mouse_is():
+    edit b = new_toolbelt(some_kinds(), "House")
+    kinds = some_kinds()
+    left = belt_turn(edit b, at_with(400, 300, 1, [did_key("key_down", "space")]))
+    require left.events is [] and b.at is some(vec2(400, 300)) and b.kind is 1
+    # The mouse is the belt's while it is open, and a press on a tool shuts it.
+    box = tool_box(b, left, kinds, 0)
+    press = Event{what: "mouse_down", key: "mouse_left", x: box.x, y: box.y}
+    after = belt_turn(edit b, at_with(box.x, box.y, 1.1, [press]))
+    require after.events is [] and b.chose is some("Wall") and b.at is none and b.now is "Wall"
+    # Shut, all goes to the game.
+    next = belt_turn(edit b, at_with(9, 9, 1.2, [press]))
+    require length(next.events) is 1 and next.down is ["mouse_left"] and b.chose is none
+
+define test_letting_go_of_space_chooses():
+    edit b = new_toolbelt(some_kinds(), "House")
+    kinds = some_kinds()
+    _ = belt_turn(edit b, at_with(400, 300, 1, [did_key("key_down", "space")]))
+    box = tool_box(b, at_with(0, 0, 1, []), kinds, 2)
+    _ = belt_turn(edit b, at_with(box.x, box.y, 1.4, [Event{what: "mouse_move", key: "", x: box.x, y: box.y}]))
+    require b.over is "Road"
+    _ = belt_turn(edit b, at_with(box.x, box.y, 1.5, [did_key("key_up", "space")]))
+    require b.chose is some("Road")
+    # Let go at once, it stays open.
+    _ = belt_turn(edit b, at_with(400, 300, 2, [did_key("key_down", "space")]))
+    _ = belt_turn(edit b, at_with(400, 300, 2.1, [did_key("key_up", "space")]))
+    require b.at is not none
+
+define test_what_is_written_is_found():
+    edit b = new_toolbelt(some_kinds(), "House")
+    more = (wanted: text) -> list of BeltFound: if starts_with("lamp by the road", wanted) or wanted is "road" then [BeltFound{name: "Lamp by the road", kind: "Scene", sign: "lamp"}, BeltFound{name: "Road", kind: "Twice", sign: ""}] else []
+    typed = (what: text) -> Event: Event{what: "text", key: what, x: 0, y: 0}
+    # The Space that opens it is no letter, and what is written is not for the game.
+    first = belt_turn(edit b, at_with(400, 300, 1, [did_key("key_down", "space"), typed(" ")]), finds: more)
+    require first.events is [] and b.wanted is ""
+    left = belt_turn(edit b, Screen{..at_with(400, 300, 1.1, [did_key("key_down", "r"), typed("road")]), down: ["r", "shift"]}, finds: more)
+    require left.events is [] and left.down is ["shift"] and b.wanted is "road"
+    # What begins so is before what holds it, and each is there once.
+    require (loop f in b.found: collect f.name) is ["Road", "Lamp by the road"]
+    seen: list of Part<text> = belt_shown(b, at_with(400, 300, 1.2, []))
+    require length(seen) is 1
+    _ = belt_turn(edit b, at_with(400, 300, 1.2, [did_key("key_down", "enter")]), finds: more)
+    require b.chose is some("Road") and b.kind is 1 and b.at is none and b.took is none
+    # One that is not in the ring comes by itself, and the arrows go to it.
+    _ = belt_turn(edit b, at_with(400, 300, 2, [did_key("key_down", "space")]), finds: more)
+    _ = belt_turn(edit b, at_with(400, 300, 2.1, [typed("road"), did_key("key_down", "down"), did_key("key_down", "enter")]), finds: more)
+    require b.chose is none and b.at is none
+    choose b.took:
+        some(f) then require f.name is "Lamp by the road" and f.kind is "Scene"
+        none then require false
+    # Escape takes away what is written before the ring, and Space is a space in it.
+    _ = belt_turn(edit b, at_with(400, 300, 3, [did_key("key_down", "space")]), finds: more)
+    _ = belt_turn(edit b, at_with(400, 300, 3.1, [typed("lamp"), did_key("key_down", "space"), typed(" "), did_key("key_up", "space")]), finds: more)
+    require b.wanted is "lamp " and length(b.found) is 1
+    box = found_box(b, at_with(0, 0, 3.1, []))
+    require found_under(b, at_with(0, 0, 3.1, []), vec2(400, box.y + 50)) is 0 and found_under(b, at_with(0, 0, 3.1, []), vec2(400, box.y + 10)) is -1
+    _ = belt_turn(edit b, at_with(400, 300, 3.2, [did_key("key_down", "escape")]), finds: more)
+    require b.wanted is "" and b.at is not none
+    _ = belt_turn(edit b, at_with(400, 300, 3.2, [did_key("key_down", "escape")]), finds: more)
+    require b.at is none
+    # What it belongs to is said before it, or left out.
+    loop wanted in ["build: ro", "build ro", "ro"]: require found_in(some_kinds(), wanted, [])[0].name is "Road"
+
+define test_a_finger_that_rests_opens_it():
+    edit b = new_toolbelt(some_kinds(), "House")
+    down = Event{what: "finger_down", key: "1", x: 200, y: 400}
+    _ = belt_turn(edit b, at_with(200, 400, 1, [down]))
+    _ = belt_turn(edit b, at_with(200, 400, 1.2, []))
+    require b.at is none
+    _ = belt_turn(edit b, at_with(200, 400, 1.5, []))
+    require b.at is some(vec2(200, 400))
+    # It slides on to what is wanted, and lets go there.
+    b.kind = 1
+    at_wall = tool_box(b, at_with(0, 0, 1, []), some_kinds(), 0)
+    _ = belt_turn(edit b, at_with(at_wall.x, at_wall.y, 1.7, [Event{what: "mouse_move", key: "", x: at_wall.x, y: at_wall.y}]))
+    require b.over is "Wall" and b.at is not none
+    # Who has fingers is told of no key.
+    keyed: list of ToolKind = [ToolKind{..some_kinds()[0], tools: [ToolSign{name: "Copy", sign: "copy", key: "Ctrl D"}]}]
+    opened = b
+    seen_by = (by_finger: truth) -> text:
+        signs: list of Part<text> = belt_shown(Toolbelt{..opened, kinds: keyed, kind: 0, over: "Copy", by_finger: by_finger}, at_with(200, 400, 3, []))
+        "{signs}"
+    require contains(seen_by(false), "Ctrl D") and not contains(seen_by(true), "Ctrl D")
+    after = belt_turn(edit b, at_with(at_wall.x, at_wall.y, 1.8, [Event{..down, what: "finger_up"}, Event{what: "mouse_up", key: "mouse_left", x: at_wall.x, y: at_wall.y}]))
+    require b.chose is some("Wall") and b.at is none and length(after.events) is 1
+    # Let go where it opened it stays, and a tap takes.
+    edit d = new_toolbelt(some_kinds(), "House")
+    _ = belt_turn(edit d, at_with(200, 400, 1, [down]))
+    _ = belt_turn(edit d, at_with(200, 400, 1.5, []))
+    _ = belt_turn(edit d, at_with(202, 400, 1.6, [Event{what: "mouse_up", key: "mouse_left", x: 202, y: 400}]))
+    require d.at is not none and d.chose is none
+    tap = Event{what: "mouse_down", key: "mouse_left", x: at_wall.x, y: at_wall.y}
+    _ = belt_turn(edit d, at_with(at_wall.x, at_wall.y, 2, [Event{..tap, what: "finger_down", key: "1"}, tap]))
+    require d.at is not none
+    _ = belt_turn(edit d, at_with(at_wall.x, at_wall.y, 2.1, [Event{..tap, what: "mouse_up"}]))
+    require d.chose is some("Wall")
+    # One that moves draws.
+    edit c = new_toolbelt(some_kinds(), "House")
+    _ = belt_turn(edit c, at_with(200, 400, 1, [down, Event{..down, what: "finger_move", x: 240}]))
+    _ = belt_turn(edit c, at_with(240, 400, 1.6, []))
+    require c.at is none
+
+define test_a_picture_is_a_sign():
+    sheet = Given{id: 7, shape: "picture", bytes: 0, count: 0, width: 1, height: 1, kept: none}
+    require sign_or("oak", "leaf") is "leaf"
+    require picture_sign("oak", sheet) is "@oak" and sign_or("oak", "leaf") is "@oak"
+    seen: Part<number> = sign_part("@oak", 20)
+    gone: Part<number> = sign_part("@nobody has this", 20)
+    require length(seen.sheet) is 1 and seen.sheet[0].id is 7 and seen.wide is 20 and length(gone.sheet) is 0
+    # In a ring it is there under the hand as well as when it only stands there.
+    loop on in [true, false]:
+        drawn: list of Part<number> = sign_at(vec4(0, 0, 40, 40), 1, 1, "@oak", on, false)
+        require length(drawn) is (if on then 3 else 2)
+
+define test_what_is_seen_is_where_it_is_pressed():
+    edit b = new_toolbelt(some_kinds(), "House")
+    kinds = some_kinds()
+    s = at_with(5, 5, 1, [did_key("key_down", "space")])
+    _ = belt_turn(edit b, s)
+    seen: list of Part<text> = belt_shown(b, Screen{..s, time: 2})
+    # A line, a round and a picture for each of four tools and two kinds, the star, and the name.
+    require length(seen) >= 20
+    # In a corner too, all of it is inside the window.
+    loop i in 0 until 2: require is_inside(kind_box(b, s, kinds, i))
+    loop i in 0 until 4: require is_inside(tool_box(b, s, kinds, i))
+
+define test_the_way_from_the_middle_points():
+    edit b = new_toolbelt(some_kinds(), "Pull")
+    kinds = some_kinds()
+    s = at_with(400, 300, 1, [did_key("key_down", "space")])
+    _ = belt_turn(edit b, s)
+    # The first is straight up and the second straight down, and a hand that has hardly moved points at nothing.
+    point(edit b, s, vec2(402, 295), kinds)
+    require b.over is ""
+    point(edit b, s, vec2(405, 215), kinds)
+    require b.over is "Pull"
+    point(edit b, s, vec2(395, 385), kinds)
+    require b.over is "" and b.kind is 1
+    # Further out it is at one of its tools, and each is met where it stands.
+    loop i in 0 until 4:
+        box = tool_box(b, s, kinds, i)
+        point(edit b, s, vec2(box.x, box.y), kinds)
+        require b.over is kinds[1].tools[i].name
+
+define test_more_tools_than_a_ring_has_room_for_stand_in_rows():
+    many = loop i in 0 until 50: collect ToolSign{name: "Move {i}", sign: "figure"}
+    edit kinds = some_kinds()
+    kinds[1].tools = many
+    edit b = new_toolbelt(kinds, "Pull")
+    s = at_with(400, 300, 1, [did_key("key_down", "space")])
+    _ = belt_turn(edit b, s)
+    b.kind = 1
+    boxes = loop i in 0 until 50: collect tool_box(b, s, kinds, i)
+    loop i, box in boxes:
+        require is_inside(box)
+        loop k in 0 until i: require distance2(vec2(box.x, box.y), vec2(boxes[k].x, boxes[k].y)) > box.z * 0.9
+        point(edit b, s, vec2(box.x, box.y), kinds)
+        require b.over is "Move {i}"
+
+define test_a_loose_ring_is_in_nobodys_way():
+    edit b = new_toolbelt(some_kinds())
+    s = at_with(400, 300, 1, [])
+    open_ring(edit b, vec2(400, 300), 1)
+    space = belt_turn(edit b, Screen{..s, events: [did_key("key_down", "space")]})
+    require length(space.events) is 1 and b.at is not none
+    # A press on one of its own is not the game's.
+    taken = belt_turn(edit b, Screen{..s, events: [Event{what: "mouse_down", key: "mouse_left", x: 402, y: 212}]})
+    require taken.events is [] and b.chose is some("Pull") and b.at is none
+    open_ring(edit b, vec2(400, 300), 2)
+    beside = belt_turn(edit b, Screen{..s, events: [Event{what: "mouse_down", key: "mouse_left", x: 60, y: 60}]})
+    require length(beside.events) is 1 and b.chose is none and b.at is none
+    # In the middle stands the thing itself, and Escape is for the ring alone.
+    open_ring(edit b, vec2(400, 300), 3)
+    within = belt_turn(edit b, Screen{..s, events: [Event{what: "mouse_down", key: "mouse_left", x: 405, y: 300}]})
+    require length(within.events) is 1 and b.at is none
+    open_ring(edit b, vec2(400, 300), 4)
+    away = belt_turn(edit b, Screen{..s, events: [did_key("key_down", "escape")]})
+    require away.events is [] and b.at is none
+
+define test_a_loose_ring_at_the_edge_leaves_its_thing_free():
+    edit b = new_toolbelt(some_kinds(), "")
+    b.is_loose = true
+    s = at_with(400, 40, 1, [])
+    b.at = some(vec2(400, 40))
+    require not is_in_ring(b, s, vec2(400, 40), 0) and is_in_ring(b, s, vec2(400, 200), 0)
+    b.at = some(vec2(400, 300))
+    require middle_of(b, s) is vec2(400, 300)
+
+define test_a_hint_is_as_wide_as_its_words():
+    require letters_in("Ctrl") is 4
+    hint: Part<text> = key_hint("Space", "Tools")
+    longer: Part<text> = key_hint("Space", "Tools and more")
+    require longer.inside[0] is not hint.inside[0]
+
+define is_inside(box: Vec4) -> truth: box.x - box.z / 2 >= 0 and box.x + box.z / 2 <= 800 and box.y - box.w / 2 >= 0 and box.y + box.w / 2 <= 600

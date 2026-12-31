@@ -5,7 +5,7 @@ pull to turn, walk with the keys or the left thumb, and press on what is to be s
 sharpness glides there. One dial at a time stands under the picture: how near it is, how soft the rest is, how light, how the
 picture leans, the hour of the day, and eight ways to colour it.
 
-**With [`engine`](../../engine) there is nothing to do**: "Photo" is in the menu of every game, and "Take it" shares the picture
+**With [`engine`](../../engine/docs/engine.md) there is nothing to do**: "Photo" is in the menu of every game, and "Take it" shares the picture
 on a phone and saves it on a computer, without anything written over it.
 
 In a program of one's own:

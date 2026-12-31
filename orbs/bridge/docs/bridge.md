@@ -13,7 +13,7 @@ loop:
 ```
 
 `tests/bridge` is a whole program to try it on. For a game in a window or a page,
-[`play`](../../play/README.md) does all of this in one call.
+[`play`](../../engine/docs/play.md) does all of this in one call.
 
 - **From the file to the game.** Save the file in any editor, and what was changed in it is
   changed in the game a tenth of a second later. The rest goes on as it was. Files it uses
@@ -64,7 +64,7 @@ harbour.mole: wall.height = 5
   picture before and one after: `before on`, `picture before`, `before off`, `picture after`.
 - **`rewind` goes back to where `play` was said**, or to the beginning. Pause and `play` again is still the same play.
 - **`eye hall.lamp`** looks at a thing with an eye of one's own, and `eye game` gives the game's back. It is the
-  [`editor`](../../editor) that answers, so a game on [`engine`](../../engine) has it.
+  [`editor`](../../editor/docs/editor.md) that answers, so a game on [`engine`](../../engine/docs/engine.md) has it.
 - **Time goes back** since a game is a value: `back 60` is how it was 60 steps ago. The file
   stays as it is now, so change a wall, go back, and see what would have happened.
 - **An AI can see the game.** `orbit ask picture before` answers `build/pictures/before.png`,
