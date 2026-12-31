@@ -141,13 +141,14 @@ weight() {
         orb_test:*) echo 330 ;;
         orb_test) [ -n "$touched" ] && echo 150 || echo 400 ;;
         wasm_conformance:*) [ -n "$touched" ] && echo 100 || echo 250 ;; value_check) echo 180 ;;
-        speed_test) [ "$(uname -s)" = Linux ] && echo 120 || echo 230 ;; test) echo 100 ;; fuzz_test) echo 40 ;;
+        speed_test) [ "$(uname -s)" = Linux ] && echo 250 || echo 230 ;; test) echo 100 ;; fuzz_test) echo 40 ;;
         play_test) [ "$(uname -s)" = Linux ] && echo 420 || echo 1 ;;
         # Linux on GitHub draws all of it, with a graphics card made of software.
         screen_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 60 ;;
-        screen_test:*) [ "$(uname -s)" = Linux ] && echo 340 || echo 70 ;;
+        screen_test:1of3) [ "$(uname -s)" = Linux ] && echo 320 || echo 70 ;;
+        screen_test:*) [ "$(uname -s)" = Linux ] && echo 600 || echo 70 ;;
         count_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 100 ;;
-        blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 700 || echo 1400; } ;;
+        blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 950 || echo 1400; } ;;
         flaws_test) [ "$(uname -s)" = Linux ] && echo 260 || echo 60 ;;
         project_test) echo 150 ;; new_game_test) echo 300 ;; negative_test) echo 270 ;; project_identity_test) echo 330 ;; learn_test) echo 110 ;;
         whole_test:*) echo 210 ;; whole_test) echo 550 ;; games_test) echo 370 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;;
