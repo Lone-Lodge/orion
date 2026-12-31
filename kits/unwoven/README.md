@@ -13,5 +13,5 @@ draw_scene(edit r, v, scene + unwoven_drawn(u, v.eye.from))
 - **`knots_of(u)`** is where the two knots and the heart are, for a blade to find. `heart_is_bare(u)` says whether the heart can be reached.
 - **A blow** takes a second and a quarter on its way up and follows whom it is meant for nearly all of it. Who goes aside then is missed.
 - **`knot_lights(u)`** are the lights of the knots, with their strength last.
-- It wants an open place with trees twelve to fifteen metres off. In a fight, `knots_are` and `giant_strikes` of [`horde`](../horde) join the two.
+- It wants an open place with trees twelve to fifteen metres off. In a fight, `held_are` and `giant_strikes` of [`horde`](../horde) join the two.
 - All of it is drawn as one thread many times over, reckoned anew for each picture. Beyond 45 metres every second thread is left out.
