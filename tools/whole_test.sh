@@ -10,13 +10,19 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export ROOT WORK="$ROOT/dist/.whole_test${SLICE:+_${SLICE%/*}}"
 rm -rf "$WORK"; mkdir -p "$WORK"
-games="tests/whole/yard tests/whole/hill tests/whole/course tests/whole/wood tests/whole/room examples/ten_coins examples/greenhouse examples/showcase templates/3d"
+games="tests/whole/yard tests/whole/hill tests/whole/course tests/whole/wood tests/whole/room examples/ten_coins examples/greenhouse examples/showcase templates/3d tests/whole/given"
 
 try() {
     local name="$(basename "$1")"
     cp -R "$1" "$WORK/$name" && cd "$WORK/$name" && rm -rf build
     # The template's own files, but for the one that it begins with.
     if [ "$name" = course ]; then cp -R "$ROOT/templates/2d/." . && mv start.or began.or.txt && rm -f Orbit.toml && cp "$ROOT/$1/Orbit.toml" .; fi
+    # All that the ring of the editor can bring into a game, in one game, so that no two of them are in each other's way.
+    if [ "$name" = given ]; then
+        cp -R "$ROOT/templates/3d/." .
+        for starter in $("$ROOT/dist/orbit.exe" __give start.or | tr -d '\r'); do "$ROOT/dist/orbit.exe" __give start.or "$starter" || return 1; done
+        cat more.scene >> scenes/start.scene
+    fi
     # A template is called `start`, and what is asked of it is not in the game that people get.
     local main="$name"; if [ -f start.or ]; then main=start; cat "$ROOT/tests/whole/$name.txt" >> start.or; fi
     if "$ROOT/dist/orbit.exe" test "$main.or" > "$WORK/$name.log" 2>&1; then echo "  $name: ok, $(grep -c '\.\.\. ok' "$WORK/$name.log") tests"

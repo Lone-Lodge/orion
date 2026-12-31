@@ -1,7 +1,7 @@
 # tabs
 
 Several scenes of a game open at once in the [`editor`](../editor/README.md), as the tabs of a browser. A game on
-[`engine`](../engine/README.md) has it by itself while it is worked on: every file in `scenes` can be opened, and a new one is begun with a press.
+[`engine`](../engine/README.md) has it by itself while it is worked on: every file in `scenes` can be opened, and a new one is begun with a press: a floor, a sky, and whoever is played in the scene one comes from.
 
 - Each has a game of its own, a [`bridge`](../bridge/README.md) of its own to its file, and so its own changes to undo. What is chosen, and from where one looks, stays with each.
 - Only the one that is seen is drawn. The others rest exactly where they were left, or go on when they are told to: then their systems take as many steps as the
@@ -23,3 +23,4 @@ It is true when `game` and `live` are those of another scene than in the picture
 |---|---|
 | once a picture | `scenes_turn` `Opens` |
 | whether it is another than the first | `in_another_scene` |
+| which one is seen | `scene_in_sight` |
