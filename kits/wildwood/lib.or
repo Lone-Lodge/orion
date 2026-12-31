@@ -1,0 +1,1256 @@
+# wildwood - a dark old wood with deer and wolves in it, a battle in its largest glade, and a town below.
+#
+#   WildwoodComing  new_wildwood  wildwood_there   made on other cores while a game goes on
+#   Wildwood  wildwood_on  wildwood_to  wildwood_eye  wildwood_seen  WoodSeen  wildwood_long  film_shots
+#   WoodReins  reins_at  wildwood_ride  wildwood_rides                                                   and to ride there oneself
+#   wildwood_gets_off  wildwood_is_down  wildwood_gets_on  way_to_saddle                                       off the horse and on again
+#   wood_underfoot  WoodTread                                                                             what is trodden on
+#   wood_place  wood_camps                                                                                            where a game may put something
+#   WoodWalker  wildwood_stand  wildwood_walks  wildwood_firm  wood_ground                                        or to go there on foot
+#
+#   edit coming = new_wildwood()
+#   choose wildwood_there(edit coming): ...          once a picture, until it is there
+#   wildwood_on(edit w, 1 / 60)                      a step of time: always the same after as many steps
+#   seen = wildwood_seen(edit w, edit r, view)       what there is to draw, with its eye and light
+#   draw_scene(edit r, seen.view, seen.copies)
+#
+#   wildwood_ride(edit w, -300)                      out of the film and into the saddle, there along the path
+#   wildwood_rides(edit w, WoodReins{..}, 1 / 60)        a step of time, where one rides as one wants
+#
+# It is a film that goes round, `wildwood_long` seconds long: a rider through the wood, deer that wolves come upon, the look-out over the
+# valley, the battle, and the square in the evening. See README.md.
+
+use bulwark
+use company
+use fair
+use gpu
+use heaven
+use horde
+use jostle (Jostle, Passer, jostled, jostles, new_jostle)
+use material
+use math
+use motion (Build, joints_of, person, rest_pose)
+use oldwood (FarFirs, Oldwood, Timber, far_firs, far_shrubs, firs_from, load_more, lying, oldwood_of, plant_one, stem_near, stems_round, timber, wood_round, wood_crag)
+use pending (note_working)
+use peaks (Peaks, Range, peaks, peaks_seen)
+use physics (Body, ball, body, box, capsule, fixed)
+use render
+use ride (Rider, RiderDoing, beside_horse, gets_off, gets_on, is_down, rides_on)
+use saddled (Mount, MountLook, back_of, dress_mount, drawn_mount, mount_goes, new_mount)
+use shape (lathe, new_mesh, place_mesh)
+use soon (Later, there, unmade)
+use throng
+use foliage (Tracks, goes_by, new_tracks, tracks_given, tracks_on)
+use foliage
+use vale
+use vfx
+use villagers
+use wildlife
+
+# One look at it, from second `begins` to `ends` of the film.
+public type WildwoodShot: name: text, begins: f32, ends: f32
+
+public film_shots = [
+        WildwoodShot{name: "ride", begins: 0, ends: 14}, WildwoodShot{name: "deer", begins: 14, ends: 26}, WildwoodShot{name: "look out", begins: 26, ends: 35},
+        WildwoodShot{name: "line", begins: 35, ends: 45}, WildwoodShot{name: "king", begins: 45, ends: 54}, WildwoodShot{name: "above", begins: 54, ends: 64}, WildwoodShot{name: "town", begins: 64, ends: 80}
+]
+
+public wildwood_long = 80.0
+
+type RiderNow: pose: Pose, rider: Rider
+
+# What the one in the saddle wants: `go` is to the side and ahead as one sees it, `turned` which way one looks, `tilt` how far down.
+public type WoodReins: go: Vec2 = Vec2{x: 0, y: 0}, turned: f32 = 0, tilt: f32 = 0.16, fast: truth = false
+
+# Who has come down from the horse, which stands where it was left: the game moves and draws that one, and says here where it is,
+# from where it is seen, and whether it has a weapon in its hand.
+public type WoodWalker: at: Vec3, eye: Eye, armed: truth = false
+
+# Where a hoof came down just now, on what and how hard, for whoever lets it be heard.
+public type WoodTread: at: Vec3, on: text, hard: f32
+
+# `time` is where in the film it is. `reins` are there when one rides oneself, and `hunted` is how long the wolves have been at it then.
+# `fight` is the one whoever plays is in or nearest to, and `others` those at other places. `leaves` is when one wants to get off, and `own_rider` when the game draws who sits in the saddle, held as `pose` says, with the reins where it `holds` them. For `glides` seconds the
+# eye is on its way from `seen_from`.
+public type Wildwood: time: f32, shot: number, ground: list of Copies, town: list of Copies, wood: Oldwood, far_woods: FarFirs, grass: list of Turf, sky: Heaven, fx: Vfx, wild: Wildlife, herd: list of Beast, pack: list of Beast, stray: list of Beast, mount: Mount, look: MountLook, rider: Rider, build: Build, pose: Pose, him: Extra, people: Villagers, walks: Throng, works: Works, company: Company, fight: Battle, others: list of Battle, glass: Model, lamps: list of Vec3, fires: list of Vec3, bars: list of Bar, coarse: truth, reins: maybe WoodReins, hunted: f32, tracks: Tracks, aloft: Aloft, afoot: maybe WoodWalker = none, treads: list of WoodTread = [], leaves: truth = false, own_rider: truth = false, glides: f32 = 0, seen_from: Eye = eye_at(vec3(0, 0, 0), vec3(0, 0, 1)), holds: list of Vec3 = [], peaks: Peaks, deer_wait: f32 = 0, loose: Jostle, loose_looks: list of Copies
+
+define eased_in(low: f32, high: f32, x: f32) -> f32:
+    t = clamp((x - low) / (high - low), 0, 1)
+    t * t * (3 - 2 * t)
+
+define dice(n: number, turn: number) -> f32:
+    h = wrapped((n * 73856093 + turn * 83492791 + 1) * 6364136223846793005 + 1442695040888963407)
+    m = wrapped((h ^ (h >> 29)) * 5495850120321)
+    (m >> 33 & 65535) / 65536
+
+define on_land(p: Vec3) -> Vec3: vec3(p.x, land_at(p), p.z)
+
+# How high above the ground beside the path a camera is.
+define over(z: f32, off: f32, high: f32) -> Vec3: add(beside_path(z, off), vec3(0, high, 0))
+
+# Where the line of the knights is, and where the horde comes from.
+define line_at() -> Vec3: beside_path(-196, 12)
+define horde_from() -> Vec3: norm(vec3(1, 0, -0.35))
+
+# --- Made once ---
+
+# `coarse` is for a card that is not strong. `people` and `foes` are how many there are of each.
+type Wish: all: Materials, coarse: truth, people: number, foes: number
+type Folk: lamps: list of Vec3, fires: list of Vec3, people: Villagers, walks: Throng, works: Works, company: Company, ground: list of Copies, crags: list of Copies, town: list of Copies, him: Extra, loose: Jostle, loose_looks: list of Copies
+type Riding: mount: Mount, look: MountLook, fx: Vfx, wild: Wildlife, grass: list of Turf, far_woods: FarFirs, glass: Model, peaks: Peaks
+
+# It on its way: four parts are made on cores of their own, and what is painted on the card comes one at a time, so that nothing stands still.
+public type WildwoodComing: wish: Wish, timber: Later<Timber>, fight: Later<Battle>, folk: Later<Folk>, riding: Later<Riding>, wood: list of Oldwood, painted: truth
+
+# no example: needs a graphics card - proven by games/darkwood
+public define new_wildwood(coarse: truth = false, people = 300, foes = 260) -> WildwoodComing:
+    all = new_materials(if coarse then 512 else 1024, fair_materials(1.2) + vale_materials(snow_left) + bulwark_materials(1.2) + town_materials(1.25))
+    WildwoodComing{wish: Wish{all: all, coarse: coarse, people: people, foes: foes}, timber: unmade(), fight: unmade(), folk: unmade(), riding: unmade(), wood: [], painted: false}
+
+# Ask once for each picture: all of it, when it is there.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_there(edit c: WildwoodComing) -> maybe Wildwood:
+    if not c.painted:
+        c.painted = not load_material(edit c.wish.all)
+        if not c.painted: note_working()
+    if length(c.wood) is 0:
+        choose there(edit c.timber, (_w: Wish) -> Timber: timber_of(), c.wish):
+            some(it) then:
+                measure "lay the wood on the card": c.wood = [oldwood_of(it, if c.wish.coarse then 256 else 512, few: c.wish.coarse, snow: snow_left)]
+            none then _ = 0
+    else if load_more(edit c.wood[0]): note_working()
+    fight = there(edit c.fight, battle_of, c.wish)
+    folk = there(edit c.folk, folk_of, c.wish)
+    riding = there(edit c.riding, riding_of, c.wish)
+    if not c.painted or length(c.wood) is 0 or c.wood[0].materials.loaded < length(c.wood[0].materials.sources): return none
+    choose fight:
+        some(b) then:
+            choose folk:
+                some(f) then:
+                    choose riding:
+                        some(r) then return some(put_together(c, b, f, r))
+                        none then none
+                none then none
+        none then none
+
+# What takes time says so by name in `orbit run --record`.
+define timber_of() -> Timber:
+    measure "make the trees": t = timber()
+    t
+
+define battle_of(w: Wish) -> Battle:
+    measure "make the battle": b = battle(line_at(), horde_from(), land_at, rotlings: w.foes, coarse: w.coarse)
+    b
+
+define folk_of(w: Wish) -> Folk:
+    measure "make the town": town = burgh(w.all, 7)
+    measure "make its people": edit people = villagers(w.coarse)
+    edit walks = new_throng(town.floor)
+    edit works = works_of(edit walks, town.spots)
+    move_in(edit people, edit walks, edit works, w.people)
+    edit company = new_company(town_plays(), works, town.wares, town_trades())
+    take_trades(people, edit company)
+    # A game builds in what the fence wears: `ground[1]`.
+    Folk{lamps: town.lamps, fires: town.fires, people: people, walks: walks, works: works, company: company, ground: [vale_ground(w.all), vale_fence(w.all), brook(), cave_ice()] + far_shrubs(shrub_places()), crags: [cave_rock()] + vale_crags(), town: bulwark(town_ring(), w.all) + town.copies, him: traveller(people), loose: new_jostle(loose_kinds(), town.loose), loose_looks: town.loose_looks}
+
+define riding_of(w: Wish) -> Riding:
+    measure "make the horse": mount = new_mount(on_land(path_at(-520)), path_way(-520))
+    edit fx = Vfx{..new_vfx(0.6), wind: vec3(0.5, 0, 0.3)}
+    learn_battle(edit fx)
+    measure "dress the horse": look = dress_mount(mount, share: if w.coarse then 0.35 else 0.45)
+    measure "make deer and wolves": wild = wildlife()
+    measure "raise the mountains": far = peaks(Range{middle: beside_path(-250, 0), sun: heaven_light(overhead(15.6)).sun})
+    Riding{mount: mount, look: look, fx: fx, wild: wild, grass: loop g in glades(): collect meadow(g), far_woods: far_firs(wood_places(1)[0]),
+        glass: model(lathe([vec2(0, -0.13), vec2(0.07, -0.12), vec2(0.105, -0.03), vec2(0.1, 0.06), vec2(0.05, 0.12), vec2(0, 0.13)], 10)), peaks: far}
+
+define put_together(c: WildwoodComing, fight: Battle, f: Folk, r: Riding) -> Wildwood:
+    edit w = Wildwood{
+        time: 0, shot: -1, ground: f.ground + lying(c.wood[0], vale_strewn(), high_at) + (loop k in f.crags: collect wood_crag(c.wood[0], k)), town: f.town, wood: c.wood[0], far_woods: r.far_woods, grass: r.grass, sky: new_heaven(), fx: r.fx, wild: r.wild, herd: [], pack: [], stray: [],
+        mount: r.mount, look: r.look, rider: gets_on(rest_pose(vec3(0, 1, 0))), build: person(1.82), pose: rest_pose(vec3(0, 1, 0)), him: f.him, people: f.people, walks: f.walks, works: f.works, company: f.company,
+        fight: fight, others: waylayers(fight), glass: r.glass, lamps: way_lanterns() + f.lamps + gate_torches(town_ring()), fires: f.fires, bars: vale_bars() + wall_bars(), coarse: c.wish.coarse, reins: none, hunted: 0, tracks: new_tracks(), aloft: new_aloft(), peaks: r.peaks, loose: f.loose, loose_looks: f.loose_looks}
+    loop q in cave_growth(): plant_one(edit w.wood, q.name, q.at.x, q.at.z, q.size, (_x: f32, _z: f32) -> f32: q.at.y, dead: q.dead)
+    begins_shot(edit w, 0)
+    w
+
+# How much of the winter's snow is left, from 0 to 1.
+snow_left = 0.8
+
+# Where somebody has made a fire beside the path and cleared the ground round it, and last where wolves have their place.
+camps = camps_laid()
+
+# The three of them in order down the list: the men by the great glade, the men nearer the town, and the wolves.
+public define wood_camps() -> list of Vec3:
+    example length(wood_camps()) is 3
+    camps
+
+define camps_laid() -> list of Vec3: [beside_path(-302, 7), beside_path(-112, -8), beside_path(-455, 12)]
+
+# So far from the middle of such a place the wood is as it was. Within six metres less than that nothing hides who fights there.
+cleared_to = 13.5
+
+define open_here(x: f32, z: f32) -> f32:
+    edit free = wood_open(x, z)
+    loop p in camps:
+        dx = x - p.x
+        dz = z - p.z
+        far = sqrt(dx * dx + dz * dz)
+        if far < cleared_to: free = max(free, 1 - eased_in(cleared_to - 6, cleared_to, far))
+    free
+
+# Who else waits along the way: robbers at a fire by the path, and a few more with a brute among them farther down.
+define waylayers(like: Battle) -> list of Battle:
+    [band(like, camps[0], scale(path_way(-302), -1), [FightSide.robber, FightSide.robber, FightSide.robber], land_at, fire: true),
+        band(like, camps[1], scale(path_way(-112), -1), [FightSide.robber, FightSide.brute, FightSide.robber, FightSide.robber], land_at, fire: true),
+        band(like, camps[2], scale(path_way(-455), -1), [FightSide.wolf, FightSide.wolf, FightSide.wolf, FightSide.wolf, FightSide.wolf], land_at)]
+
+# The wolves that go for whoever plays: the fight says where each is, and here it gets legs to go there with.
+define strays(edit w: Wildwood, h: Vec3, dt: f32):
+    loop b in append(w.others, w.fight):
+        if distance(b.at, h) < battle_wakes:
+            seen = wolves_in(b)
+            if length(seen) > 0:
+                if length(w.stray) is not length(seen): w.stray = loop i, s in seen: collect new_beast(w.wild, wolf, s.at, s.ahead, i + 20)
+                loop i, s in seen:
+                    edit it = w.stray[i]
+                    to = sub(s.at, beast_at(w.wild, it))
+                    far = magnitude(vec3(to.x, 0, to.z))
+                    # It is always a step behind, so that its legs have somewhere to go.
+                    if s.lies > 0: move_beast(edit it, w.wild, it.body.ahead, 0, land_at, dt)
+                    else if far > 0.12: move_beast(edit it, w.wild, if far > 0.6 then norm(vec3(to.x, 0, to.z)) else s.ahead, min(far * 5, 12), land_at, dt)
+                    else: move_beast(edit it, w.wild, s.ahead, 0, land_at, dt)
+                    it.lifts = s.lifts
+                    it.lies = eased_in(0, 0.5, s.lies)
+                    it.body.grazes = it.body.grazes + clamp(0.45 * s.crouches - it.body.grazes, -5 * dt, 3 * dt)
+                    w.stray[i] = it
+
+# The nearest one becomes the one that is fought. It goes over with some room between, so that it does not change back and forth.
+define nearest_fight(edit w: Wildwood, h: Vec3):
+    edit best = distance(h, w.fight.at) - 8
+    edit nearest = -1
+    loop i, b in w.others:
+        far = distance(h, b.at)
+        if far < best:
+            best = far
+            nearest = i
+    if nearest >= 0: goes_over(edit w, nearest)
+
+define goes_over(edit w: Wildwood, i: number):
+    was = w.fight
+    w.fight = w.others[i]
+    w.others[i] = was
+    drops_guest(edit w.others[i])
+
+# Whether all those who stood at this place have fallen. False where nobody ever did.
+# no example: needs a graphics card - proven by games/darkwood
+public define fallen_at(w: Wildwood, at: Vec3) -> truth:
+    loop b in append(w.others, w.fight): if distance(b.at, at) < 1: return all_fallen(b)
+    false
+
+# All those who fight stand as they did when the world was new, and what a game has put there itself is gone.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_anew(edit w: Wildwood):
+    drops_guest(edit w.fight)
+    to_battle(edit w)
+    begins_anew(edit w.fight, land_at)
+    w.others = waylayers(w.fight)
+
+# Others have come to the place with this number in `wood_camps`.
+# no example: needs a graphics card - proven by games/darkwood
+public define sits_down(edit w: Wildwood, n: number):
+    to_battle(edit w)
+    clears_out(edit w, camps[n])
+    w.others = append(w.others, waylayers(w.fight)[n])
+
+# Nobody waits at this place any more.
+# no example: needs a graphics card - proven by games/darkwood
+public define clears_out(edit w: Wildwood, at: Vec3):
+    w.others = keep(w.others, (b: Battle) -> truth: distance(b.at, at) >= 1)
+
+# The battle in the glade, wherever one was before.
+define to_battle(edit w: Wildwood):
+    loop i, b in w.others: if distance(b.at, line_at()) < 1 and distance(w.fight.at, line_at()) >= 1: goes_over(edit w, i)
+
+# The wall of the town, with its gate where the path comes in. It stands higher behind the upper streets.
+define town_ring() -> Bulwark:
+    corners = loop i in 0 until 14:
+        a = (i - 0.5) / 14 * 6.2831853
+        collect vec3(town_middle.x + wall_round() * sin(a), town_high(0, if i > 3 and i < 11 then 30 else 0), town_middle.z - wall_round() * cos(a))
+    Bulwark{corners: corners, gate_at: gate, high: 7}
+
+# The wall stands just outside of the last yards.
+define wall_round() -> f32: town_round + 1.6
+
+# How far it is from the middle of the town, seen from above.
+define from_town(p: Vec3) -> f32: distance(vec3(p.x, 0, p.z), town_middle)
+
+define wall_bars() -> list of Bar: loop f in bulwark_feet(town_ring()): collect Bar{a: f.a, b: f.b, thick: f.thick, high: f.high}
+
+# Grass in a glade: high at the rim, and worn away where one goes.
+define meadow(g: Glade) -> Turf:
+    step: f32 = 1
+    across = to_whole(g.wide * 2.6)
+    low = vec2(g.at.x - across / 2, g.at.z - across / 2)
+    sods = loop n in 0 until across * across:
+        p = vec3(low.x + (n % across) * step, 0, low.y + (n // across) * step)
+        open = eased_in(0.05, 0.5, in_glade(p.x, p.z))
+        clump = noise(vec3(p.x * 0.23, 2, p.z * 0.23))
+        path = eased_in(1.9, 3.6, abs(off_path(p)))
+        dry = noise(vec3(p.x * 0.07, 9, p.z * 0.07))
+        collect Sod{ground: land_at(p), high: 0.46 * open * path * (0.45 + 0.9 * clump), paint: mix(vec3(0.125, 0.175, 0.06), vec3(0.32, 0.275, 0.13), clamp(dry * 1.5 - 0.35, 0, 1))}
+    turf(sods, across, step, low)
+
+# --- What is in the air ---
+
+# Leaves that let go, small flies in the sun, and crows on the path that take to the wing when somebody comes. `gone` says for each
+# place with crows how many seconds ago they rose, below 0 while they still sit there.
+type Aloft: leaf: Model, fly: Model, crow: Model, left: Model, right: Model, gone: list of f32
+
+leaves_there = 90
+flies_there = 110
+crows_together = 6
+
+# So far from each other along the path.
+crows_apart = 62.0
+
+define new_aloft() -> Aloft:
+    crow = lathe([vec2(0, -0.2), vec2(0.035, -0.17), vec2(0.066, -0.06), vec2(0.07, 0.03), vec2(0.045, 0.1), vec2(0.044, 0.14), vec2(0.03, 0.18), vec2(0.011, 0.2), vec2(0, 0.255)], 8)
+    # Its beak points along z.
+    body = place_mesh(crow, mat_place(vec3(0, 0, 0), quat_about(vec3(1, 0, 0), 1.5707963), vec3(1, 1, 1)))
+    Aloft{leaf: model(blade_of([vec3(0, 0, -0.03), vec3(0.016, 0.004, 0), vec3(0, 0, 0.034), vec3(-0.016, 0.004, 0)])), fly: model(blade_of([vec3(0, 0, -0.006), vec3(0.005, 0.003, 0), vec3(0, 0, 0.006), vec3(-0.005, 0.003, 0)])),
+        crow: model(body), left: model(wing_of(-1)), right: model(wing_of(1)), gone: loop _n in 0 until to_whole((0 - far_end - 60) / crows_apart): collect -1}
+
+# Four corners seen from both sides.
+define blade_of(p: list of Vec3) -> Mesh:
+    corners = loop side in [1.0, -1.0]:
+        loop q in p: collect Corner{at: q, facing: vec3(0, side, 0), on: vec2(0, 0)}
+    Mesh{corners: corners, faces: [Face{a: 0, b: 1, c: 2}, Face{a: 0, b: 2, c: 3}, Face{a: 4, b: 6, c: 5}, Face{a: 4, b: 7, c: 6}]}
+
+define wing_of(side: f32) -> Mesh:
+    rim = [vec3(0.03, 0.02, 0.08), vec3(0.2, 0.03, 0.1), vec3(0.44, 0.02, 0), vec3(0.36, 0.02, -0.1), vec3(0.18, 0.02, -0.11), vec3(0.03, 0.02, -0.09)]
+    edit m = new_mesh()
+    loop up in [1.0, -1.0]:
+        first = length(m.corners)
+        loop p in rim: m.corners = append(m.corners, Corner{at: vec3(p.x * side, p.y, p.z), facing: vec3(0, up, 0), on: vec2(0, 0)})
+        loop i in 1 until length(rim) - 1:
+            other = up * side > 0
+            m.faces = append(m.faces, Face{a: first as u32, b: (first + (if other then i else i + 1)) as u32, c: (first + (if other then i + 1 else i)) as u32})
+    m
+
+define crows_sit(n: number) -> Vec3: path_at(far_end + 45 + (n + 0.4 * dice(n, 71)) * crows_apart)
+
+# They rise when somebody is near, and have come back when nobody has been there for a while.
+define birds_on(edit a: Aloft, goers: list of Vec3, dt: f32):
+    loop n in 0 until length(a.gone):
+        near = least(loop p in goers: collect distance(p, crows_sit(n)))
+        if a.gone[n] < 0 and near < 13: a.gone[n] = 0
+        else if a.gone[n] > 20 and near > 90: a.gone[n] = -1
+        else if a.gone[n] >= 0: a.gone[n] += dt
+
+define least(all: list of f32) -> f32:
+    edit out: f32 = 100000
+    loop x in all: out = min(out, x)
+    out
+
+define crows_seen(a: Aloft, eye: Vec3, time: f32) -> list of Copies:
+    edit bodies: list of Copy = []
+    edit lefts: list of Copy = []
+    edit rights: list of Copy = []
+    black = vec3(0.022, 0.023, 0.03)
+    size = vec3(1.25, 1.25, 1.25)
+    loop n, gone in a.gone:
+        at = crows_sit(n)
+        if gone > 9 or distance(at, eye) > 130: continue
+        loop i in 0 until crows_together:
+            k = n * 31 + i
+            sits = on_land(add(at, vec3((dice(k, 72) - 0.5) * 3.6, 0, (dice(k, 73) - 0.5) * 6)))
+            # One after the other lets go of the ground, each its own way, and all of them away over the trees.
+            t = max(gone - 0.55 * dice(k, 74), 0)
+            turned = dice(k, 75) * 6.2831853
+            if t <= 0:
+                pecks = eased_in(0.35, 0.8, sin(time * (0.9 + dice(k, 76)) + k * 1.9)) * (0.75 + 0.25 * sin(time * 9 + k))
+                q = quat_times(quat_about(vec3(0, 1, 0), turned), quat_about(vec3(1, 0, 0), 0.75 * pecks - 0.3))
+                it = Copy{at: add(sits, vec3(0, 0.13, 0)), turned: q, size: size, paint: black}
+                bodies = append(bodies, it)
+                # The wings lie along its sides.
+                lefts = append(lefts, Copy{..it, turned: quat_times(q, quat_times(quat_about(vec3(0, 1, 0), -1.35), quat_about(vec3(0, 0, 1), 0.5))), size: scale(size, 0.62)})
+                rights = append(rights, Copy{..it, turned: quat_times(q, quat_times(quat_about(vec3(0, 1, 0), 1.35), quat_about(vec3(0, 0, 1), -0.5))), size: scale(size, 0.62)})
+            else:
+                aside: f32 = if dice(k, 77) < 0.5 then -1 else 1
+                heads = 0.35 * aside + aside * 0.13 * t
+                way = path_way(at.z)
+                ahead = turn(quat_about(vec3(0, 1, 0), heads), way)
+                flown = 9 * (t - 0.8 * (1 - exp(0 - t / 0.8)))
+                p = add(add(sits, scale(ahead, flown)), vec3(0, 0.13 + 2.5 * t + 0.3 * t * t * eased_in(0, 1, t) - 0.1 * sin(t * 5 + k), 0))
+                q = quat_times(quat_about(vec3(0, 1, 0), atan2(ahead.x, ahead.z)), quat_times(quat_about(vec3(1, 0, 0), -0.5), quat_about(vec3(0, 0, 1), 0 - aside * 0.3)))
+                beats = 0.15 + 0.85 * sin(t * (27 - min(t, 3) * 3) + k)
+                it = Copy{at: p, turned: q, size: size, paint: black}
+                bodies = append(bodies, it)
+                lefts = append(lefts, Copy{..it, turned: quat_times(q, quat_about(vec3(0, 0, 1), 0 - beats))})
+                rights = append(rights, Copy{..it, turned: quat_times(q, quat_about(vec3(0, 0, 1), beats))})
+    if length(bodies) is 0: return []
+    feather = matte
+    [copies(a.crow, data(bodies), feather), copies(a.left, data(lefts), feather), copies(a.right, data(rights), feather)]
+
+# A place of its own in a square `wide` metres across that goes with the eye, so that there is always as much round it.
+define in_reach(k: number, eye: f32, wide: f32, salt: number) -> f32:
+    x = dice(k, salt) * wide
+    x + floor((eye - x) / wide + 0.5) * wide
+
+define leaves_and_flies(a: Aloft, eye: Vec3, time: f32) -> list of Copies:
+    leaves = loop k in 0 until leaves_there:
+        falls = 11 + 8 * dice(k, 81)
+        t = time / falls + dice(k, 82)
+        part = t - floor(t)
+        round = to_whole(floor(t)) * 97 + k
+        x = in_reach(round, eye.x, 34, 83)
+        z = in_reach(round, eye.z, 34, 84)
+        sway = time * (1.1 + dice(k, 85)) + k
+        p = vec3(x + sin(sway) * 0.55 + part * 3, 0, z + cos(sway * 0.8) * 0.45 + part * 1.4)
+        size = 0.75 + 0.7 * dice(k, 86)
+        turned = quat_times(quat_about(vec3(0, 1, 0), sway * 0.9 + k), quat_about(vec3(1, 0, 0), sin(sway * 1.7) * 1.1))
+        collect Copy{at: vec3(p.x, land_at(p) + 0.02 + 8.5 * (1 - part), p.z), turned: turned, size: vec3(size, size, size), paint: mix(vec3(0.34, 0.23, 0.06), vec3(0.24, 0.13, 0.05), dice(k, 87))}
+    flies = loop k in 0 until flies_there:
+        # They hang in swarms, and each goes round in its own.
+        swarm = k // 11
+        x = in_reach(swarm, eye.x, 26, 91)
+        z = in_reach(swarm, eye.z, 26, 92)
+        t = time * (1.6 + 1.5 * dice(k, 93)) + k * 2.4
+        p = vec3(x + sin(t) * (0.2 + 0.5 * dice(k, 94)) + 0.12 * sin(t * 4.3), 0, z + cos(t * 1.13) * (0.2 + 0.5 * dice(k, 95)) + 0.1 * cos(t * 3.7))
+        collect copy(vec3(p.x, land_at(p) + 1.1 + 0.8 * dice(swarm, 96) + 0.35 * sin(t * 0.7 + k), p.z), vec3(1, 1, 1), vec3(0.85, 0.78, 0.6))
+    [Copies{..copies(a.leaf, data(leaves), matte), shade: false}, Copies{..copies(a.fly, data(flies), matte), shade: false}]
+
+# --- What happens ---
+
+define shot_at(t: f32) -> number:
+    loop i, s in film_shots: if t < s.ends: return i
+    0
+
+# What stands ready when a shot begins.
+define begins_shot(edit w: Wildwood, n: number):
+    w.shot = n
+    name = film_shots[n].name
+    if name is "ride": saddles_at(edit w, -520)
+    if name is "look out": saddles_at(edit w, look_out - 6)
+    if name is "deer": beasts_come(edit w)
+    # In the film the battle is at its worst, and stays so.
+    if n >= 2 and n < 6: to_battle(edit w)
+    if n is 2 or n > 2 and n < 6 and not w.fight.rages: begins_anew(edit w.fight, land_at, rages: true)
+
+define beasts_come(edit w: Wildwood):
+    g = glades()[0]
+    w.herd = loop i in 0 until 15:
+        a = i * 2.4
+        r = 2.2 + 9.5 * sqrt(dice(i, 31))
+        at = on_land(add(g.at, vec3(cos(a) * r, 0, sin(a) * r)))
+        b = dice(i, 32) * 6.283
+        collect new_beast(w.wild, if i % 5 is 0 then stag else hind, at, vec3(sin(b), 0, cos(b)), i)
+    w.pack = loop i in 0 until 7:
+        at = on_land(add(g.at, vec3(-27 - 3 * dice(i, 33), 0, -9 + i * 3.1)))
+        collect new_beast(w.wild, wolf, at, vec3(1, 0, 0), i)
+
+define saddles_at(edit w: Wildwood, z: f32):
+    w.mount = new_mount(on_land(path_at(z)), path_way(z))
+    w.rider = Rider{..gets_on(rest_pose(vec3(0, 1, 0))), doing: RiderDoing.sits, since: 0}
+    loop _i in 0 until 3: rides(edit w, path_way(z), 0, 0.0166667)
+
+define rides(edit w: Wildwood, way: Vec3, fast: f32, dt: f32, stops = false):
+    from = w.mount.horse.at
+    faced = w.mount.horse.ahead
+    stood = w.mount.horse.legs
+    mount_goes(edit w.mount, way, fast, land_at, dt)
+    if stops: holds_back(edit w, from, faced, dt)
+    loop i, l in w.mount.horse.legs:
+        over = brook_over(l.hoof)
+        if l.down and not stood[i].down and over > 0.03:
+            speed = w.mount.horse.speed
+            along = scale(w.mount.horse.ahead, speed)
+            water_splash(edit w.fx, add(l.hoof, vec3(0, over, 0)), 0.15 + 0.07 * speed, along)
+        if l.down and not stood[i].down and length(w.treads) < 12: w.treads = append(w.treads, WoodTread{at: l.hoof, on: wood_underfoot(l.hoof), hard: clamp(0.5 + w.mount.horse.speed * 0.12, 0.5, 2)})
+    w.pose = rides_on(edit w.rider, w.build, back_of(w.mount, land_at), dt)
+
+# Who pushes barrels and boxes before them: who plays, first, the horse, and the people round them.
+define who_passes(w: Wildwood) -> list of Passer:
+    h = w.mount.horse
+    horse = loop i, part in [0.65, -0.55]: collect Passer{key: 1 + i, at: on_land(add(h.at, scale(h.ahead, part))), room: 0.36, high: 1.9}
+    me = if w.afoot is none then horse else [Passer{key: 0, at: walker_at(w), room: 0.34, high: 1.8}] + horse
+    people = loop i, o in w.walks.all where o.state is not 2 and distance(o.at, me[0].at) < 6: collect Passer{key: 10 + i, at: o.at, room: 0.24, high: 1.6}
+    me + people
+
+# Grass and leaves give way for the deer, the wolves, the horse, and who is on foot.
+define treads(edit w: Wildwood, dt: f32):
+    tracks_on(edit w.tracks, dt)
+    birds_on(edit w.aloft, if w.afoot is none then [w.mount.horse.at] else [w.mount.horse.at, walker_at(w)], dt)
+    if from_town(w.mount.horse.at) < town_round + 10 or w.afoot is not none and from_town(walker_at(w)) < town_round + 10: jostles(edit w.loose, who_passes(w), high_at, (at: Vec3) -> list of Body: stands_firm(w, at), dt)
+    if what_is_near(w).deer:
+        loop i, b in w.herd + w.pack: goes_by(edit w.tracks, 10 + i, on_land(beast_at(w.wild, b)), 0.3, 1.1)
+    h = w.mount.horse
+    goes_by(edit w.tracks, 1, on_land(add(h.at, scale(h.ahead, 0.35))), 0.55, 2.3)
+    choose w.afoot:
+        some(one) then goes_by(edit w.tracks, 0, on_land(one.at), 0.32, 1.8)
+        none then _ = 0
+
+# A step on, `dt` seconds. After the last shot comes the first.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_on(edit w: Wildwood, dt: f32):
+    w.time += dt
+    if w.time >= wildwood_long: w.time -= wildwood_long
+    treads(edit w, dt)
+    n = shot_at(w.time)
+    if n is not w.shot: begins_shot(edit w, n)
+    name = film_shots[n].name
+    since = w.time - film_shots[n].begins
+    if name is "ride":
+        p = w.mount.horse.at
+        to = path_at(p.z + 7)
+        rides(edit w, norm(vec3(to.x - p.x, 0, to.z - p.z)), 7.8, dt)
+    else if name is "look out":
+        p = w.mount.horse.at
+        rides(edit w, path_way(p.z), if p.z < look_out then 1.6 else 0, dt)
+    else if name is "deer": hunts(edit w, since, dt)
+    # They fight whether one is there or not, so the battle is well on when one comes.
+    if name is not "ride" and name is not "deer" and name is not "town": fight_on(edit w.fight, land_at, dt)
+    if name is "town": town_lives(edit w, dt)
+
+define town_lives(edit w: Wildwood, dt: f32):
+    # They make room for all of the horse, from its breast to its tail.
+    h = w.mount.horse
+    edit guests = loop part in [0.9, 0.0, -0.9]: collect Guest{at: add(h.at, scale(h.ahead, part)), ahead: h.ahead, wide: 0.85, eyes: 2.5}
+    # A horse that comes is heard, and they step aside before it is there.
+    if h.speed > 1: guests = guests + (loop far in [0.35, 0.7]: collect Guest{at: add(h.at, scale(h.ahead, 1.2 + h.speed * far)), ahead: h.ahead, wide: 0.9, eyes: 2.5})
+    choose w.afoot:
+        some(one) then guests = append(guests, Guest{at: one.at, ahead: norm(vec3(one.eye.at.x - one.eye.from.x, 0, one.eye.at.z - one.eye.from.z)), wide: 0.45, armed: one.armed})
+        none then _ = 0
+    w.works.guests = guests
+    stroll(edit w.walks, dt)
+    at_work(edit w.walks, edit w.works, dt)
+    keep_company(edit w.company, w.walks, edit w.works, dt, what_is_near(w).hour)
+    go_about(edit w.people, w.walks, w.works, dt, wildwood_eye(w).from, some(w.company))
+
+# Straight to `at` seconds into the film. A battle has gone on since it was first seen, so it is gone through from there.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_to(edit w: Wildwood, at: f32):
+    n = shot_at(at)
+    w.reins = none
+    w.afoot = none
+    fights = at >= film_shots[2].begins and at < film_shots[6].begins
+    w.time = film_shots[if fights then 2 else n].begins
+    begins_shot(edit w, if fights then 2 else n)
+    loop:
+        if w.time + 0.0166667 > at: break
+        wildwood_on(edit w, 0.0166667)
+
+# --- To ride oneself ---
+
+# As near as this the deer, the battle and the town are awake.
+deer_wake = 130.0
+battle_wakes = 150.0
+town_wakes = 130.0
+
+# How one looks when one sits up there: along the path, or to the battle or the deer where they are close.
+public define reins_at(z: f32) -> WoodReins:
+    example reins_at(-20).turned is 0
+    edit way = path_way(z)
+    loop p in [line_at(), glades()[0].at]:
+        to = sub(p, path_at(z))
+        if to.x * to.x + to.z * to.z < 2500: way = to
+    WoodReins{turned: atan2(way.x, way.z)}
+
+# Into the saddle on the path, so far along it: -520 is up in the wood and 0 in the town.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_ride(edit w: Wildwood, z: f32):
+    saddles_at(edit w, z)
+    w.afoot = none
+    if w.fight.rages:
+        to_battle(edit w)
+        begins_anew(edit w.fight, land_at)
+    w.leaves = false
+    w.glides = 0
+    w.reins = some(reins_at(z))
+    w.hunted = 0
+    beasts_come(edit w)
+
+# A step on, `dt` seconds, where one rides as one wants. The hour goes with the way: it is evening when one comes to the town.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_rides(edit w: Wildwood, held: WoodReins, dt: f32):
+    # Who is on the way up or down does not ride, and one gets off a horse that stands.
+    reins = if w.leaves or w.rider.doing is not sits then WoodReins{..held, go: vec2(0, 0)} else held
+    if w.leaves and w.rider.doing is sits and w.mount.horse.speed < 0.3: w.rider = gets_off(w.rider, w.build, back_of(w.mount, land_at))
+    w.reins = some(reins)
+    w.time += dt
+    w.glides = max(w.glides - dt, 0)
+    h = w.mount.horse.at
+    ahead = vec3(sin(reins.turned), 0, cos(reins.turned))
+    wants = add(scale(ahead, reins.go.y), scale(vec3(0 - ahead.z, 0, ahead.x), reins.go.x))
+    much = min(magnitude(wants), 1)
+    way = if much > 0.1 then way_round(w, norm(wants)) else none
+    choose way:
+        some(it) then rides(edit w, it, much * (if reins.fast then 10.5 else 4.2), dt, true)
+        none then:
+            # It does not run on into what it stopped for.
+            if much > 0.1: w.mount.horse.speed = min(w.mount.horse.speed, 0.6)
+            rides(edit w, w.mount.horse.ahead, 0, dt, true)
+    lives_round(edit w, h, dt)
+
+# What goes on round one who is at `h`.
+define lives_round(edit w: Wildwood, h: Vec3, dt: f32):
+    treads(edit w, dt)
+    glade = distance(h, glades()[0].at)
+    if glade < deer_wake:
+        # They hear the horse, and the wolves were there already.
+        if glade < 30 or w.hunted > 0: w.hunted += dt
+        # The deer cost more than a whole battle does: far off they too are reckoned at every second step.
+        w.deer_wait += dt
+        if glade < deer_half_from or w.deer_wait >= dt * 1.5:
+            hunts(edit w, w.hunted, w.deer_wait)
+            w.deer_wait = 0
+    else if w.hunted > 0:
+        w.hunted = 0
+        beasts_come(edit w)
+    nearest_fight(edit w, h)
+    if distance(h, w.fight.at) < battle_wakes: fight_on(edit w.fight, land_at, dt)
+    loop i in 0 until length(w.others): if distance(h, w.others[i].at) < battle_wakes: far_fight_on(edit w.others[i], h, dt)
+    strays(edit w, h, dt)
+    if from_town(h) < town_wakes: town_lives(edit w, dt)
+
+# A fight that nobody plays in, so far off, is reckoned at every second step and goes two on: what is left out is less than a point in the picture.
+half_steps_from = 60.0
+deer_half_from = 35.0
+
+define far_fight_on(edit b: Battle, h: Vec3, dt: f32):
+    b.waits += dt
+    if distance(h, b.at) > half_steps_from and b.waits < dt * 1.5: return
+    fight_on(edit b, land_at, b.waits)
+    b.waits = 0
+
+# --- To go there on foot ---
+
+# The land, for who walks on it.
+public define wood_ground(p: Vec3) -> f32:
+    example wood_ground(vec3(0, 0, -520)) is wood_ground(vec3(0, 9, -520))
+    land_at(p)
+
+# Places that stay where they are when the rest is made over, for what a game puts there: on the ground.
+# `bell ringer` is at the edge of the square, in the lee of the stairs up to the hall, `trader` is one of those who sell at the first stall in the east, and `board` where the street comes into the square.
+public define wood_place(name: text) -> Vec3:
+    example wood_place("bell ringer").y is 0
+    if name is "trader": return on_land(vec3(13.4, 0, -9.8))
+    if name is "board": return on_land(vec3(8, 0, -13.2))
+    if name is not "bell ringer": _ = stop_with("there is no place called `{name}` in `wildwood`")
+    on_land(vec3(-5.2, 0, 11.4))
+
+# What one treads on there, by the names of `material_of` in `sound`.
+public define wood_underfoot(p: Vec3) -> text:
+    example wood_underfoot(vec3(1, 0, -20)) is "stone"
+    if from_town(p) < town_round: return if is_paved(p.x, p.z) then "stone" else "earth"
+    if brook_over(p) > 0.03: return "water"
+    if abs(off_path(p)) < 2: return "earth"
+    if in_glade(p.x, p.z) > 0.4 then "grass" else "leaves"
+
+# On one's feet beside the path, so far along it, with the horse left a little way off. It answers with where that is.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_stand(edit w: Wildwood, z: f32, off: f32 = 0) -> Vec3:
+    wildwood_ride(edit w, z - 7)
+    at = beside_path(z, off)
+    w.afoot = some(WoodWalker{at: at, eye: wildwood_eye(w)})
+    at
+
+# A step on, `dt` seconds, round one who goes on foot. The horse stands and waits.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_walks(edit w: Wildwood, one: WoodWalker, dt: f32):
+    w.afoot = some(one)
+    w.time += dt
+    w.glides = max(w.glides - dt, 0)
+    rides(edit w, w.mount.horse.ahead, 0, dt)
+    lives_round(edit w, one.at, dt)
+
+# It wants to get off: the horse stops first. `wildwood_is_down` says when it stands on the ground, and then the game goes on with it on foot.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_gets_off(edit w: Wildwood): w.leaves = true
+
+# It stays up after all, when it has not begun to climb down.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_stays(edit w: Wildwood): if w.rider.doing is not gets_down: w.leaves = false
+
+# Whether it sits in the saddle, and is not on the way up or down.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_sits(w: Wildwood) -> truth: w.afoot is none and w.rider.doing is sits
+
+# Where the hands and the feet of who rides are. Nobody has the reins and the stirrups before it has come up.
+define reins_held(w: Wildwood) -> list of Vec3:
+    if not wildwood_sits(w): return []
+    if w.own_rider: return w.holds
+    j = joints_of(w.build, w.pose)
+    [j.wrist_left, j.wrist_right]
+
+define stirrups_trod(w: Wildwood) -> list of Vec3:
+    if not wildwood_sits(w): return []
+    j = joints_of(w.build, w.pose)
+    under = (ankle: Vec3, foot: Quat) -> Vec3: add(ankle, turn(foot, vec3(0, -0.105, 0.10)))
+    [under(j.ankle_left, w.pose.leg_left.tip), under(j.ankle_right, w.pose.leg_right.tip)]
+
+# Whether who got off has come all the way down.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_is_down(w: Wildwood) -> truth: w.leaves and w.afoot is none and is_down(w.rider)
+
+# Where one stands on the ground beside the saddle.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_beside(w: Wildwood) -> Vec3: beside_horse(back_of(w.mount, land_at))
+
+# Whether somebody sits in the saddle now, or is on the way up or down, and is near enough to be seen.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_shows_rider(w: Wildwood) -> truth: w.afoot is none and what_is_near(w).rider
+
+# On foot from where one got off, with the horse left as it stands.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_steps_off(edit w: Wildwood, at: Vec3):
+    glides_from(edit w)
+    w.leaves = false
+    w.afoot = some(WoodWalker{at: at, eye: w.seen_from})
+
+# Up in the saddle again: who stands there, held as `stands`, gets on.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_gets_on(edit w: Wildwood, stands: Pose, turned: f32):
+    glides_from(edit w)
+    w.leaves = false
+    w.afoot = none
+    w.reins = some(WoodReins{turned: turned})
+    w.rider = gets_on(stands)
+
+# The eye goes softly from where it is to where it is to be.
+define glides_from(edit w: Wildwood):
+    w.seen_from = wildwood_eye(w)
+    w.glides = glide_long
+
+glide_long = 0.8
+
+# Which way to go from `at` to where one gets on, and how far it is there: round the horse, and not under it.
+# no example: needs a graphics card - proven by games/darkwood
+public define way_to_saddle(w: Wildwood, at: Vec3) -> Vec3:
+    h = w.mount.horse
+    side = wildwood_beside(w)
+    left = norm(vec3(side.x - h.at.x, 0, side.z - h.at.z))
+    off = sub(at, h.at)
+    along = dot(off, h.ahead)
+    # From the other side one goes round its breast or round its tail, whichever is nearer.
+    end: f32 = if along > 0 then 1.9 else -1.9
+    goal = if dot(off, left) > 0.4 then side else add(add(h.at, scale(h.ahead, end)), scale(left, if abs(along) > 1.5 then 1.0 else -1.0))
+    vec3(goal.x - at.x, 0, goal.z - at.z)
+
+# How far whoever goes on foot at `p` has to move to be out of the people and animals there. They make room too, as well as they can.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_room(w: Wildwood, p: Vec3) -> Vec3:
+    edit by = vec3(0, 0, 0)
+    loop o in w.walks.all: if o.state is not 2 and abs(o.at.y - p.y) < 1.5: by = add(by, out_of(p, o.at, 0.48))
+    loop b in w.herd + w.pack:
+        at = beast_at(w.wild, b)
+        loop part in [-0.35, 0.35]: by = add(by, out_of(p, add(at, scale(b.body.ahead, part)), 0.6))
+    by
+
+define out_of(p: Vec3, at: Vec3, room: f32) -> Vec3:
+    x = p.x - at.x
+    z = p.z - at.z
+    far = sqrt(x * x + z * z)
+    if far >= room or far < 0.001 then vec3(0, 0, 0) else vec3(x / far * (room - far), 0, z / far * (room - far))
+
+# What stands firm round `p`, for `things_under` in `adventure`: the stems, the walls and stalls of the town, and the horse.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_firm(w: Wildwood, p: Vec3) -> list of Body:
+    h = w.mount.horse.at
+    horse = fixed(box(vec3(0.6, 1.7, 2.1)), add(h, vec3(0, 0.95, 0)))
+    ahead = w.mount.horse.ahead
+    append(stands_firm(w, p), Body{..horse, turned: quat_about(vec3(0, 1, 0), atan2(ahead.x, ahead.z))})
+
+define stands_firm(w: Wildwood, p: Vec3) -> list of Body:
+    stems = loop at in stems_round(w.wood, p, 14): collect fixed(capsule(0.3, 5), add(at, vec3(0, 2.4, 0)))
+    stands = loop q in w.bars where clear_of([q], p) < 14: collect firm_bar(q)
+    stems + stands + walls_round(w, p, 11)
+
+# A rock as a ball, and a rail, a post or a trunk as a long box.
+define firm_bar(q: Bar) -> Body:
+    way = sub(q.b, q.a)
+    long = magnitude(way)
+    if long < 0.01 and q.high < 2: return fixed(ball(q.thick), q.a)
+    if long < 0.01: return fixed(box(vec3(q.thick * 1.8, q.high, q.thick * 1.8)), add(q.a, vec3(0, q.high / 2, 0)))
+    # A fence is as high as its upper rail, and a trunk lies where it lies.
+    lifts = if q.high > 2 or q.thick < 0.1 then q.high / 2 else 0
+    flat = quat_about(vec3(0, 1, 0), atan2(way.x, way.z))
+    slope = quat_about(vec3(1, 0, 0), 0 - atan2(way.y, sqrt(way.x * way.x + way.z * way.z)))
+    Body{..fixed(box(vec3(q.thick * 2, q.high, long)), add(mix(q.a, q.b, 0.5), vec3(0, lifts, 0))), turned: quat_times(flat, slope)}
+
+# Rows of taken squares of the town's floor as boxes.
+define walls_round(w: Wildwood, p: Vec3, far: f32) -> list of Body:
+    f = w.walks.floor
+    edit out: list of Body = []
+    if p.x < f.low.x - far or p.z < f.low.z - far or p.x > f.low.x + f.across * f.cell + far or p.z > f.low.z + f.deep * f.cell + far: return out
+    from_i = clamp(to_whole(floor((p.x - far - f.low.x) / f.cell)), 0, f.across)
+    to_i = clamp(to_whole(floor((p.x + far - f.low.x) / f.cell)), 0, f.across)
+    loop k in clamp(to_whole(floor((p.z - far - f.low.z) / f.cell)), 0, f.deep) until clamp(to_whole(floor((p.z + far - f.low.z) / f.cell)), 0, f.deep):
+        edit begins = -1
+        loop i in from_i to to_i:
+            taken = i < to_i and f.heights[k * f.across + i] <= no_floor and from_town(vec3(f.low.x + (i + 0.5) * f.cell, 0, f.low.z + (k + 0.5) * f.cell)) < floor_ends()
+            if taken and begins < 0: begins = i
+            if not taken and begins >= 0:
+                long = (i - begins) * f.cell
+                at = vec3(f.low.x + begins * f.cell + long / 2, 0, f.low.z + (k + 0.5) * f.cell)
+                # By the terrace from the lower ground to over the upper.
+                a = land_at(sub(at, vec3(0, 0, 1)))
+                b = land_at(add(at, vec3(0, 0, 1)))
+                high = abs(b - a) + 3
+                out = append(out, fixed(box(vec3(long, high, f.cell)), vec3(at.x, min(a, b) + high / 2, at.z)))
+                begins = -1
+    out
+
+# The way nearest to `way` that is free. A horse goes round a tree by itself.
+define way_round(w: Wildwood, way: Vec3) -> maybe Vec3:
+    close = bars_by(w, w.mount.horse.at)
+    loop side in [0.0, 0.35, -0.35, 0.7, -0.7, 1.1, -1.1, 1.5, -1.5]:
+        to = turn(quat_about(vec3(0, 1, 0), side), way)
+        if is_free(w, to, close): return some(to)
+    none
+
+# What stands so close to `at` that one can get to it at once.
+define bars_by(w: Wildwood, at: Vec3) -> list of Bar:
+    stems = loop p in stems_round(w.wood, at, 7): collect Bar{a: p, b: p, thick: 0.3}
+    keep(w.bars, (q: Bar) -> truth: bar_near([q], at, 7)) + stems
+
+define is_free(w: Wildwood, way: Vec3, close: list of Bar) -> truth:
+    h = w.mount.horse.at
+    # As far ahead as it needs to turn or stop.
+    far = 1.6 + w.mount.horse.speed * 0.28
+    loop part in [0.5, 1.0]:
+        p = add(h, scale(way, far * part))
+        if fighter_near(w.fight, p, 0.7): return false
+        # Not up a cliff, and not over the edge of the world.
+        if land_at(p) - land_at(h) > 1.1 * far * part or p.z < -590 or p.z > 90 or abs(off_path(p)) > 130: return false
+    # A wall is thin, so the way is gone along in small steps.
+    loop n in 1 to to_whole(far / 0.3):
+        p = add(h, scale(way, n * 0.3))
+        if in_house(w, p) or bar_near(close, p, 0.4): return false
+    # People step aside and are pushed aside, and animals run. Who can not get away is not ridden down.
+    breast = add(h, scale(way, 1.25))
+    not somebody_near(w, breast, 0.35) and not beast_near(w, breast, 0.6, -1)
+
+define somebody_near(w: Wildwood, p: Vec3, room: f32) -> truth:
+    loop o in w.walks.all:
+        x = o.at.x - p.x
+        z = o.at.z - p.z
+        if o.state is not 2 and x * x + z * z < room * room: return true
+    false
+
+# Whether another animal than number `but` is there. The wolves are counted after the deer.
+define beast_near(w: Wildwood, p: Vec3, room: f32, but: number) -> truth:
+    loop i, b in w.herd + w.pack:
+        at = beast_at(w.wild, b)
+        x = at.x - p.x
+        z = at.z - p.z
+        if i is not but and x * x + z * z < room * room: return true
+    false
+
+# In a gallop it turns in a wide bow, and comes where nobody asked it to go, and when it turns its hind part swings. Then it
+# slides along what stands there, or steps aside, or does not move and does not turn.
+define holds_back(edit w: Wildwood, from: Vec3, faced: Vec3, dt: f32):
+    to = w.mount.horse.at
+    ahead = w.mount.horse.ahead
+    close = bars_by(w, to)
+    if room_at(w, to, ahead, close) >= 0: return
+    before = room_at(w, from, faced, close)
+    w.mount.horse.speed = min(w.mount.horse.speed, 1.5)
+    edit tries = if abs(to.x - from.x) > abs(to.z - from.z) then [vec3(to.x, to.y, from.z), vec3(from.x, to.y, to.z)] else [vec3(from.x, to.y, to.z), vec3(to.x, to.y, from.z)]
+    loop n in 0 until 16: tries = append(tries, add(from, vec3(1.8 * dt * cos(n * 0.3926991), 0, 1.8 * dt * sin(n * 0.3926991))))
+    loop p in tries:
+        now = room_at(w, p, ahead, close)
+        if now >= 0 or now > before + 0.001:
+            w.mount.horse.at = p
+            return
+    w.mount.horse.at = from
+    w.mount.horse.ahead = faced
+
+# How much room it has where it stands at `at`: below 0 its breast, its middle or its hind part is in something.
+define room_at(w: Wildwood, at: Vec3, ahead: Vec3, close: list of Bar) -> f32:
+    breast = add(at, scale(ahead, 0.95))
+    behind = sub(at, scale(ahead, 0.9))
+    if in_house(w, breast) or in_house(w, at) or somebody_near(w, breast, 0.35) or beast_near(w, breast, 0.5, -1) or fighter_near(w.fight, breast, 0.3): return -1
+    min(min(clear_of(close, breast), clear_of(close, at)), clear_of(close, behind)) - 0.2
+
+# How far `p` is from the horse, from its breast to its tail, seen from above, and which way is out from it.
+define off_horse(w: Wildwood, p: Vec3) -> (f32, Vec3):
+    (off, out) = off_mount(w, p)
+    # Who goes on foot is as good as a horse to them, but smaller.
+    choose w.afoot:
+        some(one) then:
+            to = vec3(p.x - one.at.x, 0, p.z - one.at.z)
+            far = magnitude(to)
+            if far + 0.2 < off and far > 0.01: return (far + 0.2, scale(to, 1 / far))
+        none then _ = 0
+    (off, out)
+
+define off_mount(w: Wildwood, p: Vec3) -> (f32, Vec3):
+    h = w.mount.horse
+    off = vec3(p.x - h.at.x, 0, p.z - h.at.z)
+    along = clamp(dot(off, h.ahead), -1.1, 1.1)
+    out = sub(off, scale(vec3(h.ahead.x, 0, h.ahead.z), along))
+    far = magnitude(out)
+    (far, if far > 0.01 then scale(out, 1 / far) else vec3(h.ahead.z, 0, 0 - h.ahead.x))
+
+# The way that an animal takes when it wants `way`: round trees, rocks and fences, and round the horse.
+define beast_way(w: Wildwood, at: Vec3, way: Vec3, fast: f32) -> Vec3:
+    if fast < 0.1: return way
+    close = bars_by(w, at)
+    far = 1.2 + fast * 0.25
+    loop side in [0.0, 0.3, -0.3, 0.6, -0.6, 1.0, -1.0, 1.5, -1.5, 2.2, -2.2]:
+        to = turn(quat_about(vec3(0, 1, 0), side), way)
+        edit free = true
+        loop part in [0.35, 0.7, 1.0]:
+            p = add(at, scale(to, far * part))
+            (off, _out) = off_horse(w, p)
+            if off < 0.9 or bar_near(close, p, 0.35): free = false
+        if free: return to
+    way
+
+# Nobody runs through the horse, or through another.
+define keeps_apart(edit w: Wildwood, dt: f32):
+    many = length(w.herd)
+    loop i in 0 until many + length(w.pack):
+        edit b = if i < many then w.herd[i] else w.pack[i - many]
+        at = beast_at(w.wild, b)
+        (off, out) = off_horse(w, at)
+        edit by = if off < 0.8 then scale(out, min(0.8 - off, 4 * dt)) else vec3(0, 0, 0)
+        loop k, o in w.herd + w.pack:
+            if k is i: continue
+            to = beast_at(w.wild, o)
+            x = at.x - to.x
+            z = at.z - to.z
+            far = sqrt(x * x + z * z)
+            if far < 0.9 and far > 0.01: by = add(by, scale(vec3(x / far, 0, z / far), min((0.9 - far) * 0.5, 2 * dt)))
+        if by.x is 0 and by.z is 0: continue
+        nudge_beast(edit b, w.wild, by)
+        if i < many: w.herd[i] = b
+        else: w.pack[i - many] = b
+
+# Whether a house, a wall or a stall of the town stands there.
+# no example: needs a graphics card - proven by tools/wilds/hits.or
+public define in_house(w: Wildwood, p: Vec3) -> truth:
+    # Its floor ends by the wall, and that is one of the bars.
+    if from_town(p) > floor_ends(): return false
+    f = w.walks.floor
+    i = to_whole(floor((p.x - f.low.x) / f.cell))
+    k = to_whole(floor((p.z - f.low.z) / f.cell))
+    i >= 0 and k >= 0 and i < f.across and k < f.deep and f.heights[k * f.across + i] <= no_floor
+
+# Where people go is measured to here.
+define floor_ends() -> f32: town_round - 3.5
+
+define walker_at(w: Wildwood) -> Vec3:
+    choose w.afoot:
+        some(one) then one.at
+        none then w.mount.horse.at
+
+define high_at(x: f32, z: f32) -> f32: land_at(vec3(x, 0, z))
+
+# From behind and above the horse, never under the ground.
+define eye_behind(w: Wildwood, reins: WoodReins) -> Eye:
+    h = w.mount.horse.at
+    # In a gallop it sinks towards the saddle, sees wider and is thrown a little by each stride, so that the speed is felt.
+    runs = eased_in(5.5, 12.5, w.mount.horse.speed)
+    stride = w.mount.horse.beat * 6.2831853
+    thrown = runs * (0.032 * sin(stride) + 0.014 * sin(stride * 2 + 0.8))
+    on = add(h, vec3(0, 2.15 - 0.5 * runs + thrown, 0))
+    level = cos(reins.tilt)
+    back = vec3(0 - sin(reins.turned) * level, sin(reins.tilt), 0 - cos(reins.turned) * level)
+    # As near as the first stem or wall there is in between.
+    tall = loop q in w.bars where q.high > 1.5 and bar_near([q], h, 7): collect q
+    edit far: f32 = 5.6
+    loop n in 4 to 22:
+        p = add(on, scale(back, n * 0.25))
+        if stem_near(w.wood, p, 0.6) or in_house(w, p) or any(tall, (q: Bar) -> truth: p.y < q.a.y + q.high + 0.3 and bar_near([q], p, 0.35)):
+            far = max(n * 0.25 - 0.4, 0.8)
+            break
+    p = add(on, scale(back, far))
+    Eye{..eye_at(vec3(p.x, max(p.y, land_at(p) + 0.5), p.z), add(on, scale(back, -4)), 0.92 + 0.13 * runs), lean: runs * 0.0045 * sin(stride * 0.5)}
+
+startles = 5.2
+
+# How near a horse or somebody on foot comes before a deer lifts its head, and before it runs. A gallop is heard twice as far.
+deer_hears = 30.0
+deer_flees = 13.0
+wolf_shuns = 9.0
+# Wolves go round who comes slowly, so far away, when it is this near.
+wolf_ring = 9.0
+wolf_minds = 25.0
+# So long a hunt lasts. Then the deer are away and graze, and the wolves turn back and smell who else is about.
+hunt_lasts = 6.0
+wolf_smells = 110.0
+
+# Who one is to the animals: where, where to in half a second, and how much is heard of it. In the film nobody is there.
+type Comer: at: Vec3, soon: Vec3, loud: f32
+
+define who_comes(w: Wildwood) -> maybe Comer:
+    choose w.afoot:
+        some(one) then some(Comer{at: one.at, soon: one.at, loud: 0.7})
+        none then:
+            if w.reins is none: return none
+            h = w.mount.horse
+            some(Comer{at: h.at, soon: add(h.at, scale(h.ahead, h.speed * 0.5)), loud: 0.7 + h.speed * 0.12})
+
+# How much it wants out of the way at `at`, from 0 as far off as `room` to 1, and which way: from where he will be, and to the side it stands on.
+define out_of_way(comes: maybe Comer, at: Vec3, room: f32) -> (f32, Vec3):
+    choose comes:
+        none then (0, vec3(0, 0, 0))
+        some(who) then:
+            off = vec3(at.x - who.at.x, 0, at.z - who.at.z)
+            ahead = vec3(at.x - who.soon.x, 0, at.z - who.soon.z)
+            near = min(magnitude(off), magnitude(ahead))
+            much = clamp((room * who.loud - near) / (room * who.loud) * 2, 0, 1)
+            (much, norm(add(add(off, ahead), vec3(0.01, 0, 0))))
+
+# The way that goes round `middle`, in or out to so far from it as `ring`.
+define ring_way(at: Vec3, middle: Vec3, ring: f32) -> Vec3:
+    off = vec3(at.x - middle.x, 0, at.z - middle.z)
+    out = norm(add(off, vec3(0.001, 0, 0)))
+    norm(vec3(out.x * clamp((ring - magnitude(off)) * 0.6, -2.5, 2.5) - out.z, 0, out.z * clamp((ring - magnitude(off)) * 0.6, -2.5, 2.5) + out.x))
+
+define hunts(edit w: Wildwood, since: f32, dt: f32):
+    ground = land_at
+    comes = who_comes(w)
+    # One that is frightened takes the others with it, a moment later.
+    if since > 0 and since < startles:
+        loop b in w.herd:
+            (much, _way) = out_of_way(comes, beast_at(w.wild, b), deer_flees)
+            if much > 0: w.hunted = startles
+    # In the film they run for as long as one sees them.
+    over = comes is not none and since > startles + hunt_lasts
+    loop i in 0 until length(w.herd):
+        edit b = w.herd[i]
+        starts = startles + 0.7 * dice(i, 34)
+        at = beast_at(w.wild, b)
+        if since < starts:
+            # Most of them graze, and look up now and then. The last second they all do.
+            (hears, _from) = out_of_way(comes, at, deer_hears)
+            grazing = hears <= 0 and dice(i, 35) < 0.8 and sin(since * 0.9 + i * 1.7) > -0.55 and since < startles - 1.3 + dice(i, 36)
+            b.body.grazes = b.body.grazes + clamp((if grazing then 1 else 0) - b.body.grazes, -2.6 * dt, 1.1 * dt)
+            move_beast(edit b, w.wild, b.body.ahead, 0, ground, dt)
+        else:
+            b.body.grazes = max(b.body.grazes - 3 * dt, 0)
+            # Away from the wolves, together, and round what stands in the way.
+            edit way = vec3(1, 0, 0.55 + 0.25 * sin(i * 2.1))
+            loop k, o in w.herd:
+                if k is not i:
+                    off = sub(at, beast_at(w.wild, o))
+                    far = magnitude(off)
+                    if far < 2.4: way = add(way, scale(off, 1.1 / max(far * far, 0.2)))
+            (much, out) = out_of_way(comes, at, deer_flees)
+            way = add(way, scale(out, 5 * much))
+            tired = if over and much <= 0 then clamp((since - startles - hunt_lasts) / 3, 0, 1) else 0
+            fast = (8.2 + 2.4 * dice(i, 37) + 3 * much) * (1 - tired)
+            if tired >= 1 and sin(w.time * 0.7 + i * 1.7) > -0.4: b.body.grazes = min(b.body.grazes + 4.1 * dt, 1)
+            move_beast(edit b, w.wild, beast_way(w, at, norm(vec3(way.x, 0, way.z)), fast), fast, ground, dt)
+        w.herd[i] = b
+    loop i in 0 until length(w.pack):
+        edit b = w.pack[i]
+        at = beast_at(w.wild, b)
+        # They steal up, and then they run.
+        prey = beast_at(w.wild, w.herd[(i * 2 + 1) % length(w.herd)])
+        edit way = norm(vec3(prey.x - at.x, 0, prey.z - at.z))
+        ring = wolf_ring + 2.5 * dice(i, 40)
+        circled = choose comes:
+            some(who) then: if who.loud < 1.15 and distance(at, who.at) < (if over then wolf_smells else wolf_minds) then some(who.at) else none
+            none then none
+        choose circled:
+            some(middle) then way = ring_way(at, middle, ring)
+            none then _ = 0
+        loop k, o in w.pack:
+            if k is not i:
+                off = sub(at, beast_at(w.wild, o))
+                far = magnitude(off)
+                if far < 1.8: way = add(way, scale(off, 0.8 / max(far * far, 0.2)))
+        # Wolves too would rather go round a horse than under it.
+        (much, out) = out_of_way(comes, at, wolf_shuns)
+        way = add(way, scale(out, 3 * much))
+        # Round somebody slow they go at a trot, and one or another stops and looks.
+        round_at = choose circled:
+            some(middle) then: if distance(at, middle) > ring + 4 then 5 else if sin(w.time * 0.6 + i * 2.3) > 0.72 then 0 else 2.3 + 0.5 * dice(i, 41)
+            none then -1
+        fast = if much > 0 then 9 + 3 * much else if round_at >= 0 then round_at else if since <= 0 or over then 0 else if since < startles - 0.4 then 1.3 + 0.3 * dice(i, 38) else 9 + 1.2 * dice(i, 39)
+        move_beast(edit b, w.wild, beast_way(w, at, norm(vec3(way.x, 0, way.z)), fast), fast, ground, dt)
+        w.pack[i] = b
+    keeps_apart(edit w, dt)
+
+# --- Where one looks from ---
+
+# From one place to the next and on, softly, where `u` is 0 at the first and 1 at the last.
+define along(at: list of Vec3, u: f32) -> Vec3:
+    n = length(at)
+    x = clamp(u, 0, 1) * (n - 1)
+    i = min(to_whole(floor(x)), n - 2)
+    t = x - i
+    a = if i > 0 then at[i - 1] else sub(scale(at[0], 2), at[1])
+    b = at[i]
+    c = at[i + 1]
+    d = if i + 2 < n then at[i + 2] else sub(scale(c, 2), b)
+    scale(add(add(scale(b, 2), scale(sub(c, a), t)), add(scale(add(sub(scale(a, 2), scale(b, 5)), sub(scale(c, 4), d)), t * t), scale(add(sub(scale(b, 3), a), sub(d, scale(c, 3))), t * t * t))), 0.5)
+
+# The eye of the film at the moment it is in.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_eye(w: Wildwood) -> Eye:
+    to = eye_now(w)
+    if w.glides <= 0: return to
+    t = 1 - w.glides / glide_long
+    part = t * t * (3 - 2 * t)
+    Eye{..to, from: mix(w.seen_from.from, to.from, part), at: mix(w.seen_from.at, to.at, part), fov: w.seen_from.fov + (to.fov - w.seen_from.fov) * part}
+
+define eye_now(w: Wildwood) -> Eye:
+    choose w.afoot:
+        some(one) then return one.eye
+        none then _ = 0
+    choose w.reins:
+        some(it) then return eye_behind(w, it)
+        none then _ = 0
+    s = film_shots[w.shot]
+    since = w.time - s.begins
+    u = since / (s.ends - s.begins)
+    h = w.mount.horse.at
+    line = line_at()
+    from = horde_from()
+    across = vec3(from.z, 0, 0 - from.x)
+    # So many metres along the line, towards the horde and up from the ground.
+    there = (a: f32, b: f32, high: f32) -> Vec3:
+        p = add(line, add(scale(across, a), scale(from, b)))
+        vec3(p.x, land_at(p) + high, p.z)
+    choose s.name:
+        "ride" then
+            ahead = -7.5 + 15 * eased_in(0.15, 0.95, u)
+            eye_at(over(h.z + ahead, 1.9 + 1.5 * sin(u * 3.1), 1.5 + 0.5 * u), add(h, vec3(0, 1.65, 0)), 0.86)
+        "deer" then
+            g = glades()[0].at
+            eye_at(on_top(along([add(g, vec3(15, 0, -7)), add(g, vec3(13, 0, 0)), add(g, vec3(13.5, 0, 6))], u), 0.95 + 0.35 * u), on_top(along([add(g, vec3(0, 0, 0)), add(g, vec3(-2, 0, 0)), add(g, vec3(2, 0, 4))], u), 1.0), 0.72)
+        "look out" then eye_at(along([add(h, vec3(-1.8, 2.0, -4.2)), add(h, vec3(-2.2, 3.4, -5.0)), add(h, vec3(-1.4, 7.5, -4.4))], u), along([add(h, vec3(0.4, 1.7, 4)), add(h, vec3(3, 0.6, 14)), add(line, vec3(-2, 2, 12))], u), 0.88)
+        "line" then eye_at(along([there(-19, -4.6, 2.1), there(-8, -3.4, 1.9), there(3, -3.0, 1.9)], u), along([there(-10, 6, 1.4), there(1, 8, 1.5), there(9, 12, 2.4)], u), 0.86)
+        "king" then eye_at(along([there(7, 0.5, 1.4), there(5.5, -1.2, 1.5), there(-3.5, -2.6, 2.0)], u), along([there(0.5, 5, 3.4), there(0, 4, 3.2), there(0, 3.5, 3.0)], u), 0.84)
+        "above" then eye_at(along([there(-16, -9, 5), there(-20, 4, 10), there(-6, 27, 15)], u), along([there(0, 4, 1), there(0, 6, 1), there(0, 5, 0)], u), 0.9)
+        _ then eye_at(along([vec3(1.2, 2.2, -47), vec3(1.0, 2.0, -31), vec3(1.6, 2.2, -15), vec3(6.6, 2.8, -7)], u), along([vec3(1, 4.2, -30), vec3(1, 4.0, 0), vec3(0, 4.4, 10), vec3(-3, 4.6, 16)], u), 0.88)
+
+define on_top(p: Vec3, high: f32) -> Vec3: vec3(p.x, land_at(p) + high, p.z)
+
+# What time of the day it is, by where in the film it is.
+define hour_now(t: f32) -> f32:
+    along([vec3(16.0, 0, 0), vec3(16.3, 0, 0), vec3(16.7, 0, 0), vec3(17.0, 0, 0), vec3(17.7, 0, 0)], t / wildwood_long).x
+
+# --- What one sees ---
+
+# With what eye, light and lamps it is seen, and what there is.
+public type WoodSeen: view: View, copies: list of Copies
+
+# As far off as this the trees are those of `oldwood`, and farther off simpler ones.
+wood_ends = 108.0
+unit = Vec3{x: 1, y: 1, z: 1}
+
+# What there is to see from where one is, what hour it is there and how thick the fog.
+type Near: rider: truth, deer: truth, battle: truth, town: truth, hour: f32, fog: f32, reach: f32
+
+define what_is_near(w: Wildwood) -> Near:
+    if w.reins is not none:
+        h = choose w.afoot:
+            some(one) then one.at
+            none then w.mount.horse.at
+        town = from_town(h)
+        line = distance(h, line_at())
+        # Thick in the wood, thin over the open glade and a little of it in the town.
+        open = max(1 - eased_in(45, 110, line), 1 - eased_in(70, 140, town))
+        return Near{
+            rider: distance(h, w.mount.horse.at) < 90, deer: distance(h, glades()[0].at) < deer_wake, battle: true, town: town < town_wakes,
+            hour: 15.3 + 0.55 * eased_in(-520, -30, h.z), fog: 0.0006 - 0.0004 * open, reach: 130 + 130 * open}
+    name = film_shots[w.shot].name
+    wooded = name is "ride" or name is "deer"
+    in_town = name is "town"
+    Near{
+        rider: name is "ride" or name is "look out", deer: name is "deer", battle: not wooded and not in_town, town: in_town,
+        hour: hour_now(w.time), fog: if wooded then 0.0006 else 0.0003, reach: if wooded then 130 else 260}
+
+# Cool where it is dark and warm where the sun comes in, so that what is near stands out from what is far.
+wood_mood = Mood{darks: Vec3{x: 0.82, y: 0.96, z: 1.1}, lights: Vec3{x: 1.1, y: 1, z: 0.86}, colourful: 0.95, contrast: 1.22, shown: 0.88}
+street_mood = Mood{..wood_mood, colourful: 1.06, contrast: 1.1, shown: 1.22}
+# In under the trees it is darker, and the colours are calmer.
+shade_mood = Mood{..wood_mood, colourful: 0.9, shown: 0.82}
+
+# A low sun that is warm and strong, and little light from the sky in what it does not reach.
+define wood_light(air: Overhead) -> Daylight:
+    l = heaven_light(air)
+    little = 0.45
+    Daylight{..l, sunlight: times(l.sunlight, vec3(1.6, 1.38, 1.04)), above: scale(l.above, little), horizon: scale(l.horizon, little), away: scale(l.away, little), below: scale(l.below, little), fog: 1700, haze: l.haze * 0.4}
+
+# All there is in this picture. `v` says how large it is. Fog, sky and pupil are set in `r`.
+# no example: needs a graphics card - proven by games/darkwood
+public define wildwood_seen(edit w: Wildwood, edit r: Render, v: View) -> WoodSeen:
+    eye = wildwood_eye(w)
+    near = what_is_near(w)
+    hour = near.hour
+    air = Overhead{..overhead(hour, 0.38), dust: 1.1, wind: vec3(5, 0, 3), way: 0.5}
+    in_town = near.town
+    fights = near.battle
+    fogged = new_fog(near.fog)
+    r.fog = some(Fog{..fogged, mist: Mist{..fogged.mist, paint: vec3(0.52, 0.67, 0.86), low: land_at(eye.from) + 1.2, sinks: 0.1, reach: near.reach, uneven: 0.7, size: 12}})
+    r.pupil = some(new_pupil(0.5))
+    # `reach` is 130 in the wood and twice that where it is open. In the cave the eye opens up.
+    inside = under_rock(eye.from)
+    outside = mix_moods(shade_mood, wood_mood, clamp((near.reach - 130) / 130, 0, 1))
+    # The streets are narrow and lie in the shade: there it is lighter, and the colours of cloth and paint come out.
+    mood = mix_moods(street_mood, outside, eased_in(48, 90, from_town(eye.from)))
+    r.mood = some(Mood{..mood, shown: mood.shown + (1.35 - mood.shown) * inside})
+    dark = eased_in(17.0, 17.7, hour)
+    edit lamps: list of Lamp = []
+    edit glasses: list of Copy = []
+    loop i, at in w.lamps:
+        flicker = 0.92 + 0.08 * sin(w.time * (3 + dice(i, 1) * 4) + i)
+        if dark > 0.02 and distance(at, eye.from) < 90: lamps = append(lamps, Lamp{at: at, reach: 9, colour: scale(vec3(6.5, 3.2, 1.1), dark * flicker)})
+        glasses = append(glasses, copy(at, unit, scale(mix(vec3(0.4, 0.3, 0.2), vec3(1, 0.56, 0.2), dark), 0.3 + 0.7 * dark)))
+    if fights:
+        if distance(w.fight.at, eye.from) < battle_wakes: burns(edit w.fight, edit w.fx)
+        loop i in 0 until length(w.others):
+            if distance(w.others[i].at, eye.from) < battle_wakes:
+                edit b = w.others[i]
+                burns(edit b, edit w.fx)
+                w.others[i] = b
+    if in_town: loop at in w.fires where distance(at, eye.from) < 40: fire(edit w.fx, at, 0.5)
+    seen = View{..v, eye: eye, light: wood_light(air), lamps: lamps + lights(w.fx, 8)}
+    near_town = from_town(eye.from) < 340
+    edit scene = w.ground + (if near_town then w.town else [])
+    if from_town(eye.from) < town_round + 60: loop kind, c in w.loose_looks: scene = append(scene, Copies{..c, items: data(jostled(w.loose, kind))})
+    scene = scene + firs_from(w.far_woods, wood_ends)
+    told = tracks_given(edit w.tracks)
+    scene = scene + wood_round(edit w.wood, eye.from, w.time, high_at, open_here, some(told))
+    loop i, g in glades():
+        if distance(g.at, eye.from) < 260:
+            edit t = w.grass[i]
+            scene = scene + growing_turf(edit t, eye.from, much: if w.coarse then 0.5 else 1, far: 160, trodden: some(told))
+            w.grass[i] = t
+    if near.rider:
+        scene = scene + named("horse", drawn_mount(w.mount, w.look, seen, reins_held(w), stirrups_trod(w)))
+        if w.afoot is none and not w.own_rider: scene = scene + named("rider", held_as(w.people, w.him, w.pose, w.build, eye.from))
+    if near.deer: scene = scene + named("deer", drawn_beasts(w.wild, w.herd + w.pack, seen))
+    if w.reins is not none and length(w.stray) > 0 and distance(beast_at(w.wild, w.stray[0]), eye.from) < battle_wakes: scene = scene + named("wolves", drawn_beasts(w.wild, w.stray, seen))
+    if fights:
+        loop b in append(w.others, w.fight): if distance(b.at, eye.from) < battle_wakes: scene = scene + named("battle", fighters(b, eye.from))
+    if in_town: scene = scene + named("town", all_dressed(w.people, eye.from))
+    if near.rider or near.deer: scene = scene + leaves_and_flies(w.aloft, eye.from, w.time) + crows_seen(w.aloft, eye.from, w.time)
+    sky = show_heaven(edit w.sky, edit r, seen, air)
+    glow = Material{rough: 0.5, metal: 0, glow: 1.2 + 1.8 * dark, grain: 0, fine: 1}
+    lit_glass = Copies{..copies(w.glass, data(glasses), glow), shade: false}
+    WoodSeen{view: seen, copies: scene + [lit_glass, peaks_seen(w.peaks), sky] + (if fights or in_town or w.afoot is not none or distance(eye.from, path_at(brook_at)) < 70 then stir(edit w.fx, seen) else [])}
+
+define test_who_goes_round_goes_across(): require distance(ring_way(vec3(9, 0, 0), vec3(0, 0, 0), 9), vec3(0, 0, 1)) < 0.01
+
+define test_the_path_is_earth(): require wood_underfoot(path_at(-300)) is "earth"
+
+define test_a_wolf_goes_round_what_it_circles(): require distance(ring_way(vec3(9, 0, 0), vec3(0, 0, 0), 9), vec3(0, 0, 1)) < 0.01
+
+define test_the_ground_is_cleared_round_a_fire(): require open_here(camps[0].x, camps[0].z) is 1
+
+define test_the_shots_follow_each_other():
+    edit at: f32 = 0
+    loop s in film_shots:
+        require s.begins is at and s.ends > s.begins
+        at = s.ends
+    require at is wildwood_long and shot_at(wildwood_long - 0.01) is length(film_shots) - 1 and shot_at(0) is 0
+
+define test_a_way_goes_through_its_points():
+    require distance(along([vec3(0, 0, 0), vec3(1, 0, 0), vec3(2, 0, 0)], 0.5), vec3(1, 0, 0)) < 0.001

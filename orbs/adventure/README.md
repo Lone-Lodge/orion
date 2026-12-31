@@ -139,6 +139,9 @@ thing crate:                    # falls, slides when one walks into it, is taken
     loose = 12                  # kilos; it can lift some twenty
 ```
 
+A thing with `form` or `model` that is larger than half a metre and says nothing of `solid` is named once in the console, since one walks straight through it.
+`solid = false` says that it is meant.
+
 **A model is as firm as it looks**: `solid = true` beside `model = "rock"` stops who walks at every side of it, and lets them in under the branches of a tree.
 One that is `loose` falls and rolls as the box round it.
 

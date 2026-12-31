@@ -85,7 +85,7 @@ title fallen:
 - **New things** are made from a thing in the scene with `hidden = true`: `spawn(edit world, Entity{look: some("spark"), at: some(at)})`
   has all that the spark has in the scene, and what is said here instead of it. `lasts` is how many seconds it is there.
 - **What is drawn that no scene has** is a system too: `-> list of Copies`, or `-> list of Sprite` in the plane, gives things to draw,
-  `-> list of Lamp` lamps, and `-> list of Playing` what is heard all the while.
+  `-> list of Lamp` lamps, and `-> list of Playing` what is heard all the while: `wide: vec3(40, 6, 40)` has it come from all of a place that large and not from one spot in it.
 - **What is heard once** is an event, `PlaySound{sound: chime(), at: some(at), group: "steps"}`. How a group is mixed is said in the scene, and
   `sounds.mood = "combat"` brings a mood: [`mixer`](../orbs/mixer/README.md).
 - **What is seen once** is an event too: `PlayEffect{name: "sparks", at: p, size: 0.5}`, in a game that says `use effects`.
@@ -190,6 +190,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `menu_places()` | pages of their own in the menu: `[mod_page("Coins", rules)]` with `use modmenu` is the page where the player turns mods on and finds more. See [`modmenu`](../orbs/modmenu/README.md) |
 | `editor_tools()` | tools of the game's own under F1, as in [`editor`](../orbs/editor/README.md) |
 | `kept_changes()` | what a game kept by an older version does not know of |
+| `own_picture(edit r, g, seen)` | what is drawn in place of the scene: `some(OwnPicture{seen: view, copies: rows})` for a world with a sky and fog of its own, as `games/darkwood` does |
 | `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |
 
 [`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`flat`](../orbs/flat/README.md), all but
@@ -212,6 +213,7 @@ An orb or a kit can bring components and systems of its own, in a file in its fo
 | [`character`](../orbs/character) | `character = 1.75`: somebody on two legs who goes where the thing goes, whoever moves it, on feet that do not slide; `ragdoll = 8` lets the body fall when the thing is destroyed |
 | [`path`](../orbs/path) | `walk_speed`, and `GoTo` finds the way round what is `solid` |
 | [`inventory`](../orbs/inventory) | `carries`, `pickup` and `holds_goods`: bags, what lies about and chests, by the `.goods` |
+| [`talents`](../orbs/talents) | trees of what one can learn by the `.talents`, with experience, levels and points |
 | [`quest`](../orbs/quest) | quests by the `.quests`, that follow the facts of the game |
 | [`dialogue`](../orbs/dialogue) | `talks`: somebody to talk with, by the `.talks` |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
@@ -252,7 +254,7 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 |---|---|
 | `game.or` | a line of `use` for each part of the game; called what the game is called |
 | `coins.or` `heroes.or` ... | the parts, each with its components, events and systems |
-| `beasts.rules` `beasts.minds` | health, states and abilities, and what figures want, with `use mind`; `.goods`, `.quests` and `.talks` in the same way. All files of a sort are read together, and again when they are saved while the game runs |
+| `beasts.rules` `beasts.minds` | health, states and abilities, and what figures want, with `use mind`; `.goods`, `.quests`, `.talents` and `.talks` in the same way. All files of a sort are read together, and again when they are saved while the game runs |
 | `scenes/` | places, as `.scene` |
 | `ui/` | what is on the screen, as `.ui`. `ui/coins.ui` goes with `coins.or`: without `use coins` neither is there |
 | `models/` | `model = "lantern"` in a scene looks like `models/lantern.glb`. A `.gltf` or an `.obj` that is put there is made into one, and with Blender on the computer a `.blend`, `.fbx`, `.stl` or `.ply` |

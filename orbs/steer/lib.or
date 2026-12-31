@@ -3,7 +3,7 @@
 #   new_steering  Steering  Action  action
 #   steered  Steer  wants
 #   thumb_parts, to draw what the fingers press, and thumb_spot, where a button is
-#   key_for  give_key  keys_chosen, to let the player choose
+#   key_for  give_key  keys_chosen  shares_key, to let the player choose
 #   Mode  mode  Mouse  all_actions  go_to_mode  press_anew, for what is done on foot, in a car, when building
 #
 #   steering = new_steering([action("jump", ["space", "south"], "Jump"), action("throw", ["mouse_left", "r2"], "Throw")])
@@ -109,38 +109,73 @@ pad_names = ["south", "east", "west", "north", "l1", "r1", "l2", "r2", "back", "
 public define key_for(t: Steering, name: text, pad = false) -> text:
     example key_for(new_steering([action("jump", ["space", "south"])]), "jump", pad: true) is "south"
     loop a in t.actions + t.ways:
-        if a.name is name:
-            loop k in a.keys:
-                if has(pad_names, k) is pad: return k
+        if a.name is name and key_of(a, pad) is not "": return key_of(a, pad)
+    ""
+
+define key_of(a: Action, pad: truth) -> text:
+    loop k in a.keys:
+        if has(pad_names, k) is pad: return k
     ""
 
 # Lets the one who plays choose: `key` does that action from now on, in the place of the first key it had
 # of that sort, so a new button leaves the keys as they are. An action that had it gets the old one, so none
-# is left without. Answers with the name of that action, or "". Ways count as actions: "ahead", "left".
+# is left without, and one that had it as a second key only lets go of it. An action that several modes have is one:
+# it changes in all of them, and what would clash there trades as well. Answers with the name of the action that had
+# the key, or "". Nothing is changed where that one would be left with no key. Ways count as actions: "ahead", "left".
 # no example: changes what it is given - proven by test_keys_are_chosen
 public define give_key(edit t: Steering, name: text, key: text) -> text:
-    pad = has(pad_names, key)
-    old = key_for(t, name, pad: pad)
-    if key is "" or not any(t.actions + t.ways, (a: Action) -> truth: a.name is name): return ""
-    edit loser = ""
-    loop a in t.actions + t.ways:
-        if a.name is not name and has(a.keys, key) and meets(t, name, a):
-            # No key of this kind to trade. Keep the last binding intact.
-            if old is "" and not any(a.keys, (k: text) -> truth: k is not key): return ""
-            loser = a.name
+    old = key_for(t, name, pad: has(pad_names, key))
+    if key is "" or key is old or not any(t.actions + t.ways, (a: Action) -> truth: a.name is name): return ""
+    first = has_key_beside(t, name, key, [name])
+    # Whoever has no key of this sort has none to trade with.
+    if old is "" and any(t.actions + t.ways, (a: Action) -> truth: has(first, a.name) and not any(a.keys, (k: text) -> truth: k is not key)): return ""
+    edit done = [name]
+    edit turn = [name]
+    edit new = key
+    edit out_of = old
     before = t
-    t.actions = loop a in t.actions: collect if meets(before, name, a) then rekeyed(a, name, key, old) else a
-    t.ways = loop a in t.ways: collect rekeyed(a, name, key, old)
-    loser
+    # Its first key of the sort, which may be another one in another mode.
+    t.actions = loop a in t.actions: collect if a.name is name then rekeyed(a, key_of(a, has(pad_names, key)), key) else a
+    t.ways = loop a in t.ways: collect if a.name is name then rekeyed(a, key_of(a, has(pad_names, key)), key) else a
+    # Two keys change places, and those they meet in other modes change the same two: so nothing new can clash.
+    loop while length(turn) > 0:
+        edit next: list of text = []
+        loop one in turn:
+            loop other in has_key_beside(before, one, new, done):
+                next = append(next, other)
+                done = append(done, other)
+        put_key(edit t, next, new, out_of)
+        turn = keep(next, (n: text) -> truth: any(t.actions + t.ways, (a: Action) -> truth: a.name is n and has(a.keys, out_of)))
+        (new, out_of) = (out_of, new)
+        if new is "": return first_or(first, "")
+    first_or(first, "")
 
-define rekeyed(a: Action, name: text, key: text, old: text) -> Action:
-    out_of = if a.name is name then old else key
-    into = if a.name is name then key else old
+define first_or(names: list of text, other: text) -> text: if length(names) > 0 then names[0] else other
+
+# Which other actions have that key where `name` is heard too.
+define has_key_beside(t: Steering, name: text, key: text, but: list of text) -> list of text:
+    edit out: list of text = []
+    loop a in t.actions + t.ways where has(a.keys, key) and not has(but, a.name) and not has(out, a.name) and meets(t, name, a): out = append(out, a.name)
+    out
+
+# What else the first key of an action does at the same time.
+public define shares_key(t: Steering, name: text) -> list of text:
+    example shares_key(new_steering([action("jump", ["w"]), action("map", ["m"])]), "jump") is ["ahead"]
+    key = key_for(t, name)
+    if key is "" then [] else has_key_beside(t, name, key, [name])
+
+define put_key(edit t: Steering, names: list of text, out_of: text, into: text):
+    t.actions = loop a in t.actions: collect if has(names, a.name) then rekeyed(a, out_of, into) else a
+    t.ways = loop a in t.ways: collect if has(names, a.name) then rekeyed(a, out_of, into) else a
+
+# `into` in the place of `out_of` where that is the first key of its sort, else it is only let go of. One that never had it gets `into` last.
+define rekeyed(a: Action, out_of: text, into: text) -> Action:
+    is_first = key_of(a, has(pad_names, out_of)) is out_of
     edit keys: list of text = []
     loop k in a.keys:
-        fresh = if k is out_of then into else k
+        fresh = if k is not out_of then k else if is_first then into else ""
         if fresh is not "" and not has(keys, fresh): keys = append(keys, fresh)
-    if a.name is name and not has(keys, key): keys = append(keys, key)
+    if out_of is "" and not has(keys, into): keys = append(keys, into)
     Action{..a, keys: keys}
 
 # The keys of all actions and ways by name, to keep with `save` or in `Settings`.
@@ -481,6 +516,37 @@ define test_without_a_thumb_stick():
     require near2(a.go, vec2(0, 0)) and a.look.x > 0.05
     now: list of Part<No_wish> = thumb_parts(t, blank())
     require length(now) is 1
+
+# The keys that do two things at once in some mode, where both are actions of that mode or ways.
+define test_clashes(t: Steering, modes: list of text) -> list of text:
+    edit out: list of text = []
+    loop mode in modes:
+        all = keep(t.actions, (a: Action) -> truth: a.mode is mode or a.mode is "") + t.ways
+        loop i, a in all:
+            loop b in part(all, i + 1, length(all)):
+                loop k in a.keys where has(b.keys, k): out = append(out, "{mode}: {k} is {a.name} and {b.name}")
+    out
+
+define test_an_action_of_several_modes_trades_in_all_of_them():
+    all = all_actions([action("map", ["m"])], [mode("ride", locked, [action("mounts", ["x"]), action("whistle", ["mouse_left"])]), mode("foot", locked, [action("strike", ["mouse_left"]), action("mounts", ["x"])])])
+    edit t = new_steering(all)
+    # `mounts` gives its key away on foot, and has the same new one on the horse: `whistle` had that and gets the old.
+    require give_key(edit t, "strike", "x") is "mounts"
+    require (loop a in t.actions: collect a.keys) is [["m"], ["mouse_left"], ["x"], ["x"], ["mouse_left"]]
+    # Whatever is chosen, in any order, no key does two things.
+    names = loop a in all + t.ways: collect a.name
+    keys = ["w", "up", "m", "x", "mouse_left", "shift", "g", "left", "a"]
+    loop i in 0 until 400:
+        name = names[i * 7 % length(names)]
+        key = keys[(i * 5 + i // 9) % length(keys)]
+        _ = give_key(edit t, name, key)
+        require key_for(t, name) is key
+        require test_clashes(t, ["ride", "foot"]) is []
+
+define test_a_second_key_is_only_let_go_of():
+    edit t = new_steering([action("jump", ["space"])])
+    require give_key(edit t, "jump", "up") is "ahead"
+    require keys_chosen(t)["ahead"] is ["w"] and keys_chosen(t)["jump"] is ["up"]
 
 define test_a_failed_swap_keeps_the_only_key():
     edit t = new_steering([action("jump", ["south"]), action("throw", ["f"])])
