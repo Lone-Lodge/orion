@@ -1,0 +1,375 @@
+# mirror - a program that knows its own types: what a value has inside, by name.
+#
+#   fields_of  fields_at  field_at  written_at  change_at
+#   outside_bounds  Bounds        is a value from a stranger too large for the program?
+#
+#   loop f in fields_of(monster):
+#       print_line("{f.name}: {f.type_name} = {f.value}")
+#   choose change_at(edit game, "monsters[3].hp", "12"): ...
+#
+# The compiler writes the way into each type that is asked for, and nothing for the others.
+# See README.md.
+
+
+# What a value is. A `u8` is a `kind_whole` like any other whole number, and an `f32` a
+# `kind_fraction`. `kind_closed` is a function, or a bare `table`: it is there, and that is
+# all that can be said.
+public type FieldKind: kind_whole, kind_fraction, kind_truth, kind_text, kind_list, kind_table, kind_record, kind_choice, kind_closed
+
+# One value inside another. `name` is what it is called there: `hp`, `[3]` in a list,
+# `["oak"]` in a table, and `[0]` for the first that a choice holds. `path` is the whole way
+# from the value that was asked. `value` is written as in a file for what is one thing, `12`
+# or `"Ada"`, is the name of a choice, and is "" for what has parts; `count` is how many parts
+# there are, `choices` what a choice may be, and `holds` how many values each of those has
+# with it. A `maybe` is told as what it holds:
+# `is_maybe` says that it is one, and `is_there` that it is not `none`.
+public type FieldInfo: name: text, path: text, type_name: text, kind: FieldKind, value: text, count: number, choices: list of text, holds: list of number, is_maybe: truth, is_there: truth
+
+# One step of a path. `place` is -1 for what is no number in brackets.
+type MirrorStep: name: text, place: number, is_key: truth, upto: number
+
+all_fields = 1000000000
+
+# All that lies directly in the value: the fields of a record, the items of a list or a
+# table, what a choice holds. Nothing for a number or a text.
+public define fields_of given item (value: item) -> list of FieldInfo:
+    example length(fields_of([4, 5])) is 2
+    choose fields_at(value, ""):
+        ok(found) then found
+        error(_why) then []
+
+# The same for what is at `path` inside the value, as `monsters[3].at`. A long list can be
+# asked for a piece at a time, `most` of them from `from`.
+public define fields_at given item (value: item, path: text, from = 0, most = all_fields) -> result list of FieldInfo:
+    example fields_at([4, 5], "[2]") is error("the value is a `list of number` with 2 in it, and there is no `[2]`")
+    steps = try steps_of(path)
+    choose __look(value, steps, 0, max(0, min(from, all_fields)), max(0, min(most, all_fields)), mirror_blanks()):
+        ok(found) then ok(loop f in found: collect FieldInfo{..f, path: path_to(path, f.name)})
+        error(at) then error(why_not_there(value, path, steps, at as number))
+
+# What is told of the value at `path` itself, "" for the whole of it.
+public define field_at given item (value: item, path: text) -> result FieldInfo:
+    example field_at([4, 5], "") is ok(FieldInfo{name: "", path: "", type_name: "list of number", kind: kind_list, value: "", count: 2, choices: [], holds: [], is_maybe: false, is_there: true})
+    steps = try steps_of(path)
+    choose __look(value, steps, 0, 0, -1, mirror_blanks()):
+        ok(found) then
+            from = if length(steps) > 1 then steps[length(steps) - 2].upto else 0
+            name = mirror_piece(path, from, bytes_count(path))
+            ok(FieldInfo{..found[0], name: if starts_with(name, ".") then mirror_piece(name, 1, bytes_count(name)) else name, path: path})
+        error(at) then error(why_not_there(value, path, steps, at as number))
+
+# All of what is at `path` on one line, as it stands in a file: `(1, 0, 2)`, `[oak, door(2)]`.
+# `change_at` takes it back.
+public define written_at given item (value: item, path: text) -> result text:
+    example written_at([4, 5], "") is ok("[4, 5]")
+    steps = try steps_of(path)
+    choose __told(value, steps, 0):
+        ok(bytes) then ok(packed_as_text(bytes[0], bytes[1]))
+        error(why) then error(if is_number(why) then why_not_there(value, path, steps, why as number) else "{spoken_path(path)} holds a `{why}`, which cannot be written as text")
+
+# Gives what is at `path` another value, written as in a file: `12`, `"Ada"`, `true`, `oak`,
+# `(1, 0, 2)`, `none`. What does not fit its type is an error, and then nothing is changed.
+# Only what a value has can be changed: an item more is a change of the whole list.
+public define change_at given item (edit value: item, path: text, written: text) -> result truth:
+    # no example: changes what it is given - proven by test_a_part_is_changed
+    choose changed_at(value, path, written):
+        ok(new) then
+            value = new
+            ok(true)
+        error(why) then error(why)
+
+# How much there may be in a value that comes from a stranger: how large a number, how many in one list, how many bytes in one text, and
+# how many values in all.
+public type Bounds: number: f32 = 10000, items: number = 5000, letters: number = 1000, all: number = 200000
+
+# What the value holds that is outside the bounds, or "". No number at all, such as a half-written file can give, is outside them too.
+public define outside_bounds given item (value: item, bounds: Bounds = Bounds{}) -> text:
+    example outside_bounds([1, 99999]) is "`[1]` is 99999, and may be 10000 at most"
+    example outside_bounds([1, 2]) is ""
+    # Those that have something inside, to be looked through one after another.
+    edit ways = [""]
+    edit at = 0
+    edit all = 0
+    loop:
+        if at >= length(ways): return ""
+        choose fields_at(value, ways[at]):
+            error(why) then return why
+            ok(found) then:
+                all += length(found)
+                if all > bounds.all: return "there is more than {bounds.all} values in it"
+                loop f in found:
+                    if f.is_maybe and not f.is_there: continue
+                    why = bound_broken(f, bounds)
+                    if why is not "": return "{spoken_path(f.path)} {why}"
+                    if f.count > 0: ways = append(ways, f.path)
+        at += 1
+
+define bound_broken(f: FieldInfo, bounds: Bounds) -> text:
+    choose f.kind:
+        kind_whole | kind_fraction then:
+            choose f.value as result number:
+                # One that is no number is not less than anything either.
+                ok(x) then if abs(x) <= bounds.number then "" else "is {f.value}, and may be {bounds.number} at most"
+                error(_why) then "is no number"
+        kind_text then if bytes_count(f.value) > bounds.letters then "is longer than {bounds.letters} bytes" else ""
+        kind_list | kind_table then if f.count > bounds.items then "holds {f.count}, and may hold {bounds.items} at most" else ""
+        _ then ""
+
+external define config_refusal() -> text
+
+define changed_at given item (value: item, path: text, written: text) -> result item:
+    steps = try steps_of(path)
+    _ = config_softly()
+    changed = __changed(value, steps, 0, "value = {written}")
+    refused = config_refusal()
+    if refused is not "": return error("{spoken_path(path)} cannot be that; {refused}")
+    choose changed:
+        ok(new) then ok(new)
+        error(why) then error(if is_number(why) then why_not_there(value, path, steps, why as number) else plain_why(path, why))
+
+# --- Paths ---
+
+define mirror_piece(whole: text, from: number, upto: number) -> text: text_of(bytes_part(whole, from, upto))
+
+define path_to(path: text, name: text) -> text:
+    if path is "" or starts_with(name, "[") then path + name else "{path}.{name}"
+
+define spoken_path(path: text) -> text: if path is "" then "the value" else "`{path}`"
+
+# `monsters[3].hp` and `costs["oak"]`, step by step.
+define steps_of(path: text) -> result list of MirrorStep:
+    edit out: list of MirrorStep = []
+    size = bytes_count(path)
+    edit at = 0
+    loop:
+        if at >= size: break
+        from = at
+        if byte_at(path, at) is 91:
+            if at + 1 < size and byte_at(path, at + 1) is 34:
+                key = try key_at(path, at + 2)
+                at = key.upto
+                out = append(out, key)
+            else:
+                loop:
+                    if at >= size or byte_at(path, at) is 93: break
+                    at += 1
+                digits = mirror_piece(path, from + 1, at)
+                if at >= size or not is_place(digits): return error("in `{path}` a `[` wants a number or a key in quotes, and a `]`")
+                at += 1
+                out = append(out, MirrorStep{name: "", place: digits as number, is_key: false, upto: at})
+        else:
+            if from > 0:
+                if byte_at(path, at) is not 46: return error("in `{path}` a `.` is missing after `{mirror_piece(path, 0, at)}`")
+                at += 1
+            begun = at
+            loop:
+                if at >= size or byte_at(path, at) is 46 or byte_at(path, at) is 91: break
+                at += 1
+            if at is begun: return error("in `{path}` a name is missing after `{mirror_piece(path, 0, begun)}`")
+            out = append(out, MirrorStep{name: mirror_piece(path, begun, at), place: -1, is_key: false, upto: at})
+    ok(out)
+
+define is_place(digits: text) -> truth:
+    if digits is "" or bytes_count(digits) > 15: return false
+    loop i in 0 until bytes_count(digits):
+        if byte_at(digits, i) < 48 or byte_at(digits, i) > 57: return false
+    true
+
+# A key as `"{t}"` writes it: `\` stands before a quote, a brace and itself, and `\n` is a new line.
+define key_at(path: text, from: number) -> result MirrorStep:
+    edit key: list of number = []
+    edit at = from
+    loop:
+        if at + 1 >= bytes_count(path): return error("in `{path}` a key has no end")
+        b = byte_at(path, at)
+        if b is 34: break
+        if b is 92:
+            at += 1
+            key = append(key, if byte_at(path, at) is 110 then 10 else byte_at(path, at))
+        else: key = append(key, b)
+        at += 1
+    if byte_at(path, at + 1) is not 93: return error("in `{path}` a `]` is missing after a key")
+    ok(MirrorStep{name: text_of(key), place: -1, is_key: true, upto: at + 2})
+
+# --- What went wrong ---
+
+define mirror_blanks() -> list of FieldInfo:
+    loop kind in [kind_whole, kind_fraction, kind_truth, kind_text, kind_list, kind_table, kind_record, kind_choice, kind_closed]:
+        collect FieldInfo{name: "", path: "", type_name: "", kind: kind, value: "", count: 0, choices: [], holds: [], is_maybe: false, is_there: true}
+
+# Step `at` of the path leads nowhere: what is there instead.
+define why_not_there given item (value: item, path: text, steps: list of MirrorStep, at: number) -> text:
+    before = if at is 0 then "" else mirror_piece(path, 0, steps[at - 1].upto)
+    wanted = mirror_piece(path, bytes_count(before) + (if at > 0 and not is_in_brackets(steps[at]) then 1 else 0), steps[at].upto)
+    choose field_at(value, before):
+        error(why) then why
+        ok(f) then
+            it = "{spoken_path(before)} is a `{f.type_name}`"
+            if not f.is_there: return "{it} and is `none` now, so there is no `{wanted}`"
+            if f.kind is kind_list or f.kind is kind_table: return "{it} with {f.count} in it, and there is no `{wanted}`"
+            if f.count is 0: return "{it}, and has nothing inside"
+            names = choose fields_at(value, before):
+                ok(all) then loop one in all: collect "`{one.name}`"
+                error(_why) then []
+            "{it}, and there is no `{wanted}` (there is {join(names, ", ")})"
+
+define is_in_brackets(step: MirrorStep) -> truth: step.is_key or step.place >= 0
+
+# `config` tells of a file with a line `value = ..` in it: `line 1:8 - `value` is a number, and this is `x``.
+define plain_why(path: text, why: text) -> text:
+    from = index_of(why, " - ")
+    rest = if from < 0 or not starts_with(why, "line ") then why else part(why, from + 3, length(why))
+    if starts_with(rest, "`value`") then spoken_path(path) + part(rest, 7, length(rest)) else "{spoken_path(path)}: {rest}"
+
+# --- Tests ---
+
+type MirrorMood: calm, angry(number), lost(text, truth)
+type MirrorColour: red, green
+type MirrorSpot: x: f32, y: f32
+type MirrorBeast: name: text, hp: number, speed: number, small: u8, at: MirrorSpot, mood: MirrorMood, colour: MirrorColour, friend: maybe text, home: maybe MirrorSpot, tint: maybe MirrorColour
+type MirrorWorld: beasts: list of MirrorBeast, costs: table of number, pair: (number, text), step: function(number) -> number
+
+define mirror_beast() -> MirrorBeast:
+    MirrorBeast{name: "Ulv \"a\"", hp: 12, speed: 1.5, small: 7, at: MirrorSpot{x: 1, y: 2.5}, mood: angry(3), colour: green, friend: none, home: some(MirrorSpot{x: 0, y: 4}), tint: none}
+
+define mirror_world() -> MirrorWorld:
+    MirrorWorld{beasts: [mirror_beast(), MirrorBeast{..mirror_beast(), hp: 1}], costs: {"oak \"x\"": 3, "ash": 4}, pair: (5, "five"), step: (n: number) -> number: n + 1}
+
+define mirror_value(w: MirrorWorld, path: text) -> text:
+    choose field_at(w, path):
+        ok(f) then "{f.type_name} = {f.value}"
+        error(why) then why
+
+define test_the_fields_of_a_record():
+    all = fields_of(mirror_beast())
+    require (loop f in all: collect f.name) is ["name", "hp", "speed", "small", "at", "mood", "colour", "friend", "home", "tint"]
+    require (loop f in all: collect f.type_name) is ["text", "number", "number", "u8", "MirrorSpot", "MirrorMood", "MirrorColour", "maybe text", "maybe MirrorSpot", "maybe MirrorColour"]
+    require (loop f in all: collect f.value) is ["\"Ulv \\\"a\\\"\"", "12", "1.5", "7", "", "angry", "green", "none", "", "none"]
+    require (loop f in all: collect f.kind) is [kind_text, kind_whole, kind_fraction, kind_whole, kind_record, kind_choice, kind_choice, kind_text, kind_record, kind_choice]
+    require (loop f in all: collect f.count) is [0, 0, 0, 0, 2, 1, 0, 0, 2, 0]
+    require all[5].choices is ["calm", "angry", "lost"] and all[5].holds is [0, 1, 2] and all[9].choices is ["red", "green"]
+    require all[8].is_maybe and all[8].is_there and all[9].is_maybe and not all[9].is_there and not all[0].is_maybe
+
+define test_a_path_leads_to_a_part():
+    w = mirror_world()
+    require mirror_value(w, "beasts[1].hp") is "number = 1"
+    require mirror_value(w, "beasts[0].at.y") is "f32 = 2.5"
+    require mirror_value(w, "beasts[0].home.y") is "f32 = 4"
+    require mirror_value(w, "beasts[0].mood[0]") is "number = 3"
+    require mirror_value(w, "costs[\"oak \\\"x\\\"\"]") is "number = 3"
+    require mirror_value(w, "pair[1]") is "text = \"five\""
+    require mirror_value(w, "") is "MirrorWorld = "
+    # Each path that is told leads back to the same thing.
+    loop path in ["", "beasts", "beasts[0]", "beasts[0].mood", "beasts[0].home", "costs", "pair"]:
+        choose fields_at(w, path):
+            ok(all) then
+                require length(all) > 0
+                loop f in all: require field_at(w, f.path) is ok(f)
+            error(why) then
+                require why is ""
+    choose fields_at(w, "beasts", 1, 5):
+        ok(all) then
+            require (loop f in all: collect f.path) is ["beasts[1]"]
+        error(why) then
+            require why is ""
+
+define test_a_function_is_there_and_closed():
+    choose field_at(mirror_world(), "step"):
+        ok(f) then
+            require f.kind is kind_closed and f.value is ""
+        error(why) then
+            require why is ""
+    require contains(mirror_wrong(written_at(mirror_world(), "")), "cannot be written as text")
+    edit w = mirror_world()
+    choose change_at(edit w, "step", "3"):
+        ok(_done) then
+            require false
+        error(why) then
+            require contains(why, "cannot be written as text")
+
+define mirror_wrong given item (r: result item) -> text:
+    choose r:
+        ok(_v) then ""
+        error(why) then why
+
+define test_a_path_that_leads_nowhere_is_told():
+    w = mirror_world()
+    require mirror_value(w, "beast") is "the value is a `MirrorWorld`, and there is no `beast` (there is `beasts`, `costs`, `pair`, `step`)"
+    require mirror_value(w, "beasts[2].hp") is "`beasts` is a `list of MirrorBeast` with 2 in it, and there is no `[2]`"
+    require mirror_value(w, "beasts[0].hp.x") is "`beasts[0].hp` is a `number`, and has nothing inside"
+    require mirror_value(w, "beasts[0].friend.x") is "`beasts[0].friend` is a `maybe text` and is `none` now, so there is no `x`"
+    require contains(mirror_value(w, "costs.oak"), "there is no `oak`")
+    loop path in ["a..b", ".a", "a.", "[", "[]", "[x]", "[-1]", "[\"a", "[\"a\"", "[\"a\\", "a[1]b", "[1", "[99999999999999999999]"]:
+        require contains(mirror_value(w, path), "in `{path}`") or contains(mirror_value(w, path), "there is no")
+
+define test_a_part_is_written():
+    w = mirror_world()
+    require written_at(w, "beasts[0].at") is ok("(1, 2.5)")
+    require written_at(w, "beasts[0].mood") is ok("angry(3)")
+    require written_at(w, "beasts[0].friend") is ok("none")
+    require written_at(w, "beasts[1].hp") is ok("1")
+
+define mirror_set(edit w: MirrorWorld, path: text, written: text) -> text:
+    choose change_at(edit w, path, written):
+        ok(_done) then ""
+        error(why) then why
+
+define test_a_part_is_changed():
+    edit w = mirror_world()
+    before = w
+    require mirror_set(edit w, "beasts[1].hp", "40") is ""
+    require mirror_set(edit w, "beasts[1].at.x", "0.5") is ""
+    require mirror_set(edit w, "beasts[1].at", "(7, 8)") is ""
+    require mirror_set(edit w, "beasts[1].mood", "lost(\"far\", true)") is ""
+    require mirror_set(edit w, "beasts[1].mood[1]", "false") is ""
+    require mirror_set(edit w, "beasts[1].friend", "\"Bo\"") is ""
+    require mirror_set(edit w, "beasts[1].home.x", "9") is ""
+    require mirror_set(edit w, "beasts[1].tint", "red") is ""
+    require mirror_set(edit w, "costs[\"ash\"]", "5") is ""
+    require mirror_set(edit w, "pair[0]", "6") is ""
+    one = w.beasts[1]
+    require one.hp is 40 and one.at is MirrorSpot{x: 7, y: 8} and one.mood is lost("far", false) and one.friend is some("Bo")
+    require one.home is some(MirrorSpot{x: 9, y: 4}) and one.tint is some(red)
+    require w.costs["ash"] is 5 and w.pair is (6, "five")
+    step = w.step
+    require step(1) is 2
+    # The others, and a copy taken before, are as they were.
+    require w.beasts[0] is before.beasts[0] and before.beasts[1].hp is 1 and before.costs["ash"] is 4
+    require mirror_set(edit w, "beasts[1].home", "none") is "" and w.beasts[1].home is none
+    require mirror_set(edit w, "beasts", "[]") is "" and length(w.beasts) is 0
+
+define test_what_does_not_fit_changes_nothing():
+    edit w = mirror_world()
+    require mirror_set(edit w, "beasts[0].hp", "\"many\"") is "`beasts[0].hp` is a whole number (an `f32` takes a fraction), and this is the text \"many\""
+    require contains(mirror_set(edit w, "beasts[0].small", "300"), "from 0 to 255")
+    require contains(mirror_set(edit w, "beasts[0].colour", "blue"), "`red`, `green`")
+    require contains(mirror_set(edit w, "beasts[0].hq", "1"), "there is no `hq`")
+    require mirror_set(edit w, "beasts[0].hp", "") is not "" and mirror_set(edit w, "beasts[0].hp", "1\nx = 2") is not ""
+    require w.beasts is mirror_world().beasts
+
+# All that is told of can be given back, and is then the same.
+define test_there_and_back():
+    edit b = mirror_beast()
+    loop f in fields_of(b):
+        choose written_at(b, f.path):
+            ok(says) then
+                choose change_at(edit b, f.path, says):
+                    ok(_done) then
+                        require b is mirror_beast()
+                    error(why) then
+                        require why is ""
+            error(why) then
+                require why is ""
+
+type StrangeCastle: name: text, towers: list of StrangeTower, seen: maybe f32, costs: table of number
+type StrangeTower: high: f32, mood: StrangeMood
+type StrangeMood: at_rest, wild(number)
+
+define test_what_is_too_much():
+    castle = StrangeCastle{name: "Keep", towers: [StrangeTower{high: 4, mood: at_rest}, StrangeTower{high: 5, mood: wild(3)}], seen: none, costs: {"oak": 2}}
+    require outside_bounds(castle) is ""
+    require contains(outside_bounds(StrangeCastle{..castle, towers: [StrangeTower{high: 4, mood: wild(-20000)}]}), "towers[0].mood[0]")
+    require contains(outside_bounds(StrangeCastle{..castle, seen: some(sqrt(0.0 - 1))}), "seen")
+    require contains(outside_bounds(StrangeCastle{..castle, costs: {"oak": 99999}}), "costs[\"oak\"]")
+    require contains(outside_bounds(castle, Bounds{items: 1}), "`towers` holds 2") and contains(outside_bounds(castle, Bounds{letters: 3}), "name")
+    require outside_bounds(castle, Bounds{all: 6}) is "there is more than 6 values in it" and outside_bounds(7) is ""

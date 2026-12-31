@@ -34,6 +34,7 @@ one() { # orbs/physics
         for orb in $said; do [ "$orb" = "$name" ] || echo "use $orb"; done
         sed -nE 's/^public define ([A-Za-z_0-9]+).*/public define \1()/p; s/^public type ([A-Za-z_0-9]+).*/public type \1: a: number/p' $(orb_files "$1") | sort -u
     } > "$out/lib.or"
+    [ ! -f "$1/Orb.toml" ] || cp "$1/Orb.toml" "$out/"
     for more in $(orb_files "$1" engine) $(orb_files "$1" "no main"); do cp "$more" "$out/"; done
 }
 export -f one

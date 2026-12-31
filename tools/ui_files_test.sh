@@ -154,7 +154,7 @@ open('ui/shield.png', 'wb').write(b'\x89PNG\r\n\x1a\n' + piece(b'IHDR', struct.p
 printf 'singleton Cold: at: number = 0\n' > cold.or
 printf 'title cold:\n    says = cold.at\n' > ui/cold.ui
 # Each kind with each thing it can have, and what every part can have: all of it has to be known to `ui` as well.
-python - "$ROOT/orbs/ui_live/lib.or" > ui/every.ui <<'P'
+python - "$ROOT/orbs/ui/ui_live.or" > ui/every.ui <<'P'
 import re, sys
 source = open(sys.argv[1], encoding='utf-8').read()
 said = {'says': '"a"', 'written': '"a"', 'tip': '"a"', 'badge': '"1"', 'shows': '"a"', 'hint': '"a"', 'picture': '"=star"', 'key': '"k"', 'pad': '"west"', 'action': '"jump"', 'over': 'vec3(1, 2, 3)', 'above': '2', 'stays': 'true',
@@ -255,7 +255,7 @@ mkdir -p "$WORK/lives/ui"; cd "$WORK/lives" || exit 1
 printf '[package]\nname = "lives"\n' > Orbit.toml
 printf 'panel bag:\n    at = top_left\n    margin = 12\n    title:\n        says = "Shop"   # its name\n    words:\n        says = "{purse.coins} coins"\n' > ui/bag.ui
 cat > lives.or <<'P'
-use os
+use files
 use ui
 use world
 

@@ -45,7 +45,7 @@ static inline int pixels_bytes(i64 format) { return format < PIXELS_BC7 ? 4 : 16
  * count is not used again. */
 #define ROW_BITS 24
 #define ROW_TURNS ((1LL << 18) - 1)
-/* What a helper made (orbs/soon) has a number before it lies on the card, and is found by it when it does. */
+/* What a helper made (orbs/gpu) has a number before it lies on the card, and is found by it when it does. */
 #define MADE_ASIDE (1LL << 42)
 typedef struct { i64 number, real; } made_aside;
 static made_aside *asides;

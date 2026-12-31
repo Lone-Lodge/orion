@@ -72,7 +72,7 @@ catch_up(edit g.crowd, edit g.bodies, edit g.space, edit g.who, 1 / 60)
 | held by recordings, among what is near | `among_things` |
 | what a camera behind it sees past | `clear_past` |
 
-[`steer`](../../steer) makes `HeroHands` out of keys, pads and fingers easy. A step in a
+[`steer`](../../input/docs/steer.md) makes `HeroHands` out of keys, pads and fingers easy. A step in a
 ruin with all of this takes about 0.2 ms on one core.
 
 ## What it does not do
