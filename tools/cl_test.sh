@@ -51,12 +51,35 @@ bash tools/cl.sh undo 7 > /dev/null 2>&1
 is "what is taken back is gone" no "$([ -e thing ] && echo yes || echo no)"
 git reset -q --hard
 
-is "patch" "0.1.0 -> 0.1.1" "$(bash tools/cl.sh version patch)"; git checkout -q Orbit.toml CHANGELOG.md
-is "major" "0.1.0 -> 1.0.0" "$(bash tools/cl.sh version major)"; git checkout -q Orbit.toml CHANGELOG.md
-is "minor" "0.1.0 -> 0.2.0" "$(bash tools/cl.sh version minor)"
-is "the list gets the version's name" "## [Unreleased]  ## [0.2.0] - $(date +%Y-%m-%d)  ### Added" "$(sed -n 3,7p CHANGELOG.md | tr '\n' ' ' | sed 's/ $//')"
+# What is in since the changelog was last written is told by the commits.
+in_it() { git commit -q --allow-empty -m "$1"; }
+in_it $'!Add CL-8 Climbing ivy\n\n- It climbs.\n- Walls & roofs hold it\n\n#Build'; in_it $'!Del CL-9 Old examples'; in_it '!Update CL-11 Mend dev: ask less'; in_it "Take dev in"
+is "patch" "0.1.0 -> 0.1.1" "$(bash tools/cl.sh version patch | cut -d. -f1-5)"; git checkout -q Orbit.toml CHANGELOG.md
+is "major" "0.1.0 -> 1.0.0" "$(bash tools/cl.sh version major | cut -d. -f1-5)"; git checkout -q Orbit.toml CHANGELOG.md
+is "minor" "0.1.0 -> 0.2.0" "$(bash tools/cl.sh version minor | cut -d. -f1-5)"
+want="# Changelog
+
+## [Unreleased]
+
+## [0.2.0] - $(date +%Y-%m-%d)
+
+### Added
+- **Climbing ivy** - It climbs. Walls & roofs hold it (CL-8)
+- **Thing** (CL-7)
+- a thing
+
+### Removed
+- **Old examples** (CL-9)
+
+## [0.1.0] - 2026-07-28"
+is "the list is made from the commits" "$want" "$(cat CHANGELOG.md)"
 takes "!Add Climbing ivy" "#Minor"
 refuses "!Add Climbing ivy" "#Patch"
 refuses "!Add Climbing ivy"
+git commit -qam "!Add CL-10 Next" && takes "!Add Climbing ivy"
+is "what the changelog has is not told again" "" "$(bash tools/cl.sh news)"
+echo "- mine" >> CHANGELOG.md
+refuses "!Add Climbing ivy"
+takes "!Update Take ivy back" "#Undo CL-8"
 [ $fail = 0 ] && echo "cl: ok"
 exit $fail
