@@ -380,7 +380,6 @@ static void letter_value(letter *l, letter_values *all, heap_head *cell) {
         letter_add(l, 0);
         links = l->count;
         for (long long i = 0; i < at[2] * 2; i++) if (table_holds(at, i)) link_add(l, all, i, table_entries(at)[i]);
-        if (at[5]) link_add(l, all, at[2] * 2, at[5]);
     } else {
         /* A record, or a function with what it took along. */
         long long n = (long long)(cell_size(cell) - sizeof *cell) / 8;
@@ -486,13 +485,12 @@ static long long letter_read(const long long *from, letter *kids) {
             for (long long k = *at++; k > 0; k--, at += 2) {
                 long long place = at[0], word = made[at[1] - 1];
                 if (kind == KIND_LIST) value[place + 2] = word;
-                else if (kind == KIND_TABLE && place < n * 2) table_entries(value)[place] = word;
-                else if (kind == KIND_TABLE) value[5] = word;
+                else if (kind == KIND_TABLE) table_entries(value)[place] = word;
                 else value[place] = word;
                 if (kind == KIND_LIST && holds == HOLDS_ALL) orion_hold(word);
                 else if (kind == KIND_LIST) orion_keep_word_at(value, place, word);
-                else if (kind == KIND_TABLE && place < n * 2) table_keep(value, place, word, 1);
-                else if (kind == KIND_TABLE || kind == KIND_RECORD) orion_hold(word);
+                else if (kind == KIND_TABLE) table_keep(value, place, word, 1);
+                else if (kind == KIND_RECORD) orion_hold(word);
                 else orion_keep_field(value, place, word);
             }
         }

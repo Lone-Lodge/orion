@@ -808,12 +808,6 @@ static inline void heap_tidy(heap_head **waiting, long long words) {
             at[0] = at[3] = 0;
             cell->holds = 0;
             at[2] = 0;
-            if (at[5]) {
-                long long note = at[5];
-                at[5] = 0;
-                value_drop(note, waiting);
-                if (*waiting != cell) continue;
-            }
         } else if (cell->kind == KIND_ENDS) {
             *waiting = waiting_after(cell);
             words--;
@@ -1737,9 +1731,7 @@ void *orion_table_copy(const void *from) {
     A_COPY(table = (long long *)orion_table_new(old[2]));
     memcpy(table_entries(table), table_entries(old), (size_t)old[2] * 16);
     table[2] = old[2];
-    table[5] = old[5];
     table[7] = old[7];
-    orion_hold(table[5]);
     if (((const heap_head *)from)[-1].holds)
         for (long long i = 0; i < old[2] * 2; i++)
             if (table_holds(old, i)) table_keep(table, i, table_entries(table)[i], 1);
@@ -2016,13 +2008,6 @@ long long orion_table_find(void *map, const char *key) {
     return -1;
 }
 
-/* What was noted about a table no longer holds once it is written to. */
-static void table_forget(long long *table) {
-    long long note = table[5];
-    table[5] = 0;
-    if (note) orion_drop(note);
-}
-
 static void table_replace(long long *table, long long at, long long word, int counted) {
     long long *slot = table_entries(table) + at * 2 + 1, was = table_holds(table, at * 2 + 1) ? *slot : 0;
     table_keep(table, at * 2 + 1, word, counted);
@@ -2070,7 +2055,6 @@ void orion_table_put_number(void *map, long long key, long long word, long long 
 
 void orion_table_put(void *map, const char *key, long long word, long long counted) {
     long long *table = (long long *)map, number;
-    table_forget(table);
     if (!table[2]) table[7] = 0;
     if (table[7]) {
         if (text_is_number_key(key, &number)) {
@@ -2117,7 +2101,6 @@ long long orion_table_find_number(const void *map, long long key) {
 
 void orion_table_put_number(void *map, long long key, long long word, long long counted) {
     long long *table = (long long *)map;
-    table_forget(table);
     if (!table[2]) table[7] = 1;
     if (!table[7]) {
         long long there = orion_table_find_number(table, key);
@@ -2177,12 +2160,10 @@ static void table_remove_at(long long *table, long long at) {
 }
 
 void orion_table_remove(void *map, const char *key) {
-    table_forget((long long *)map);
     table_remove_at((long long *)map, orion_table_find(map, key));
 }
 
 void orion_table_remove_number(void *map, long long key) {
-    table_forget((long long *)map);
     table_remove_at((long long *)map, orion_table_find_number(map, key));
 }
 

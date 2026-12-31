@@ -1,12 +1,10 @@
 # json - parse and build JSON. Written for the language server; nothing here
 # is LSP-specific.
 #
-# Values are Orion's own shapes: object = table, array = list, string = text,
-# number and bool = int, null = 0. Same carrier as the compiler's own AST.
-#
-#   json_read(src)    ok(object), or error(what is wrong and where)
-#   json_parse(src)   the object; stops the program when it is not one
-#   json_tree(src)    the same as a `Json`, with every kind of number as it is
+#   json_read(src)                 ok(what is in it, a `Json`), or error(what is wrong and where)
+#   json_in(j, "at")               what an object holds there
+#   json_whole(json_in(j, "at"), 0)    the number there, or 0 when something else is
+#   json_stringify(j)              the text of it
 #
 # PERFORMANCE IS PART OF THE CONTRACT: a whole document arrives as one string,
 # so every scan is single-pass and every cut is one bytes_slice. Building text
@@ -33,8 +31,7 @@ define jsn_code(b: [number], at: number) -> number:
     jsn_hex_val(b[at]) * 4096 + jsn_hex_val(b[at + 1]) * 256 + jsn_hex_val(b[at + 2]) * 16 + jsn_hex_val(b[at + 3])
 
 # Index just past the string that starts at the opening quote `start`, or -1
-# when it never ends or is not right: its escapes and its UTF-8 are looked at here, so
-# that both readers see the same bytes.
+# when it never ends or is not right: its escapes and its UTF-8 are looked at here.
 define jsn_str_end(b: [number], start: number) -> number:
     n = length(b)
     edit i = start + 1
@@ -167,52 +164,8 @@ define jsn_text(b: [number], start: number, after: number) -> text:
     to = after - 1
     if jsn_has_escape(b, from, to) then jsn_unescape(b, from, to) else text_of(bytes_part(b, from, to))
 
-# What each key holds, kept beside the table itself: see orion_rt.c.
-external define table_note(t: table, note: table) -> int
-external define table_noted(t: table, key: text) -> int
-
-# --- values ---
-# Every parser returns {"v": value, "i": index-just-past}. The caller knows
-# which shape it asked for and reads "v" with the matching typed getter. "k"
-# is the kind, a place in `jsn_kinds`. What
-# is not JSON at byte `p` answers an "i" of -1 - p, and everyone passes it on.
-
-# Deeper than this nobody writes, and each level takes some of the stack. Both readers ask before they go further in.
+# Deeper than this nobody writes, and each level takes some of the stack.
 jsn_deepest = 200
-jsn_kinds = ["unknown", "number", "text", "truth", "object", "list", "null"]
-
-define jsn_bad(at: number) -> table:
-    {"v": 0, "k": 0, "i": 0 - 1 - at}
-
-define jsn_value(b: [number], start: number, deep: number) -> table:
-    if deep > jsn_deepest: return jsn_bad(start)
-    i = jsn_ws(b, start)
-    if i >= length(b):
-        return jsn_bad(i)
-    c = b[i]
-    if c is 123:
-        return jsn_object(b, i, deep + 1)
-    if c is 91:
-        return jsn_array(b, i, deep + 1)
-    if c is 34:
-        after = jsn_str_end(b, i)
-        return if after < 0 then jsn_bad(i) else {"v": jsn_text(b, i, after), "k": 2, "i": after}
-    if c is 116:
-        return jsn_word(b, i, "true", 1, 3)
-    if c is 102:
-        return jsn_word(b, i, "false", 0, 3)
-    if c is 110:
-        return jsn_word(b, i, "null", 0, 6)
-    jsn_number(b, i, false)
-
-define jsn_word(b: [number], start: number, word: text, value: number, kind: number) -> table:
-    after = start + bytes_count(word)
-    if after > length(b):
-        return jsn_bad(start)
-    loop k in start until after:
-        if b[k] is not byte_at(word, k - start):
-            return jsn_bad(start)
-    {"v": value, "k": kind, "i": after}
 
 # Index just past the digits from `start`.
 define jsn_digits(b: [number], start: number) -> number:
@@ -225,177 +178,33 @@ define jsn_digits(b: [number], start: number) -> number:
         i = i + 1
     i
 
-define jsn_number(b: [number], start: number, as_tree: truth) -> table:
+# Past the number at `at`, or to -1 - where it went wrong.
+define jsn_number(b: [number], edit at: number) -> number:
     n = length(b)
-    neg = b[start] is 45
-    first = if neg then start + 1 else start
+    start = at
+    at = 0 - 1 - start
+    first = if b[start] is 45 then start + 1 else start
     edit i = jsn_digits(b, first)
-    if i is first:
-        return jsn_bad(start)
-    if b[first] is 48 and i > first + 1: return jsn_bad(first + 1)
-    edit v = 0
-    loop k in first until i:
-        digit = b[k] - 48
-        if v > (9223372036854775807 - digit) // 10:
-            return jsn_bad(start)
-        v = v * 10 + digit
-    # A fraction or exponent is consumed and DROPPED - `1.5` reads back as
-    # `1`. That is why the getter is called `json_whole`: the name is where a
-    # reader finds this out, not a comment down here.
+    if i is first: return 0
+    if b[first] is 48 and i > first + 1:
+        at = 0 - 2 - first
+        return 0
     if i < n and b[i] is 46:
         frac = i + 1
         i = jsn_digits(b, frac)
-        if i is frac:
-            return jsn_bad(start)
-    power_at = i
+        if i is frac: return 0
     if i < n and (b[i] is 101 or b[i] is 69):
         i = i + 1
-        if i < n and (b[i] is 43 or b[i] is 45):
-            i = i + 1
+        if i < n and (b[i] is 43 or b[i] is 45): i = i + 1
         power = i
         i = jsn_digits(b, power)
-        if i is power:
-            return jsn_bad(start)
-    if i > power_at:
-        real = text_of(bytes_part(b, start, i)) as number
-        if real > 1.7976931348623157e308 or real < -1.7976931348623157e308: return jsn_bad(start)
-        if not as_tree:
-            # Larger values cannot be converted through a float without losing integer bits.
-            if real >= 9007199254740992.0 or real <= -9007199254740992.0: return jsn_bad(start)
-            return {"v": to_whole(real), "k": 1, "i": i}
-    {"v": if neg then 0 - v else v, "k": 1, "i": i}
-
-define jsn_object(b: [number], start: number, deep: number) -> table:
-    n = length(b)
-    edit out = {}
-    edit kinds: table of number = {}
-    edit i = jsn_ws(b, start + 1)
-    if i < n and b[i] is 125:
-        return {"v": out, "k": 4, "i": i + 1}
-    loop:
-        if i >= n or b[i] is not 34:
-            return jsn_bad(i)
-        key_end = jsn_str_end(b, i)
-        if key_end < 0:
-            return jsn_bad(i)
-        key = jsn_text(b, i, key_end)
-        i = jsn_ws(b, key_end)
-        if i >= n or b[i] is not 58:
-            return jsn_bad(i)
-        vr = jsn_value(b, i + 1, deep)
-        i = get_int(vr, "i")
-        if i < 0:
-            return vr
-        kind = get_int(vr, "k")
-        # `get` reads a 0 as the empty text, so what is no text goes as a number.
-        out = if kind is 2 or kind is 4 or kind is 5 then set(out, key, get(vr, "v")) else set(out, key, get_int(vr, "v"))
-        kinds[key] = kind
-        i = jsn_ws(b, i)
-        if i < n and b[i] is 125:
-            break
-        if i >= n or b[i] is not 44:
-            return jsn_bad(i)
-        i = jsn_ws(b, i + 1)
-    table_note(out, kinds)
-    {"v": out, "k": 4, "i": i + 1}
-
-define jsn_array(b: [number], start: number, deep: number) -> table:
-    n = length(b)
-    edit items = []
-    edit i = jsn_ws(b, start + 1)
-    if i < n and b[i] is 93:
-        return {"v": items, "k": 5, "i": i + 1}
-    loop:
-        vr = jsn_value(b, i, deep)
-        i = get_int(vr, "i")
-        if i < 0:
-            return vr
-        items = append(items, get(vr, "v"))
-        i = jsn_ws(b, i)
-        if i < n and b[i] is 93:
-            break
-        if i >= n or b[i] is not 44:
-            return jsn_bad(i)
-        i = i + 1
-    {"v": items, "k": 5, "i": i + 1}
+        if i is power: return 0
+    real = text_of(bytes_part(b, start, i)) as number
+    if real > 1.7976931348623157e308 or real < -1.7976931348623157e308: return 0
+    at = i
+    real
 
 # --- public surface ---
-
-# The object in `src`, or what is wrong with it. For text from outside.
-public define json_read(src: text) -> result table:
-    example err_msg(json_read("\{\"a\": tru\}")) is "not JSON at byte 6"
-    b = bytes_of(src)
-    start = jsn_ws(b, 0)
-    if start >= length(b) or b[start] is not 123:
-        return error("not a JSON object at byte {start}")
-    r = jsn_object(b, start, 0)
-    end = get_int(r, "i")
-    if end < 0:
-        return error("not JSON at byte {0 - 1 - end}")
-    rest = jsn_ws(b, end)
-    if rest < length(b):
-        return error("not JSON at byte {rest}")
-    ok(get_map(r, "v"))
-
-external define stop_with(why: text) -> int
-
-# The object in `src`. Stops the program when there is none; `json_read`
-# answers with the error instead.
-public define json_parse(src: text) -> table:
-    example json_has(json_parse("\{\"k\": 1\}"), "k")
-    choose json_read(src):
-        ok(o) then o
-        error(why) then jsn_stop(why)
-
-define jsn_stop(why: text) -> table:
-    stop_with("json_parse: {why}")
-    {}
-
-# What a key holds: "number", "text", "truth", "object", "list" or "null"; ""
-# when it is not there, "unknown" when the table was changed after it was read.
-public define json_kind(o: table, key: text) -> text:
-    example json_kind(json_parse("\{\"s\": \"hi\"\}"), "s") is "text"
-    if has(o, key) then jsn_kinds[table_noted(o, key)] else ""
-
-# Is there a value, to be read as `wanted`? null is none.
-define jsn_holds(o: table, key: text, reader: text, wanted: text) -> truth:
-    kind = json_kind(o, key)
-    if kind is "" or kind is "null":
-        return false
-    fits = kind is wanted or kind is "unknown" or (kind is "truth" and wanted is "number")
-    if not fits:
-        stop_with("{reader}: \"{key}\" holds {kind}, ask `json_kind` first")
-    true
-
-public define json_obj(o: table, key: text) -> table:
-    example json_has(json_obj(json_parse("\{\"o\": \{\"k\": 1\}\}"), "o"), "k")
-    if jsn_holds(o, key, "json_obj", "object") then get_map(o, key) else {}
-
-public define json_text(o: table, key: text) -> text:
-    example json_text(json_parse("\{\"s\": \"hi\"\}"), "s") is "hi"
-    if jsn_holds(o, key, "json_text", "text") then get(o, key) else ""
-
-# A WHOLE number out of the dynamic reader, and the name says so: a table
-# slot is one machine word, and this side of the orb puts a whole number in
-# it. `1.5` in the source reads back as `1` - the scanner consumes the
-# fraction and drops it, which is what the LSP wants (ids, lines, characters
-# are all whole) and what nothing else should rely on.
-#
-# The WRITING side has no such limit: `jnum(1.5)` is a JSON number and
-# serializes as one.
-public define json_whole(o: table, key: text) -> number:
-    example json_whole(json_parse("\{\"n\": 7\}"), "n") is 7
-    example json_whole(json_parse("\{\"x\": 1.5\}"), "x") is 1
-    example json_whole(json_parse("\{\"n\": 0\}"), "n") is 0
-    if jsn_holds(o, key, "json_whole", "number") then get_int(o, key) else 0
-
-public define json_list(o: table, key: text) -> [table]:
-    example length(json_list(json_parse("\{\"xs\": [1, 2]\}"), "xs")) is 2
-    if jsn_holds(o, key, "json_list", "list") then get_list(o, key) else []
-
-public define json_has(o: table, key: text) -> truth:
-    example json_has(json_parse("\{\"a\": 1\}"), "a")
-    has(o, key)
 
 # Escape a Text for embedding in JSON output. Single pass; the byte list is
 # turned into text once at the end.
@@ -440,12 +249,6 @@ public define json_escape(s: text) -> text:
                                 out = append(out, c)
     text_of(out)
 
-# --- writing JSON ---
-#
-# `json_parse` reads INTO a dynamic Map. To WRITE JSON, build a typed `Json`
-# value with the `j*` constructors and hand it to `json_stringify`. `json_tree`
-# reads into the same typed tree, and is the one that keeps `1.5` as it is.
-
 public type Json:
     JNull
     JBool(truth)
@@ -485,13 +288,13 @@ public define jobj(keys: [text], vals: [Json]) -> Json:
     example json_stringify(jobj([], [])) is "\{\}"
     Json.JObj(keys, vals)
 
-# --- reading into the typed tree ---
+# --- reading ---
 
-# Whatever is in `src`, or what is wrong with it. For text from outside. Read it with
-# `json_in`, `json_items`, `json_real` and `json_words`, which answer with nothing, or
-# with what you say, where there is something else than they look for.
-public define json_tree(src: text) -> result Json:
-    example err_msg(json_tree("[1, tru]")) is "not JSON at byte 4"
+# What is in `src`, or what is wrong with it. Read it with `json_in`, `json_items`, `json_whole`, `json_real`,
+# `json_truth` and `json_words`, which answer with nothing, or with what you say, where there is something else
+# than they look for.
+public define json_read(src: text) -> result Json:
+    example err_msg(json_read("[1, tru]")) is "not JSON at byte 4"
     b = bytes_of(src)
     edit at = jsn_ws(b, 0)
     out = jsn_tree(b, edit at, 0)
@@ -516,15 +319,17 @@ define jsn_tree(b: [number], edit at: number, deep: number) -> Json:
         after = jsn_str_end(b, from)
         at = if after < 0 then 0 - 1 - from else after
         return if after < 0 then Json.JNull else Json.JStr(jsn_text(b, from, after))
-    from = at
-    # The first scanner knows what is a word and what is a number, and where each ends.
-    r = if c is 116 or c is 102 or c is 110 then jsn_value(b, from, deep) else jsn_number(b, from, true)
-    at = get_int(r, "i")
-    if at < 0:
-        return Json.JNull
-    if get_int(r, "k") is 1:
-        return Json.JNum(text_of(bytes_part(b, from, at)) as number)
-    if get_int(r, "k") is 3 then Json.JBool(c is 116) else Json.JNull
+    if c is 116: return jsn_word(b, edit at, "true", Json.JBool(true))
+    if c is 102: return jsn_word(b, edit at, "false", Json.JBool(false))
+    if c is 110: return jsn_word(b, edit at, "null", Json.JNull)
+    n = jsn_number(b, edit at)
+    Json.JNum(n)
+
+define jsn_word(b: [number], edit at: number, word: text, means: Json) -> Json:
+    after = at + bytes_count(word)
+    is_there = after <= length(b) and text_of(bytes_part(b, at, after)) is word
+    at = if is_there then after else 0 - 1 - at
+    means
 
 define jsn_tree_object(b: [number], edit at: number, deep: number) -> Json:
     edit keys: [text] = []
@@ -608,6 +413,20 @@ public define json_real(j: Json, other: number) -> number:
         JNum(n) then n
         _ then other
 
+# The same as a whole number: `1.5` is 1.
+public define json_whole(j: Json, other: number) -> number:
+    example json_whole(jnum(1.5), 0) is 1
+    example json_whole(jstr("7"), 3) is 3
+    choose j:
+        JNum(n) then if n > -9007199254740992.0 and n < 9007199254740992.0 then to_whole(n) else other
+        _ then other
+
+public define json_truth(j: Json, other: truth) -> truth:
+    example json_truth(jbool(true), false)
+    choose j:
+        JBool(b) then b
+        _ then other
+
 public define json_words(j: Json, other: text) -> text:
     example json_words(jstr("hi"), "") is "hi"
     choose j:
@@ -653,7 +472,7 @@ define jsn_obj_text(keys: [text], vals: [Json]) -> text:
 # ----- Tests (`orbit test` runs these) -----
 
 define test_said(src: text) -> text:
-    choose json_tree(src):
+    choose json_read(src):
         ok(j) then json_stringify(j)
         error(why) then why
 
@@ -665,16 +484,10 @@ define test_a_tree_is_what_was_written():
     loop i in 0 until bytes_count(whole): require contains(test_said(part(whole, 0, i)), "not JSON at byte")
     require test_said("[1 2]") is "not JSON at byte 3" and test_said("7 8") is "not JSON at byte 2"
 
-# A deeply nested object must be refused by both readers.
 define test_json_nesting_is_bounded():
     edit src = text_of([123, 125])
     loop _i in 0 until 202: src = text_of([123, 34, 97, 34, 58]) + src + text_of([125])
     choose json_read(src):
-        ok(_v) then
-            require false
-        error(why) then
-            require starts_with(why, "not JSON at byte ")
-    choose json_tree(src):
         ok(_v) then
             require false
         error(why) then
@@ -687,7 +500,7 @@ define test_json_strings_are_checked():
                 require false
             error(why) then
                 require starts_with(why, "not JSON at byte ")
-    choose json_tree("\"\\ud83d\\ude00\""):
+    choose json_read("\"\\ud83d\\ude00\""):
         ok(j) then
             require json_words(j, "") is text_of([240, 159, 152, 128])
         error(_why) then
@@ -700,7 +513,7 @@ define test_json_numbers_have_no_leading_zero():
                 require false
             error(why) then
                 require starts_with(why, "not JSON at byte ")
-    choose json_tree("01"):
+    choose json_read("01"):
         ok(_v) then
             require false
         error(why) then
@@ -709,24 +522,34 @@ define test_json_numbers_have_no_leading_zero():
 define test_json_exponents_are_not_silently_discarded():
     choose json_read("\{\"x\":1e3\}"):
         ok(obj) then
-            require json_whole(obj, "x") is 1000
+            require json_whole(json_in(obj, "x"), 0) is 1000
         error(_why) then
             require false
-    choose json_tree("1e999"):
+    choose json_read("1e999"):
         ok(_v) then
             require false
         error(why) then
             require why is "not JSON at byte 0"
 
 define test_a_number_too_large_for_whole_ones():
-    loop src in ["\{\"a\": 1e16\}", "\{\"a\": -1e16\}", "\{\"a\": 1e999\}", "\{\"a\": \"\\uZZZZ\"\}"]: require is_err(json_read(src))
+    require is_err(json_read("1e999")) and is_err(json_read("\"\\uZZZZ\""))
+    require json_whole(test_tree("1e16"), 7) is 7 and json_whole(test_tree("-1e16"), 7) is 7
+
+define test_words():
+    require json_truth(test_tree("true"), false) and not json_truth(test_tree("false"), true)
+    require test_said("nul") is "not JSON at byte 0" and test_said("truely") is "not JSON at byte 4"
+
+define test_null_is_nothing():
+    found = test_tree("\{\"line\": 0, \"none\": null, \"in\": \{\"at\": 7\}\}")
+    require json_whole(json_in(found, "line"), 3) is 0 and json_whole(json_in(found, "none"), 3) is 3
+    require json_whole(json_in(json_in(found, "in"), "at"), 0) is 7 and json_whole(json_in(json_in(found, "line"), "at"), 5) is 5
 
 define test_every_escape():
     said = json_words(json_items(test_tree("[\"\\r\\b\\f\\n\\t\\\\\\/\\u0041\\u00E5\\u20ac\\ud83d\\ude00\"]"))[0], "")
     require said is "{text_of([13, 8, 12, 10, 9, 92, 47])}Aå€😀"
 
 define test_tree(src: text) -> Json:
-    choose json_tree(src):
+    choose json_read(src):
         ok(j) then j
         error(_) then jnull()
 

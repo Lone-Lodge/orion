@@ -548,12 +548,15 @@ define lsp_formatting_json(uri: text) -> text:
 # Which names are the same name is the orion_names orb's answer. Here are the
 # files it is asked about: every .or file of the open folders and every orb.
 
-define lsp_folders(root: table) -> list of text:
+define text_in(j: Json, key: text) -> text: json_words(json_in(j, key), "")
+define whole_in(j: Json, key: text) -> number: json_whole(json_in(j, key), 0)
+
+define lsp_folders(root: Json) -> list of text:
     edit out: list of text = []
-    loop folder in json_list(root, "workspaceFolders"):
-        out = append(out, uri_to_path(json_text(folder, "uri")))
-    if length(out) is 0 and json_text(root, "rootUri") is not "":
-        out = append(out, uri_to_path(json_text(root, "rootUri")))
+    loop folder in json_items(json_in(root, "workspaceFolders")):
+        out = append(out, uri_to_path(text_in(folder, "uri")))
+    if length(out) is 0 and text_in(root, "rootUri") is not "":
+        out = append(out, uri_to_path(text_in(root, "rootUri")))
     out
 
 define or_files_under(dir: text) -> list of text:
@@ -782,17 +785,17 @@ define params_of(shown: text, opens: number) -> list of text:
 # ---- mending ----
 
 # What an error says would mend it, as something to press on.
-public define lsp_actions_json(uri: text, params: table) -> text:
+public define lsp_actions_json(uri: text, params: Json) -> text:
     rows = lines(doc_get(uri))
     edit out: list of text = []
-    loop one in json_list(json_obj(params, "context"), "diagnostics"):
-        msg = json_text(one, "message")
-        start = json_obj(json_obj(one, "range"), "start")
-        line = json_whole(start, "line")
+    loop one in json_items(json_in(json_in(params, "context"), "diagnostics")):
+        msg = text_in(one, "message")
+        start = json_in(json_in(one, "range"), "start")
+        line = whole_in(start, "line")
         if line < 0 or line >= length(rows): continue
         row = rows[line]
-        col = byte_of_unit(row, json_whole(start, "character"))
-        word = word_at(uri, line, json_whole(start, "character"))
+        col = byte_of_unit(row, whole_in(start, "character"))
+        word = word_at(uri, line, whole_in(start, "character"))
         named = between(msg, "`", "`")
         meant = between(msg, "did you mean `", "`")
         # The error stands at the dot of a field.
@@ -1057,21 +1060,23 @@ define skip_message(why: text) -> number:
 
 ANSWERED = ["initialize", "shutdown", "textDocument/documentSymbol", "textDocument/definition", "textDocument/hover", "textDocument/references", "textDocument/prepareRename", "textDocument/rename", "textDocument/completion", "textDocument/formatting", "textDocument/signatureHelp", "textDocument/codeAction", "workspace/symbol"]
 
-define handle_read(root: table) -> number:
-    method = json_text(root, "method")
+define handle_read(root: Json) -> number:
+    method = text_in(root, "method")
     # The client picks a number or a text, and wants the same one back.
-    id = if json_kind(root, "id") is "text" then "\"{json_escape(json_text(root, \"id\"))}\"" else "{json_whole(root, \"id\")}"
-    params = json_obj(root, "params")
-    td = json_obj(params, "textDocument")
-    uri = json_text(td, "uri")
+    asked = json_in(root, "id")
+    is_answered = json_real(asked, -0.5) is not -0.5 or json_words(asked, "") is not ""
+    id = if is_answered then json_stringify(asked) else "null"
+    params = json_in(root, "params")
+    td = json_in(params, "textDocument")
+    uri = text_in(td, "uri")
     edit done = 0
     if method is "initialize":
         # The client may pass the compiler + orbs root through initializationOptions.
-        opts = json_obj(params, "initializationOptions")
-        if json_text(opts, "compiler") is not "":
-            slot_set("lsp:orion", orion_persist_text(json_text(opts, "compiler")))
-        if json_text(opts, "orbs") is not "":
-            slot_set("lsp:orbs", orion_persist_text(json_text(opts, "orbs")))
+        opts = json_in(params, "initializationOptions")
+        if text_in(opts, "compiler") is not "":
+            slot_set("lsp:orion", orion_persist_text(text_in(opts, "compiler")))
+        if text_in(opts, "orbs") is not "":
+            slot_set("lsp:orbs", orion_persist_text(text_in(opts, "orbs")))
         slot_set("lsp:folders", orion_persist_text(join(lsp_folders(params), "\n")))
         _ = lsp_respond(id, caps_json())
     if method is "shutdown":
@@ -1079,18 +1084,18 @@ define handle_read(root: table) -> number:
     if method is "exit":
         done = 1
     if method is "textDocument/didOpen":
-        doc_set(uri, json_text(td, "text"))
+        doc_set(uri, text_in(td, "text"))
         slot_set("lsp:open", append(all_but(opened(), uri), uri))
         lsp_diagnose(uri)
     if method is "textDocument/didChange":
-        changes = json_list(params, "contentChanges")
+        changes = json_items(json_in(params, "contentChanges"))
         if length(changes) > 0:
             last = changes[length(changes) - 1]
-            doc_set(uri, json_text(last, "text"))
+            doc_set(uri, text_in(last, "text"))
             lsp_diagnose(uri)
     if method is "textDocument/didSave":
-        if json_text(params, "text") is not "":
-            doc_set(uri, json_text(params, "text"))
+        if text_in(params, "text") is not "":
+            doc_set(uri, text_in(params, "text"))
         if in_orb_root(same_path(uri_to_path(uri))): slot_set("lsp:orbs_changed", 1)
         lsp_diagnose(uri)
     if method is "textDocument/didClose":
@@ -1102,35 +1107,35 @@ define handle_read(root: table) -> number:
     if method is "textDocument/documentSymbol":
         _ = lsp_respond(id, lsp_symbols_json(uri))
     if method is "textDocument/definition":
-        pos = json_obj(params, "position")
-        _ = lsp_respond(id, lsp_definition_json(uri, json_whole(pos, "line"), json_whole(pos, "character")))
+        pos = json_in(params, "position")
+        _ = lsp_respond(id, lsp_definition_json(uri, whole_in(pos, "line"), whole_in(pos, "character")))
     if method is "textDocument/hover":
-        pos2 = json_obj(params, "position")
-        _ = lsp_respond(id, lsp_hover_json(uri, json_whole(pos2, "line"), json_whole(pos2, "character")))
+        pos2 = json_in(params, "position")
+        _ = lsp_respond(id, lsp_hover_json(uri, whole_in(pos2, "line"), whole_in(pos2, "character")))
     if method is "textDocument/references":
-        pos4 = json_obj(params, "position")
-        context = json_obj(params, "context")
-        _ = lsp_respond(id, lsp_references_json(uri, json_whole(pos4, "line"), json_whole(pos4, "character"), json_whole(context, "includeDeclaration") is 1))
+        pos4 = json_in(params, "position")
+        context = json_in(params, "context")
+        _ = lsp_respond(id, lsp_references_json(uri, whole_in(pos4, "line"), whole_in(pos4, "character"), json_truth(json_in(context, "includeDeclaration"), false)))
     if method is "textDocument/prepareRename":
-        pos5 = json_obj(params, "position")
-        _ = lsp_prepare_rename(id, uri, json_whole(pos5, "line"), json_whole(pos5, "character"))
+        pos5 = json_in(params, "position")
+        _ = lsp_prepare_rename(id, uri, whole_in(pos5, "line"), whole_in(pos5, "character"))
     if method is "textDocument/rename":
-        pos6 = json_obj(params, "position")
-        _ = lsp_rename(id, uri, json_whole(pos6, "line"), json_whole(pos6, "character"), json_text(params, "newName"))
+        pos6 = json_in(params, "position")
+        _ = lsp_rename(id, uri, whole_in(pos6, "line"), whole_in(pos6, "character"), text_in(params, "newName"))
     if method is "textDocument/completion":
-        pos3 = json_obj(params, "position")
-        _ = lsp_respond(id, lsp_completion_json(uri, json_whole(pos3, "line"), json_whole(pos3, "character")))
+        pos3 = json_in(params, "position")
+        _ = lsp_respond(id, lsp_completion_json(uri, whole_in(pos3, "line"), whole_in(pos3, "character")))
     if method is "textDocument/signatureHelp":
-        pos7 = json_obj(params, "position")
-        _ = lsp_respond(id, lsp_signature_json(uri, json_whole(pos7, "line"), json_whole(pos7, "character")))
+        pos7 = json_in(params, "position")
+        _ = lsp_respond(id, lsp_signature_json(uri, whole_in(pos7, "line"), whole_in(pos7, "character")))
     if method is "textDocument/codeAction":
         _ = lsp_respond(id, lsp_actions_json(uri, params))
     if method is "workspace/symbol":
-        _ = lsp_respond(id, lsp_find_json(json_text(params, "query")))
+        _ = lsp_respond(id, lsp_find_json(text_in(params, "query")))
     if method is "textDocument/formatting":
         _ = lsp_respond(id, lsp_formatting_json(uri))
     # An editor waits for every question it numbers.
-    if has(["number", "text"], json_kind(root, "id")) and method is not "" and not has(ANSWERED, method):
+    if is_answered and method is not "" and not has(ANSWERED, method):
         _ = lsp_send("\{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":\{\"code\":-32601,\"message\":\"`{json_escape(method)}` is not answered here\"\}\}")
     done
 

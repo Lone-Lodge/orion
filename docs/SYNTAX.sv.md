@@ -418,7 +418,7 @@ define work() -> text:
   väljer maskinen, och `as int` / `as float` / `to_text(x)` säger vad du ska skriva i stället.
 - `"12x" as number` stoppar programmet, för hela texten måste vara ett tal. Fråga `is_number(t)`
   först när texten kommer utifrån. Samma sak gäller JSON: `json_read(t)` svarar med `result`,
-  `json_parse(t)` stoppar, och `json_kind(o, k)` säger vad en nyckel håller innan du läser den.
+  och `json_whole(json_in(j, "ålder"), 0)` med talet där, eller 0 när där står något annat.
 - `all_choices(Colour)` svarar med en lista av allt en egen enum kan vara, i ordning:
   `loop c in all_choices(Colour):`. Håller någon av dem ett värde vägras det.
 - `edit guld = 5` överst i en fil är något som filen minns så länge programmet går:

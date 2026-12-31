@@ -444,30 +444,13 @@ long long orion_text_hash(const char *p) {
     return h;
 }
 
-/* The generated slot store: a single map behind @orion_slots, with
- * C-ABI map helpers emitted next to it - reachable from here. */
+/* The slot store of the program: a single table. */
 extern void *orion_slots;
-extern long long orion_map_has(void *m, const char *key);
-extern long long orion_map_get(void *m, const char *key);
 
 /* The slot store is shared by every thread. */
 static thread_lock slot_lock = THREAD_LOCK_NEW;
 static void slots_enter(void) { if (THREADS_LIVE) lock_take(&slot_lock); }
 static void slots_leave(void) { if (THREADS_LIVE) lock_give(&slot_lock); }
-
-/* A mixed table's values are untyped words. Whoever builds one may keep a
- * table of small numbers beside it, saying what each key holds; the first
- * write to the table drops it. 0 when nothing is known. */
-long long table_note(void *t, void *note) {
-    orion_hold((long long)(uintptr_t)note);
-    table_forget((long long *)t);
-    ((long long *)t)[5] = (long long)(uintptr_t)note;
-    return 0;
-}
-long long table_noted(void *t, const char *key) {
-    void *note = (void *)(uintptr_t)((long long *)t)[5];
-    return note && orion_map_has(note, key) ? orion_map_get(note, key) : 0;
-}
 
 /* A slot is one untyped word, so what was written is kept beside it: a read
  * of another kind stops instead of answering with somebody else's bits. No

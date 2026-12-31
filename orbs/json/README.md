@@ -3,29 +3,23 @@
 Parse and build JSON. Written for the language server, which speaks JSON-RPC
 over a pipe, but there is nothing LSP-specific in it.
 
-Values map onto Orion's own dynamic shapes: an object is a `table`, an array is
-a list, a string is `text`, a number and a bool are ints, null is 0. That is
-exactly how the compiler's own AST is carried around, so nothing new is needed
-to hold a parsed document.
+## Reading
 
-## Text that may not be JSON
+`json_read(src)` answers `ok(j)`, a `Json`, or `error(what is wrong and at which byte)`.
+Nothing in a text from outside can stop the program: what is not there, or is of another
+kind than you look for, answers with what you say yourself.
 
-`json_read(src)` answers `ok(object)`, or `error(what is wrong and at which
-byte)`. Use it for everything that comes from outside. `json_parse(src)` is for
-text you know is right: it stops the program when it is not. Both want an object
-at the top.
+```
+choose json_read(src):
+    ok(j) then print_line("{json_whole(json_in(j, "age"), 0)}")
+    error(why) then print_line(why)
+```
 
-A key that is not there reads as nothing: 0, `""`, an empty object or list. A key
-that holds something else than the reader's kind stops the program; ask
-`json_kind(o, key)` first. What is INSIDE a list is not checked.
+- `json_in(j, key)` what an object holds, `json_items(j)` what a list holds, `json_names(j)` the keys
+- `json_whole(j, other)`, `json_real(j, other)`, `json_truth(j, other)`, `json_words(j, other)`
+- `choose j:` with `JObj`, `JArr`, `JStr`, `JNum`, `JBool` and `JNull` when the kind itself matters
 
-## Numbers with decimals
-
-A table holds whole numbers, so `json_read` drops the `.5` of `1.5`. `json_tree(src)`
-answers with a `Json` that keeps it, and that `json_stringify` writes back:
-`json_real(json_in(tree, "mass"), 1)`. `json_in`, `json_items`, `json_real` and
-`json_words` answer with nothing, or with what you say, where something else stands.
-`json_names` tells which names an object has.
+A file of your own type is read with `as`, which checks every field: `read_file(path) as result Settings`.
 
 ## Performance is part of the contract
 
