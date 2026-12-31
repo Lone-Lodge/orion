@@ -5,12 +5,14 @@
 # takes the name. tools/shared_names.txt holds those that are left from before. It may only grow shorter.
 set -u
 cd "$(dirname "$0")/.."
+. tools/orb_files.sh
 
 now="$(for dir in orbs/*/ kits/*/; do
     dir="${dir%/}"; orb="${dir##*/}"
     case "$orb" in (orion_*) continue ;; esac
-    [ -f "$dir/lib.or" ] || continue
-    cat "$dir/lib.or" | tr -d '\r' | awk -v orb="$orb" '
+    files="$(orb_files "$dir")"
+    # shellcheck disable=SC2086
+    [ -z "$files" ] || cat $files | tr -d '\r' | awk -v orb="$orb" '
         /^public / { for (i = 2; i < NF; i++) if ($i == "define" || $i == "type") { name = $(i + 1); sub(/[^A-Za-z0-9_].*/, "", name); print name, orb; break } }' | sort -u
 done | LC_ALL=C sort -u | awk '{ held[$1] = held[$1] " " $2; many[$1]++ } END { for (name in held) if (many[name] > 1) print name ":" held[name] }' | LC_ALL=C sort)"
 before="$(tr -d '\r' < tools/shared_names.txt)"

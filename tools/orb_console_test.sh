@@ -28,13 +28,14 @@ allowed() {
     esac
 }
 
+. "$ROOT/tools/orb_files.sh"
 fail=0
 for dir in "$ROOT"/orbs/*/ "$ROOT"/kits/*/; do
     orb="$(basename "$dir")"
-    [ -f "$dir/lib.or" ] || continue
+    is_orb "${dir%/}" || continue
     # Comment lines do not print - `option` and `result` only mention
     # print_line in doc examples, and counting those would make the list lie.
-    n="$(grep -vE '^[[:space:]]*#' "$dir/lib.or" | grep -c 'print_line(\|print_raw(' || true)"
+    n="$(cat $(orb_files "${dir%/}") | grep -vE '^[[:space:]]*#' | grep -c 'print_line(\|print_raw(' || true)"
     [ "$n" -eq 0 ] && continue
     why="$(allowed "$orb")"
     if [ -n "$why" ]; then
