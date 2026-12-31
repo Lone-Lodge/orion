@@ -41,3 +41,6 @@ rip(edit ground, n)                               # its place is free for the ne
 card draws only the pieces that are seen, by the eye, the shadows and the blocks of light. It takes
 the usual look, or `own_look(.., cut: true)`. `fine_model` from `render` also makes what is far away
 coarser, but takes a second or more to cut a large mesh in a page.
+
+`place_model(mesh)` is for a town or a wall that one walks in and also sees from far away: each square
+of it has four forms of its own. It takes seconds, so make it on another core.
