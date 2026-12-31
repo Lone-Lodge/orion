@@ -24,7 +24,7 @@ The world [`wildwood`](../wildwood/README.md) has it all round.
 
 ## How it works
 
-- `snow`, from 0 to 1, is how much is left in patches on stones and logs. Here and there a tree has died and stands bare, and
+- `snow`, from 0 to 1, is how much is left in patches on the ground, stones and logs. Here and there a tree has died and stands bare, and
   whole patches of the low bushes have turned red.
 - `open_at(x, z)` is 0 where it is dense. From 0.5 there are no trees, from 0.75 the plants get low and
   few, and from 1 nothing grows. A path is 1 in its middle and goes down to 0 some metres off.
@@ -41,6 +41,8 @@ The world [`wildwood`](../wildwood/README.md) has it all round.
 - **Plants give way** to who goes through, and lie down for a while after: hand `wood_round` what `tracks_given` of
   [`tracks`](../../orbs/foliage/docs/tracks.md) says.
 - `lying` is logs, stumps, roots and rocks by hand, one list for each kind however many there are.
+- `wood_floor` paints the ground with photographed needles and moss, trodden earth and old snow. `on` of a corner says how trodden
+  it is there and how much of a roof is over it, each from 0 to 1.
 - `wood_crag` paints rock of your own making: beds, cracks, moss where it faces up, snow, and water that seeps down inside. What is `dry` has no snow.
 
 - `Render.fault` is what decides how much the card gets to do: 1.2 is as fine as can be seen, 1.8 a
