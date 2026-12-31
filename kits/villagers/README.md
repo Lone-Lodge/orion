@@ -38,4 +38,4 @@ draw_scene(edit r, view, houses + all_dressed(v, eye.from))
 - Movements: Quaternius' Universal Animation Library 1 and 2, CC0, moved over to these bodies, and some made here from them.
 - How they talk, listen, wait, offer, sit and walk: recordings of real people. The data used in this project was obtained from
   mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. It is free for all use, and is to be named so.
-- Clothes, hats, instruments and baskets: made here. The cloth was let fall in Blender.
+- Clothes, hats, instruments and baskets: made here. The cloth was let fall in Blender, and its weave is Rough Linen from Poly Haven (CC0), laid on by [`tools/wilds/folk.py`](../../tools/wilds/README.md).
