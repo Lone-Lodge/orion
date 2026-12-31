@@ -39,7 +39,7 @@ The world [`wildwood`](../wildwood/README.md) has it all round.
 ## Good to know
 
 - **Plants give way** to who goes through, and lie down for a while after: hand `wood_round` what `tracks_given` of
-  [`tracks`](../../orbs/tracks/README.md) says.
+  [`tracks`](../../orbs/foliage/docs/tracks.md) says.
 - `lying` is logs, stumps, roots and rocks by hand, one list for each kind however many there are.
 - `wood_crag` paints rock of your own making: beds, cracks, moss where it faces up, snow, and water that seeps down inside. What is `dry` has no snow.
 

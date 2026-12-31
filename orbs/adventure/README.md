@@ -51,7 +51,7 @@ way. E takes and lets go, F throws. C crouches, and stands up again, and at a ru
 - **`those = things_under(edit a, those, things)`** is the same for what stands about in a large land, as trees: `things` says which bodies
   there are near a place, and only those near the figure are in the world.
 - **`leaves_tracks(edit t, edit soles, a, ground)`**, in each picture, lets everybody leave tracks in the grass, the snow and the sand of
-  [`tracks`](../tracks). `soles` is what `new_walk_treads()` began.
+  [`tracks`](../foliage/docs/tracks.md). `soles` is what `new_walk_treads()` began.
 - **`go_on(edit a, s)`** once for each picture. It goes on in steps of a sixtieth of a second,
   whatever the screen does, and answers with what somebody wants. In a game made with
   [`play`](../play) it is called in `step`, and an `Adventure` can be all of its game: it is only data.
@@ -66,7 +66,7 @@ if wants(go_on(edit a, s), "pause"): ...
 
 - **With a menu** of [`ui`](../ui), give `go_on` the screen that `rest_of` answers, and put
   `thumb_parts(a.steering, s)` in yours for the buttons of a telephone.
-- **It moves as real people did**, in recordings that come with [`mimic`](../mimic), when it stands, walks, runs,
+- **It moves as real people did**, in recordings that come with [`mimic`](../motion/docs/mimic.md), when it stands, walks, runs,
   stops and turns. `a.recorded = false` leaves that to the rules of `motion`. Name where the recordings come
   from in your game: the line to use is in the README of `mimic`.
 - **`act_begins(edit a, "kneel")`** and it kneels, sits, talks, drinks or waves: the names are in the README of `mimic`.
@@ -82,8 +82,8 @@ if wants(go_on(edit a, s), "pause"): ...
 
 Nothing is hidden. `a.bodies`, `a.space` and `a.who` are the world of [`physics`](../physics);
 `a.heroes.items[a.id.slot]` is the [`hero`](../hero), where one says how fast it runs and how
-high it jumps; `a.crowd` takes more figures of [`motion`](../motion), for whom a function last in
-`go_on` says how high the ground is; `a.steering` and `a.camera` are those of [`steer`](../steer) and [`camera`](../camera).
+high it jumps; `a.crowd` takes more figures of [`motion`](../motion/docs/motion.md), for whom a function last in
+`go_on` says how high the ground is; `a.steering` and `a.camera` are those of [`steer`](../steer) and [`camera`](../camera/docs/camera.md).
 A game that needs another order of things makes the same calls itself: `go_on` is short, and
 a good place to begin from.
 
@@ -104,7 +104,7 @@ certain kind is needed: names as Mixamo, Blender, Unreal and most others write t
 A land that is no thing in the scene, but a mesh of your own, is told of in `before_start()`: `walk_on(high_at)`, with a function that says how high
 it is in a place. Without that it is only seen, and one walks through it.
 `walk_on_land` tells of more: how high the water stands, what is heard under a foot, and the trunks one goes round. For a land of [`terrain`](../terrain) all of it
-is one line, with ice that bears and snow that is heard: see [`outdoors`](../outdoors).
+is one line, with ice that bears and snow that is heard: see [`outdoors`](../weather/docs/outdoors.md).
 
 `lets_through` says what goes through a thing that is `solid`, one name or several:
 
