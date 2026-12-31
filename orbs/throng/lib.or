@@ -6,6 +6,7 @@
 #   as_figure  take_back  keep_first  change_place
 #   to draw, with `render`:  new_wardrobe  Wardrobe  new_close  Close  come_close  dressed_up
 #   dressed_figures  moves_of  Moves  Held
+#   something to do:  CrowdSpot  Ware  Works  works_of  comes_to_work  at_work  may_do  called_to  Called  rains  under_roofs  Guest
 #
 #   edit t = new_throng(floor_of(vec3(-50, 0, -50), vec3(50, 0, 50), 0.75, ground))
 #   square = add_place(edit t, CrowdPlace{..crowd_place(vec3(0, 0, 0), 12), act: cheers})
@@ -433,7 +434,7 @@ public define stroll(edit t: Throng, dt: f32):
     if made >= 0: sweep_on(edit t, made, 3)
     t.steps += 1
     if length(t.all) is 0: return
-    still = Pushed{x: 0, z: 0, out_x: 0, out_z: 0, fear: 0, who: 0 as u32}
+    still = Pushed{x: 0, z: 0, out_x: 0, out_z: 0, in_x: 0, in_z: 0, fear: 0, who: 0 as u32}
     loop _gap in length(t.pushes) until length(t.all): t.pushes = append(t.pushes, still)
     push_all(edit t.pushes, t.all, in_squares(t), t.floor.low, t.steps % 2, t.steps // 2 % 16)
     before = t
@@ -448,7 +449,11 @@ public define stroll(edit t: Throng, dt: f32):
 
 # What the others do to somebody: a push, metres a second each second, and how far it is
 # moved because somebody stood in it. And the worst fear around, with who has it.
-type Pushed: x: f32, z: f32, out_x: f32, out_z: f32, fear: f32, who: u32
+# `in_x` and `in_z` are the way out of the one it stands right in, as for who squeezes in between others at a counter.
+type Pushed: x: f32, z: f32, out_x: f32, out_z: f32, in_x: f32, in_z: f32, fear: f32, who: u32
+
+# Nearer than this to the middle of somebody is right in them.
+body_wide = 0.36
 
 # The turns of the loops write numbers and no records: a record that is handed from
 # function to function takes memory, and this is done for everybody in every step.
@@ -461,7 +466,7 @@ define push_all(edit pushes: list of Pushed, them: list of One, all: Squares, lo
     deep = all.deep
     loop parallel slot in 0 until length(pushes):
         if slot % 2 is not turn:
-            pushes[slot] = Pushed{x: pushes[slot].x, z: pushes[slot].z, out_x: pushes[slot].out_x, out_z: pushes[slot].out_z, fear: 0, who: 0 as u32}
+            pushes[slot] = Pushed{x: pushes[slot].x, z: pushes[slot].z, out_x: pushes[slot].out_x, out_z: pushes[slot].out_z, in_x: pushes[slot].in_x, in_z: pushes[slot].in_z, fear: 0, who: 0 as u32}
             continue
         x = them[slot].at.x
         y = them[slot].at.y
@@ -482,6 +487,8 @@ define push_all(edit pushes: list of Pushed, them: list of One, all: Squares, lo
         edit az: f32 = 0
         edit out_x: f32 = 0
         edit out_z: f32 = 0
+        edit in_x: f32 = 0
+        edit in_z: f32 = 0
         edit fear: f32 = 0
         edit who = 0
         loop row in from_z to (if here then to_z else from_z - 1):
@@ -504,6 +511,9 @@ define push_all(edit pushes: list of Pushed, them: list of One, all: Squares, lo
                         else:
                             out_x -= px / far * much
                             out_z -= pz / far * much
+                            if far < body_wide:
+                                in_x -= px / far * (body_wide - far)
+                                in_z -= pz / far * (body_wide - far)
                     # Shoulders are kept a little apart even when nobody moves.
                     close = room + 0.22 - far
                     if close > 0:
@@ -528,7 +538,7 @@ define push_all(edit pushes: list of Pushed, them: list of One, all: Squares, lo
                                 strong = left * left * 2.6 / (time + 0.25) / room
                                 ax -= (hx + hz * 0.35) * strong
                                 az -= (hz - hx * 0.35) * strong
-        pushes[slot] = Pushed{x: ax, z: az, out_x: out_x * 0.5, out_z: out_z * 0.5, fear: fear, who: who as u32}
+        pushes[slot] = Pushed{x: ax, z: az, out_x: out_x * 0.5, out_z: out_z * 0.5, in_x: in_x, in_z: in_z, fear: fear, who: who as u32}
 
 # One of the two numbers of the way there, soft between the middles of four squares.
 define way_along(ways: list of Vec2, first: number, across: number, deep: number, u: f32, v: f32, x_way: truth) -> f32:
@@ -711,19 +721,28 @@ define next_place(places: list of CrowdPlace, goal: number, chance: f32) -> numb
 # Where one of them can do something: `does` is what, in the words of the game, such as `sit` or
 # `buy`, and `ahead` the way one faces there. `high` is how far over the ground one stands or sits;
 # who is higher up than a chair stays there. `stay` is about how many seconds it takes, or below 0
-# for ever.
-public type CrowdSpot: at: Vec3, ahead: Vec3, does: text, high: f32, stay: f32
+# for ever. `inside` is a door: who goes there is gone until it comes out again, and any number go by the same. Where there
+# is a `roof` it does not rain.
+public type CrowdSpot: at: Vec3, ahead: Vec3, does: text, high: f32, stay: f32, inside: truth = false, roof: truth = false
+
+# Something that lies there to be taken: the middle of what a crate holds, on a table or on the ground, and the word for it, such as `fish`.
+public type Ware: at: Vec3, what: text
 
 # What somebody is up to: `spot` is a number in `spots`, or -1. `step`: 0 on the way there through
-# the others, 1 the last bit, 2 there, 3 with nothing to do. `until` is when it has done enough, and `can` what it can do.
+# the others, 1 the last bit, 2 there, 3 with nothing to do, 4 indoors. `until` is when it has done enough, and `can` what it can do.
 public type Busy: spot: i32, step: u8, until: f32, can: u32
 
 # Who does what where. `goals` is the place in the throng that is nearest to each spot, or -1 for a spot
 # outside its floor: between those one goes straight. `inner` are the spots on the floor. `words` is what there is to do, at most 32 things.
-public type Works: spots: list of CrowdSpot, goals: list of number, taken: list of truth, words: list of text, busy: list of Busy, time: f32, seed: number, guests: list of Guest, inner: list of number
+# While it is `wet` nobody goes to a spot without a roof.
+public type Works: spots: list of CrowdSpot, goals: list of number, taken: list of truth, words: list of text, busy: list of Busy, time: f32, seed: number, guests: list of Guest, inner: list of number, wet: truth = false, called: list of Called = []
+
+# Somebody who is to go to one spot next, and to no other.
+public type Called: who: number, spot: number
 
 # Somebody the game moves itself: whoever plays, a rider. Those within two metres before it step aside, and look at it.
-public type Guest: at: Vec3, ahead: Vec3, wide: f32
+# `armed` is with a weapon in the hand, and `eyes` how high up one looks to meet its eyes.
+public type Guest: at: Vec3, ahead: Vec3, wide: f32, armed: truth = false, eyes: f32 = 1.62
 
 # Spots a few metres apart share a place in the throng, so that hundreds of them take few maps.
 near_enough = 4.5
@@ -739,7 +758,8 @@ public define works_of(edit t: Throng, spots: list of CrowdSpot) -> Works:
         foot = foot_near(t.floor, s.at)
         if foot.y > no_floor:
             loop i, p in t.places:
-                if goal < 0 and distance(p.at, foot) < near_enough: goal = i
+                # Not one on the other side of a table: from there nobody comes to the spot.
+                if goal < 0 and distance(p.at, foot) < near_enough and is_clear(t.floor, p.at, foot): goal = i
             if goal < 0: goal = add_place(edit t, CrowdPlace{..crowd_place(foot, 1.5), stay: 6})
         goals = append(goals, goal)
     require length(words) <= 32
@@ -810,7 +830,7 @@ public define comes_to_work(edit t: Throng, edit w: Works, can: list of text, se
     who = enter(edit t, s.at, max(w.goals[found], 0), seed)
     o = t.all[who]
     t.all[who] = One{..o, at: stood_at(s), ahead: Vec2{x: s.ahead.x, y: s.ahead.z}, state: 3 as u8}
-    w.taken[found] = true
+    w.taken[found] = not s.inside
     w.busy = append(w.busy, Busy{spot: found as i32, step: 2 as u8, until: stays_until(w, s, n, dice(n * 3 + 1)), can: mask as u32})
     who
 
@@ -835,7 +855,7 @@ define free_spot(edit w: Works, can: number, times: number) -> number:
     loop _i in 0 until times:
         w.seed += 1
         i = to_whole(dice(w.seed) * length(w.spots) * 0.9999)
-        if not w.taken[i] and can >> number_of_word(w, w.spots[i].does) & 1 is 1: return i
+        if not w.taken[i] and can >> number_of_word(w, w.spots[i].does) & 1 is 1 and is_dry(w, i): return i
     -1
 
 # The same for somebody who stands at `at`: who is on the floor stays on it, and outside it a spot is near, for there
@@ -846,7 +866,7 @@ define free_spot_near(edit w: Works, can: number, at: Vec3, inside: truth, times
         w.seed += 1
         part = dice(w.seed) * 0.9999
         i = if inside then w.inner[to_whole(part * length(w.inner))] else to_whole(part * length(w.spots))
-        if not w.taken[i] and can >> number_of_word(w, w.spots[i].does) & 1 is 1:
+        if not w.taken[i] and can >> number_of_word(w, w.spots[i].does) & 1 is 1 and is_dry(w, i):
             if inside or (w.goals[i] < 0 and distance(w.spots[i].at, at) < 14): return i
     -1
 
@@ -864,6 +884,9 @@ public define at_work(edit t: Throng, edit w: Works, dt: f32):
     loop i in 0 until length(w.busy):
         step = w.busy[i].step
         state = t.all[i].state
+        if step is 4:
+            if w.time > w.busy[i].until: comes_out(edit t, edit w, i)
+            continue
         if state is 2: continue
         # Scared away: what it did is free, and it finds something when it is calm.
         if state is not 3 and (step is 1 or step is 2):
@@ -871,6 +894,9 @@ public define at_work(edit t: Throng, edit w: Works, dt: f32):
             w.taken[b.spot] = false
             w.busy[i] = Busy{..b, spot: -1 as i32, step: 3 as u8, until: w.time + 6 + 10 * dice(i)}
         else if step is 2:
+            if w.spots[w.busy[i].spot].inside:
+                goes_in(edit t, edit w, i)
+                continue
             if w.time > w.busy[i].until: look_for_work(edit t, edit w, i)
             else if t.all[i].speed.x is not 0 or t.all[i].speed.y is not 0: make_way(edit t, w, i, dt)
             else:
@@ -897,7 +923,96 @@ public define at_work(edit t: Throng, edit w: Works, dt: f32):
                     t.all[i] = One{..o, state: 3 as u8}
         else if step is 1: last_bit(edit t, edit w, i, dt)
         else if w.time > w.busy[i].until and t.all[i].fear <= 0.1: look_for_work(edit t, edit w, i)
+        if step is not 2 and length(w.guests) > 0: goes_round(edit t, w, i, dt)
     loop g in w.guests: keep_clear(edit t, w, g, dt)
+
+# In by the door, that is free for the next one at once.
+define goes_in(edit t: Throng, edit w: Works, i: number):
+    b = w.busy[i]
+    w.taken[b.spot] = false
+    w.busy[i] = Busy{..b, step: 4}
+    t.all[i] = One{..t.all[i], state: 2, speed: none_at_all}
+
+# Out again, if there is anything to do out there for this one.
+define comes_out(edit t: Throng, edit w: Works, i: number):
+    b = w.busy[i]
+    found = free_spot_near(edit w, to_whole(b.can), t.all[i].at, w.goals[b.spot] >= 0, 12)
+    if found < 0 or w.spots[found].inside:
+        w.busy[i] = Busy{..b, until: w.time + 4 + 8 * dice(w.seed)}
+        return
+    # The one who comes out has its back to the door.
+    o = t.all[i]
+    t.all[i] = One{..o, state: 3, ahead: Vec2{x: 0 - o.ahead.x, y: 0 - o.ahead.y}}
+    w.busy[i] = Busy{..b, spot: -1}
+    sets_off(edit t, edit w, i, found)
+
+# What one can do from now on, in the words of the spots: at another hour of the day, or when it is through with something. Who
+# does something else goes on with that for up to `within` seconds.
+# no example: changes what it is given - proven by test_who_goes_home_is_gone
+public define may_do(edit w: Works, who: number, can: list of text, within: f32 = 0):
+    b = w.busy[who]
+    edit mask = 0
+    loop i, word in w.words: if has(can, word): mask += 1 << i
+    if to_whole(b.can) is mask: return
+    ends = b.step is 2 and not has(can, w.spots[b.spot].does) or b.step is 4 and any(can, (word: text) -> truth: word is not "home")
+    w.busy[who] = Busy{..b, can: mask as u32, until: if ends then small_of(b.until, w.time + within * dice(who * 11 + to_whole(w.time))) else b.until}
+
+# That one goes to the spot with the number `spot` within so many seconds, if nobody else has come there before.
+# no example: changes what it is given - proven by orbs/company, test_who_sells_alone_calls_somebody
+public define called_to(edit w: Works, who: number, spot: number, within: f32 = 0):
+    if w.busy[who].step is not 2: return
+    w.called = append((loop x in w.called where x.who is not who: collect x), Called{who: who, spot: spot})
+    w.busy[who] = Busy{..w.busy[who], until: small_of(w.busy[who].until, w.time + within)}
+
+# It begins to rain, or stops. Those who stand in it go where there is a roof, within some seconds.
+# no example: changes what it is given - proven by test_rain_drives_them_under_a_roof
+public define rains(edit w: Works, wet: truth):
+    if w.wet is wet: return
+    w.wet = wet
+    if not wet: return
+    loop i, b in w.busy:
+        if b.spot >= 0 and b.step < 3 and not is_dry(w, b.spot): w.busy[i] = Busy{..b, until: small_of(b.until, w.time + 5 * dice(i * 13 + 5))}
+
+define is_dry(w: Works, spot: number) -> truth: not w.wet or w.spots[spot].roof or w.spots[spot].inside
+
+# The same spots, that know which of them have something of `m` over them, at least two metres up.
+# no example: needs a `Mesh` - proven by test_what_has_a_roof_over_it
+public define under_roofs(spots: list of CrowdSpot, m: Mesh) -> list of CrowdSpot:
+    edit out = spots
+    loop f in m.faces:
+        a = m.corners[f.a].at
+        b = m.corners[f.b].at
+        c = m.corners[f.c].at
+        low = small_of(a.y, small_of(b.y, c.y))
+        if large_of(a.y, large_of(b.y, c.y)) < 2: continue
+        west = small_of(a.x, small_of(b.x, c.x))
+        east = large_of(a.x, large_of(b.x, c.x))
+        south = small_of(a.z, small_of(b.z, c.z))
+        north = large_of(a.z, large_of(b.z, c.z))
+        loop i, s in spots:
+            if out[i].roof or s.at.x < west or s.at.x > east or s.at.z < south or s.at.z > north or low < s.at.y + 1.9: continue
+            u = (b.x - a.x) * (s.at.z - a.z) - (b.z - a.z) * (s.at.x - a.x)
+            v = (c.x - b.x) * (s.at.z - b.z) - (c.z - b.z) * (s.at.x - b.x)
+            z = (a.x - c.x) * (s.at.z - c.z) - (a.z - c.z) * (s.at.x - c.x)
+            if (u >= 0 and v >= 0 and z >= 0) or (u <= 0 and v <= 0 and z <= 0): out[i].roof = true
+    out
+
+# Who is on its way somewhere goes round a guest, on the side it is on already, before it gets there.
+define goes_round(edit t: Throng, w: Works, i: number, dt: f32):
+    o = t.all[i]
+    loop g in w.guests:
+        x = o.at.x - g.at.x
+        z = o.at.z - g.at.z
+        far = sqrt(x * x + z * z)
+        close = g.wide + 1.4 - far
+        if close <= 0 or far < 0.01 or abs(o.at.y - g.at.y) > 1.5: continue
+        # Along the edge of it, the way one goes already, and a little out.
+        round: f32 = if z * o.speed.x - x * o.speed.y < 0 then -1 else 1
+        much = close * 5 * dt / far
+        edit speed = Vec2{x: t.all[i].speed.x + (x * 0.7 + z * round) * much, y: t.all[i].speed.y + (z * 0.7 - x * round) * much}
+        long = sqrt(speed.x * speed.x + speed.y * speed.y)
+        if long > o.fast * 1.4: speed = Vec2{x: speed.x * o.fast * 1.4 / long, y: speed.y * o.fast * 1.4 / long}
+        t.all[i].speed = speed
 
 # Nobody stands or walks into a guest, however fast that comes: who is too near is moved out of it, where there is floor.
 define keep_clear(edit t: Throng, w: Works, g: Guest, dt: f32):
@@ -957,7 +1072,8 @@ define make_way(edit t: Throng, w: Works, i: number, dt: f32):
             hz = home.z - g.at.z
             before_it = hx * g.ahead.x + hz * g.ahead.z
             side = hx * g.ahead.z - hz * g.ahead.x
-            room = g.wide + 0.4
+            # Farther from who has a sword in the hand.
+            room = g.wide + (if g.armed then 1.0 else 0.4)
             if s.does is not "sit" and s.high <= high_up and before_it > -0.6 and before_it < 2.4 and abs(side) < room:
                 # Less at both ends, so that it goes over softly.
                 much = within((before_it + 0.6) * 2.5) * within((2.4 - before_it) * 1.5) * ((if side < 0 then 0 - room else room) - side)
@@ -996,17 +1112,23 @@ define look_for_work(edit t: Throng, edit w: Works, i: number):
     b = w.busy[i]
     o = t.all[i]
     inside = if b.spot >= 0 then w.goals[b.spot] >= 0 else is_inside(t.floor, o.at)
-    found = free_spot_near(edit w, to_whole(b.can), o.at, inside, 12)
+    call = call_for(w, i)
+    if call >= 0: w.called = loop x in w.called where x.who is not i: collect x
+    found = if call >= 0 and not w.taken[call] then call else free_spot_near(edit w, to_whole(b.can), o.at, inside, 12)
     if found < 0:
         w.busy[i] = Busy{..b, until: w.time + 3 + 5 * dice(w.seed)}
         return
     sets_off(edit t, edit w, i, found)
 
+define call_for(w: Works, who: number) -> number:
+    loop x in w.called: if x.who is who: return x.spot
+    -1
+
 define sets_off(edit t: Throng, edit w: Works, i: number, found: number):
     b = w.busy[i]
     o = t.all[i]
     if b.spot >= 0: w.taken[b.spot] = false
-    w.taken[found] = true
+    w.taken[found] = not w.spots[found].inside
     goal = w.goals[found]
     w.busy[i] = Busy{..b, spot: found as i32, step: (if goal < 0 then 1 else 0) as u8, until: w.time + 30}
     if goal < 0: t.all[i] = One{..o, state: 3 as u8}
@@ -1037,6 +1159,15 @@ define last_bit(edit t: Throng, edit w: Works, i: number, dt: f32):
         straight = small_of(sqrt(vx * vx + vz * vz) + 0.05, far / dt) / far
         vx = x * straight
         vz = z * straight
+    # Never through somebody: round them, on the side where the spot is.
+    inside = sqrt(p.in_x * p.in_x + p.in_z * p.in_z)
+    if inside > 0.001 and w.time <= b.until and not there:
+        nx = p.in_x / inside
+        nz = p.in_z / inside
+        into = small_of(0, vx * nx + vz * nz)
+        round: f32 = if x * nz - z * nx < 0 then -0.6 else 0.6
+        vx += nz * round - nx * into + nx * small_of(0.8, inside * 10)
+        vz += 0 - nx * round - nz * into + nz * small_of(0.8, inside * 10)
     moved = sqrt(vx * vx + vz * vz)
     lx = if there then s.ahead.x else if moved > 0.15 then vx / moved else o.ahead.x
     lz = if there then s.ahead.z else if moved > 0.15 then vz / moved else o.ahead.y
@@ -1064,6 +1195,11 @@ define is_clear(f: Floor, from: Vec3, to: Vec3) -> truth:
 # can go where there is something between knee and head.
 public define floor_among(m: Mesh, low: Vec3, high: Vec3, cell: f32) -> Floor:
     example length(floor_among(box_mesh(vec3(1, 4, 1)), vec3(-2, 0, -2), vec3(2, 0, 2), 1).heights) is 16
+    floor_over(m, low, high, cell, (_p: Vec3) -> f32: low.y)
+
+# The same where the ground is not flat: `ground` says how high it is, or `no_floor` where nobody can be.
+public define floor_over(m: Mesh, low: Vec3, high: Vec3, cell: f32, ground: function(Vec3) -> f32) -> Floor:
+    example floor_over(box_mesh(vec3(1, 4, 1)), vec3(-2, 0, -2), vec3(2, 0, 2), 1, (p: Vec3) -> f32: 3 + p.x * 0.1).heights[0] > 2.8
     across = to_whole(ceil((high.x - low.x) / cell))
     deep = to_whole(ceil((high.z - low.z) / cell))
     edit full: list of truth = loop _i in 0 until across * deep: collect false
@@ -1071,19 +1207,23 @@ public define floor_among(m: Mesh, low: Vec3, high: Vec3, cell: f32) -> Floor:
         a = m.corners[f.a].at
         b = m.corners[f.b].at
         c = m.corners[f.c].at
-        bottom = small_of(a.y, small_of(b.y, c.y)) - low.y
-        top = large_of(a.y, large_of(b.y, c.y)) - low.y
+        # The ground is asked for at its corners, and in between it is taken to lie as low as there.
+        ga = ground(a)
+        gb = ground(b)
+        gc = ground(c)
+        bottom = small_of(a.y, small_of(b.y, c.y)) - large_of(ga, large_of(gb, gc))
+        top = large_of(a.y, large_of(b.y, c.y)) - small_of(large_of(ga, low.y), small_of(large_of(gb, low.y), large_of(gc, low.y)))
         if top < 0.4 or bottom > 1.75: continue
         long = large_of(distance(a, b), large_of(distance(b, c), distance(a, c)))
         many = to_whole(ceil(long / cell * 2)) + 1
         loop i in 0 to many:
             loop j in 0 to many - i:
                 p = add(a, add(scale(sub(b, a), i / many), scale(sub(c, a), j / many)))
-                y = p.y - low.y
+                y = p.y - ground(p)
                 u = to_whole(floor((p.x - low.x) / cell))
                 v = to_whole(floor((p.z - low.z) / cell))
                 if y > 0.35 and y < 1.8 and u >= 0 and v >= 0 and u < across and v < deep: full[v * across + u] = true
-    floor_of(low, high, cell, (p: Vec3) -> f32: if full[to_whole(floor((p.z - low.z) / cell)) * across + to_whole(floor((p.x - low.x) / cell))] then no_floor else low.y)
+    floor_of(low, high, cell, (p: Vec3) -> f32: if full[to_whole(floor((p.z - low.z) / cell)) * across + to_whole(floor((p.x - low.x) / cell))] then no_floor else ground(p))
 
 # --- How they are held ---
 
@@ -1783,6 +1923,43 @@ define test_everybody_finds_something_to_do():
     at_work(edit t, edit w, 1 / 60)
     require busy_with(w, seller) is ""
 
+define spot_for(x: f32, does: text) -> CrowdSpot: CrowdSpot{at: vec3(x, 0, 0), ahead: vec3(0, 0, 1), does: does, high: 0, stay: 3}
+
+# A square with a bench under a roof, one without, and a door.
+define with_a_door(who: number) -> (Throng, Works):
+    edit t = yard(flat)
+    edit spots = [CrowdSpot{..spot_for(10, "home"), inside: true}]
+    loop i in 0 until 6: spots = append(append(spots, spot_for(i * 1.2, "talk")), CrowdSpot{..spot_for(-3 - i * 1.2, "sit"), roof: true})
+    edit w = works_of(edit t, spots)
+    loop _i in 0 until who: _ = comes_to_work(edit t, edit w, ["talk"])
+    (t, w)
+
+define test_who_goes_home_is_gone():
+    edit (t, w) = with_a_door(5)
+    loop i in 0 until 5: may_do(edit w, i, ["home"], 1)
+    loop _n in 0 until 60 * 40:
+        stroll(edit t, 1 / 60)
+        at_work(edit t, edit w, 1 / 60)
+    require all(w.busy, (b: Busy) -> truth: b.step is 4) and all(t.all, (o: One) -> truth: o.state is 2)
+    # In the morning.
+    loop i in 0 until 5: may_do(edit w, i, ["talk", "home"], 1)
+    edit out = 0
+    loop _n in 0 until 60 * 40:
+        stroll(edit t, 1 / 60)
+        at_work(edit t, edit w, 1 / 60)
+        loop i in 0 until 5: if busy_with(w, i) is "talk": out += 1
+    require out > 60 * 20
+
+define test_rain_drives_them_under_a_roof():
+    edit (t, w) = with_a_door(5)
+    loop i in 0 until 5: may_do(edit w, i, ["talk", "sit"])
+    rains(edit w, true)
+    loop _n in 0 until 60 * 30:
+        stroll(edit t, 1 / 60)
+        at_work(edit t, edit w, 1 / 60)
+    loop i in 0 until 5: require busy_with(w, i) is not "talk"
+    require length(loop b in w.busy where b.step is 2: collect b) >= 4
+
 define test_nobody_stands_in_a_guest():
     edit t = yard(flat)
     edit w = works_of(edit t, [CrowdSpot{at: vec3(0, 0, 0), ahead: vec3(1, 0, 0), does: "dance", high: 0, stay: 60}])
@@ -1798,6 +1975,30 @@ define test_nobody_stands_in_a_guest():
         stroll(edit t, 1 / 60)
         at_work(edit t, edit w, 1 / 60)
         require distance(t.all[who].at, vec3(0.05, 0, z)) > 0.45
+
+# Two crowds go right through each other, and round a horse that stands in the middle.
+define test_nobody_jumps_or_goes_through_anybody():
+    edit t = yard(flat)
+    spots = loop i in 0 until 40: collect CrowdSpot{at: vec3(if i % 2 is 0 then -8 else 8, 0, i // 2 * 0.45 - 4.5), ahead: vec3(0, 0, 1), does: "talk", high: 0, stay: 1.5}
+    edit w = works_of(edit t, spots)
+    loop _i in 0 until 24: _ = comes_to_work(edit t, edit w, ["talk"])
+    w.guests = [Guest{at: vec3(0, 0, 0), ahead: vec3(1, 0, 0), wide: 0.85}]
+    edit touches = 0
+    edit went: f32 = 0
+    loop n in 0 until 60 * 40:
+        before = t.all
+        stroll(edit t, 1 / 60)
+        at_work(edit t, edit w, 1 / 60)
+        loop i, o in t.all:
+            step = sqrt((o.at.x - before[i].at.x) * (o.at.x - before[i].at.x) + (o.at.z - before[i].at.z) * (o.at.z - before[i].at.z))
+            went += step
+            # No farther than a quick step, whatever pushes. The horse shoves harder.
+            require step < 0.11
+            require n < 120 or sqrt(o.at.x * o.at.x + o.at.z * o.at.z) > 0.6
+            loop j in i + 1 until length(t.all):
+                far = distance(o.at, t.all[j].at)
+                if far < 0.3: touches += 1
+    require went > 100 and touches < 20
 
 define test_a_dance_gathers_those_near():
     edit t = yard(flat)
@@ -1917,3 +2118,9 @@ define test_what_is_recorded_goes_round():
                 a = m.frames[(row * beats + i) * held_bones + k].at
                 b = m.frames[(row * beats + (i + 1) % beats) * held_bones + k].at
                 require distance(a, b) < 0.25
+
+define test_what_has_a_roof_over_it():
+    out_there = CrowdSpot{at: vec3(6, 0, 0), ahead: vec3(0, 0, 1), does: "sit", high: 0, stay: 1}
+    lid = place_mesh(box_mesh(vec3(4, 0.2, 4)), mat_place(vec3(0, 3, 0), quat_none(), vec3(1, 1, 1)))
+    known = under_roofs([out_there, CrowdSpot{..out_there, at: vec3(0, 0, 0)}], lid)
+    require not known[0].roof and known[1].roof

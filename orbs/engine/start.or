@@ -13,7 +13,8 @@ use mixer (mixer_turn)
 use ambience (ambience_turn)
 use motion (ActsNow, acts_nothing, acts_on, acts_said)
 use physics (Piece, box, piece)
-use render (Copies, Daylight, Eye, Lamp, use_effort, view)
+use flaws (draw_tried)
+use render (Copies, Daylight, Eye, Lamp, Render, use_effort, view)
 use scene
 use settings
 use sound (Sound, set_moods)
@@ -109,6 +110,11 @@ kept_as = ""
 type Stop: name: text, sends: list of Event, seconds: f32, moves: list of Event
 define stops() -> list of Stop: []
 
+# What is drawn in place of the things of the scene, for a world that is made and lit by code of its own. `r` is what it is drawn with, and
+# may be given fog, a pupil and a sky, that hold for this picture. `seen` is where the scene is seen from. `none` draws the scene as always.
+type OwnPicture: seen: render.View, copies: list of Copies
+define own_picture(edit _r: Render, _g: Game, _seen: render.View) -> maybe OwnPicture: none
+
 scene_words = ["size", "form", "model", "moves", "words", "paint", "coat", "wears", "glass", "skin", "light", "scene", "sky", "hidden", "locked", "seen_to", "painted", "plant", "effect", "line", "goes", "looks_at", "mix", "mix_mood", "sound_zone", "own"]
 
 # Where a thing is in the world, and how it is turned: 1 is all the way round.
@@ -192,7 +198,9 @@ singleton Firm: pieces: list of Piece = [], asked: truth = false, things: list o
 # Where the one who walks stood last, and what is underfoot there, as "stone" or "grass" by the names of `material_of` in `sound`: whoever lays
 # a ground says so, and "" is for the land. It is heard in the steps.
 singleton Footing: at: Vec3 = vec3(0, 0, 0), on: text = ""
-singleton Place: scene: text = "start", going: maybe Enter = none, reads: maybe ReadScene = none, fault: text = ""
+# `scenery` of `Place` is what the scene shows and says nothing more of: it has no component, so it is no object of the game.
+type Scenery: path: text, at: Vec3, extent: Vec3, model: text
+singleton Place: scene: text = "start", going: maybe Enter = none, reads: maybe ReadScene = none, fault: text = "", scenery: list of Scenery = []
 # The last sounds that were asked for, and how many there have been in all. `mood` is the one with a `mix_mood` in the scene that is to be heard now, as
 # "combat", and "" is none of them.
 singleton Sounds: once: list of PlaySound = [], count: number = 0, mood: text = ""
@@ -263,6 +271,19 @@ define orion_scenes() -> table of Scene<Has<Own> >:
 define orion_stand(edit s: OrionScene, scene: Scene<Has<Own> >):
     stand_things(edit s.things, scene)
     orion_meet(edit s)
+    s.game.place.scenery = loop id in every_thing(s.things) where (looks_of(s.things, id).form is not none or looks_of(s.things, id).model is not none) and is_scenery(s.things, id):
+        collect Scenery{path: path_in(s.things, id), at: place_in(s.things, id).at, extent: extent_of(s.things, id), model: model_said(looks_of(s.things, id).model)}
+
+# Neither it nor what it stands under is an object of the game, and it is seen.
+define is_scenery(t: Things<Own>, id: Id) -> truth:
+    if own_of(t, id) is not none or looks_of(t, id).hidden is some(true): return false
+    above = parent_or(t.who, id, id)
+    above is id or is_scenery(t, above)
+
+define model_said(model: maybe text) -> text:
+    choose model:
+        some(name) then name
+        none then ""
 
 define orion_meet(edit s: OrionScene):
     edit who: table of number = {}
@@ -516,7 +537,22 @@ define orion_draw(see: Sight<OrionGame>, before: Stage<Shown>) -> Stage<Shown>:
     seen = view(see.screen, eye, Daylight{..sky, bright: sky.bright * bright}, shown.lamps + lit)
     s.game.view.seen = some(seen)
     tell_seen(seen_with(seen.eye.from, seen.eye.at, seen.eye.fov, lean: seen.eye.lean, drawn: if s.game.now.part < 1 then clock else s.game.now.clock, clock: s.game.now.clock))
-    if not stage.unseen: show_things(edit shown, s.things, see.screen, eye, also: every_copies(s.game), bright: bright, lit: lit)
+    if not stage.unseen:
+        fog = shown.render.fog
+        pupil = shown.render.pupil
+        heaven = shown.render.heaven
+        choose own_picture(edit shown.render, s.game, seen):
+            some(it) then:
+                # A sign over a thing hangs where the game's own eye sees it.
+                own = it.seen.eye
+                tell_seen(seen_with(own.from, own.at, own.fov, lean: own.lean, drawn: s.game.now.clock, clock: s.game.now.clock))
+                draw_tried(edit shown.render, it.seen, it.copies)
+                # What is heard is heard from where that is seen.
+                eye = it.seen.eye
+                shown.render.fog = fog
+                shown.render.pupil = pupil
+                shown.render.heaven = heaven
+            none then show_things(edit shown, s.things, see.screen, eye, also: every_copies(s.game), bright: bright, lit: lit)
     play_out(edit stage.speakers, every_playing(s.game), eye)
     count = s.game.sounds.count
     new = clamp(count - slot_get("engine:sounded", count), 0, length(s.game.sounds.once))
