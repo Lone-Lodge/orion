@@ -1346,6 +1346,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **The keys in the texts are the game's** - the free flight in the editor and in photo mode told of its own, and `[jump]` was left as it is written.
 - **Winter holds together** - a bare wood far off has trunks and twigs and not loose triangles, the sky is as grey as the snowfall under it, the sea freezes after
   the lakes and no waves go under ice, flowers lie under the snow, and feet leave prints in snow on stones.
+- **No dark bands before one who runs** - where the light from round about was not worked out yet the ground was nearly black, in bands and patches with steps.
+  It is as light as under the sky there until it is known.
+- **A stop on the card takes no pixels** - one picture that the card held for seconds made all the picture coarse and then fine again, seen as trees that flicker.
 - **Craggy stones are cheaper from afar** - one bad step no longer spoils the coarser models of a `fine_model`: as fair to the eye, the rocks of Bramblewick are
   1.6 million triangles in a picture and were 2.8.
 - **Stone from close by looks like stone** - the grain one sees there is small pits, and no longer dark spots as on a hide.
