@@ -52,6 +52,7 @@ A part is a line with what it is, and a name if it needs one. What it has stands
 |---|---|
 | `title` `words` | `says`, a text or anything that can be one |
 | `spelled` | `says` letter by letter, `speed` |
+| `hint` | what one can do now: `action` and `says`; `stays` |
 | `icon` | `picture`, the name of an icon |
 | `image` | `picture = "shield.png"`, a .png or .jpg that lies in `ui`. With `wide` or `tall` the other follows, with neither it is as large as the file |
 | `button` | `says` `sends`, `main = true` for the one that matters most |
@@ -134,6 +135,17 @@ panel goal:
 
 **Sounds** come by themselves in a game of the engine: pointing, pressing, sliding, opening and shutting, from the orb [`buttons`](../buttons/README.md).
 What a game does in its own way it says with `hear_in_ui("press")`, and `heard_in_ui()` is what there is to be heard since the last time.
+
+**What one can do now** is a `hint`, and all of them look the same in every game. They stand outermost, in whichever file knows of it, and come
+together in one row at the bottom of the screen. Say with `hidden` when it cannot be done. A hint goes away when it has been there for 12
+seconds, and comes back when it can be done anew; one that `stays` is there all the while. While a page takes the keys there are none.
+
+```
+hint:
+    action = "mounts"
+    says = "Get off"
+    hidden = afoot.goes
+```
 
 **What one presses** is said by the name of the action, and not by a key: `[jump]` in the text of `words` is the key that jumps, drawn as
 it looks on the keyboard, the mouse or the pad, whichever is in use, and the one that was chosen in the menu. `[go]` is all four ways,

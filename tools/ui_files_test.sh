@@ -168,7 +168,7 @@ said.update({'drops': 'PutIn{slot: 1}', 'takes': 'mouse'})
 for i, (name, takes, rest) in enumerate(re.findall(r'\b(?:kind|holder)\("(\w+)", "([^"]*)"(?:, "(\w*)")?\)', source)):
     fields = takes.replace('!', '').split()
     print(f'{name} every{i}:')
-    of_all = [f for f in common if f != 'tip' or rest != 'written'] + some.get(name, [])
+    of_all = ['stays', 'each', 'hidden'] if name == 'hint' else [f for f in common if f != 'tip' or rest != 'written'] + some.get(name, [])
     for field in fields + [f for f in of_all if f not in fields]:
         print(f'    {field} = {tells[rest] if field == "sends" else '"shield.png"' if (name, field) == ("image", "picture") else said.get(field, "1")}')
     if name == 'list': print('    words:\n        each = n in 0 until 3\n        says = n')
@@ -198,7 +198,7 @@ button thing 9. Can be moved
 button slot 0
 button slot 1
 thing 1 nr 1 in 1
-40 kinds, 0 pressed
+41 kinds, 0 pressed
 P
 diff want.txt said.txt || wrong "the parts are not those that are said"
 
