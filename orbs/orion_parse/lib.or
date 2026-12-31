@@ -3142,7 +3142,8 @@ define psr_foreign_decl(tokens: [table], position: number) -> text:
     if word is "def" or word is "func" or word is "fun" or word is "function" or word is "proc" or word is "sub": return "a function is written `define {after}(..)`"
     if word is "class" or word is "struct" or word is "record" or word is "interface": return "a type with fields is written `type {after}:`, and its fields under it, `name: text`"
     if word is "import" or word is "from" or word is "include" or word is "using" or word is "require": return "another orb is fetched with `use {after}`"
-    if word is "let" or word is "var" or word is "val" or word is "static": return "a value for the whole file is written `{after} = ..`"
+    if word is "let" or word is "var" or word is "val" or word is "static": return "a value for the whole file is written `{after} = ..`, and one that changes `edit {after} = ..`"
+    if word is "edit": return "only its own file changes `{after}`, and the other files of the game read it as it is: write `edit {after} = ..` without `public`"
     ""
 
 define psr_leftover_error(tokens: [table], position: number) -> table:
@@ -3213,7 +3214,7 @@ define psr_line_col(tokens: [table], position: number) -> number:
     psr_peek_col(tokens, cursor)
 
 # `x: number = slot_get(k)` says what lies there, so it is read as that.
-define slot_read_typed(value: table, said: table) -> table:
+public define slot_read_typed(value: table, said: table) -> table:
     if get(value, "kind") is not "Call" or get(said, "kind") is not "Named":
         return value
     if get(value, "callee") is not "slot_get" or length(get_list(value, "args")) is not 1:
@@ -4622,6 +4623,20 @@ define psr_own_types(tokens: [table], from: text) -> [table]:
 
 define slot_or_empty(key: text) -> text: if slot_has(key) then slot_get(key) else ""
 
+# `edit hits = 0` or `edit heroes: list of Hero = []` at the top of a file.
+define psr_parse_held(tokens: [table], position: number) -> table:
+    edit node: table = {"kind": "Held", "name": psr_peek_value(tokens, position + 1), "line": psr_peek_line(tokens, position + 1), "col": psr_peek_col(tokens, position + 1)}
+    edit at = position + 2
+    if psr_is_symbol(tokens, at, ":"):
+        said = psr_parse_type(tokens, at + 1)
+        node = set(node, "type", get_map(said, "node"))
+        at = get_int(said, "next")
+    if not psr_is_symbol(tokens, at, "="):
+        why = "`edit {get(node, "name")}` at the top of a file says what it starts as: `edit {get(node, "name")}: T = ..`, with what it is in place of T"
+        return {"node": {"kind": "Stray", "why": why, "line": get_int(node, "line"), "col": get_int(node, "col")}, "next": psr_skip_effect(tokens, position)}
+    value = psr_parse_expr(tokens, at + 1)
+    {"node": set(node, "value", get_map(value, "node")), "next": get_int(value, "next")}
+
 public define self_parse(all_tokens: [table]) -> table:
     unclosed = psr_unclosed(all_tokens)
     if unclosed >= 0:
@@ -4683,6 +4698,8 @@ public define self_parse(all_tokens: [table]) -> table:
         # needed (top level has no other `ident =` form, so it's unambiguous).
         # Same machinery as `const`.
         is_top_const = kind_here is "ident" and psr_peek_kind(tokens, cursor + 1) is "symbol" and psr_peek_value(tokens, cursor + 1) is "=" and (not is_fn) and (not is_fn_retired) and (not is_data) and (not is_enum) and (not is_extern) and (not is_use)
+        # `edit hits = 0` at the top: something the file remembers for as long as the program runs.
+        is_held = kind_here is "ident" and value_here is "edit" and psr_peek_kind(tokens, cursor + 1) is "ident" and not is_pub and (psr_is_symbol(tokens, cursor + 2, "=") or psr_is_symbol(tokens, cursor + 2, ":"))
         # `orb "name"` - an ORIGIN MARKER the driver injects ahead of each orb's
         # source when it concatenates the program (drv_collect). It is not user
         # syntax: the string form means a bare identifier `orb` can never be
@@ -4823,6 +4840,10 @@ public define self_parse(all_tokens: [table]) -> table:
             cn_val = psr_parse_expr(tokens, cn_cursor)
             decls = append(decls, {"kind": "Const", "name": cn_name, "value": get_map(cn_val, "node"), "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             cursor = get_int(cn_val, "next")
+        if is_held:
+            held = psr_parse_held(tokens, cursor)
+            decls = append(decls, get_map(held, "node"))
+            cursor = get_int(held, "next")
         if is_top_const:
             tc_val = psr_parse_expr(tokens, cursor + 2)
             decls = append(decls, {"kind": "Const", "name": value_here, "value": get_map(tc_val, "node"), "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
@@ -4833,10 +4854,10 @@ public define self_parse(all_tokens: [table]) -> table:
             handle_result = psr_parse_handle(tokens, cursor)
             decls = append(decls, set(get_map(handle_result, "node"), "pub", if is_pub then 1 else 0))
             cursor = get_int(handle_result, "next")
-        not_recognized = not (is_fn or is_fn_retired or is_data or is_enum or is_unsupported_decl or is_extern or is_use or is_orbmark or is_type_decl or is_const or is_top_const or is_effect or is_handle)
+        not_recognized = not (is_fn or is_fn_retired or is_data or is_enum or is_unsupported_decl or is_extern or is_use or is_orbmark or is_type_decl or is_const or is_top_const or is_held or is_effect or is_handle)
         if not_recognized:
             as_define = starts_with(psr_foreign_decl(tokens, cursor), "a function is") and psr_is_symbol(tokens, cursor + 2, "(")
-            decls = append(decls, {"kind": "Stray", "why": if kind_here is "error" then value_here else if psr_foreign_decl(tokens, cursor) is not "" then psr_foreign_decl(tokens, cursor) else "`{value_here}` starts no declaration; a file holds `define`, `type`, `use`, `effect`, `handle` and `NAME = value`", "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
+            decls = append(decls, {"kind": "Stray", "why": if kind_here is "error" then value_here else if psr_foreign_decl(tokens, cursor) is not "" then psr_foreign_decl(tokens, cursor) else "`{value_here}` starts no declaration; a file holds `define`, `type`, `use`, `effect`, `handle`, `NAME = value` and `edit name = value`", "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             # Read as it was meant, so that nothing is said of those who call it.
             if as_define:
                 meant = psr_parse_fn(set(tokens, cursor, set(tokens[cursor], "value", "define")), cursor)
