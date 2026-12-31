@@ -79,9 +79,9 @@ await Promise.all(Array.from({ length: os.availableParallelism() }, async () => 
 }));
 
 if (!quick || process.env.COMPILER) {
-  const orbs = Object.fromEntries(['core', 'iter', 'text'].map((orb) => [orb, orbSource(path.join(ROOT, 'orbs', orb))]));
+  const orbs = Object.fromEntries(['core'].map((orb) => [orb, orbSource(path.join(ROOT, 'orbs', orb))]));
   const whole = newOrion({ base: module('base.wasm'), compiler: module('compiler.wasm'), orbs, orionHost, OrionExit });
-  const good = whole.compile('use text\n\ndefine main():\n    print_line(trim("  hi  "))\n');
+  const good = whole.compile('use core\n\ndefine main():\n    print_line(trim("  hi  "))\n');
   let out = '';
   if (good.ll) whole.run(whole.make(good.ll), (text) => { out += text; });
   if (out !== 'hi\n') wrong.push(`the compiler in a page: ${good.said || out}`);

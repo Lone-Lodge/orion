@@ -86,7 +86,7 @@ for 47 languages, in `assets/languages.txt`. A language that is not there counts
 - **`add_language`** takes a language more, or a few lines, while the game runs: from a mod, or a file that was changed.
 - **`voice_language`** lets the voices be in one language and the words in another. `subtitle_at` cuts a long line in
   pieces that follow the voice. `with_lines` in [`film`](../camera/docs/film.md) gives a whole film the words of the language.
-- **`goes_left`** is for menus: `ui.mirrored = goes_left(lines)` turns them around, see [`ui`](../ui).
+- **`goes_left`** is for menus: `ui.mirrored = goes_left(lines)` turns them around, see [`ui`](../ui/docs/ui.md).
 
 ## To find what is missing
 

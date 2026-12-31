@@ -11,7 +11,7 @@ wrong() { echo "  names: FAIL $1"; fail=1; }
 cat > drops.or <<'OR'
 use gpu
 use math
-use shader
+use gpu
 
 type Drop: at: Vec2, size: f32
 type Spot: at: Vec4, uv: Vec2

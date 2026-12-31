@@ -2,7 +2,7 @@
 # What leaps in the picture of whole games: the castle Bramblewick, the templates, a wood in the plane and Orion Showcase,
 # by day, at dusk and at night, while the eye stands still and while it goes slowly. It counts pixels that leap from one
 # picture to the next and straight back, lit windows and edges too, and too many of them is a fault however many they were
-# before: a picture that gets a little worse with each change is stopped here. See orbs/flaws.
+# before: a picture that gets a little worse with each change is stopped here. See orbs/profiling.
 #
 #   bash tools/blinks_test.sh           # all
 #   bash tools/blinks_test.sh night     # only the scenes whose name contains a word

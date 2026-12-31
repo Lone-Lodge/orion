@@ -64,7 +64,7 @@ fi
 
 # What only a shader comes to is told of by who writes the shader.
 cat > drawn.or <<'ORION'
-use shader
+use gpu
 
 define tint(p: Vec4) -> Vec4:
     if p.x > 1: return p

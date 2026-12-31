@@ -1,4 +1,4 @@
-// The orb `devtools` over tests/screen/devtools.or, which knows nothing of it: opened with F12, a part of the program pointed at
+// The orb `profiling` over tests/screen/devtools.or, which knows nothing of it: opened with F12, a part of the program pointed at
 // and tried otherwise, a value of the program's own changed, and shut again.
 //   node devtools.js folder [picture.png]
 const { says, inPage } = require('./in_page.js');

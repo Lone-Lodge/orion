@@ -21,7 +21,7 @@ cat > "$WORK/Orbit.toml" <<EOF
 name = "linkapp"
 link = "vendor/answer.c"
 [deps]
-os = "path:$(np "$ROOT")/orbs/os"
+os = "path:$(np "$ROOT")/orbs/files"
 EOF
 cat > "$WORK/src/main.or" <<'EOF'
 external define vendored_answer(n: int) -> int

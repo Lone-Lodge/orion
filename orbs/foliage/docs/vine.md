@@ -5,7 +5,7 @@ side, in under the eaves and out on the roof. It only asks what a look from a pl
 a tree or a whole village alike.
 
 ```orion
-use shape (SurfaceHit)
+use math (SurfaceHit)
 use foliage
 
 define wall(from: Vec3, way: Vec3) -> maybe SurfaceHit:

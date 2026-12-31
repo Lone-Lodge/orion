@@ -51,7 +51,7 @@ The orb [`nursery`](../../nursery/README.md) shapes one with sliders.
 
 - **The same plant and number give the same shape**, everywhere. `grown` needs no graphics card. Its third
   parameter is the age: `grown(oak(), 3, 0.3)` is a young oak.
-- **`made_ready` is the slow part** and needs no card either, so give it to [`aside`](../../aside/README.md) while a game goes on,
+- **`made_ready` is the slow part** and needs no card either, so give it to [`aside`](../../tasks/docs/aside.md) while a game goes on,
   and what comes back to `planted_from`.
 - **Same shapes, again and again.** A plant has a few shapes of limb (`shapes`), turned and of different size.
   [`detail`](../../render/docs/detail.md) cuts each shape in pieces, and the card picks: every leaf near the eye, fewer and larger

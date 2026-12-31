@@ -9,7 +9,7 @@ see [Orion Engine](../../docs/ENGINE.md). What follows is what that stands on, f
 ```orion
 use engine
 use play
-use widgets
+use ui
 
 type Game: x: f32
 type Wish: again
@@ -35,10 +35,10 @@ define main():
 | | |
 |---|---|
 | `title` `settings` `scene` `file` `fresh` `stand` `prepare` | as in [`play`](../play/README.md) |
-| `actions` | what one can do, for keys, pad and fingers, from [`steer`](../steer/README.md) |
+| `actions` | what one can do, for keys, pad and fingers, from [`steer`](../input/docs/steer.md) |
 | `keeps` | a name to keep the game by when the player leaves, `""` for one that always begins anew. The next time one is in it at once, where one was. What a game kept by an older version does not know of is said with `start_game(.., changes: ["Monster.hunger = 0.5"])`, as in [`save`](../save/README.md) |
 | `said` `opened` | for a game that is much more than what somebody has made in it, as a castle of 29,000 stones: `said` tells what of it to keep, with `saved_bytes`, and `opened` makes the game of that again, with `from_saved`. It is then kept within a second of each change |
-| `theme` | how menus look, from [`widgets`](../widgets/README.md) |
+| `theme` | how menus look, from [`widgets`](../ui/docs/widgets.md) |
 | `says` | the words of the menu: `english()`, `swedish()`, or a `MenuWords` of your own |
 | `systems` | what the game does, in order |
 
@@ -60,7 +60,7 @@ gives one with only a step.
 - **It rests**: a menu goes at 60 pictures a second and at 30 when nobody touches it, and in a window that is hidden nothing is drawn.
   `before.unseen` in a `draw` of your own says so: play what is to be heard, and leave out the rest. How many pictures a second there may be is chosen in the menu, or by `screen: most` in `game.config`.
 - **The menu** opens with escape, start, Android's back or its button, and the game stands
-  still meanwhile. What is behind it goes soft and dark, see [`overture`](../overture/README.md): there is no menu
+  still meanwhile. What is behind it goes soft and dark, see [`overture`](../ui/docs/overture.md): there is no menu
   before the game. Its settings have the loudness of each group of sounds that `game.config` names, how much detail, the whole screen, how large
   words are and how fast it goes, and beside them all that the game and its orbs bring, see "What the one who plays may
   choose" in [docs/ENGINE.md](../../docs/ENGINE.md). A game that calls `start_game` itself gives them as `brings: (g) -> list of Setting` and
@@ -76,8 +76,8 @@ gives one with only a step.
 
   `fresh` is the game it begins, and `seen` the game one is in as that one would look, which has to be quick.
 - **The game comes into sight when all of it is there**: until then the stars of Orion are lit, or a screen of the game's own given
-  as `loading:`, see [`loading`](../loading/README.md).
-- **What flickers or trails** is found by `orbit run game.or -- flaws`, see [`flaws`](../flaws/README.md). `find_flaws` does it
+  as `loading:`, see [`loading`](../ui/docs/loading.md).
+- **What flickers or trails** is found by `orbit run game.or -- flaws`, see [`flaws`](../profiling/docs/flaws.md). `find_flaws` does it
   from places of your own. In the [palette](../palette/README.md), `picture` shows one part of it alone.
 - **A test plays without a window**: `run_systems(systems(), game, turn)` as many times as it takes.
 
