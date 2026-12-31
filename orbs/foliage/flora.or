@@ -1043,13 +1043,13 @@ public define flecks_of(g: GrownPlant, across: number, trunk: truth = true) -> M
         gather_in(edit all, edit at, part.leaves, limb, cell, wide, g.high)
         gather_in(edit all, edit at, part.wood[1], limb, cell, wide, g.high)
     edit out = Mesh{corners: [], faces: []}
-    # The trunk is as it is: a fleck of no size is not spread out.
+    # The trunk is as it is: a fleck of no size is not spread out. Corners are drawn in the order they lie, without
+    # the faces, so no two triangles share one.
     if trunk:
-        # The card takes three corners at a time, so each face has its own.
         loop f in g.trunk[1].faces:
             first = length(out.corners)
             loop n in [f.a, f.b, f.c]: out.corners = append(out.corners, Corner{..g.trunk[1].corners[n], on: vec2(-1, 0)})
-            out.faces = append(out.faces, Face{a: first, b: first + 1, c: first + 2})
+            out.faces = append(out.faces, Face{a: first as u32, b: (first + 1) as u32, c: (first + 2) as u32})
     edit l = Luck{at: 7}
     loop c in all:
         much = c.leaf + c.bark
@@ -1124,10 +1124,11 @@ public define summer() -> Season:
 # A colour as the screen has it, as light.
 define as_light(c: Vec3) -> Vec3: vec3(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.2))
 
-# From how far away each cloud of flecks is drawn, in how far the pieces go, and how many metres
-# there are between the flecks.
-farther = [1, 2, 4.5]
-flecks_apart = [0.6, 1.2, 2.4]
+# How many metres there are between the flecks of each cloud, and from how far away it is drawn, in how far the pieces go.
+flecks_apart = [0.4, 0.6, 1.2, 2.4]
+define farther(near: f32) -> list of f32:
+    # The finest is for one who asks for few trees leaf by leaf: a fleck is as large in the picture everywhere.
+    if near < 80 then [1, 1.6, 2.8, 6.2] else [0, 1, 2, 4.5]
 # Farther away than this nobody sees a leaf by itself.
 leaf_by_leaf = 45
 # So many metres away the wind is no longer seen.
@@ -1146,7 +1147,7 @@ define half_of(tints: list of Tinted, i: number) -> f32: if i < length(tints) th
 public type Prepared: grown: Rooted, tints: list of Tinted, near: Detail, corners: list of PackedCorner, far: list of Mesh, blocky: Mesh, wide: f32
 
 public define made_ready(g: GrownPlant) -> Prepared:
-    example length(made_ready(grown(poppy(), 1)).far) is 3
+    example length(made_ready(grown(poppy(), 1)).far) is 4
     whole = with_hinges(g)
     edit falls = 0
     loop i, t in g.tints:
@@ -1250,8 +1251,13 @@ public define standing_plants(edit g: Grove, eye: Vec3, wind: Wind, near: f32 = 
     if any(g.closest_at, (at: Vec3) -> truth: distance(at, eye) < by_leaf): out = append(out, Copies{..detailed(t.near, g.closest), until: by_leaf})
     if g.close.count > 0 and by_leaf < near: out = append(out, Copies{..detailed(t.middle, g.close), from: by_leaf, until: near})
     if g.everywhere.count > 0:
-        loop i, m in t.far:
-            out = append(out, Copies{..copies(m, g.everywhere, plain), look: some(t.looks.far), more: more, from: near * farther[i], until: if i + 1 < length(farther) then near * farther[i + 1] else 1000000, in_blocks: some(t.blocky)})
+        starts = farther(near)
+        # A step that has hardly fewer flecks than the one before, as for a bush, is not worth a drawing of its own.
+        edit steps: list of number = []
+        loop i in 0 until length(t.far):
+            if starts[i] > 0 and (length(steps) is 0 or t.far[steps[length(steps) - 1]].count > t.far[i].count * 1.5): steps = append(steps, i)
+        loop n, i in steps:
+            out = append(out, Copies{..copies(t.far[i], g.everywhere, plain), look: some(t.looks.far), more: more, from: near * starts[i], until: if n + 1 < length(steps) then near * starts[steps[n + 1]] else 1000000, in_blocks: some(t.blocky)})
     in_steps(out)
 
 define those_between(places: list of Copy, eye: Vec3, from: f32, until: f32) -> Given:
@@ -1467,6 +1473,16 @@ define styled(c: Vec3, light: f32, ages: f32, blown: Blown) -> Vec3:
     tone = sqrt(clamp(grey * 4, 0.1, 2))
     mix(calm, scale(goal, tone * 0.62), blown.shift * (0.35 + 0.65 * ages) * (if part > 0 then part * (0.4 + 0.6 * part) else sqrt(0 - part)))
 
+# A colour that something can have: nothing gives back more light than falls on it. A tree's own tone and the red of autumn
+# on each other came to twice that, and the sunny side burnt out to white.
+define can_be(c: Vec3) -> Vec3:
+    most = max(max(c.x, c.y), c.z)
+    # A deep red or blue gives back less than what is pale.
+    enough = 0.25 + 0.5 * (0.3 * c.x + 0.6 * c.y + 0.1 * c.z) / max(most, 0.001)
+    if most <= enough: return c
+    over = most - enough
+    scale(c, (enough + 0.15 * over / (over + 0.15)) / most)
+
 # What colour a leaf has now. Not all turn at the same time, nor to quite the same.
 define hue_of(on: f32, tints: list of Tinted, blown: Blown) -> Vec3:
     if on > -1.5 and on < 0: return blown.bark
@@ -1619,7 +1635,7 @@ define facing_with(plain: Vec3, right: Vec3, below: Vec3, high_right: f32, high_
 define paint_near(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture, blown: Blown, tints: list of Tinted) -> Vec4:
     bark = s.on.x < 0
     plain_one = s.on.x < -1.5
-    hue = if bark then times(if plain_one then s.paint else bark_paint(s.paint), hue_of(s.on.x, tints, blown)) else times(s.paint, styled(hue_of(s.on.x, tints, blown), s.turned.w, tints[to_whole(floor(max(s.on.x, 0)))].ages, blown))
+    hue = can_be(if bark then times(if plain_one then s.paint else bark_paint(s.paint), hue_of(s.on.x, tints, blown)) else times(s.paint, styled(hue_of(s.on.x, tints, blown), s.turned.w, tints[to_whole(floor(max(s.on.x, 0)))].ages, blown)))
     t = tints[to_whole(floor(max(s.on.x, 0)))]
     chance = s.on.x - floor(s.on.x)
     right = vec3(change_across(s.place.x), change_across(s.place.y), change_across(s.place.z))
@@ -1659,7 +1675,7 @@ define furrowed3(c: Vec4) -> Vec3: vec3(c.x, c.y, c.z)
 define paint_far(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture, blown: Blown, tints: list of Tinted) -> Vec4:
     bark = s.on.x < 0
     own_hue = hue_of(s.on.x, tints, blown)
-    colour = scale(times(if bark then bark_paint(s.paint) else s.paint, if bark then own_hue else styled(own_hue, s.turned.w, tints[to_whole(floor(max(s.on.x, 0)))].ages, blown)), if bark then 1 - 0.2 * blown.furrows else 0.8)
+    colour = scale(can_be(times(if bark then bark_paint(s.paint) else s.paint, if bark then own_hue else styled(own_hue, s.turned.w, tints[to_whole(floor(max(s.on.x, 0)))].ages, blown))), if bark then 1 - 0.2 * blown.furrows else 0.8)
     t = tints[to_whole(floor(max(s.on.x, 0)))]
     # Snow lies on a twig in a thin row, and what is seen from the side is bark.
     up = norm(s.facing).y - (if bark and s.on.y > 0 then 0.55 else 0)
@@ -1805,8 +1821,6 @@ define test_flecks_fill_the_crown():
         collect sum
     require covers[1] > covers[0] * 0.5 and covers[1] < covers[0] * 1.5
     loop c in fine.corners: require c.at.y > -0.4 and c.at.y < 3
-    # The card takes three corners at a time, the trunk's too.
-    loop i, f in fine.faces: require f.a is i * 3 and f.b is i * 3 + 1 and f.c is i * 3 + 2
 
 # A painted plant is the same kind drawn otherwise: as high, with its leaves out where they are seen, and round.
 define test_a_painted_tree_has_round_crowns():
@@ -1817,3 +1831,13 @@ define test_a_painted_tree_has_round_crowns():
     loop c in drawn.parts[0].leaves.corners: require hinge_in(c.on.y) is 0
     # What hangs like a curtain still does.
     require length(grown(willow(), 3, style: painted_style()).parts[0].wood[0].corners) > 0
+
+define test_flecks_lie_in_the_order_they_are_drawn():
+    m = flecks_of(grown(birch(), 1), 6)
+    require length(m.corners) is length(m.faces) * 3
+    loop i, f in m.faces: require f.a is i * 3 and f.b is i * 3 + 1 and f.c is i * 3 + 2
+
+define test_no_leaf_gives_back_more_light_than_falls_on_it():
+    require can_be(vec3(0.3, 0.2, 0.1)) is vec3(0.3, 0.2, 0.1)
+    require can_be(vec3(2, 0.1, 0.1)).x < 0.6
+    require can_be(vec3(3, 3, 3)).y < 1
