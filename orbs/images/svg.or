@@ -1,0 +1,597 @@
+# svg - a drawing made of outlines, as a picture of any size.
+#
+#   read_svg  Svg            a whole .svg file
+#   outline_lines            one outline, what stands after `d=` in a path
+#
+#   choose read_svg(embed "tree.svg", 3):
+#       ok(tree) then ...    # `tree.image` is as `read_png` gives one
+#       error(why) then ...
+#
+# A drawing program writes the file, and it is as sharp on a large screen as on a small one. See README.md for what is read.
+
+use math
+
+# --- One outline ---
+
+# The next number in a path, and past it. "l-3.5.5" is -3.5 and .5. A `flag` is one digit,
+# for they may stand with nothing between. When there is no number there it stays.
+define path_number(b: list of number, edit i: number, flag: truth) -> maybe f32:
+    edit k = i
+    loop:
+        if k >= length(b) or not (b[k] is 32 or b[k] is 44 or b[k] is 10 or b[k] is 13 or b[k] is 9): break
+        k += 1
+    from = k
+    edit dotted = false
+    loop:
+        if k >= length(b): break
+        c = b[k]
+        digit = c >= 48 and c <= 57
+        sign = (c is 45 or c is 43) and (k is from or b[k - 1] is 101)
+        dot = c is 46 and not dotted
+        if not (digit or sign or dot or c is 101 and k > from): break
+        if dot: dotted = true
+        k += 1
+        if flag: break
+    if k is from: return none
+    says = text_of(bytes_part(b, from, k))
+    whole = if starts_with(says, ".") then "0{says}" else replace(replace(says, "-.", "-0."), "+", "")
+    if not is_number(whole): return none
+    i = k
+    some(whole as number)
+
+define path_point(base: Vec2, n: list of f32, k: number) -> Vec2:
+    vec2(base.x + n[k], base.y + n[k + 1])
+
+# What stands after `d=` in a path, as lines from `x`, `y` to `z`, `w`. A bend becomes `steps` of them.
+public define outline_lines(path: text, steps = 8) -> list of Vec4:
+    example length(outline_lines("M0 0 h2 v2 z")) is 3
+    b = bytes_of(path)
+    edit i = 0
+    edit out: list of Vec4 = []
+    edit at = vec2(0, 0)
+    edit begin = vec2(0, 0)
+    edit bend = vec2(0, 0)
+    edit command = ""
+    edit before = ""
+    loop:
+        loop:
+            if i >= length(b) or b[i] >= 65 or b[i] >= 43 and b[i] is not 44: break
+            i += 1
+        if i >= length(b): break
+        if b[i] >= 65:
+            command = text_of([b[i]])
+            i += 1
+        sort = upper(command)
+        own = command is not sort
+        if sort is "Z":
+            out = line_on(out, at, begin)
+            at = begin
+            before = "Z"
+            command = ""
+            continue
+        many = choose sort:
+            "M" then 2
+            "L" then 2
+            "H" then 1
+            "V" then 1
+            "Q" then 4
+            "T" then 2
+            "C" then 6
+            "S" then 4
+            "A" then 7
+            _ then 0
+        edit n: list of f32 = []
+        loop k in 0 until many:
+            choose path_number(b, edit i, sort is "A" and (k is 3 or k is 4)):
+                some(x) then:
+                    n = append(n, x)
+                none then break
+        # Not a path, or cut in the middle: what came before it is what there is.
+        if many is 0 or length(n) < many: break
+        base = if own then at else vec2(0, 0)
+        first: Vec2 = if before is "C" or before is "S" or before is "Q" or before is "T" then sub2(scale2(at, 2), bend) else at
+        choose sort:
+            "M" then:
+                at = path_point(base, n, 0)
+                begin = at
+                # More pairs after an M are lines.
+                command = if own then "l" else "L"
+            "L" then:
+                to = path_point(base, n, 0)
+                out = line_on(out, at, to)
+                at = to
+            "H" then:
+                to = vec2(base.x + n[0], at.y)
+                out = line_on(out, at, to)
+                at = to
+            "V" then:
+                to = vec2(at.x, base.y + n[0])
+                out = line_on(out, at, to)
+                at = to
+            "A" then:
+                to = path_point(base, n, 5)
+                loop p in arc_points(at, to, n[0], n[1], n[2], n[3] > 0.5, n[4] > 0.5, steps):
+                    out = line_on(out, at, p)
+                    at = p
+            _ then:
+                # A bend with one point to lean on is one with two, a third of the way from it.
+                single = sort is "Q" or sort is "T"
+                lean: Vec2 = if sort is "Q" then path_point(base, n, 0) else if sort is "T" then first else at
+                to = path_point(base, n, many - 2)
+                lean_one: Vec2 = if single then add2(scale2(at, 1 / 3), scale2(lean, 2 / 3)) else if sort is "S" then first else path_point(base, n, 0)
+                lean_two: Vec2 = if single then add2(scale2(to, 1 / 3), scale2(lean, 2 / 3)) else path_point(base, n, many - 4)
+                from = at
+                loop k in 1 to steps:
+                    t: f32 = k / steps
+                    u = 1 - t
+                    p = add2(add2(scale2(from, u * u * u), scale2(lean_one, 3 * u * u * t)), add2(scale2(lean_two, 3 * u * t * t), scale2(to, t * t * t)))
+                    out = line_on(out, at, p)
+                    at = p
+                bend = if single then lean else lean_two
+        before = sort
+    out
+
+define line_on(lines: list of Vec4, from: Vec2, to: Vec2) -> list of Vec4:
+    if from.x is to.x and from.y is to.y then lines else append(lines, vec4(from.x, from.y, to.x, to.y))
+
+# The points along a part of an ellipse, as SVG tells one: see its appendix B.2.4.
+define arc_points(from: Vec2, to: Vec2, wide: f32, tall: f32, lean: f32, large: truth, onward: truth, steps: number) -> list of Vec2:
+    if wide is 0 or tall is 0: return [to]
+    turn = lean * 3.14159265 / 180
+    c = cos(turn)
+    s = sin(turn)
+    half = scale2(sub2(from, to), 0.5)
+    x = c * half.x + s * half.y
+    y = c * half.y - s * half.x
+    # Too small to reach is made just large enough.
+    short = sqrt(max(1, x * x / (wide * wide) + y * y / (tall * tall)))
+    rx = abs(wide) * short
+    ry = abs(tall) * short
+    under_it = rx * rx * y * y + ry * ry * x * x
+    if under_it is 0: return [to]
+    far = sqrt(max(0, (rx * rx * ry * ry - under_it) / under_it)) * (if large is onward then -1 else 1)
+    mx = far * rx * y / ry
+    my = 0 - far * ry * x / rx
+    middle = vec2(c * mx - s * my + (from.x + to.x) / 2, s * mx + c * my + (from.y + to.y) / 2)
+    first = atan2((y - my) / ry, (x - mx) / rx)
+    last = atan2((0 - y - my) / ry, (0 - x - mx) / rx)
+    whole: f32 = 6.2831853
+    edit sweep = last - first
+    if onward and sweep < 0: sweep += whole
+    if not onward and sweep > 0: sweep -= whole
+    count = max(1, to_whole(ceil(abs(sweep) * steps / 3.2)))
+    loop k in 1 to count:
+        a = first + sweep * k / count
+        px = rx * cos(a)
+        py = ry * sin(a)
+        collect if k is count then to else vec2(c * px - s * py + middle.x, s * px + c * py + middle.y)
+
+# --- A whole file ---
+
+# `image` with three times as many pixels each way for `scale` 3. `left` and `top` are where it begins, and `wide` and `high` how
+# large it is, in the numbers of the file: they are its `viewBox`.
+public type Svg: image: Image, left: f32, top: f32, wide: f32, high: f32
+
+# What a thing is painted with. `named` is a blend by its name, and `w` how much it hides.
+type SvgPaint: colour: Vec4, named: text
+
+# What holds for what stands inside: `x` and `y` are where 1 to the right and 1 down go, and `at` where nothing goes.
+type SvgStyle: fill: SvgPaint, stroke: SvgPaint, wide: f32, opacity: f32, x: Vec2, y: Vec2, at: Vec2
+
+type SvgTag: name: text, ends: truth, alone: truth, says: table of text
+
+type SvgStop: at: f32, colour: Vec4
+type SvgBlend: from: Vec2, to: Vec2, in_file: truth, stops: list of SvgStop
+
+# The picture while it is painted: four numbers for each pixel, the colours already times how much they hide.
+type SvgCanvas: wide: number, high: number, dots: list of f32
+
+type SvgBox: left: number, top: number, right: number, low: number
+
+# Reads the text of a .svg file. What is laid over the edge of its `viewBox` is not seen.
+public define read_svg(source: text, scale: f32 = 1) -> result Svg:
+    example is_ok(read_svg("<svg viewBox='0 0 4 4'><rect width='2' height='4' fill='red'/></svg>"))
+    require scale > 0
+    tags = svg_tags(source)
+    first = loop tag in tags where tag.name is "svg" and not tag.ends: collect tag
+    if length(first) is 0: return error("there is no <svg> in it")
+    view = svg_view(first[0])
+    if view.z <= 0 or view.w <= 0: return error("it does not say how large it is: a `viewBox` is missing")
+    across = to_whole(ceil(view.z * scale - 0.001))
+    down = to_whole(ceil(view.w * scale - 0.001))
+    if across * down > 16777216: return error("{across} x {down} is too large a picture")
+    edit canvas = SvgCanvas{wide: across, high: down, dots: loop _i in 0 until across * down * 4: collect 0}
+    blends = svg_blends(tags)
+    black = SvgPaint{colour: vec4(0, 0, 0, 1), named: ""}
+    edit styles = [SvgStyle{fill: black, stroke: SvgPaint{colour: vec4(0, 0, 0, 0), named: ""}, wide: 1, opacity: 1, x: vec2(scale, 0), y: vec2(0, scale), at: vec2(0 - view.x * scale, 0 - view.y * scale)}]
+    edit skipped = 0
+    loop tag in tags:
+        if has(["defs", "clipPath", "mask", "symbol", "title", "desc", "metadata", "text"], tag.name):
+            if not tag.alone: skipped += if tag.ends then -1 else 1
+            continue
+        if skipped > 0: continue
+        if tag.ends:
+            if tag.name is "g" and length(styles) > 1: styles = part(styles, 0, length(styles) - 1)
+            continue
+        style = svg_styled(styles[length(styles) - 1], tag.says)
+        if tag.name is "g":
+            if not tag.alone: styles = append(styles, style)
+            continue
+        path = svg_path(tag)
+        if path is not "": svg_painted(edit canvas, path, style, blends)
+    ok(Svg{image: Image{width: across, height: down, pixels: svg_pixels(canvas)}, left: view.x, top: view.y, wide: across / scale, high: down / scale})
+
+define svg_view(tag: SvgTag) -> Vec4:
+    n = svg_numbers(get_or(tag.says, "viewBox", ""))
+    if length(n) is 4 then vec4(n[0], n[1], n[2], n[3]) else vec4(0, 0, svg_number(tag.says, "width", 0), svg_number(tag.says, "height", 0))
+
+# All that stands between < and >, in its order. What is said in words between them is not kept.
+define svg_tags(source: text) -> list of SvgTag:
+    b = bytes_of(source)
+    n = length(b)
+    edit out: list of SvgTag = []
+    edit i = 0
+    loop:
+        loop while i < n and b[i] is not 60: i += 1
+        if i + 1 >= n: break
+        i += 1
+        # <!-- a word to who reads -->, <?xml ... ?> and <!DOCTYPE ...>
+        if b[i] is 33 or b[i] is 63:
+            is_remark = i + 2 < n and b[i + 1] is 45 and b[i + 2] is 45
+            loop while i < n and not (b[i] is 62 and (not is_remark or b[i - 1] is 45 and b[i - 2] is 45)): i += 1
+            continue
+        ends = b[i] is 47
+        if ends: i += 1
+        from = i
+        loop while i < n and svg_in_name(b[i]): i += 1
+        name = text_of(bytes_part(b, from, i))
+        edit says: table of text = {}
+        edit alone = false
+        loop:
+            loop while i < n and b[i] <= 32: i += 1
+            if i >= n or b[i] is 62: break
+            if b[i] is 47:
+                alone = true
+                i += 1
+                continue
+            word_from = i
+            loop while i < n and svg_in_name(b[i]): i += 1
+            word = text_of(bytes_part(b, word_from, i))
+            if i is word_from:
+                i += 1
+                continue
+            loop while i < n and b[i] <= 32: i += 1
+            if i >= n or b[i] is not 61: continue
+            i += 1
+            loop while i < n and b[i] <= 32: i += 1
+            if i >= n: break
+            mark = b[i]
+            i += 1
+            value_from = i
+            loop while i < n and b[i] is not mark: i += 1
+            says[word] = text_of(bytes_part(b, value_from, min(i, n)))
+            i += 1
+        # style="fill:red;stroke:none" says the same as words of their own, and goes before them.
+        loop piece in split(get_or(says, "style", ""), ";"):
+            colon = index_of(piece, ":")
+            if colon > 0: says[trim(part(piece, 0, colon))] = trim(part(piece, colon + 1, length(piece)))
+        out = append(out, SvgTag{name: name, ends: ends, alone: alone, says: says})
+    out
+
+define svg_in_name(c: number) -> truth: c > 32 and c is not 61 and c is not 47 and c is not 62 and c is not 34 and c is not 39
+
+define svg_numbers(says: text) -> list of f32:
+    b = bytes_of(says)
+    edit i = 0
+    edit out: list of f32 = []
+    loop:
+        choose path_number(b, edit i, false):
+            some(x) then:
+                out = append(out, x)
+            none then break
+    out
+
+define svg_number(says: table of text, name: text, other: f32) -> f32:
+    n = svg_numbers(get_or(says, name, ""))
+    if length(n) is 0 then other else n[0]
+
+# A share: 0.4 or 40%.
+define svg_share(says: table of text, name: text, other: f32) -> f32:
+    svg_number(says, name, other) / (if contains(get_or(says, name, ""), "%") then 100 else 1)
+
+define svg_styled(before: SvgStyle, says: table of text) -> SvgStyle:
+    edit s = before
+    if has(says, "fill"): s.fill = svg_paint(says["fill"])
+    if has(says, "stroke"): s.stroke = svg_paint(says["stroke"])
+    s.fill.colour.w = s.fill.colour.w * svg_share(says, "fill-opacity", 1)
+    s.stroke.colour.w = s.stroke.colour.w * svg_share(says, "stroke-opacity", 1)
+    s.wide = svg_number(says, "stroke-width", s.wide)
+    s.opacity = s.opacity * svg_share(says, "opacity", 1)
+    if get_or(says, "display", "") is "none": s.opacity = 0
+    loop move in split(get_or(says, "transform", ""), ")"):
+        at = index_of(move, "(")
+        if at < 0: continue
+        n = svg_numbers(part(move, at + 1, length(move)))
+        name = trim(replace(part(move, 0, at), ",", " "))
+        one = if length(n) > 0 then n[0] else 0
+        two = if length(n) > 1 then n[1] else 0
+        choose name:
+            "translate" then s = svg_moved(s, vec2(1, 0), vec2(0, 1), vec2(one, two))
+            "scale" then s = svg_moved(s, vec2(one, 0), vec2(0, if length(n) > 1 then two else one), vec2(0, 0))
+            "rotate" then:
+                a = one * 3.14159265 / 180
+                x = vec2(cos(a), sin(a))
+                y = vec2(0 - sin(a), cos(a))
+                round = if length(n) > 2 then vec2(n[1], n[2]) else vec2(0, 0)
+                s = svg_moved(s, x, y, sub2(round, add2(scale2(x, round.x), scale2(y, round.y))))
+            "matrix" then:
+                if length(n) is 6: s = svg_moved(s, vec2(n[0], n[1]), vec2(n[2], n[3]), vec2(n[4], n[5]))
+            _ then _ = 0
+    s
+
+define svg_moved(s: SvgStyle, x: Vec2, y: Vec2, at: Vec2) -> SvgStyle:
+    way = (v: Vec2) -> Vec2: add2(scale2(s.x, v.x), scale2(s.y, v.y))
+    SvgStyle{..s, x: way(x), y: way(y), at: add2(s.at, way(at))}
+
+define svg_paint(says: text) -> SvgPaint:
+    if starts_with(says, "url("): return SvgPaint{colour: vec4(0, 0, 0, 1), named: part(replace(replace(says, "\"", ""), "'", ""), 5, index_of(replace(replace(says, "\"", ""), "'", ""), ")"))}
+    SvgPaint{colour: svg_colour(says), named: ""}
+
+define svg_colour(says: text) -> Vec4:
+    if says is "none" or says is "transparent": return vec4(0, 0, 0, 0)
+    if starts_with(says, "rgb"):
+        n = svg_numbers(part(says, index_of(says, "(") + 1, length(says)))
+        if length(n) >= 3: return vec4(n[0] / 255, n[1] / 255, n[2] / 255, if length(n) > 3 then n[3] else 1)
+    named = {"white": "#ffffff", "red": "#ff0000", "green": "#008000", "blue": "#0000ff", "yellow": "#ffff00", "orange": "#ffa500", "gray": "#808080", "grey": "#808080"}
+    b = bytes_of(get_or(named, says, says))
+    if length(b) is 4 and b[0] is 35: return vec4(hex_of(b[1]) / 15, hex_of(b[2]) / 15, hex_of(b[3]) / 15, 1)
+    if length(b) < 7 or b[0] is not 35: return vec4(0, 0, 0, 1)
+    two = (k: number) -> f32: (hex_of(b[k]) * 16 + hex_of(b[k + 1])) / 255
+    vec4(two(1), two(3), two(5), if length(b) is 9 then two(7) else 1)
+
+define hex_of(c: number) -> number: if c >= 97 then min(c - 87, 15) else if c >= 65 then min(c - 55, 15) else clamp(c - 48, 0, 9)
+
+define svg_blends(tags: list of SvgTag) -> table of SvgBlend:
+    edit out: table of SvgBlend = {}
+    edit name = ""
+    loop tag in tags:
+        if tag.name is "linearGradient" and not tag.ends:
+            name = get_or(tag.says, "id", "")
+            out[name] = SvgBlend{from: vec2(svg_share(tag.says, "x1", 0), svg_share(tag.says, "y1", 0)), to: vec2(svg_share(tag.says, "x2", 1), svg_share(tag.says, "y2", 0)), in_file: get_or(tag.says, "gradientUnits", "") is "userSpaceOnUse", stops: []}
+        if tag.name is "stop" and not tag.ends and has(out, name):
+            c = svg_colour(get_or(tag.says, "stop-color", "#000000"))
+            edit blend = out[name]
+            blend.stops = append(blend.stops, SvgStop{at: svg_share(tag.says, "offset", 0), colour: vec4(c.x, c.y, c.z, c.w * svg_share(tag.says, "stop-opacity", 1))})
+            out[name] = blend
+    out
+
+# Every form as an outline.
+define svg_path(tag: SvgTag) -> text:
+    says = tag.says
+    x = svg_number(says, "x", 0)
+    y = svg_number(says, "y", 0)
+    wide = svg_number(says, "width", 0)
+    high = svg_number(says, "height", 0)
+    choose tag.name:
+        "path" then get_or(says, "d", "")
+        "circle" then svg_round(svg_number(says, "cx", 0), svg_number(says, "cy", 0), svg_number(says, "r", 0), svg_number(says, "r", 0))
+        "ellipse" then svg_round(svg_number(says, "cx", 0), svg_number(says, "cy", 0), svg_number(says, "rx", 0), svg_number(says, "ry", 0))
+        "rect" then:
+            r = min(svg_number(says, "rx", svg_number(says, "ry", 0)), min(wide, high) / 2)
+            if r <= 0 then "M{x} {y}h{wide}v{high}h{0 - wide}z" else "M{x + r} {y}h{wide - r * 2}a{r} {r} 0 0 1 {r} {r}v{high - r * 2}a{r} {r} 0 0 1 {0 - r} {r}h{r * 2 - wide}a{r} {r} 0 0 1 {0 - r} {0 - r}v{r * 2 - high}a{r} {r} 0 0 1 {r} {0 - r}z"
+        "polygon" then "M{get_or(says, "points", "")}z"
+        "polyline" then "M{get_or(says, "points", "")}"
+        "line" then "M{svg_number(says, "x1", 0)} {svg_number(says, "y1", 0)}L{svg_number(says, "x2", 0)} {svg_number(says, "y2", 0)}"
+        _ then ""
+
+define svg_round(x: f32, y: f32, wide: f32, high: f32) -> text:
+    "M{x - wide} {y}a{wide} {high} 0 1 1 {wide * 2} 0a{wide} {high} 0 1 1 {0 - wide * 2} 0z"
+
+# --- Painting ---
+
+define svg_painted(edit canvas: SvgCanvas, path: text, s: SvgStyle, blends: table of SvgBlend):
+    lines = loop l in outline_lines(path, 96):
+        a = svg_place(s, vec2(l.x, l.y))
+        b = svg_place(s, vec2(l.z, l.w))
+        collect vec4(a.x, a.y, b.x, b.y)
+    if length(lines) is 0 or s.opacity <= 0: return
+    # Where the form is, for a blend that goes from one side of it to the other.
+    edit low = vec2(lines[0].x, lines[0].y)
+    edit high = low
+    loop l in lines:
+        low = vec2(min(low.x, min(l.x, l.z)), min(low.y, min(l.y, l.w)))
+        high = vec2(max(high.x, max(l.x, l.z)), max(high.y, max(l.y, l.w)))
+    if s.fill.colour.w > 0: svg_laid(edit canvas, svg_inside(svg_closed(lines), low, high, canvas), svg_box(low, high, 0, canvas), s.fill, s, blends, low, high)
+    half = s.wide * sqrt(abs(s.x.x * s.y.y - s.x.y * s.y.x)) / 2
+    if s.stroke.colour.w > 0 and half > 0: svg_laid(edit canvas, svg_along(lines, half, low, high, canvas), svg_box(low, high, half + 1, canvas), s.stroke, s, blends, low, high)
+
+# What is filled is always closed: a line goes back from where an outline ends to where it began.
+define svg_closed(lines: list of Vec4) -> list of Vec4:
+    edit out: list of Vec4 = []
+    edit begin = vec2(lines[0].x, lines[0].y)
+    edit at = begin
+    loop l in lines:
+        if l.x is not at.x or l.y is not at.y:
+            out = append(out, vec4(at.x, at.y, begin.x, begin.y))
+            begin = vec2(l.x, l.y)
+        out = append(out, l)
+        at = vec2(l.z, l.w)
+    append(out, vec4(at.x, at.y, begin.x, begin.y))
+
+define svg_place(s: SvgStyle, p: Vec2) -> Vec2: add2(s.at, add2(scale2(s.x, p.x), scale2(s.y, p.y)))
+
+define svg_box(low: Vec2, high: Vec2, more: f32, canvas: SvgCanvas) -> SvgBox:
+    left = to_whole(clamp(floor(low.x - more), 0, canvas.wide))
+    top = to_whole(clamp(floor(low.y - more), 0, canvas.high))
+    SvgBox{left: left, top: top, right: to_whole(clamp(ceil(high.x + more), left, canvas.wide)), low: to_whole(clamp(ceil(high.y + more), top, canvas.high))}
+
+# How much of each pixel in the box lies inside the outline. Each line adds what lies to the right of it in its row, so one walk
+# along the row gives the sum: an outline that goes the other way round within another is a hole.
+define svg_inside(lines: list of Vec4, low: Vec2, high: Vec2, canvas: SvgCanvas) -> list of f32:
+    box = svg_box(low, high, 0, canvas)
+    wide = box.right - box.left
+    tall = box.low - box.top
+    row_wide = wide + 2
+    edit sums: list of f32 = loop _i in 0 until row_wide * tall: collect 0
+    loop l in lines:
+        if l.y is l.w: continue
+        down: f32 = if l.y < l.w then 1 else -1
+        a = if l.y < l.w then vec2(l.x - box.left, l.y - box.top) else vec2(l.z - box.left, l.w - box.top)
+        b = if l.y < l.w then vec2(l.z - box.left, l.w - box.top) else vec2(l.x - box.left, l.y - box.top)
+        lean = (b.x - a.x) / (b.y - a.y)
+        loop y in to_whole(max(floor(a.y), 0)) until min(to_whole(ceil(b.y)), tall):
+            y0 = max(a.y, to_real(y))
+            y1 = min(b.y, to_real(y + 1))
+            if y1 <= y0: continue
+            d = (y1 - y0) * down
+            xa = clamp(a.x + (y0 - a.y) * lean, 0, wide)
+            xb = clamp(a.x + (y1 - a.y) * lean, 0, wide)
+            x0 = min(xa, xb)
+            x1 = max(xa, xb)
+            first = to_whole(floor(x0))
+            last = to_whole(ceil(x1))
+            at = y * row_wide
+            if last <= first + 1:
+                middle = (x0 + x1) / 2 - first
+                sums[at + first] += d * (1 - middle)
+                sums[at + first + 1] += d * middle
+            else:
+                # Over several pixels: each gets what lies to the right of the line in it.
+                share = 1 / (x1 - x0)
+                edit before: f32 = 0
+                loop x in first until last:
+                    from = max(x0, to_real(x))
+                    to = min(x1, to_real(x + 1))
+                    # What of the row is covered in this pixel, by the part passed before it and the part in it.
+                    covered = (from - x0) * share + (to - from) * share * (1 - (from + to) / 2 + x)
+                    sums[at + x] += d * (covered - before)
+                    before = covered
+                sums[at + last] += d * (1 - before)
+    edit out: list of f32 = loop _i in 0 until wide * tall: collect 0
+    loop y in 0 until tall:
+        edit sum: f32 = 0
+        loop x in 0 until wide:
+            sum += sums[y * row_wide + x]
+            out[y * wide + x] = min(abs(sum), 1)
+    out
+
+# How much of each pixel lies within `half` of the outline, with round ends and corners.
+define svg_along(lines: list of Vec4, half: f32, low: Vec2, high: Vec2, canvas: SvgCanvas) -> list of f32:
+    box = svg_box(low, high, half + 1, canvas)
+    wide = box.right - box.left
+    edit out: list of f32 = loop _i in 0 until wide * (box.low - box.top): collect 0
+    # What is thinner than a pixel covers less of it.
+    most = min(half * 2, 1)
+    loop l in lines:
+        near = svg_box(vec2(min(l.x, l.z), min(l.y, l.w)), vec2(max(l.x, l.z), max(l.y, l.w)), half + 1, canvas)
+        along = vec2(l.z - l.x, l.w - l.y)
+        long = along.x * along.x + along.y * along.y
+        loop y in near.top until near.low:
+            loop x in near.left until near.right:
+                off = vec2(x + 0.5 - l.x, y + 0.5 - l.y)
+                t = if long > 0 then clamp((off.x * along.x + off.y * along.y) / long, 0, 1) else 0
+                dx = off.x - along.x * t
+                dy = off.y - along.y * t
+                here = clamp(half + 0.5 - sqrt(dx * dx + dy * dy), 0, 1) * most
+                at = (y - box.top) * wide + x - box.left
+                if here > out[at]: out[at] = here
+    out
+
+define svg_laid(edit canvas: SvgCanvas, cover: list of f32, box: SvgBox, paint: SvgPaint, s: SvgStyle, blends: table of SvgBlend, low: Vec2, high: Vec2):
+    wide = box.right - box.left
+    is_blend = paint.named is not "" and has(blends, paint.named)
+    blend = if is_blend then blends[paint.named] else SvgBlend{from: vec2(0, 0), to: vec2(1, 0), in_file: true, stops: []}
+    size = sub2(high, low)
+    from = if blend.in_file then svg_place(s, blend.from) else vec2(low.x + blend.from.x * size.x, low.y + blend.from.y * size.y)
+    to = if blend.in_file then svg_place(s, blend.to) else vec2(low.x + blend.to.x * size.x, low.y + blend.to.y * size.y)
+    way = sub2(to, from)
+    long = max(way.x * way.x + way.y * way.y, 0.000001)
+    loop y in box.top until box.low:
+        loop x in box.left until box.right:
+            here = cover[(y - box.top) * wide + x - box.left]
+            if here <= 0: continue
+            c = if is_blend then svg_blended(blend.stops, ((x + 0.5 - from.x) * way.x + (y + 0.5 - from.y) * way.y) / long) else paint.colour
+            # A blend is spread by half a step of a byte this way and that, or it would be seen as bands.
+            off = if is_blend then svg_spread(x, y) / 255 else 0
+            w = here * c.w * s.opacity * (if is_blend then paint.colour.w else 1)
+            at = (y * canvas.wide + x) * 4
+            canvas.dots[at] = canvas.dots[at] * (1 - w) + (c.x + off) * w
+            canvas.dots[at + 1] = canvas.dots[at + 1] * (1 - w) + (c.y + off) * w
+            canvas.dots[at + 2] = canvas.dots[at + 2] * (1 - w) + (c.z + off) * w
+            canvas.dots[at + 3] = canvas.dots[at + 3] * (1 - w) + w
+
+# From -0.5 to 0.5, even over any few pixels beside one another.
+define svg_spread(x: number, y: number) -> f32:
+    a = x * 0.06711056 + y * 0.00583715
+    b = (a - floor(a)) * 52.9829189
+    b - floor(b) - 0.5
+
+define svg_blended(stops: list of SvgStop, t: f32) -> Vec4:
+    if length(stops) is 0: return vec4(0, 0, 0, 0)
+    edit before = stops[0]
+    loop stop in stops:
+        if t <= stop.at:
+            share = if stop.at > before.at then clamp((t - before.at) / (stop.at - before.at), 0, 1) else 1
+            return add4(scale4(before.colour, 1 - share), scale4(stop.colour, share))
+        before = stop
+    before.colour
+
+define svg_pixels(canvas: SvgCanvas) -> list of u32:
+    byte = (x: f32) -> number: to_whole(clamp(x, 0, 1) * 255 + 0.5)
+    loop i in 0 until canvas.wide * canvas.high:
+        w = canvas.dots[i * 4 + 3]
+        over = if w > 0 then 1 / w else 0
+        collect (byte(canvas.dots[i * 4] * over) + byte(canvas.dots[i * 4 + 1] * over) * 256 + byte(canvas.dots[i * 4 + 2] * over) * 65536 + byte(w) * 16777216) as u32
+
+# --- Tests ---
+
+define svg_seen(inside: text, scale: f32 = 1) -> Image:
+    choose read_svg("<?xml version='1.0'?><!-- a > b --><svg viewBox=\"0 0 8 8\">{inside}</svg>", scale):
+        ok(it) then it.image
+        error(_why) then Image{width: 0, height: 0, pixels: []}
+
+define svg_dot(image: Image, x: number, y: number) -> list of number:
+    p = image.pixels[y * image.width + x] as number
+    [p % 256, p // 256 % 256, p // 65536 % 256, p // 16777216]
+
+define test_a_form_covers_what_is_inside_it():
+    box = svg_seen("<rect x='2' y='2' width='4' height='3.5' fill='#ff8000'/>")
+    require svg_dot(box, 3, 3) is [255, 128, 0, 255]
+    require svg_dot(box, 1, 3)[3] is 0 and svg_dot(box, 6, 3)[3] is 0
+    # Half a pixel is half seen.
+    require svg_dot(box, 3, 5) is [255, 128, 0, 128]
+    # A disc has the area that a disc has, on a slope too.
+    edit area = 0
+    disc = svg_seen("<circle cx='4' cy='4' r='3'/>", 8)
+    loop p in disc.pixels: area += p as number // 16777216
+    require abs(area / 255 / 64 - 28.274) < 0.1
+
+define test_an_open_outline_is_filled_as_if_it_was_closed():
+    open_one = svg_seen("<path d='M1 1H7V7M0 7H1V8H0'/>")
+    require open_one.pixels is svg_seen("<path d='M1 1H7V7ZM0 7H1V8H0Z'/>").pixels
+    require svg_dot(open_one, 5, 2)[3] is 255 and svg_dot(open_one, 1, 6)[3] is 0
+
+define test_a_ring_within_another_way_round_is_a_hole():
+    ring = svg_seen("<path d='M0 0H8V8H0ZM2 2V6H6V2Z'/>")
+    require svg_dot(ring, 1, 1)[3] is 255 and svg_dot(ring, 4, 4)[3] is 0
+
+define test_a_group_hands_down_its_style_and_place():
+    seen = svg_seen("<g fill='red' transform='translate(4 0) scale(2)'><rect width='1' height='1'/><rect y='1' width='1' height='1' style='fill:#00f;opacity:.5'/></g><rect width='1' height='1'/>")
+    require svg_dot(seen, 5, 1) is [255, 0, 0, 255] and svg_dot(seen, 5, 3) is [0, 0, 255, 128]
+    require svg_dot(seen, 3, 1)[3] is 0 and svg_dot(seen, 0, 0) is [0, 0, 0, 255]
+    turned = svg_seen("<rect width='4' height='4' transform='rotate(90 4 4)'/>")
+    require svg_dot(turned, 6, 1)[3] is 255 and svg_dot(turned, 1, 1)[3] is 0
+
+define test_a_stroke_lies_on_both_sides_of_its_line():
+    line = svg_seen("<path d='M0 4H8' stroke='#fff' stroke-width='2' fill='none'/>")
+    require svg_dot(line, 4, 3) is [255, 255, 255, 255] and svg_dot(line, 4, 4)[3] is 255 and svg_dot(line, 4, 1)[3] is 0
+
+define test_a_blend_goes_from_one_side_to_the_other():
+    seen = svg_seen("<defs><linearGradient id='a' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#000'/><stop offset='100%' stop-color='#fff'/></linearGradient></defs><rect width='8' height='8' fill='url(#a)'/>")
+    require svg_dot(seen, 4, 0)[0] < 20 and svg_dot(seen, 4, 7)[0] > 235 and abs(svg_dot(seen, 4, 4)[0] - 143) < 3
+
+define test_what_is_not_one_is_told():
+    require not is_ok(read_svg("a hat")) and not is_ok(read_svg("<svg><path d='M0 0'/></svg>"))
+    require not is_ok(read_svg("<svg viewBox='0 0 9999 9999'></svg>", 9))
+    # Broken in the middle: what came before it is what there is.
+    require length(svg_seen("<rect width='1' height='1'/><path d='M0 0 L").pixels) is 64

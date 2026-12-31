@@ -25,7 +25,7 @@ draw_scene(edit r, v, solid + [sky] + what_one_sees_through)
   A look of your own gets them through `sun_at`, `mirrored` and `whole_sky`.
 - **The light has to come from `heaven_light`** for the same `Overhead`, or land and sky do not
   belong together.
-- **Weather**: `sky_over` and `light_over` in [`scenery`](../scenery/README.md) make both from
+- **Weather**: `sky_over` and `light_over` in [`scenery`](../weather/docs/scenery.md) make both from
   the sky of the orb `weather`, with rain and thunder.
 - **A world whose middle moves** calls `move_heaven` where it calls `move_picture`.
 

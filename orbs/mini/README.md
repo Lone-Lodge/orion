@@ -46,7 +46,7 @@ items = posed(all, 0, badger, at, facing_there, vec3(1, 1, 1), walk_turns(gone *
 | forms | `chunk` `clay_bit` `hard_bit` |
 | figures | `cast` `posed` `walk_turns` `walk_high` `joints` |
 | looks | `new_paint` `in_paint` `paint_pixels` `ground_look` `water_look` |
-| a whole land | `land_things` `land_plain` `land_ground` `land_water`: pixels for `far_look` and `Style` in `vista`, with strokes as large in the picture from the street as from two kilometres up |
+| a whole land | `land_things` `land_plain` `land_ground` `land_water`: pixels for `far_look` and `LandStyle` in `vista`, with strokes as large in the picture from the street as from two kilometres up |
 
 What it does not do: elbows and knees, and faces that move. For people as in life there are [`mannequin`](../mannequin) and
 [`face`](../face).
