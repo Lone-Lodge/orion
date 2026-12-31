@@ -5,6 +5,7 @@
 #   river_high  in_river       how high one stands there, and where the water is
 #   river_water                how high the water stands
 #   river_feet  RiverFoot      what one can not go through
+#   river_worn                 where the snow is trodden
 #   river_low  river_far       how far its ground goes
 #
 # Its own frame: the river comes from ahead, z, and runs towards one; the streets lie at 0 and the quay is on the left.
@@ -31,9 +32,11 @@ river_ends = -62.0
 stairs_low = 7.5
 stairs_top = 19.5
 stairs_out = -8.7
+# So far out over the quay the wall comes in one place, and leaves room to go by.
+pier_out = -10.4
 
 # All there is of it. `lamps` are lanterns, and `smokes` the tops of the chimneys.
-public type Riverside: copies: list of Copies, spots: list of CrowdSpot, lamps: list of Vec3, smokes: list of Vec3
+public type Riverside: copies: list of Copies, spots: list of CrowdSpot, floor: Floor, lamps: list of Vec3, smokes: list of Vec3
 
 # Whether there is water, or would be but for the bridge over it.
 public define in_river(x: f32, z: f32) -> truth:
@@ -46,6 +49,18 @@ public define in_river(x: f32, z: f32) -> truth:
 # The ground of it goes from here to there, and is level at 0 along its edges.
 public river_low = Vec2{x: -38, y: -62}
 public river_far = Vec2{x: 46, y: 60}
+
+# How much people go there: 1 along the houses, the walls and the way in, and 0 farther out, where the snow of the streets ends.
+public define river_worn(x: f32, z: f32) -> f32:
+    example river_worn(-20, 0) is 1
+    example river_worn(40, -20) is 0
+    # To the water, and to what stands nearest.
+    edit far = if z > turn_from and x > river_half then max(turn_from - z, z - turn_to) else if z > turn_to then z - turn_to else max(quay_wall - x, x - river_half)
+    far -= 3
+    loop h in river_houses():
+        half = if abs(h.turned) > 2 then vec2(h.wide / 2, h.deep / 2) else vec2(h.deep / 2, h.wide / 2)
+        far = min(far, max(abs(x - h.at.x) - half.x, abs(z - h.at.z) - half.y))
+    1 - clamp((far + 5 * (noise(vec3(x * 0.17, 4, z * 0.17)) - 0.5) - 5) / 3, 0, 1)
 
 # How high the bridge is so far across.
 define bridge_high(x: f32) -> f32: 1.3 * (1 - min(abs(x) / 9.5, 1) * min(abs(x) / 9.5, 1))
@@ -513,9 +528,9 @@ public define riverside(m: Materials, seed: number, at: Vec3 = Vec3{x: 0, y: 0, 
     high_wall(edit s, 0 - river_half, river_ends, -34, 1, river_bed, 0)
     high_wall(edit s, river_half, river_ends, bridge_from, -1, river_bed, 0)
     # Where the wall comes out into the river, higher than the rest.
-    loop b in [vec2(-15.2, 5), vec2(-37, 6)]:
-        high_wall(edit s, stairs_out - 0.7, b.x - b.y / 2, b.x + b.y / 2, 1, quay_at - 0.2, 0.9)
-        block(edit s, "river wall", vec3((stairs_out + quay_wall) / 2 - 1, (0.9 + quay_at) / 2, b.x), vec3(2.6, 0.9 - quay_at, b.y - 0.1))
+    loop b in [vec3(-15.2, 5, pier_out), vec3(-37, 6, stairs_out - 0.7)]:
+        high_wall(edit s, b.z, b.x - b.y / 2, b.x + b.y / 2, 1, quay_at - 0.2, 0.9)
+        block(edit s, "river wall", vec3((b.z + quay_wall) / 2 - 0.65, (0.9 + quay_at) / 2, b.x), vec3(b.z - quay_wall + 1.2, 0.9 - quay_at, b.y - 0.1))
     high_wall(edit s, river_half, bridge_to, turn_from, -1, river_bed, 0)
     high_wall(edit s, 0 - river_half, bridge_to, turn_to, 1, river_bed, 0)
     # The wall across, under the gabled houses, and the one along the river when it has turned.
@@ -553,17 +568,55 @@ public define riverside(m: Materials, seed: number, at: Vec3 = Vec3{x: 0, y: 0, 
         barrel(edit s, vec3(-25.3, 0, z + 4), 1)
     river_ground(edit s)
     there = keep_data([copy(vec3(0, 0, 0), unit, unit)])
-    Riverside{copies: [wearing(copies(place_model(s.mesh), there, matte), m)], spots: spots, lamps: lamps, smokes: smokes}
+    # Who lives there: some who talk in pairs along the streets and on the bridge, some who carry, and some who sit in the lee of a house.
+    loop p in river_meetings:
+        way = turn(level_turn(p.w), vec3(0, 0, 0.55))
+        loop side in [1.0, -1.0]:
+            stands = add(vec3(p.x, p.y, p.z), scale(way, side))
+            spots = append(spots, CrowdSpot{..spot_at(s, stands, norm(scale(way, 0 - side)), "talk"), at: in_world(s, vec3(stands.x, river_high(stands.x, stands.z), stands.z))})
+    loop p in [vec3(-23.6, 0, -8), vec3(-23.6, 0, 11), vec3(20, 0, -20), vec3(20, 0, 8), vec3(-10, quay_at, -12), vec3(-10, quay_at, -28), vec3(3, 0, 47)]: spots = append(spots, CrowdSpot{..spot_at(s, p, vec3(0, 0, 1), "carry"), at: in_world(s, p)})
+    Riverside{floor: river_floor(at, turned), copies: [wearing(copies(place_model(s.mesh), there, matte), m)], spots: spots, lamps: lamps, smokes: smokes}
+
+# Where two meet, and which way they stand.
+river_meetings = [vec4(-24, 0, -17, 0.4), vec4(-22.6, 0, 3, 1.2), vec4(-9.9, -4.45, -4, 0.2), vec4(1.5, 1.3, 24.5, 1.5), vec4(19.5, 0, -30, 0.7), vec4(19, 0, 1, 2.1), vec4(19.5, 0, 24, 0.3), vec4(-14, 0, 25, 1.1), vec4(-5, 0, 45.6, 1.5), vec4(12, 0, 45.8, 1.4), vec4(-23.4, 0, 21, 0.1)]
+
+# Where people can go there: not in the water, and not through what stands.
+define river_floor(at: Vec3, turned: f32) -> Floor:
+    back = quat_back(level_turn(turned))
+    feet = river_feet()
+    a = add(at, turn(level_turn(turned), vec3(river_low.x, 0, river_low.y)))
+    b = add(at, turn(level_turn(turned), vec3(river_far.x, 0, river_far.y)))
+    floor_of(vec3(min(a.x, b.x), 0, min(a.z, b.z)), vec3(max(a.x, b.x), 0, max(a.z, b.z)), 0.5, (p: Vec3) -> f32: river_stand(feet, turn(back, sub(p, at))))
+
+define river_stand(feet: list of RiverFoot, p: Vec3) -> f32:
+    if in_river(p.x, p.z) and not (p.z > bridge_from and p.z < bridge_to): return no_floor
+    loop h in river_houses(): if abs(p.x - h.at.x) < h.deep / 2 + 0.3 and abs(p.z - h.at.z) < h.wide / 2 + 0.3 or abs(h.turned) > 2 and abs(p.x - h.at.x) < h.wide / 2 + 0.3 and abs(p.z - h.at.z) < h.deep / 2 + 0.3: return no_floor
+    if river_clear(feet, p) < 0.1 then no_floor else river_high(p.x, p.z)
+
+# How far it is from what stands there.
+define river_clear(feet: list of RiverFoot, p: Vec3) -> f32:
+    edit out: f32 = 1000
+    loop f in feet:
+        along = sub(f.b, f.a)
+        t = clamp(((p.x - f.a.x) * along.x + (p.z - f.a.z) * along.z) / (along.x * along.x + along.z * along.z), 0, 1)
+        out = min(out, distance(vec3(f.a.x + along.x * t, 0, f.a.z + along.z * t), vec3(p.x, 0, p.z)) - f.thick)
+    out
+
+define test_who_meets_in_the_town_by_the_river_has_room():
+    feet = river_feet()
+    loop p in river_meetings:
+        require abs(river_stand(feet, vec3(p.x, p.y, p.z)) - p.y) < 0.2
 
 # The streets: trodden snow over stones, and only where they are.
 define river_ground(edit s: Site):
     edit g = new_mesh()
     loop z in to_whole(river_low.y) until to_whole(river_far.y):
         loop x in to_whole(river_low.x) until to_whole(river_far.x):
-            if river_high(x + 0.5, z + 0.5) is not 0: continue
+            if river_high(x + 0.5, z + 0.5) is not 0 or river_worn(x + 0.5, z + 0.5) is 0: continue
             first = length(g.corners)
             loop c in [vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 1)]:
-                y = 0.05 * (noise(vec3((x + c.x) * 0.4, 5, (z + c.y) * 0.4)) - 0.5)
+                # It dives into the snow of the land where nobody goes.
+                y = 0.05 * (noise(vec3((x + c.x) * 0.4, 5, (z + c.y) * 0.4)) - 0.5) - 0.45 * (1 - river_worn(x + c.x, z + c.y))
                 # Bare where people go, and deep along the walls.
                 g.corners = append(g.corners, Corner{at: vec3(x + c.x, y, z + c.y), facing: vec3(0, 1, 0), on: vec2(0.8, 0.8)})
             g.faces = append(append(g.faces, Face{a: first, b: first + 3, c: first + 1}), Face{a: first + 1, b: first + 3, c: first + 2})
@@ -580,7 +633,7 @@ public define river_feet() -> list of RiverFoot:
     walls = [low(quay_wall, -34, stairs_top), low(0 - river_half, river_ends, -34), low(river_half, river_ends, bridge_from), low(river_half, bridge_to, turn_from), low(0 - river_half, bridge_to, turn_to), low(stairs_out, stairs_top, bridge_from), across(turn_from, river_half, river_far.x), across(turn_to, 0 - river_half, river_far.x), across(river_ends, river_half, 14), across(river_ends, -14, 0 - river_half), across(-34, quay_wall, 0 - river_half)]
     # The rope along the quay, the wall behind it and the rail of the stairs.
     down = [
-        RiverFoot{a: vec3(stairs_out, quay_at, -34), b: vec3(stairs_out, quay_at, stairs_low), thick: 0.12, high: 1.9}, RiverFoot{a: vec3(stairs_out, quay_at, stairs_low), b: vec3(stairs_out, 0, stairs_top), thick: 0.12, high: 1.9},
+        RiverFoot{a: vec3(stairs_out, quay_at, -34), b: vec3(stairs_out, quay_at, stairs_low), thick: 0.12, high: 1.9}, RiverFoot{a: vec3(pier_out - 0.4, quay_at, -17.7), b: vec3(pier_out - 0.4, quay_at, -12.7), thick: 0.45, high: 5.4}, RiverFoot{a: vec3(stairs_out, quay_at, stairs_low), b: vec3(stairs_out, 0, stairs_top), thick: 0.12, high: 1.9},
         RiverFoot{a: vec3(quay_wall - 0.1, quay_at, -34), b: vec3(quay_wall - 0.1, quay_at, stairs_top), thick: 0.3, high: 4.4}, RiverFoot{a: vec3(quay_wall, quay_at, -34), b: vec3(stairs_out, quay_at, -34), thick: 0.3, high: 4.4}
     ]
     bridge = loop z in [bridge_from + 0.2, bridge_to - 0.2]: collect loop x in [-9.5, -4.75, 0.0, 4.75]: collect side(z, x)
@@ -592,15 +645,12 @@ public define river_feet() -> list of RiverFoot:
     walls + down + bridge[0] + bridge[1] + houses
 
 define test_nothing_stands_in_the_way_through_the_town():
-    way = [vec2(20, -60), vec2(20, 24.5), vec2(-10.45, 24.5), vec2(-10.45, 10), vec2(-10, -20)]
+    feet = river_feet()
+    way = [vec2(20, -60), vec2(20, 24.5), vec2(-10.45, 24.5), vec2(-10.45, 10), vec2(-9.45, 4), vec2(-9.45, -30)]
     loop i in 0 until length(way) - 1:
         loop k in 0 to 60:
             p = vec3(way[i].x + (way[i + 1].x - way[i].x) * k / 60, 0, way[i].y + (way[i + 1].y - way[i].y) * k / 60)
-            loop f in river_feet():
-                along = sub(f.b, f.a)
-                t = clamp(((p.x - f.a.x) * along.x + (p.z - f.a.z) * along.z) / (along.x * along.x + along.z * along.z), 0, 1)
-                near = add(f.a, scale(along, t))
-                require distance(vec3(near.x, 0, near.z), p) > f.thick + 0.4
+            require river_clear(feet, p) > 0.4
 
 define test_no_house_stands_in_the_water_or_in_another():
     all = river_houses()
