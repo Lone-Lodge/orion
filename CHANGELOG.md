@@ -84,9 +84,9 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Values in the editor stand in groups** - Place, Light, Surface and the others fold, names and fields stand in line, a turn is in degrees and a model is chosen by its picture.
   The chain changes all sides of a size together, the bent arrow has a value as it is by itself, and Add lists what the thing does not have yet. `orbs/inspect/values.told` says what each is called.
 - **Cost says whether the game holds 60 and 120** - and what the card does is told in groups with a sum, as Light and Shadows, that open to show each shader.
-- **Quests are tried in every order before anybody plays** - `stuck_quests(book, {"wolf slain": 2})` tells of a quest that can never be begun or done, or can be begun so that it never
-  ends, with the shortest way there: "`wolves` can never be done after: wolf slain, promised". It stands on `check_every_state` in `tester`, which tries every move from every
-  state of any small model, 100,000 states in half a second.
+- **Quests and talks are tried in every order before anybody plays** - `orbit test` in a game with `.quests` files tells of a quest that can never be begun or done, or can be begun so
+  that it never ends, step by step: whom one talked with, what one answered, what is left to do. It also names each line in the `.talks` that can never be said. Nobody writes a test for it.
+  All of Darkwood takes 1.5 s. It stands on `check_every_state` in `tester`, which tries every move from every state on all cores; `stuck_quests` is for a game that has only a few of something.
 - **A new game is there at once** - what `orbit new` makes is the template under another name until something is changed in it, so it starts as the program
   that the template was built to before: 0.1 s to its window, before 28 s. Its own code is built meanwhile, and a first change is seen as fast as any. The launcher of an
   installed Orion builds the templates while one looks around.
