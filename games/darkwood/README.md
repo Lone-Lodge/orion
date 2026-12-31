@@ -10,7 +10,7 @@ orbit package darkwood.or windows                # one .exe
 ```
 
 **One rides as one wants**: W A S D and the mouse, Shift gallops, and 1 to 4 go to the wood, the deer, the battle and the town. The horse
-goes round trees by itself. **The hours go by**, three minutes each by day and half that at night, and 7 goes straight to a robbers' fire in the night.
+goes round trees by itself. **The hours go by**, twelve minutes each by day and half that at night, and 7 goes straight to a robbers' fire in the night.
 **9 goes to the hall of the kings**: a ruin with three seated kings twenty metres high above the path, and a stair up to it.
 
 **X gets off the horse and on again**: it stands where it was left. 5 is on foot by the battle. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
