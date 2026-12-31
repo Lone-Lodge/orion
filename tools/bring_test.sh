@@ -14,7 +14,7 @@ cd "$WORK"
 mkdir -p models/deep sounds
 echo 'name = "bring"' > Orbit.toml
 cat > bring.or <<'END'
-use glb
+use models
 define main():
     loop f in ["cube", "deep/side"]:
         g = model_in(read_file("models/{f}.glb"))

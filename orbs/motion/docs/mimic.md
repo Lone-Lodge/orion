@@ -60,7 +60,7 @@ edit habits = new_habits(person(1.75))
 why = learn(edit habits, recordings)      # a Glb with movements; "" when it went well
 ```
 
-A `.glb` with movements, or a `.bvh` read by [`bvh`](../../models/docs/bvh.md). Any size will do, and any names that
+A `.glb` with movements, or a `.bvh` read by [`bvh`](../../models). Any size will do, and any names that
 `puppet` finds arms and legs by. Everything is learnt mirrored too. What helps:
 
 - walking and running at several speeds, straight on and in bends,

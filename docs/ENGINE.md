@@ -153,7 +153,7 @@ system comfort_settings(it: Comfort) -> list of Setting:
 `name` is the field that is changed, so a name that leads nowhere does not build. `group` is the category, and after a `/` a heading
 in it: one that is not there comes by being said. `also` shows the same one in a second place, and `rests: true` one that means nothing just now. Besides `a_level` and `a_switch` there is
 `one_of(["Near", "Far"], it.far)` and `a_text_of(it.name)`. Any system reads the singleton as usual. It is for how a game is seen, heard and
-steered: a rule that one could cheat with belongs to the game. An orb brings its own in `systems.or`, as `adventure` has them for the mouse and the camera.
+steered: a rule that one could cheat with belongs to the game. An orb brings its own in a file that begins `with engine`, as `adventure` has them for the mouse and the camera.
 
 The engine's own rows are there without a word: the picture, its light one by one, every group that a sound is played in (`play(.., group: "music")`), and less
 shaking and flashes for a game whose camera shakes or whose sky has lightning. What else shakes or flashes asks [`gentle`](../orbs/gentle/README.md) how much is wanted.
@@ -172,7 +172,7 @@ grass, effects and textures, each only in a game that has such a thing. `game.co
 
 What is in `actions` and `modes` is there too, under Controls, each mode under a heading of its own: one presses the row and then the key.
 
-**What the game says itself** goes before what `start.or` says. All of it can be left out:
+**What the game says itself** goes before what `engine` says. All of it can be left out:
 
 | | |
 |---|---|
@@ -201,7 +201,7 @@ steps: `edit g = new_game()`, `spawn_now(edit g, Entity{life: some(10)})`, `step
 a file's systems, `component gold: number only owner` is left out of what `known_to` gives others, `only server` of all it gives,
 and `on server` after a system keeps it there.
 
-An orb or a kit can bring components and systems of its own, in a `systems.or` beside its `lib.or`. A line of `use` is all:
+An orb or a kit can bring components and systems of its own, in a file in its folder that begins `with engine`, whatever it is called. A line of `use` is all:
 
 | | what it brings |
 |---|---|
