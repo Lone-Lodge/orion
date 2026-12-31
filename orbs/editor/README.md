@@ -20,8 +20,7 @@ the button in the header folds it away. What is in the hand stays there.
   AI over the bridge, or one who wrote in the file. The tick keeps a change, the bent arrow puts it back and leaves the
   others, and the three bars show the game as it was before them all.
 - **Library**, from the orb [`library`](../library/README.md): pictures of the models and materials the game has, to press or to drag in.
-- **Material**, from the orb [`coating`](../coating/README.md): fourteen ready-made surfaces, colour, roughness, metal, glow and glass, for the chosen thing.
-- **Brush**, from the orb [`brush`](../brush/README.md): moss, mud, cracks and paint, painted by hand on what stands there.
+- **Material**, from the orb [`coating`](../coating/README.md): balls of surfaces and of wear, as gold, glass, moss and mud, to drag onto things or paint with.
 - **Mixer**, from the orb [`mixer`](../mixer/README.md): how loud each group of sounds is and what it goes through, and moods as combat or under water.
 - **Sound places**, from the orb [`ambience`](../ambience/README.md): a box pulled over the ground, with a sound, a ring and a mood of its own.
 - **Cost**, from the orb [`cost`](../cost/README.md): what each part of the game takes of a picture, on the card and in the program.
@@ -32,7 +31,7 @@ the button in the header folds it away. What is in the hand stays there.
 - **Layouts**, the grid at the top, or Space: `Four views`, `Animate`, and how you set the desk yourself, kept under a name for every game.
 - **Windows**: pull a tab out of the window, or press the arrow beside its cross, and the tool has a window of its own, also on another screen. More tabs can be
   put in it. Close it and they go back. Layouts keep them too. On Windows and Linux; a page and, so far, a Mac have one window.
-- **Values**: what the chosen thing is made of. They come with it and go with it, over the side of the picture where the thing is not. A tool made with `of_chosen: true` does so too. A change is in the game at once and in the scene's file.
+- **Values**: what the chosen thing is made of. They come with it and go with it, over the side of the picture where the thing is not. A tool made with `of_chosen: true` does so too, and one with `grips` lets the hand take hold of the thing itself in the picture, as a flame. A change is in the game at once and in the scene's file.
 - **Dials**: every [`dial`](../dial/README.md) in the program, with a blue star on what is not as the code says.
 - **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.
 - **Console**: what was said, the newest first, and a line for commands: `things`, `dial wind 5`, `change hall.lamp light.reach 9`.
