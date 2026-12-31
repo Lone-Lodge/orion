@@ -32,7 +32,7 @@ draw_scene(edit r, v, [..., drawn_hair(strands, hairs.items[id.slot], v, look)])
 - **`new_hair`** wants the head with its middle at 0. `comb` says which way it lies at a place. Then it falls over
   what it lies against, `near`, and stays like that. `holds` is how much it wants to go back to
   how it lay: 0.1 is long and loose, 0.6 is stiff.
-- **`near`** is made of `Hard`, as for [`cloth`](../cloth/README.md), and `wind` is the same function.
+- **`near`** is made of `Hard`, as for [`cloth`](../cloth/docs/cloth.md), and `wind` is the same function.
 - **A `HairStyle`** is how the strands go between the moved ones: how much they gather in locks (`clump`),
   stray (`frizz`) and wind (`curl`, `curls`). It costs nothing to change, but a new `wig` must be made.
 - **`hair_at`, `grab_hair`, `pull_hair`, `drop_hair`**: a hand that takes hold of a lock.
