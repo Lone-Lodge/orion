@@ -1390,8 +1390,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   `if ...: yield` replaces it.
 
 ### Fixed
-- **An even pace** - each picture has the same sum of light to reckon, also while one walks or the sun moves, and the sun's shadows of what stands still
-  are no longer drawn anew every third second where nothing has changed. A sun that goes over the sky has its shadows drawn a part in each picture.
 - **A value given by name is told by its own name** - `words("x", tone: [accent])` was read as the parameter that stands where `tone` was written, in a program where some name is
   both a choice and a function.
 - **The button in the corner is gone while a page has the whole screen**, and a sign over a thing hangs right in a game with a picture of its own.
