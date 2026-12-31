@@ -389,6 +389,10 @@ def warden(library):
         c = mix(c, np.array([.115, .058, .030]), rust * .60); rough_now = np.maximum(rough_now, .78 * rust); metal = metal * (1 - .7 * rust)
         mud = step(.50, .62, waves(P, 19, 4) * .85 + step(.75, .02, P[:, 1]) * .26) * step(.80, .50, P[:, 1])
         c = mix(c, np.array([.105, .078, .054]), mud * .80); rough = np.maximum(rough_now, .92 * mud); metal = metal * (1 - .9 * mud)
+        # Steel that has been out for years is no mirror: a smooth one shows nothing but blue sky. Brass keeps its colour.
+        steel = metal * plate * (1 - np.clip((c.max(1) - c.min(1)) / (c.mean(1) + .01) - .6, 0, .4) / .4)
+        rough = rough + metal * (np.clip(.34 + .62 * rough + .16 * (big - .5), 0, .95) - rough)
+        c = mix(c, c.mean(1, keepdims=True) * np.array([1.10, 1.07, 1.0]), steel)
         u = ((P - a) @ way) / (way @ way); off = P - a - u[:, None] * way; out = off[:, 0] / np.maximum(np.linalg.norm(off, axis=1), 1e-6)
         on = (u > .08) & (u < .86) & (out > .3) & (np.linalg.norm(off, axis=1) < .12)
         z = off[:, 2] - .010 * np.sin(u * 15); line = step(.0022, .0010, np.abs(z)); tick = np.abs((u * 9) % 1 - .5) / 9 * np.linalg.norm(way)
@@ -397,7 +401,7 @@ def warden(library):
 
     def apart(v, d):
         # The hands hang close by the thighs, and neither may take from the other.
-        low, out = v[:, 1] < 1.26, np.abs(v[:, 0]) > .236
+        low, out = (v[:, 1] < 1.26) & (v[:, 1] > .60), np.abs(v[:, 0]) > .236
         for i, name in enumerate(NAMES):
             arm = name[:-2] in ("arm", "fore", "hand", "grip", "curl", "shoulder")
             d[low & (out if not arm else ~out), i] = 99

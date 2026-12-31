@@ -202,6 +202,10 @@ def held_by(v, t, names, joints, ends, wide, seam=.022, firm=.30, only=None):
     one = np.zeros((len(u), len(joints))); one[back] = w; w = even(neighbours(len(u), back[t]), one, 4)[back]; w /= np.maximum(w.sum(1, keepdims=True), 1e-9)
     k = islands(v, t); many = k.max() + 1
     low, high = np.full((many, 3), 9.), np.full((many, 3), -9.); np.minimum.at(low, k, v); np.maximum.at(high, k, v)
+    # A heel lies right under the shin and is still the foot's, as all that ends below the ankle is.
+    for side in ("_l", "_r"):
+        shin, foot = names.index("shin" + side), names.index("foot" + side); under = (high[:, 1] < joints[foot][1] + .005)[k]
+        w[under, foot] += w[under, shin]; w[under, shin] = 0
     small = np.linalg.norm(high - low, axis=1) < firm
     s, c = np.zeros((many, len(joints))), np.zeros(many); np.add.at(s, k, w); np.add.at(c, k, 1)
     s = s / c[:, None]; s = np.where(s < .25 * s.max(1, keepdims=True), 0, s) ** 2; s /= s.sum(1, keepdims=True)
