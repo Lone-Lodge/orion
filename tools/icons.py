@@ -15,7 +15,7 @@ import xml.etree.ElementTree as xml
 
 import pathops
 
-ORB = pathlib.Path(__file__).resolve().parent.parent / "orbs" / "icons"
+ORB = pathlib.Path(__file__).resolve().parent.parent / "orbs" / "ui"
 ACROSS = 24
 
 

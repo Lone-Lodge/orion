@@ -248,6 +248,14 @@ define is_named() -> truth: slot_has("orbit:names")
 define names_if_said():
     if list_contains(args_after(2), "--nsight"): slot_set("orbit:names", 1)
 
+# Does the program use the graphics card? `@gpu_open` is one of C's, and `@gpu__fields_in` is what the orb `gpu` has of its
+# own, as when only the words a shader is written with are read.
+define has_card(source: text) -> truth: any(split("_" + source, "@gpu_"), (after: text): not starts_with(after, "_"))
+
+define test_what_the_orb_has_is_not_the_card():
+    require has_card("declare void @gpu_open(i64)") and has_card("@gpu__fields_in @gpu_open")
+    require not has_card("define i64 @gpu__fields_in(i64 %p0)") and not has_card("")
+
 define has_steam(source: text) -> truth: contains(source, "@stm_")
 
 # What a window, the graphics card, the speakers and lines to other services need, when the program in `ll` uses them: one file
@@ -255,9 +263,9 @@ define has_steam(source: text) -> truth: contains(source, "@stm_")
 define nb_screen_objects(runtime: text, ll: text) -> [text]:
     source = read_file(ll)
     edit names = []
-    has_screen = contains(source, "@wnd_") or contains(source, "@gpu_")
+    has_screen = contains(source, "@wnd_") or has_card(source)
     if has_screen: names = append(names, ["window_win.c", "window_x11.c", "window_mac.m", "window_android.c"][target_os()])
-    if contains(source, "@gpu_"): names = append(names, ["gpu_vulkan.c", "gpu_vulkan.c", "gpu_metal.m", "gpu_vulkan.c"][target_os()])
+    if has_card(source): names = append(names, ["gpu_vulkan.c", "gpu_vulkan.c", "gpu_metal.m", "gpu_vulkan.c"][target_os()])
     has_sound = contains(source, "@spk_")
     if has_sound: names = append(names, "speakers.c")
     names = names + reaching_out(source)
@@ -1002,7 +1010,7 @@ define or_die(it: result truth) -> truth:
 
 define has_web_screen(ll: text) -> truth:
     said = read_file(ll)
-    contains(said, "@wnd_") or contains(said, "@gpu_")
+    contains(said, "@wnd_") or has_card(said)
 
 # What the page calls when work is done aside, in runtime/orion_aside.c.
 define aside_exports(ll: text) -> list of text:
@@ -1180,7 +1188,9 @@ define with_kits(dirs: [text]) -> [text]:
 
 # Every source file that the program may be made of, and when it was written. A program that runs in a window sees by itself what is `plainly`
 # written in its `.ui` files, so of those it is only the rest.
-define code_stamps(path: text, plainly = false) -> text:
+# `made_of` are the files that it is known to be made of. Then no other orb is looked at: a project that lies beside this one
+# has nothing to do with it.
+define code_stamps(path: text, plainly = false, made_of = "") -> text:
     lines = if file_exists("Orbit.toml") then nb_lines(read_file("Orbit.toml")) else []
     dirs = if length(lines) > 0 then nb_orb_dirs(lines) else [default_orbs()]
     edit out = ""
@@ -1190,11 +1200,31 @@ define code_stamps(path: text, plainly = false) -> text:
         # Watch the inputs, never generated files that the build rewrites.
         config = beside + "/game.config"
         out = "{sha256_hex(read_file(manifest))}:{if file_exists(config) then sha256_hex(read_file(config)) else ""}\n"
-    loop dir in append(with_kits(dirs), beside):
+    loop dir in append(if made_of is "" then with_kits(dirs) else orbs_in(made_of, beside), beside):
         loop file in scan_tree(dir) where ends_with(file, ".or") or ends_with(file, ".ui") or (contains(replace(file, "\\", "/"), "/ui/") and (ends_with(file, ".png") or ends_with(file, ".jpg"))): out = "{out}{if plainly and dir is beside and ends_with(file, ".ui") then sha256_hex(ui_but_plain(read_file(file))) else "{modified_at(file)}:{file_size(file)}"} {file}\n"
     # A sound, a picture or a typeface that the program has in it (`embed`), saved anew.
     if file_exists(manifest): loop file in all_below(beside) where any([".wav", ".ogg", ".png", ".jpg", ".ttf"], (e: text) -> truth: ends_with(lower(file), e)) and not contains(replace(file, "\\", "/"), "/ui/"): out = "{out}{modified_at(file)}:{file_size(file)} {file}\n"
     out
+
+# Does `file` lie in the folder `own`, or below it? One beside the project may be called `./../other/lib.or`.
+define lies_in(file: text, own: text) -> truth:
+    example lies_in("./ui/a.ui", ".") and lies_in("a.or", ".") and lies_in("game/a.or", "game")
+    example not lies_in("./../ours/a.or", ".") and not lies_in("/orion/orbs/a.or", ".") and not lies_in("games/a.or", "game")
+    bare = if starts_with(file, "./") then text_after(file, 2) else file
+    if own is "." then not starts_with(bare, "..") and not starts_with(bare, "/") and not contains(bare, ":") else starts_with(bare, (if starts_with(own, "./") then text_after(own, 2) else own) + "/")
+
+# The folders of the orbs that these files lie in. What lies in the program's own is seen there.
+define orbs_in(files: text, own: text) -> list of text:
+    edit seen: table of truth = {}
+    loop file in split(replace(files, "\\", "/"), "\n") where contains(file, "/") and not lies_in(file, own): seen[path_parent(file)] = true
+    sorted(keys(seen))
+
+# The lines of `stamps` for files in the orbs of `made_of`, in one order. All of them when that is "".
+define stamps_within(stamps: text, made_of: text, own: text) -> text:
+    lines = split(replace(stamps, "\\", "/"), "\n")
+    if made_of is "": return join(sorted(lines), "\n")
+    folders = orbs_in(made_of, own)
+    join(sorted(loop line in lines where not contains(line, " ") or lies_in(join(part(split(line, " "), 1, length(split(line, " "))), " "), own) or any(folders, (folder: text) -> truth: contains(line, " {folder}/")): line), "\n")
 
 # --- The compiler that stays ---
 # To compile a large game takes half a minute. So the compiler that did it does not end while
@@ -1583,10 +1613,10 @@ define follow_name(path: text) -> text:
 # --- Building beside what runs ---
 # `ready` are the versions that are built and that nobody has started yet. `made` is what
 # the last one was made from, and `wrong` why the code does not build now, or "".
-type Beside: path: text, folder: text, command: text, stamps: text, made: text, builds: number, build: number, stem: text, ready: list of text, wrong: text, wanted_ms: number, base: number
+type Beside: path: text, folder: text, command: text, stamps: text, made: text, builds: number, build: number, stem: text, ready: list of text, wrong: text, wanted_ms: number, base: number, made_of: text
 
 define beside(path: text, folder: text, command: text, made: text) -> Beside:
-    Beside{path: path, folder: folder, command: command, stamps: if slot_has("orbit:stamps") then slot_get("orbit:stamps") else code_stamps(path, command is "__beside"), made: made, builds: 0, build: -1, stem: "", ready: [], wrong: "", wanted_ms: 0, base: -1}
+    Beside{path: path, folder: folder, command: command, stamps: if slot_has("orbit:stamps") then slot_get("orbit:stamps") else code_stamps(path, command is "__beside"), made: made, builds: 0, build: -1, stem: "", ready: [], wrong: "", wanted_ms: 0, base: -1, made_of: ""}
 
 # What it has begun to link it ends, and nothing more.
 define give_up(edit b: Beside):
@@ -1630,9 +1660,17 @@ define look_at_code(edit b: Beside):
         if b.base >= 0: _ = command_result(b.base)
         b.base = start_command_to_file(program_path(), ["__base", stay_folder(b.folder)], "{b.folder}/base.said")
     # A save is often several writes, so the files are to stand still first.
-    fresh = code_stamps(b.path, b.command is "__beside")
-    if fresh is not b.stamps:
-        b.stamps = fresh
+    # What does not compile may lack something that is written in an orb it did not use before.
+    room = stay_room(stay_folder(b.folder))
+    told = if room is "" then "" else read_file("{room}/made_of")
+    made_of = if b.wrong is not "" then "" else if ends_with(told, "\n") then told else b.made_of
+    fresh = code_stamps(b.path, b.command is "__beside", made_of)
+    own = path_parent(b.path)
+    # When it is made of other orbs than before, those that were watched then are compared.
+    is_changed = if made_of is b.made_of then fresh is not b.stamps else stamps_within(fresh, b.made_of, own) is not stamps_within(b.stamps, made_of, own)
+    b.stamps = fresh
+    b.made_of = made_of
+    if is_changed:
         give_up(edit b)
         b.stem = ""
         b.builds += 1

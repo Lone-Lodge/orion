@@ -22,7 +22,7 @@ allowed() {
     case "$1" in
         log)        echo "it is the logger; something has to write the line" ;;
         window)        echo "the application shell - a program's own scaffolding" ;;
-        assert)     echo "a failed assertion IS the test's answer" ;;
+        core)       echo "a failed assertion IS the test's answer" ;;
         orion_*)    echo "the compiler is a program, not a library" ;;
         *)          echo "" ;;
     esac
