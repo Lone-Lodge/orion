@@ -6,6 +6,7 @@
 use character (walks)
 use camera (Behind, quake)
 use engine (eye_between)
+use firewall
 use people
 use models
 use people (Wig)
@@ -49,7 +50,7 @@ public type WardenSound: sound: Sound, at: Vec3, loud: f32, group: text = "fight
 #   slow      time hangs for so long yet, `flick` how hard the look was thrown aside just now, and `chose` how long until it may go over to another again
 #   swings    the blade is on its way down, and `leans` is which way his body leans over his feet, as how much of its height
 #   lies      how long it has lain, `hurt` how long since it was hurt
-public type Warden: told: Told, me: Swordsman, a: Adventure, before: Adventure, ground: maybe GroundNear, near: maybe ThingsNear, soles: Soles, left: f32, move: text, from: Stance, over: f32, over_in: f32, last: Stance, facing: Vec3, foe: number, keeps: truth, answers: f32, lies: f32, hurt: f32, felled: number, turn: number, trails: Trails, hangs: Hangs, bolts: list of WardenBolt, sounds: list of WardenSound, hilt: Vec3, point: Vec3, palm: Vec3, clock: f32, goes_far: f32, asked: list of text, looked: Vec2, eye: Eye, stood: truth, mantle: Mantle, drawn: f32, wants_blade: truth, calm: f32, told_blade: text, rides: truth, tip: Vec3, tip_goes: Vec3, ward: f32, burning: list of Burning, held_back: list of text, dangles: Hangs, flasks: number = 3, faced: Vec3 = Vec3{x: 0, y: 0, z: 1}, off_by: Vec3 = Vec3{x: 0, y: 0, z: 0}, last_off: Vec3 = Vec3{x: 0, y: 0, z: 0}, jolt: f32 = 0, round_it: list of Round = [], holds: list of Vec3 = [], was_charged: f32 = 0, slow: f32 = 0, flick: f32 = 0, chose: f32 = 0, swings: truth = false, leans: Vec3 = Vec3{x: 0, y: 0, z: 0}
+public type Warden: told: Told, me: Swordsman, a: Adventure, before: Adventure, ground: maybe GroundNear, near: maybe ThingsNear, soles: Soles, left: f32, move: text, from: Stance, over: f32, over_in: f32, last: Stance, facing: Vec3, foe: number, keeps: truth, answers: f32, lies: f32, hurt: f32, felled: number, turn: number, trails: Trails, hangs: Hangs, bolts: list of WardenBolt, sounds: list of WardenSound, hilt: Vec3, point: Vec3, palm: Vec3, clock: f32, goes_far: f32, asked: list of text, looked: Vec2, eye: Eye, stood: truth, mantle: Mantle, drawn: f32, wants_blade: truth, calm: f32, told_blade: text, rides: truth, tip: Vec3, tip_goes: Vec3, ward: f32, burning: list of Burning, held_back: list of text, dangles: Hangs, flasks: number = 3, faced: Vec3 = Vec3{x: 0, y: 0, z: 1}, off_by: Vec3 = Vec3{x: 0, y: 0, z: 0}, last_off: Vec3 = Vec3{x: 0, y: 0, z: 0}, jolt: f32 = 0, round_it: list of Round = [], holds: list of Vec3 = [], was_charged: f32 = 0, slow: f32 = 0, flick: f32 = 0, chose: f32 = 0, swings: truth = false, leans: Vec3 = Vec3{x: 0, y: 0, z: 0}, shield: Shield = no_shield(), pours: f32 = 0, ices: list of Vec4 = []
 
 type Burning: who: number, left: f32, next: f32
 
@@ -194,7 +195,17 @@ public define warden_goes(edit w: Warden, edit wood: Wildwood, asks: WardenAsks,
     if length(w.burning) > 0: burn_on(edit w, edit wood, dt)
     if w.ward > 0:
         w.ward -= dt
-        keep_up(edit wood.fx, "ward_holds", stands_at(w), 1)
+        shield_goes(edit w.shield, edit wood.fx, stands_at(w), w.palm, w.facing, dt)
+    else: w.shield = no_shield()
+    # The rime goes out over the ground and grows where it comes.
+    edit waits: list of Vec4 = []
+    loop one in w.ices:
+        if one.w > dt: waits = append(waits, vec4(one.x, one.y, one.z, one.w - dt))
+        else: set_off(edit wood.fx, "rime_grows", vec3(one.x, one.y, one.z), 0.7 + 0.5 * abs(jag(to_whole(one.x * 31), 3)))
+    w.ices = waits
+    if w.pours > 0:
+        w.pours -= dt
+        fire_pours(edit wood.fx, w.palm, w.facing)
     # One sees from afar who stands open.
     loop f in foes_near(wood.fight, stands_at(w), w.facing, 12): if f.open: keep_up(edit wood.fx, "stands_open", add(f.at, vec3(0, if f.large then 2.2 else 1.05, 0)), if f.large then 1.8 else 1)
     loop i, at in frozen_now(wood.fight): if i < most_frost: keep_up(edit wood.fx, "rime_holds", at, 1)
@@ -550,7 +561,7 @@ define stroke_lands(edit w: Warden, edit wood: Wildwood, name: text):
             "ember" then burns_them(edit w, edit wood, k)
             "ward" then:
                 w.ward = ward_lasts
-                set_off(edit wood.fx, "ward_breaks", here, 0.5, vec3(0, 0, 0), much: 0.3)
+                w.shield = no_shield()
                 w.sounds = append(w.sounds, WardenSound{sound: ward_heard(w.turn), at: here, loud: 0.6})
             "tremor" then shakes(edit w, edit wood, k.reach, k.harm)
             "drink" then:
@@ -597,14 +608,19 @@ define struck_heard(f: Foe, n: number, weight: f32) -> Sound:
 
 define blend_of(a: Sound, b: Sound) -> Sound: sound.blend([a, louder(b, 0.7)])
 
+# Where ice comes up out of the ground along the way of the rime, and in how many seconds.
+define frost_on(here: Vec3, ahead: Vec3, n: number, reach: f32) -> Vec4:
+    far = 1.7 + (reach * 0.8 - 1.7) * n / 8
+    aside = jag(n, 5) * far * 0.5
+    at = add(here, add(scale(ahead, far), vec3(ahead.z * aside, 0, 0 - ahead.x * aside)))
+    vec4(at.x, wood_ground(at), at.z, 0.05 + far * 0.07)
+
 define breathes(edit w: Warden, edit wood: Wildwood, k: SwordStroke):
     here = stands_at(w)
     met = foes_near(wood.fight, here, w.facing, k.reach, k.wide)
     chills(edit wood.fight, met, 5)
-    loop n in 0 until 5:
-        a = (n - 2) * 0.24
-        way = vec3(w.facing.x * cos(a) + w.facing.z * sin(a), 0.02, w.facing.z * cos(a) - w.facing.x * sin(a))
-        set_off(edit wood.fx, "rime_breath", add(w.palm, scale(way, 0.3)), 1, scale(way, 12))
+    set_off(edit wood.fx, "rime_breath", add(w.palm, scale(w.facing, 0.1)), 1, scale(norm(vec3(w.facing.x, 0.01, w.facing.z)), k.reach * 0.75))
+    w.ices = loop n in 0 until 9: collect frost_on(here, w.facing, n, k.reach)
     quake(edit w.a.camera, 0.12)
     w.sounds = append(w.sounds, WardenSound{sound: frost_heard(w.turn), at: here, loud: 0.8})
 
@@ -618,10 +634,7 @@ define burns_them(edit w: Warden, edit wood: Wildwood, k: SwordStroke):
     met = foes_near(wood.fight, here, w.facing, k.reach, k.wide)
     loop f in cuts(edit wood.fight, met, here, k.harm, 2.5): if f.falls: w.felled += 1
     loop f in met: w.burning = append(keep(w.burning, (b: Burning) -> truth: b.who is not f.who), Burning{who: f.who, left: burns_for, next: 0.5})
-    loop n in 0 until 5:
-        a = (n - 2) * 0.22
-        way = vec3(w.facing.x * cos(a) + w.facing.z * sin(a), 0.02, w.facing.z * cos(a) - w.facing.x * sin(a))
-        set_off(edit wood.fx, "ember_breath", add(w.palm, scale(way, 0.3)), 1, scale(way, 9.5))
+    w.pours = pours_for
     quake(edit w.a.camera, 0.15)
     w.sounds = append(w.sounds, WardenSound{sound: fire_heard(w.turn), at: here, loud: 0.9})
 
@@ -684,6 +697,7 @@ define shakes(edit w: Warden, edit wood: Wildwood, reach: f32, harm: f32):
     met = foes_near(wood.fight, here, w.facing, reach)
     loop f in cuts(edit wood.fight, met, here, harm, 9, true, wears: if harm > 0 then 4.0 else 0): if f.falls: w.felled += 1
     set_off(edit wood.fx, "ground_breaks", add(here, scale(w.facing, 0.6)), 1)
+    set_off(edit wood.fx, "rocks_fly", add(here, scale(w.facing, 0.6)), 1)
     quake(edit w.a.camera, 0.8)
     w.sounds = append(w.sounds, WardenSound{sound: tremor_heard(w.turn), at: here, loud: 1})
 
@@ -706,7 +720,10 @@ define is_struck_at(edit w: Warden, edit wood: Wildwood, blow: GuestStruck):
         # The shell takes it, and throws it back.
         w.ward = 0
         loop f in cuts(edit wood.fight, foes_near(wood.fight, here, w.facing, 3.2), here, 0.6, 6, wears: 3.0): if f.falls: w.felled += 1
-        set_off(edit wood.fx, "ward_breaks", here, 1)
+        shield_struck(edit w.shield, edit wood.fx, here, back)
+        # He leans against it, if his hands are free, and one has time to see it.
+        if w.me.stroke < 0: _ = begins_now(edit w.me, w.told.style, "holds_out")
+        w.slow = 0.1
         quake(edit w.a.camera, 0.3)
         w.sounds = append(w.sounds, WardenSound{sound: hit_on("glass", w.turn, 1.6), at: here, loud: 0.9})
         return
@@ -952,6 +969,12 @@ define lights_way(edit w: Warden, b: WardenBolt):
         bend = long * 0.09 * (4 * t * (1 - t) + 0.15)
         p = add(mix(b.from, b.to, t), vec3(jag(b.n, i * 3) * bend * 2, jag(b.n, i * 3 + 1) * bend * 2, jag(b.n, i * 3 + 2) * bend * 2))
         trail_follows(edit w.trails, name, p, look)
+        # Some of it goes off to the side, thinner, and ends in the air.
+        if i > 1 and i < many - 1 and i % 3 is 2: loop j in 0 to 3:
+            along = scale(sub(b.to, b.from), 0.05 * j)
+            off = scale(vec3(jag(b.n + i, 11), jag(b.n + i, 12) - 0.1, jag(b.n + i, 13)), j * 0.7)
+            shiver = scale(vec3(jag(b.n + i, j * 3 + 20), jag(b.n + i, j * 3 + 21), jag(b.n + i, j * 3 + 22)), 0.25)
+            trail_follows(edit w.trails, "{name} {i}", add(add(p, along), add(off, shiver)), Trail{..look, wide: 0.022, paint: vec3(5, 7, 14)})
 
 # --- What is carried ---
 
