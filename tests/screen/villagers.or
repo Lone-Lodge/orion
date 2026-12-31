@@ -1,0 +1,114 @@
+# The people of a town, followed for half a minute as they are drawn: nobody's head, hand or foot is to leap from one picture to the
+# next, and everybody is to have the same number all the time, by which the picture knows how each of them moved.
+# tools/screen_test.sh runs this.
+
+use ai
+use company
+use fair
+use gpu
+use material
+use math
+use models
+use people
+use render
+use villagers
+
+# Where the bones of somebody were in the last two pictures.
+type Followed: at: list of Vec3, before: list of Vec3, seen: number
+
+step = 1.0 / 60
+bones = ["hips", "head", "hand_l", "hand_r", "foot_l", "foot_r"]
+# So far, in metres, may a bone come from where it would be if it went on as it did. Without it, whoever turned to
+# a seller did so in one picture, 0.59 of them.
+may_leap = 0.12
+
+define tell(name: text, right: truth, says: text) -> number:
+    print_line(if right then "ok   {name}" else "FAIL {name}: {says}")
+    if right then 0 else 1
+
+define main() -> number:
+    choose card_start(320, 180):
+        ok(_n) then _ = 0
+        error(why) then
+            print_line("SKIP {why}")
+            return 0
+    edit v = villagers()
+    m = new_materials(256, fair_materials())
+    square = fair(m, 7)
+    edit t = new_throng(square.floor)
+    edit w = works_of(edit t, square.spots)
+    move_in(edit v, edit t, edit w, 160)
+    edit c = new_company(town_plays(), w, square.wares, town_trades())
+    take_trades(v, edit c)
+    his = grips_at(v.men.glb)
+    hers = grips_at(v.women.glb)
+    edit was = loop _p in v.all: collect Followed{at: [], before: [], seen: 0}
+    edit worst: f32 = 0
+    edit whose = "nobody"
+    edit others = 0
+    edit asked = 0
+    loop i in 0 until 2400:
+        # Somebody walks about among them.
+        eye = vec3(-9 + 4 * sin(i * step * 0.13), 1.65, 2 + 7 * sin(i * step * 0.4))
+        w.guests = [Guest{at: vec3(eye.x, 0, eye.z), ahead: vec3(-1, 0, 0), wide: 0.45}]
+        stroll(edit t, step)
+        at_work(edit t, edit w, step)
+        keep_company(edit c, t, edit w, step, 11)
+        go_about(edit v, t, w, step, eye, some(c))
+        if i < 600: continue
+        loop k, p in v.all:
+            if distance(p.look.at, eye) > 14 or p.indoors:
+                was[k].seen = 0
+                continue
+            now = bones_of(v, k, if p.man then his else hers)
+            o = was[k]
+            if o.seen >= 2:
+                loop b, at in now:
+                    far = distance(sub(at, o.at[b]), sub(o.at[b], o.before[b]))
+                    if far > worst:
+                        worst = far
+                        whose = "{bones[b]} of {k} in picture {i}, who does {named_move(v, k)}"
+            was[k] = Followed{at: now, before: if o.seen > 0 then o.at else now, seen: o.seen + 1}
+        # By their place among all the men, or all the women, whoever else has come near or gone indoors.
+        if i % 20 is not 0: continue
+        drawn = all_dressed(v, eye)
+        loop man in [true, false]:
+            f = if man then v.men else v.women
+            all = loop k, p in v.all where p.man is man: collect k
+            there = keep(all, (k: number) -> truth: not v.all[k].indoors and not has(if man then v.near_men else v.near_women, k))
+            edit seen: list of number = []
+            loop one in drawn where not contains(one.who, "held") and any(f.fine, (l): l.mixed.model.corners.id is one.model.corners.id):
+                loop number in one.numbers: if not has(seen, number // 16777216): seen = append(seen, number // 16777216)
+            asked += length(there)
+            loop place, k in all: if has(seen, place) is not has(there, k): others += 1
+    edit wrong = tell("nobody leaps", worst < may_leap, "{worst} m, the {whose}")
+    wrong += tell("everybody keeps their number", others is 0 and asked > 1000, "{others} times of {asked} it was that of another")
+    if wrong is 0: print_line("villagers: followed")
+    wrong
+
+define named_move(v: Villagers, k: number) -> text:
+    p = v.all[k]
+    told = (if p.man then v.men else v.women).told
+    "{told[p.look.does].name} after {told[p.look.was].name}"
+
+type Grips: which: list of number, from: list of Vec3
+
+define grips_at(g: Glb) -> Grips:
+    rest = at_rest(g)
+    which = loop name in bones: collect first_or_none(loop i, x in g.grips where g.nodes[x.node].name is name: collect i)
+    Grips{which: which, from: loop name in bones: collect mat_point(held_at(g, rest, name), vec3(0, 0, 0))}
+
+define first_or_none(xs: list of number) -> number: if length(xs) > 0 then xs[0] else stop_with("a bone is missing")
+
+# As the one with that number is drawn: bone by bone when it has a place among those near, and else by its movements alone.
+define bones_of(v: Villagers, k: number, g: Grips) -> list of Vec3:
+    p = v.all[k]
+    e = p.look
+    f = if p.man then v.men else v.women
+    edit held: list of Mat4 = []
+    loop slot, who in (if p.man then v.near_men else v.near_women):
+        if who is k: held = (if p.man then v.held_men else v.held_women)[slot].bent.held
+    if length(held) is 0: held = bent_to(f.glb, e, f.told[e.does].name, f.told[e.was].name, no_heed()).held
+    loop b, i in g.which:
+        q = scale(mat_point(held[i], g.from[b]), e.size)
+        collect add(e.at, vec3(q.x * cos(e.way) + q.z * sin(e.way), q.y, q.z * cos(e.way) - q.x * sin(e.way)))
