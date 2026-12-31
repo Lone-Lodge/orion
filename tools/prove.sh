@@ -50,6 +50,13 @@ else git worktree prune; git worktree add -q --detach "$room" "$tree"; fi || die
 # The compiler that is here is most often almost the one that is wanted.
 [ -x "$room/dist/orion.exe" ] || { mkdir -p "$room/dist"; cp dist/orion.exe dist/orion.made dist/orbit.exe dist/orbit.made "$room/dist/" 2>/dev/null; }
 
+# Without a card made of software the gates that draw leave themselves out, and say they are green.
+if [ $here = Linux ] && ! { ls /usr/share/vulkan/icd.d/lvp_icd* && command -v xvfb-run x86_64-w64-mingw32-gcc; } > /dev/null 2>&1; then
+    # Only in a container does it help itself.
+    [ "$(id -u)" = 0 ] || die "this Linux lacks packages: bash .github/actions/packages/install.sh ~/packages"
+    bash "$room/.github/actions/packages/install.sh" "$HOME/packages" > "$room/dist/packages.log" 2>&1 || { tail -5 "$room/dist/packages.log"; die "the packages did not come"; }
+fi
+
 began=$SECONDS state=success
 (cd "$room" && bash tools/bootstrap.sh --no-tests > dist/bootstrap.log 2>&1) || { tail -20 "$room/dist/bootstrap.log"; state=failure; }
 if [ $state = success ]; then

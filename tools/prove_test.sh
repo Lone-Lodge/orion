@@ -27,11 +27,12 @@ case "$*" in
     *.private*) echo "$PRIVATE" ;;
 esac
 END2
-chmod +x "$work/bin/gh"
+printf "%s\n" "#!/bin/sh" "echo 0" > "$work/bin/id"   # the packages are not what is tried here
+chmod +x "$work/bin/gh" "$work/bin/id"
 
 git init -q --bare "$work/hub" && git init -q -b dev "$work/here" && cd "$work/here" || exit 1
 git config user.name a; git config user.email a@b; git config core.autocrlf false
-mkdir tools; cp "$ROOT"/tools/{prove,cl,dev_is_green}.sh tools/
+mkdir -p tools .github/actions/packages; echo true > .github/actions/packages/install.sh; cp "$ROOT"/tools/{prove,cl,dev_is_green}.sh tools/
 echo 'mkdir -p dist' > tools/bootstrap.sh
 echo 'echo "asked $1, $(ls | tr "\n" " ")"; [ ! -e broken ]' > tools/gates.sh
 printf 'dist/\n' > .gitignore; printf 'version = "0.1.0"\n' > Orbit.toml; echo > CHANGELOG.md
