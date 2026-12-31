@@ -150,7 +150,7 @@ weight() {
         blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 700 || echo 1400; } ;;
         flaws_test) [ "$(uname -s)" = Linux ] && echo 260 || echo 60 ;;
         project_test) echo 150 ;; new_game_test) echo 300 ;; negative_test) echo 270 ;; project_identity_test) echo 330 ;; learn_test) echo 110 ;;
-        whole_test:*) echo 210 ;; whole_test) echo 550 ;; games_test) echo 370 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;;
+        whole_test:*) echo 210 ;; whole_test) echo 550 ;; games_test) echo 370 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;; old_saves_test) echo 110 ;;
         bridge_test) echo 45 ;; memory_test) echo 130 ;; first_game_test|combo_test|lsp_test|wire_test) echo 30 ;;
         *) echo 15 ;;
     esac
