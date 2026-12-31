@@ -10,7 +10,7 @@ it = stallions_on_card(body)
 edit s = new_stallion(body, vec3(0, 0, 0), vec3(0, 0, 1))
 
 # A step: which way, and how many metres a second
-move_stallion(edit s, body, Asked{way: vec3(0, 0, 1), fast: 6}, ground, 1 / 60)
+move_stallion(edit s, body, RideAsked{way: vec3(0, 0, 1), fast: 6}, ground, 1 / 60)
 
 # A picture
 draw_scene(edit r, v, scene + drawn_stallion(it, [living_stallion(s, bay)]))
@@ -23,6 +23,7 @@ draw_scene(edit r, v, scene + drawn_stallion(it, [living_stallion(s, bay)]))
 - **`ground`** is how high the ground is at a place, so it walks on hills too.
 - **`saddle_of(s, body)`** is where a rider sits, and how the back leans there. There is no saddle yet.
 - **The muscles work by themselves**, by which legs carry and how fast it goes. `tense` makes it work harder than that.
+- **`lunges`, `winces` and `lies`**, 0 to 1, throw the head forward, jerk it aside and lay it on its side: the right one, or the left when `falls` is -1.
 - **A `HorseCoat`** is a colour, how dark the legs and nose are, how much it shines, and its dapples: `bay`, `black_coat`, `chestnut`
   and `grey`, or your own.
 - **It has no mane or tail hair.** That is [`hair`](../../orbs/hair/README.md), as in `examples/sinews`.

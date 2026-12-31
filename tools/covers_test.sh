@@ -76,9 +76,9 @@ ORION_COVERS="$WORK/card" "$ROOT/dist/orbit.exe" run drawn.or > drawn.txt 2>&1 |
 said="$(tr -d '\r' < card | sed -n 's/^drawn.or://p' | sort | tr '\n' ' ')"
 [ "$said" = "4:16~ 4:4~ 5:4~ 7:25 " ] || fail "in a shader: $said"
 
-# The copy that `orbit test` builds is the orb itself.
-said="$(echo "/a/../orbs/sea/__tests_sea.or:3:4=" | bash "$ROOT/tools/covers.sh" --names)"
-[ "$said" = "orbs/sea/lib.or:3:4=" ] || fail "a test beside the orb is not counted for it: $said"
+# What asks the tests of an orb is not the orb.
+said="$(printf '%s\n' "/a/../orbs/water/sea.or:3:4=" "/a/../orbs/water/__tests_sea.or:3:4" | bash "$ROOT/tools/covers.sh" --names)"
+[ "$said" = "orbs/water/sea.or:3:4=" ] || fail "a test beside the orb is not counted for it: $said"
 
 # The page, with the tests that stand in it, and what makes its file.
 for name in covers_view covers; do
@@ -88,7 +88,7 @@ for name in covers_view covers; do
     cp "$ROOT/tools/$name.or" "$name/src/main.or"
 done
 (cd covers_view && "$ROOT/dist/orbit.exe" test) > view.log 2>&1 || { tail -20 view.log; fail "the page reads it wrong"; }
-grep -q "test_what_is_missing_is_found" view.log || { tail -20 view.log; fail "the tests of the page did not run"; }
+grep -qE "^[1-9][0-9]* held" view.log || { tail -20 view.log; fail "the tests of the page did not run"; }
 "$ROOT/dist/orion.exe" covers/src/main.or covers.ll "$ROOT/orbs" "--lib=$ROOT/orbs" > covers.log 2>&1 || { cat covers.log; fail "tools/covers.or does not build"; }
 echo "  the page: ok"
 echo "covers_test: ok"

@@ -221,10 +221,16 @@ public define copies(m: Model, items: Given, material: Material) -> Copies:
 
 # The lists of one thing, by a name that it keeps from picture to picture. Lists of the same model are told apart by their
 # order, and when there is one more or one less of them nobody knows which is which: how they move is then not said for one
-# picture. With a name, as "wolf 7", they may come and go and change places.
+# picture. With a name, as "wolf 7", they may come and go and change places. One that has a name already keeps it after the new one.
 public define named(name: text, lists: list of Copies) -> list of Copies:
     example length(named("wolf 7", [])) is 0
-    loop c in lists: collect Copies{..c, who: name}
+    loop c in lists: collect Copies{..c, who: if c.who is "" or c.who is name then name else if starts_with(c.who, "{name} ") then c.who else "{name} {c.who}"}
+
+define test_a_name_in_a_name_is_kept():
+    bare = copies(Model{corners: nothing_given, faces: nothing_given, count: 0, reach: 1, cut: none}, nothing_given, matte)
+    once = named("battle", named("shade", [bare]) + [bare])
+    require once[0].who is "battle shade" and once[1].who is "battle"
+    require named("battle", once)[0].who is "battle shade"
 
 # The same lists with a number for each item, in the order of the items, that it keeps as long as it is there. Then items may
 # come and go and change places in a list, and how each of them moves is still known. Without numbers the first is the
@@ -1105,12 +1111,20 @@ public define lit_leaf(k: Skin, s: Surface, through: Vec3, air: Air, lamps: list
 public define lit_blade(k: Skin, s: Surface, through: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
     skin = with_marks(just(k), s, air, lamps).skin
     sun = scale(add(scale(skin.colour, max(dot(skin.facing, air.sun), 0)), through), sun_at_blade(s.place, air, near_shade, far_shade))
-    # The light from round about is that of the ground it stands on, as it lies there in `open`.
-    u = clamp(s.across.x / s.across.z * 0.5 + 0.5, 0, 1)
-    v = clamp(0.5 - s.across.y / s.across.z * 0.5, 0, 1)
-    ground = colour_at(open, u, v)
-    comes = if open.width < 2 then around_it(s.facing, air) else vec3(ground.x, ground.y, ground.z)
-    lit_by_lamps(add(times(sun, air.sunlight), times(skin.colour, comes)), skin, s, air, lamps, lamp_shade)
+    lit_by_lamps(add(times(sun, air.sunlight), times(skin.colour, light_of_ground(s, air, open))), skin, s, air, lamps, lamp_shade)
+
+# The light from round about where a blade of grass stands: that of the ground behind it, as it lies there in `open`. On the
+# top of a hill there is no ground behind it but the sky, which is dark in `open`. Then what lies half a metre lower is asked,
+# and where that is sky too there is nothing round about but sky.
+define light_of_ground(s: Surface, air: Air, open: Picture) -> Vec3:
+    sky_all = around_it(s.facing, air)
+    if open.width < 2: return sky_all
+    away = s.across.z
+    u = clamp(s.across.x / away * 0.5 + 0.5, 0, 1)
+    v = clamp(0.5 - s.across.y / away * 0.5, 0, 1)
+    edit c = colour_at(open, u, v)
+    if abs(c.w) > away * 2 + 20: c = colour_at(open, u, min(v + 0.25 / (away * air.lens.y), 1))
+    if abs(c.w) > away * 2 + 20 then sky_all else vec3(c.x, c.y, c.z)
 
 # The sun that comes round to where it does not shine, `much` of it from 0 to 1: add it to `lit` or `lit_leaf` for soft
 # shadows, as in what is painted, or in what the light goes far into.
@@ -2687,7 +2701,7 @@ define is_among(g: Vec3, s: Spread) -> truth:
 define round_again(a: f32, many: number) -> number: to_whole(a - floor(a / many) * many + 0.5)
 
 # What a point knows of one side. The fourth number is 8 for each turn that saw it in the air, up to twice round, and 1 and how many blocks
-# away the nearest thing is on that side: 0 in all is a point inside of something.
+# away the nearest thing is on that side: 1 in all is a point inside of something, and 0 one that nobody has asked yet.
 define point_at(points: Picture, part: number, g: Vec3, side: number) -> Vec4:
     layer = round_again(g.y, points_layers)
     pixel_at(points, layer % 8 * points_across * 3 + round_again(g.x, points_across) * 3 + side % 3, (part * 2 + layer // 8) * points_across * 2 + round_again(g.z, points_across) * 2 + side // 3)
@@ -2812,7 +2826,8 @@ define join_turns(f: Flat, now: Picture, kept: Picture, before: Picture, blocks:
                     # Made as light as it would be now.
                     by = if is_young then 1 else min((bright + 0.0001) * c.w / (c.x + c.y + c.z + 0.0001), 10)
                     sum = add4(sum, vec4(c.x * by, c.y * by, c.z * by, 1))
-    if sum.w < 0.5: return vec4(0, 0, 0, 0)
+    # Inside of something is known too, and is not the same as not asked yet.
+    if sum.w < 0.5: return vec4(0, 0, 0, if new.w >= 0 or there.w > 0.5 and there.w < 7.5 then 1 else 0)
     mean = scale(vec3(sum.x, sum.y, sum.z), 1 / sum.w)
     far = nearest_on(add(scale(g, 2), vec3(1, 1, 1)), side_way(side), blocks, part)
     # Until all turns have come twice the plain mean is all there is to say: how light each turn is beside the whole is only
@@ -2887,7 +2902,8 @@ define note_turn(f: Flat, now: Picture, all: Picture, kept: Picture, mine: Sprea
     vec4(c.x, c.y, c.z, clamp((c.x + c.y + c.z + 0.0001) / (a.x + a.y + a.z + 0.0001), 0.1, 10))
 
 # The light that comes to a place that faces `facing`, by the eight points round about, and as the fourth number how
-# much it is to be trusted: 0 when none of them is in the air, and next to nothing when all of them have something between.
+# much it is to be trusted: next to nothing when all of them have something between, and when none of them says anything 0 or
+# less, down to -1 when none has been asked yet.
 define from_points(place: Vec3, facing: Vec3, seen_from: Vec3, points: Picture, spreads: list of Spread, part: number) -> Vec4:
     step = max(spreads[part * points_layers].step, 0.001)
     here = scale(place, 1 / step)
@@ -2906,6 +2922,9 @@ define from_points(place: Vec3, facing: Vec3, seen_from: Vec3, points: Picture, 
     edit least_of = vec3(0, 0, 0)
     edit most = vec3(0, 0, 0)
     edit most_of = vec3(0, 0, 0)
+    # How well each of the eight sees the place, kept so that it is asked for once.
+    edit low_ones = 0 as u32
+    edit high_ones = 0 as u32
     loop i in 0 until 8:
         g = vec3(low.x + i % 2, low.y + i // 2 % 2, low.z + i // 4)
         if is_among(g, spreads[part * points_layers + round_again(g.y, points_layers)]):
@@ -2913,6 +2932,9 @@ define from_points(place: Vec3, facing: Vec3, seen_from: Vec3, points: Picture, 
             by_x = point_at(points, part, g, if i % 2 is 1 then 3 else 0).w
             if by_x > 7.5:
                 sees = sees_from(to, facing, by_x, point_at(points, part, g, if i // 2 % 2 is 1 then 4 else 1).w, point_at(points, part, g, if i // 4 is 1 then 5 else 2).w)
+                own = to_whole(max(sees.x, 0) * max(sees.y, 0) * max(sees.z, 0) * 255 + 0.5) as u32
+                if i < 4: low_ones = low_ones | own << (i * 8) as u32
+                if i >= 4: high_ones = high_ones | own << (i * 8 - 32) as u32
                 x = if i % 2 is 0 then 1 - in_x else in_x
                 y = if i // 2 % 2 is 0 then 1 - in_y else in_y
                 z = if i // 4 is 0 then 1 - in_z else in_z
@@ -2929,28 +2951,35 @@ define from_points(place: Vec3, facing: Vec3, seen_from: Vec3, points: Picture, 
     hold = vec3(sides(most.x / max(most_of.x, 0.00001), least.x / max(least_of.x, 0.00001), seen_from.x), sides(most.y / max(most_of.y, 0.00001), least.y / max(least_of.y, 0.00001), seen_from.y), sides(most.z / max(most_of.z, 0.00001), least.z / max(least_of.z, 0.00001), seen_from.z))
     edit sum = vec3(0, 0, 0)
     edit weight: f32 = 0
+    edit untold: f32 = 0
+    edit asked: f32 = 0
     loop i in 0 until 8:
         g = vec3(low.x + i % 2, low.y + i // 2 % 2, low.z + i // 4)
         close = (if i % 2 is 0 then 1 - in_x else in_x) * (if i // 2 % 2 is 0 then 1 - in_y else in_y) * (if i // 4 is 0 then 1 - in_z else in_z)
-        if is_among(g, spreads[part * points_layers + round_again(g.y, points_layers)]):
-            to = sub(add(g, vec3(0.5, 0.5, 0.5)), here)
+        to = sub(add(g, vec3(0.5, 0.5, 0.5)), here)
+        # A point behind the surface sees something else.
+        before = clamp(dot(to, facing) * 3, 0, 1)
+        asked += close * before
+        if not is_among(g, spreads[part * points_layers + round_again(g.y, points_layers)]): untold += close * before
+        else:
             a = point_at(points, part, g, side_x)
+            if a.w < 0.5: untold += close * before
             if a.w > 7.5:
                 b = point_at(points, part, g, side_y)
                 c = point_at(points, part, g, side_z)
-                # A point behind the surface sees something else, and so does one with something between: from the point
-                # one looks back at the place. Along the way the surface faces it lies on what is there itself.
-                before = clamp(dot(to, facing) * 3, 0, 1)
-                own_way = sees_from(to, facing, point_at(points, part, g, if i % 2 is 1 then 3 else 0).w, point_at(points, part, g, if i // 2 % 2 is 1 then 4 else 1).w, point_at(points, part, g, if i // 4 is 1 then 5 else 2).w)
+                # And so does one with something between: from the point one looks back at the place. Along the way the
+                # surface faces it lies on what is there itself.
+                four: u32 = if i < 4 then low_ones else high_ones
+                own = (four >> (i % 4 * 8) as u32 & 255) as f32 / 255
                 all = (if i % 2 is 1 then hold.x else 1 - hold.x) * (if i // 2 % 2 is 1 then hold.y else 1 - hold.y) * (if i // 4 is 1 then hold.z else 1 - hold.z)
-                sees = max(own_way.x, 0) * max(own_way.y, 0) * max(own_way.z, 0) * all * all
+                sees = own * all * all
                 # Where all are refused what they say still counts, or a corner would be black. But never one that lies behind:
                 # those under a floor see the day outside.
                 much = (close * before * sees + 0.001 * (close + 0.02) * before * (all * all + 0.0001)) * min(floor(a.w * 0.125), turns)
                 light = add(add(scale(vec3(a.x, a.y, a.z), facing.x * facing.x), scale(vec3(b.x, b.y, b.z), facing.y * facing.y)), scale(vec3(c.x, c.y, c.z), facing.z * facing.z))
                 sum = add(sum, scale(light, much))
                 weight += much
-    if weight <= 0: return vec4(0, 0, 0, 0)
+    if weight <= 0: return vec4(0, 0, 0, 0 - untold / max(asked, 0.001))
     vec4(sum.x / weight, sum.y / weight, sum.z / weight, clamp(weight * 400, 0, 1))
 
 # How much is asked of the points on the one side of a place, 0 to 1, and the rest of those on the other, when they see it
@@ -2985,7 +3014,7 @@ define ease_points(f: Flat, known: Picture, shown: Picture, spreads: list of Spr
     # glides over to its own light then.
     if part is 0 and (is_new or turns_seen < turns):
         large = from_points(scale(add(g, vec3(0.5, 0.5, 0.5)), lay.step), side_way(x % 3 + y % 2 * 3), vec3(0, 0, 0), known, spreads, 1)
-        about = mix(c, vec3(large.x, large.y, large.z), large.w)
+        about = mix(c, vec3(large.x, large.y, large.z), max(large.w, 0))
         c = mix(about, c, min(turns_seen / turns, 1))
         if is_new: from = about
     else if is_new: return now
@@ -3008,6 +3037,7 @@ define light_at(place: Vec3, facing: Vec3, seen_from: Vec3, air: Air, points: Pi
     edit sum = vec3(0, 0, 0)
     edit left = close
     edit poor = vec4(0, 0, 0, 0)
+    edit untold: f32 = 0
     # Under a ball on a floor all points in front lie inside the ball and know nothing, or have the ball between, so then
     # those a step farther out are asked, and then the large ones.
     loop i in 0 until 4:
@@ -3015,11 +3045,14 @@ define light_at(place: Vec3, facing: Vec3, seen_from: Vec3, air: Air, points: Pi
         if left > 0.01:
             out = scale(facing, spreads[i // 2 * points_layers].step * (i % 2))
             c = from_points(add(place, out), facing, seen_from, points, spreads, i // 2)
-            sum = add(sum, scale(vec3(c.x, c.y, c.z), left * c.w))
-            left = left * (1 - c.w)
+            told = max(c.w, 0)
+            sum = add(sum, scale(vec3(c.x, c.y, c.z), left * told))
+            left = left * (1 - told)
             if c.w > poor.w: poor = c
-    # What nobody knows better than those that were refused.
-    add(sum, scale(if poor.w > 0 then vec3(poor.x, poor.y, poor.z) else scale(around_it(facing, air), 0.2), left))
+            if i is 2: untold = max(0 - c.w, 0)
+    # What nobody knows better than those that were refused. Where none has been asked yet it is under the sky, as where the
+    # points end: one who runs comes there before them, and would see the ground black.
+    add(sum, scale(if poor.w > 0 then vec3(poor.x, poor.y, poor.z) else scale(around_it(facing, air), blend(0.2, 1, untold)), left))
 
 # The layer in the middle of both sets of blocks, how large the picture is that they are asked in, and how much of the
 # light has come, 0 to 1: it comes up softly once it is known.
@@ -3047,8 +3080,6 @@ define see_round(f: Flat, air: Air, depths: Picture, before: Picture, before_air
     if away > air.far * 0.9: return vec4(0, 0, 0, 1)
     here = from_eye(on, away, air)
     facing = soft_there(on, facing_there(on, here, air, depths), air, depths)
-    sky_all = around_it(facing, air)
-    alone = add(vec3(near.x, near.y, near.z), scale(sky_all, near.w))
     place = add(air.eye, in_world(here, air))
     close = inside_blocks(place, rays.middle)
     wide = inside_blocks(place, rays.wider)
@@ -3056,9 +3087,10 @@ define see_round(f: Flat, air: Air, depths: Picture, before: Picture, before_air
     # The side the eye is on has nothing between, or the place would not be seen.
     back = norm(sub(air.eye, place))
     seen_from = vec3(clamp(back.x * 5, -1, 1), clamp(back.y * 5, -1, 1), clamp(back.z * 5, -1, 1))
-    if within <= 0: return vec4(alone.x, alone.y, alone.z, told_lying(near.w, facing))
-    # Where the small ones end both are asked, so that nobody sees where that is.
-    all = light_at(place, facing, seen_from, air, points, spreads, if wide > 0 then close else 1)
+    # Where the small ones end both are asked, so that nobody sees where that is. The points go first, for they hold the most
+    # at once, and what the picture itself knows is laid on it.
+    all = if within > 0 then light_at(place, facing, seen_from, air, points, spreads, if wide > 0 then close else 1) else vec3(0, 0, 0)
+    alone = add(vec3(near.x, near.y, near.z), scale(around_it(facing, air), near.w))
     c = mix(alone, scale(all, near.w), within)
     vec4(c.x, c.y, c.z, told_lying(near.w, facing))
 
@@ -4334,11 +4366,14 @@ type Through: first: Look, half: Look, lay: Look, sizes: Given
 # of the `turns`: `was_spread` says where each layer lay in each of them, `turn` which layer is next, `done` how many
 # there have been, and `come` how much of that light is shown, 0 to 1. `rest` is for how many seconds nothing has made another light
 # of it, with the blocks at `rest_low`.
-type Round: open: Look, facing: Look, leafy: Look, bounce: Look, move: Look, say_where: Look, black: Given, layer_facing: list of Given, layer_open: Given, layer_light: Given, blocks: Given, slabs: list of Slab, middle: Slab, next: number, coming: Coming, wide: Wide, carry: Look, bounced: number, points: Given, point_turns: Given, shown: Given, shown_next: Given, shown_spreads: list of Spread, ease_points: Look, sent: Given, six: Given, six_all: Given, six_noted: Given, spreads: list of Spread, was_spread: list of Spread, turn: number, done: number, owed: f32, come: f32, lit_then: list of Lamp, sun_then: Vec3, looked: f32, hurry: f32, halves: number, count: number, rest: f32, rest_low: Vec3, wanted: Given, find_wanted: Look, send_rays: Look, sum_rays: Look, join_turns: Look, note_turn: Look, ahead: Vec3, ahead_far: Vec3
+type Round: open: Look, facing: Look, leafy: Look, bounce: Look, move: Look, say_where: Look, black: Given, layer_facing: list of Given, layer_open: Given, layer_light: Given, blocks: Given, slabs: list of Slab, middle: Slab, next: number, coming: Coming, wide: Wide, carry: Look, bounced: number, points: Given, point_turns: Given, shown: Given, shown_next: Given, shown_spreads: list of Spread, ease_points: Look, sent: Given, six: Given, six_all: Given, six_noted: Given, spreads: list of Spread, was_spread: list of Spread, turn: number, done: number, due: Vec3, sum: f32, share: Share, come: f32, lit_then: list of Lamp, sun_then: Vec3, looked: f32, hurry: f32, halves: number, count: number, rest: f32, rest_low: Vec3, wanted: Given, find_wanted: Look, send_rays: Look, sum_rays: Look, join_turns: Look, note_turn: Look, ahead: Vec3, ahead_far: Vec3
 
 # The set of large blocks round the first ones. `made` is how many layers there are in all since it was `begun`,
 # and `middle` is where it lies once it is whole.
-type Wide: slabs: list of Slab, middle: Slab, begun: Slab, next: number, made: number, owed: f32
+type Wide: slabs: list of Slab, middle: Slab, begun: Slab, next: number, made: number
+
+# How many layers have their turn in this picture: of the small blocks, of the large ones and of the points.
+type Share: blocks: number, wide: number, points: number
 
 # `low` is the lowest corner in whole blocks of the size `cell`, and `done` how many layers are drawn of
 # those to draw, -1 when none are.
@@ -4454,7 +4489,7 @@ define may_gather(r: Render) -> truth:
 # `aside` is one whose picture is not for the window, see `picture_of`.
 # `settles` finds what is nearest in each pixel before anything is lit: then nothing is lit
 # in vain, but all that is seen is drawn twice.
-public type Render: aside: truth, has_shown: table of truth, lit_before: maybe Given, edges: Edges, effort: Effort, peak: number, eased: maybe Effort, wished: Effort, raised: maybe Effort, made_for: Effort, unshaded: Given, develop_plain: Look, fine: f32, fault: f32, hides: truth, hides_from: number, settles: truth, farthest: Look, farther: Look, halve: Look, farthest_of_all: Look, cutting: maybe Cutting, to_cut: Later<Cutting>, leaner: table of Later<Look>, lean_of: table of list of text, bounce: number, turned: number, round: maybe Round, fog: maybe Fog, pupil: maybe Pupil, mood: maybe Mood, used_to: list of Given, is_used: truth, heaven: maybe Heavens, through: maybe Through, beams: list of Beam, marks: list of SurfaceMark, shaded_lamps: number, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, open_few: Look, even: Look, even_few: Look, spread_few: Look, spread_four: Look, see_missing: Look, see_soft: Look, see_light: Look, smaller: Look, spread: Look, develop: Look, hold: Look, about: Look, round_about: Given, going: Look, solid_gone: Look, went: Given, went_before: Given, went_there: truth, barer: table of Look, worn: table of Look, drawn_so_far: number, goes: truth, movers: list of Mover, kin: table of number, trail: table of Given, stamps: table of number, numbers: table of list of number, ordering: Work, was_shown: list of WasShown, copying: Work, copying_items: Work, copying_fours: Work, held: list of Given, holds: truth, gathering: truth, smooth: truth, much: number, held_from: Mat4, shifted: number, help: maybe Help, by: text, last: Look, white: Given, still: Given, unsaid: Given, solids: Given, mirrors: Given, mirrors_far: Given, lay_whole: Look, nothing: Given, near_shade: Given, far_shade: Given, still_shade: Given, rough_shade: Given, no_depth: Given, made: list of Pictures, before: list of Air, sorting: Sorting, pool: Pool, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, longest: number, turns: number, pace: Pace, dense: truth, took: f32, above: number, rest: number, rests: number, owed: f32, shades: list of Shade, sun_age: f32, lit_by: LitBy, grains: maybe Given, goal: number, aims: number, stirred: truth
+public type Render: aside: truth, has_shown: table of truth, lit_before: maybe Given, edges: Edges, effort: Effort, peak: number, eased: maybe Effort, wished: Effort, raised: maybe Effort, made_for: Effort, unshaded: Given, develop_plain: Look, fine: f32, fault: f32, hides: truth, hides_from: number, settles: truth, farthest: Look, farther: Look, halve: Look, farthest_of_all: Look, cutting: maybe Cutting, to_cut: Later<Cutting>, leaner: table of Later<Look>, lean_of: table of list of text, bounce: number, turned: number, round: maybe Round, fog: maybe Fog, pupil: maybe Pupil, mood: maybe Mood, used_to: list of Given, is_used: truth, heaven: maybe Heavens, through: maybe Through, beams: list of Beam, marks: list of SurfaceMark, shaded_lamps: number, drifted: Vec3, misting: maybe Misting, solid: Look, depth: Look, blank: Look, sky: Look, lay: Look, open: Look, open_few: Look, even: Look, even_few: Look, spread_few: Look, spread_four: Look, see_missing: Look, see_soft: Look, see_light: Look, smaller: Look, spread: Look, develop: Look, hold: Look, about: Look, round_about: Given, going: Look, solid_gone: Look, went: Given, went_before: Given, went_there: truth, barer: table of Look, worn: table of Look, drawn_so_far: number, goes: truth, movers: list of Mover, kin: table of number, trail: table of Given, stamps: table of number, numbers: table of list of number, ordering: Work, was_shown: list of WasShown, copying: Work, copying_items: Work, copying_fours: Work, held: list of Given, holds: truth, gathering: truth, smooth: truth, much: number, held_from: Mat4, shifted: number, help: maybe Help, by: text, last: Look, white: Given, still: Given, unsaid: Given, solids: Given, mirrors: Given, mirrors_far: Given, lay_whole: Look, nothing: Given, near_shade: Given, far_shade: Given, still_shade: Given, next_shade: Given, next_sun: NextSun, rough_shade: Given, no_depth: Given, made: list of Pictures, before: list of Air, sorting: Sorting, pool: Pool, rooms: list of Sorted, width: number, height: number, level: number, highest: number, rises: truth, good: number, slow: number, longest: number, turns: number, pace: Pace, dense: truth, took: f32, above: number, rest: number, rests: number, shades: list of Shade, sun_age: f32, lit_by: LitBy, grains: maybe Given, goal: number, aims: number, stirred: truth
 
 # `all` lamps of this picture, how they lie on the card, `sent`, and the eye they were laid round. What their shadows are is in
 # `shade`, four `slots` in a row and six faces in each; `still` is the same of what stands still only,
@@ -4479,12 +4514,12 @@ type Edges: on: truth, were: truth, tried: truth, wait: number, waits: number
 # Fewer pixels that did not help are given back, and no more are taken the next `holds` times, `held` of them at first.
 # `fell` is the level it had when a picture took all of `fell_took`, or -1.
 # `climbs` is the level where it began to try whether finer pixels cost anything at all, or -1, and `foot_took` what a picture took
-# there. It is not tried again before `rest` choices, `rests` of them the next time.
-type Pace: wide: number, high: number, sum: f32, told: number, gains: list of f32, from: number, was: f32, fresh: number, late: number, good: number, tried: truth, waits: number, holds: number, held: number, fell: number, fell_took: f32, climbs: number, foot_took: f32, rest: number, rests: number
+# there. It is not tried again before `rest` choices, `rests` of them the next time. `usual` is what a picture took lately.
+type Pace: wide: number, high: number, sum: f32, told: number, gains: list of f32, from: number, was: f32, fresh: number, late: number, good: number, tried: truth, waits: number, holds: number, held: number, fell: number, fell_took: f32, climbs: number, foot_took: f32, rest: number, rests: number, usual: f32
 
 define new_pace() -> Pace:
     gains = loop i in 1 until length(levels): collect 0.5 + 0.5 * pow(levels[i] / levels[i - 1], 2)
-    Pace{wide: 0, high: 0, sum: 0, told: 0, gains: gains, from: -1, was: 0, fresh: 0, late: 0, good: 0, tried: false, waits: 8, holds: 0, held: 8, fell: -1, fell_took: 0, climbs: -1, foot_took: 0, rest: 0, rests: 16}
+    Pace{wide: 0, high: 0, sum: 0, told: 0, gains: gains, from: -1, was: 0, fresh: 0, late: 0, good: 0, tried: false, waits: 8, holds: 0, held: 8, fell: -1, fell_took: 0, climbs: -1, foot_took: 0, rest: 0, rests: 16, usual: 0}
 
 new_edges = Edges{on: true, were: true, tried: false, wait: 0, waits: 100}
 
@@ -4492,12 +4527,18 @@ new_edges = Edges{on: true, were: true, tried: false, wait: 0, waits: 100}
 # `rooted` is the stamp without what is one for the whole list, as the wind, and `calm` how long that has been the same.
 type KeptList: stamp: number, quiet: number, rooted: number, calm: number, whole: number, same: number, changed: number
 
+# The sun has gone a step. What stands still is drawn as it falls from there, one ring in each picture, while the picture goes
+# on with the sun it had, and when all of them are there it takes the step. `done` is how many are, and -1 when none is on its way.
+type NextSun: done: number, sun: Vec3, from: f32, shades: list of Shade
+
+no_next_sun = NextSun{done: -1, sun: Vec3{x: 0, y: 0, z: 0}, from: 0, shades: []}
+
 # What the sun saw when a picture of shadows was drawn: around which middle and how wide, and
 # how many seconds ago that was.
 # What the sun saw when a ring was drawn. Each ring has its own, with its middle in steps.
-# `age` counts for what moves, and `still_age` for what stands still, which was `standing` then. `laid` says that it was
+# `age` counts for what moves, and `still_age` for what stands still, which was `standing` then, with the eye at `eye`. `laid` says that it was
 # drawn, for where nothing stood still nobody has.
-type Shade: x: number, y: number, wide: f32, sun: Vec3, from: f32, age: f32, still_age: f32, standing: number, moved: truth, laid: truth
+type Shade: x: number, y: number, wide: f32, sun: Vec3, from: f32, age: f32, still_age: f32, eye: Vec3, standing: number, moved: truth, laid: truth
 
 # As many steps of 256 as the level has.
 define ring_size(dense: truth) -> number:
@@ -4539,9 +4580,9 @@ public define new_render(fine: f32 = 0, effort: Effort = by_device()) -> Render:
         see_light: look(shader_of(whole), shader_of(see_light), plain: true, onto: Onto.bright), develop: look(shader_of(whole), shader_of(develop), plain: true, onto: Onto.usual),
         hold: look(shader_of(whole), shader_of(gather_over), plain: true, onto: Onto.bright), about: look(shader_of(whole), shader_of(look_about), plain: true, onto: Onto.usual), round_about: white, going: look(shader_of(whole), shader_of(going_of), plain: true, onto: Onto.bright), solid_gone: own_going(shader_of(stand_whole), ["corners", "items"]), went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, worn: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, numbers: {}, ordering: work(shader_of(put_in_order)), was_shown: [], copying: work(shader_of(copy_words)), copying_items: work(shader_of(copy_items)), copying_fours: work(shader_of(copy_fours)), held: [], holds: false, gathering: true, smooth: false, much: 0, held_from: seen_nowhere, shifted: 0, help: none, by: "",
         last: look(shader_of(whole), shader_of(put_together), onto: Onto.usual), white: white, still: keep_data([MotionTold{kind: stands}]), unsaid: keep_data([MotionTold{kind: nobody_says}]), solids: white, mirrors: white, mirrors_far: white, lay_whole: look(shader_of(whole), shader_of(as_it_is), plain: true, onto: Onto.bright), nothing: picture(1, 1, [0]),
-        near_shade: depth_picture(1, 1), far_shade: white, still_shade: white, rough_shade: white, no_depth: depth_picture(1, 1),
+        near_shade: depth_picture(1, 1), far_shade: white, still_shade: white, next_shade: white, next_sun: no_next_sun, rough_shade: white, no_depth: depth_picture(1, 1),
         made: [], before: [], sorting: Sorting{mark: work(shader_of(mark_rows)), late: work(shader_of(mark_late)), sum: work(shader_of(sum_marks)), top: work(shader_of(sum_sums)), before: work(shader_of(sum_before)), tell: work(shader_of(tell_rows)), tell_fewer: work(shader_of(tell_fewer)), tell_turns: work(shader_of(tell_turns)), gather: work(shader_of(gather_rows)), one: work(shader_of(gather_one))}, pool: no_pool(),
-        rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, longest: 0, turns: 0, pace: new_pace(), dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, goal: 60, aims: 120, stirred: false, grains: none, shades: [], sun_age: 0, lit_by: no_lamps(keep_data([no_shadow]), depth_picture(1, 1))}
+        rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, longest: 0, turns: 0, pace: new_pace(), dense: false, took: 0, above: 0, rest: 0, rests: 8, goal: 60, aims: 120, stirred: false, grains: none, shades: [], sun_age: 0, lit_by: no_lamps(keep_data([no_shadow]), depth_picture(1, 1))}
 
 # How fine to draw: to begin with as fine as four million pixels allow, or one million on a
 # screen so dense that it is a telephone. It gets coarser when the card has been late for forty
@@ -4691,12 +4732,14 @@ define room_at(r: Render, level: number, wish: number) -> f32: 1000 / (if level 
 
 define choose_by_card(edit r: Render, card: f32, wish: number):
     edit p = r.pace
-    p.sum += card
+    # A stop in one picture says nothing of pixels. What goes on for long is known as the usual soon enough.
+    p.sum += if p.usual > 0 then min(card, p.usual * 3) else card
     p.told += 1
     if p.told < 40:
         r.pace = p
         return
     took = p.sum / p.told
+    p.usual = took
     p.sum = 0
     p.told = 0
     if p.fresh > 0:
@@ -6030,9 +6073,14 @@ public define draw_scene(edit r: Render, v: View, lists: list of Copies):
     all = with_looks(edit r, solid_first(lists), v)
     fit(edit r, v)
     r.sun_age += v.step
-    held = held_sun(r, v)
-    if now_other(held, v.light.sun) is false: r.sun_age = 0
-    edit air = air_of(View{..v, light: Daylight{..v.light, sun: held}}, r.effort.shadows is 1)
+    wished = held_sun(r, v)
+    alone = r.effort.shadows is 1
+    edit air = air_of(View{..v, light: Daylight{..v.light, sun: wished}}, alone)
+    if steps_softly(r, v, air):
+        air = air_of(View{..v, light: Daylight{..v.light, sun: sun_for_now(edit r, air)}}, alone)
+        air.sun_from = r.shades[0].from
+    else: r.next_sun = no_next_sun
+    if now_other(air.sun, v.light.sun) is false: r.sun_age = 0
     air.mist = choose r.fog:
         some(f) then f.mist.reach
         none then 0
@@ -6321,7 +6369,7 @@ define in_corner(corner: number, _item: number, laying: Laying) -> Flat:
     Flat{at: vec4(on.x * laying.wide * 2 - 1, (1 - on.y) * laying.high * 2 - 1, 0, 1), on: on}
 
 # What the sun sees, in rings round what the eye looks at. What stands still is kept and drawn anew only
-# when a ring has to move along, something is changed, or it has lain for three seconds, since what is
+# when a ring has to move along, something is changed, or the eye has gone some way in three seconds, since what is
 # far off is coarser. What moves is laid over it, more seldom the larger the ring. `air` tells how it was
 # when they were drawn.
 define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
@@ -6330,6 +6378,9 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
     size = ring_size(r.dense)
     if r.near_shade.width is not size * 2:
         if r.near_shade.width > 1: loop g in [r.near_shade, r.still_shade, r.rough_shade]: forget(g)
+        if r.next_shade.width > 1: forget(r.next_shade)
+        r.next_shade = r.white
+        r.next_sun = no_next_sun
         r.near_shade = depth_picture(size * 2, size * 2)
         r.still_shade = depth_picture(size * 2, size * 2)
         r.rough_shade = depth_picture(size, size)
@@ -6337,7 +6388,7 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
     air.shade_size = size
     level = level_of(r)
     g = rings_for(v, r.effort.shadows is 1)
-    never = Shade{x: 0, y: 0, wide: 0, sun: vec3(0, 0, 0), from: 0, age: 0, still_age: 0, standing: 0, moved: false, laid: false}
+    never = Shade{x: 0, y: 0, wide: 0, sun: vec3(0, 0, 0), from: 0, age: 0, still_age: 0, eye: vec3(0, 0, 0), standing: 0, moved: false, laid: false}
     if length(r.shades) is not g.count:
         # Not all in the same picture later on.
         r.shades = loop i in 0 until g.count: collect Shade{..never, age: 0.01 * i}
@@ -6351,6 +6402,15 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
     moves_near = loop i, c in all: collect if c.shade and (sways(c) or not stands_still(r, i)) then c else nothing_of(c)
     moves_far = loop i, c in all: collect if c.shade and not is_rooted(r, i) then c else nothing_of(c)
     up = cross(air.sun, air.sun_right)
+    # The step the sun has taken is there in all rings: what was drawn for it is what is kept now.
+    steps = r.next_sun.done >= g.count
+    if steps:
+        was = r.still_shade
+        r.still_shade = r.next_shade
+        r.next_shade = was
+        r.shades = r.next_sun.shades
+        r.next_sun = no_next_sun
+    else if r.next_sun.done >= 0: draw_next_ring(edit r, air, v, kept, still_near, still_far, any_of(moves_near), any_of(moves_far))
     edit moved_along = 0
     edit drawn_far = false
     turn = latest_ring(loop i, s in r.shades: collect if i is 0 then 0 else s.age / ring_lasts(level, i, g.count))
@@ -6371,7 +6431,7 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
         any_moves = any_of(moves)
         # What stands still is another than what is kept of it, or nobody has drawn that and it is asked for now.
         other = standing is not was.standing or not any_moves and not was.laid
-        anew = lost or along or (i < 2 or not drawn_far) and (other or was.still_age + v.step > 3 + i * 0.4)
+        anew = lost or along or (i < 2 or not drawn_far) and (other or is_stale(was, v, i))
         if anew and i > 1: drawn_far = true
         edit now = Shade{..was, age: was.age + v.step, still_age: was.still_age + v.step}
         if lost or along: now = Shade{..now, x: x, y: y, wide: wide, sun: air.sun, from: air.sun_from}
@@ -6381,13 +6441,13 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
             if laid:
                 draw_ring(edit r, air, v, now, still, -1)
                 put_ring(i, r.rough_shade, r.still_shade)
-            now = Shade{..now, still_age: 0, standing: standing, laid: laid}
+            now = Shade{..now, still_age: 0, eye: v.eye.from, standing: standing, laid: laid}
         else if other:
             # It has to wait for its turn, and stays as it is whole until then: what moves now does not fit on what is kept.
             r.shades[i] = now
             continue
         # A small card draws the first and one of the others in a picture, the one that has waited longest for its time.
-        if any_moves and (anew or i is 0 or now.age >= ring_lasts(level, i, g.count) and (level > 2 or i is turn)):
+        if any_moves and (anew or steps or i is 0 or now.age >= ring_lasts(level, i, g.count) and (level > 2 or i is turn)):
             # What moves goes over what stands still, in its place among the rings.
             if any_of(still):
                 copy_ring(i, size, r.still_shade, r.near_shade)
@@ -6396,13 +6456,42 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
                 draw_ring(edit r, air, v, now, moves, -1)
                 put_ring(i, r.rough_shade, r.near_shade)
             now = Shade{..now, age: 0, moved: true}
-        else if anew or was.moved and not any_moves:
+        else if anew or steps or was.moved and not any_moves:
             copy_ring(i, size, r.still_shade, r.near_shade)
             now = Shade{..now, moved: false}
         r.shades[i] = now
     marks = loop s in r.shades: collect mark_of(s.x, s.y)
     air.near_at = vec2(marks[0], if g.count > 1 then marks[1] else -1)
     air.far_at = vec2(if g.count > 2 then marks[2] else -1, if g.count > 3 then marks[3] else -1)
+
+# Whether a sun that has gone on may take its step over some pictures. Not in stills, nor when it leaps, as when somebody
+# sets the hour, for then the light would come after.
+define steps_softly(r: Render, v: View, there: Air) -> truth:
+    if v.step is 0 or length(r.shades) < 2 or r.effort.shadows is 0: return false
+    was = r.shades[0]
+    was.wide > 0 and distance(was.sun, there.sun) < 0.06 and abs(was.from - there.sun_from) < 40 * 1.5 and (now_other(was.sun, there.sun) or was.from is not there.sun_from or r.next_sun.done >= 0)
+
+# The sun to draw this picture with, when `there` is where it is on its way to.
+define sun_for_now(edit r: Render, there: Air) -> Vec3:
+    if r.next_sun.done < 0: r.next_sun = NextSun{done: 0, sun: there.sun, from: there.sun_from, shades: []}
+    if r.next_sun.done >= length(r.shades):
+        # Now it takes the step. Where the rings lie by what was drawn for it.
+        r.shades = loop s in r.shades: collect Shade{..s, sun: r.next_sun.sun, from: r.next_sun.from}
+        r.sun_age = 0
+    r.shades[0].sun
+
+# Whether what stands still in ring `i` is to be drawn anew though it is the same: what is far from the eye is coarser, so when
+# the eye has gone on. Where it stands still that would only make one picture now and then much dearer than the rest, and
+# is done seldom, for how a tree happened to sway.
+define is_stale(was: Shade, v: View, i: number) -> truth:
+    was.still_age + v.step > (if distance(was.eye, v.eye.from) > was.wide * 0.05 then 3 else 20) + i * 0.4
+
+define test_shadows_of_what_stands_still_are_kept_while_the_eye_does():
+    v = View{width: 100, height: 100, dense: 1, time: 0, step: 0.1, eye: eye_at(vec3(0, 2, 5), vec3(0, 1, 0)), light: day(12), lamps: []}
+    was = Shade{x: 0, y: 0, wide: 14, sun: v.light.sun, from: 0, age: 0, still_age: 5, eye: v.eye.from, standing: 0, moved: false, laid: true}
+    require not is_stale(was, v, 0)
+    require is_stale(Shade{..was, eye: vec3(0, 2, 6)}, v, 0)
+    require is_stale(Shade{..was, still_age: 21}, v, 0)
 
 # Where a pixel of a shadow is wider than so many metres nobody sees that a tree sways in it.
 sway_seen = 0.05
@@ -6418,7 +6507,7 @@ define latest_ring(waited: list of number) -> number:
         if w > waited[best]: best = i
     best
 
-# A sun that goes over the sky takes small steps, as all rings are drawn anew for each of them. Nobody sees a
+# A sun that goes over the sky takes small steps, as all rings are drawn for each of them. Nobody sees a
 # tenth of a degree, and a sun that goes fast takes ten steps a second.
 define held_sun(r: Render, v: View) -> Vec3:
     if v.step is 0 or length(r.shades) is 0: return v.light.sun
@@ -6463,6 +6552,23 @@ define draw_ring(edit r: Render, air: Air, v: View, s: Shade, all: list of Copie
         draw_on(r.rough_shade)
         background(vec4(1, 1, 1, 1))
     draw_all_deep(r, Air{..air, ahead: scale(air.sun, -1), far: sun_deep, eye: add(v.eye.at, scale(air.sun, air.sun_from - dot(v.eye.at, air.sun))), seen: seen}, reached)
+
+# The next of the rings for the step that the sun is on its way to take.
+define draw_next_ring(edit r: Render, air: Air, v: View, g: Rings, near: list of Copies, far: list of Copies, near_moves: truth, far_moves: truth):
+    i = r.next_sun.done
+    if r.next_shade.width is not air.shade_size * 2: r.next_shade = depth_picture(air.shade_size * 2, air.shade_size * 2)
+    there = air_of(View{..v, light: Daylight{..v.light, sun: r.next_sun.sun}})
+    mine = Air{..air, sun: there.sun, sun_right: there.sun_right, sun_from: r.next_sun.from}
+    wide = wide_of(g, i)
+    sways_there = i is 0 or i is 1 and wide / air.shade_size < sway_seen
+    still = if sways_there then near else far
+    up = cross(mine.sun, mine.sun_right)
+    laid = any_of(still) or not (if sways_there then near_moves else far_moves)
+    s = Shade{x: ring_step(dot(v.eye.at, mine.sun_right), wide), y: ring_step(dot(v.eye.at, up), wide), wide: wide, sun: mine.sun, from: mine.sun_from, age: 0, still_age: 0, eye: v.eye.from, standing: stamp_of_all(r, still), moved: false, laid: laid}
+    if laid:
+        draw_ring(edit r, mine, v, s, still, -1)
+        put_ring(i, r.rough_shade, r.next_shade)
+    r.next_sun = NextSun{..r.next_sun, done: i + 1, shades: append(r.next_sun.shades, s)}
 
 # The same ring in another picture of them all.
 define copy_ring(i: number, size: number, from: Given, to: Given): copy_part(from, i % 2 * size, i // 2 * size, size, size, to, i % 2 * size, i // 2 * size)
@@ -6735,8 +6841,11 @@ type KnownLamp: at: Vec3, age: f32
 # When the last lamp has gone out the next one is new all the same.
 nobody_known = KnownLamp{at: vec3(0, -100000, 0), age: 0}
 
+# As far as one that is carried goes at most from one picture to the next, where it is told in the same place as before.
+carried_by = 1.5
+
 define known_now(was: list of KnownLamp, all: list of Lamp, step: f32) -> list of KnownLamp: loop i, l in all:
-    n = if i < length(was) and distance(was[i].at, l.at) < 0.6 then i else first_known(was, l.at)
+    n = if i < length(was) and distance(was[i].at, l.at) < carried_by then i else first_known(was, l.at)
     collect KnownLamp{at: l.at, age: if n < 0 then 0 else min(was[n].age + step, known_after)}
 
 define first_known(was: list of KnownLamp, at: Vec3) -> number:
@@ -6754,6 +6863,8 @@ define test_a_flash_is_gone_before_its_shadows_are_drawn():
     edit new: list of KnownLamp = []
     loop i in 0 until 30: new = known_now(new, [Lamp{at: vec3(i * 0.1, 1, 0), reach: 6, colour: vec3(5, 4, 2)}], 0.0166667)
     require new[0].age >= known_after
+    # And one that is swung a metre keeps them.
+    require known_now(new, [Lamp{at: vec3(3.9, 1, 0), reach: 6, colour: vec3(5, 4, 2)}], 0.0166667)[0].age >= known_after
 
 define no_slot() -> Slot: Slot{lamp: -1, now: vec3(0, 0, 0), at: vec3(0, 0, 0), reach: 1, strong: 0, left: 0, drawn: false, age: 0, old: 0, busy: 0, due: 0}
 
@@ -7009,17 +7120,65 @@ define follows_well(r: Render) -> truth:
 # After so many layers light has gone from wall to wall, and nobody sees any more that it comes.
 soon = 64
 
-# How many layers of blocks to draw in this picture, when `next` is the first of them: as many as
-# make all new within the time they last, and one in every picture until the light is there.
-define layers_now(edit r: Render, v: View, next: number, bounced: number, hurries: truth = false, slower: f32 = 1) -> number:
-    # Two only from an even one: after a picture with one they would go past the last.
-    most = if next % 2 is 0 then 2 else 1
-    # Stills have no time between them.
-    if v.step is 0: return if follows_well(r) then most else 1
-    r.owed = min(r.owed + v.step * grid_layers / (if hurries then block_hurries else block_lasts[level_of(r)] * slower), 2)
-    many = min(to_whole(floor(r.owed + 0.001)), most)
-    r.owed -= many
-    if bounced < soon then max(many, 1) else many
+# Which layers have their turn in this picture. All three kinds share one sum of work, that is the same from picture to picture,
+# or some pictures would have twice as much to do as others and that is felt. What waits the longest goes first. `due` is
+# how many layers of each kind wait, `sum` how much there is to spend, and `a_second` how many of each kind there are to do in
+# a second.
+define shared_out(edit due: Vec3, edit sum: f32, a_second: Vec3, step: f32) -> Share:
+    due = vec3(min(due.x + a_second.x * step, 4), min(due.y + a_second.y * step, 4), min(due.z + a_second.z * step, 6))
+    sum = min(sum + (a_second.x + a_second.y + a_second.z) * step, 6)
+    edit out = Share{blocks: 0, wide: 0, points: 0}
+    loop _i in 0 until to_whole(floor(sum + 0.001)):
+        # No more of one kind than a late card had before.
+        x = if out.blocks < 2 then due.x else -9
+        y = if out.wide < 1 then due.y else -9
+        z = if out.points < 4 then due.z else -9
+        if max(x, max(y, z)) < 0: break
+        sum -= 1
+        if x >= y and x >= z:
+            due = vec3(due.x - 1, due.y, due.z)
+            out = Share{..out, blocks: out.blocks + 1}
+        else if y >= z:
+            due = vec3(due.x, due.y - 1, due.z)
+            out = Share{..out, wide: out.wide + 1}
+        else:
+            due = vec3(due.x, due.y, due.z - 1)
+            out = Share{..out, points: out.points + 1}
+    out
+
+define test_each_picture_has_as_much_light_to_reckon():
+    loop a_second in [vec3(64, 16, 107), vec3(107, 27, 160)]:
+        edit due = vec3(0, 0, 0)
+        edit sum: f32 = 0
+        edit all = [0, 0, 0]
+        edit least = 99
+        edit most = 0
+        loop i in 0 until 600:
+            s = shared_out(edit due, edit sum, a_second, 1 / 60)
+            all = [all[0] + s.blocks, all[1] + s.wide, all[2] + s.points]
+            if i > 60:
+                least = min(least, s.blocks + s.wide + s.points)
+                most = max(most, s.blocks + s.wide + s.points)
+        require most - least <= 1
+        # Each kind has its share of it.
+        require abs(all[0] - a_second.x * 10) < 10 and abs(all[1] - a_second.y * 10) < 10 and abs(all[2] - a_second.z * 10) < 10
+    # A late card gets no more than a few.
+    edit due = vec3(4, 4, 6)
+    edit sum: f32 = 6
+    late = shared_out(edit due, edit sum, vec3(64, 16, 107), 0.5)
+    require late.blocks <= 2 and late.wide <= 1 and late.points <= 4
+
+# How many layers of each kind there are to do in a second.
+define layers_a_second(level: number, hurries: truth, slower: f32) -> Vec3:
+    blocks = grid_layers / (if hurries then block_hurries else block_lasts[level] * slower)
+    vec3(blocks, blocks / far_times, points_layers * 2 / (if hurries then point_hurries else point_lasts[level] * slower))
+
+define share_out(r: Render, edit w: Round, v: View):
+    edit due = w.due
+    edit sum = w.sum
+    w.share = shared_out(edit due, edit sum, layers_a_second(level_of(r), w.hurry > 0, slower_now(r, w)), v.step)
+    w.due = due
+    w.sum = sum
 
 # Where light has gone round, and nothing that stood still has moved since, blocks and points would come out as they are. So
 # they are made anew this many times more seldom, once it has been so while the wide blocks are made twice. What moves all the time, as
@@ -7140,7 +7299,6 @@ define keep_blocks(edit r: Render, v: View, air: Air, everything: list of Copies
     edit w = choose r.round:
         some(there) then there
         none then new_round(r.heaven is not none)
-    edit is_busy = true
     see_if_light_changed(edit w, v)
     cell = block_size(distance(v.eye.from, v.eye.at), w.slabs[0].cell)
     all = in_blocks_of(everything, r, air, cell)
@@ -7149,6 +7307,7 @@ define keep_blocks(edit r: Render, v: View, air: Air, everything: list of Copies
     # Most of the blocks are before the eye, but mirrors show what is behind it too.
     low = low_round(air, v, cell)
     see_if_it_rests(r, edit w, v, low, cell)
+    share_out(r, edit w, v)
     # All at once in the first picture and in stills, and else a few for each picture. Light can only bounce when
     # all are there, or it would come in where a wall is still missing: so first without.
     if (length(r.before) is 0 or v.step is 0) and is_elsewhere(low, cell, w.middle):
@@ -7166,16 +7325,16 @@ define keep_blocks(edit r: Render, v: View, air: Air, everything: list of Copies
     else if is_elsewhere(low, cell, w.middle): make_elsewhere(edit r, edit w, air, all, low, cell)
     else:
         w.coming.done = -1
-        is_busy = false
-        # In a hurry a card that is not late makes twice as many.
-        loop _i in 0 until (if w.hurry > 0 and level_of(r) >= 2 then 2 else 1):
-            many = layers_now(edit r, v, w.next, w.bounced, w.hurry > 0, slower_now(r, w))
-            if many > 0:
-                draw_layers(edit r, edit w, air, all, low, cell, many, true)
-                is_busy = true
+        # Stills have no time between them. Until the light is there one goes in every picture.
+        edit left = if v.step is 0 then (if follows_well(r) then 2 else 1) else if w.bounced < soon then max(w.share.blocks, 1) else w.share.blocks
+        loop while left > 0:
+            # Two at once only from an even one: after a picture with one they would go past the last.
+            many = if w.next % 2 is 0 then min(left, 2) else 1
+            draw_layers(edit r, edit w, air, all, low, cell, many, true)
             w.bounced = min(w.bounced + many, soon)
+            left = if v.step is 0 then 0 else left - many
         w.middle = middle_of(low, cell, r)
-    keep_wide(edit r, edit w, v, air, everything, cell, is_busy)
+    keep_wide(edit r, edit w, v, air, everything, cell)
     keep_points(edit r, edit w, v, air)
     # Until light has gone from wall to wall as many times as anybody sees, a game that begins is not ready.
     if w.bounced < soon or w.coming.done >= 0 or w.wide.made < grid_layers * 2 or w.come < 1: note_pending()
@@ -7186,9 +7345,7 @@ point_lasts = [1, 0.8, 0.5, 0.3, 0.3, 0.25]
 
 # The next layers of points have their turn, one of the small and one of the large every other time.
 define keep_points(edit r: Render, edit w: Round, v: View, air: Air):
-    w.owed = min(w.owed + v.step * points_layers * 2 / (if w.hurry > 0 then point_hurries else point_lasts[level_of(r)] * slower_now(r, w)), 4)
-    many = if v.step is 0 then max(all_turns - w.done, 16) else if w.done < all_turns then 4 else to_whole(floor(w.owed))
-    w.owed = max(w.owed - many, 0)
+    many = if v.step is 0 then max(all_turns - w.done, 16) else if w.done < all_turns then 4 else w.share.points
     loop _i in 0 until many: next_points(edit w, air)
     draw_whole(w.ease_points, w.shown_next, [w.points, w.shown, data(w.spreads), data(w.shown_spreads), one(Easing{part: if v.step is 0 then 1 else 1 - pow(2.718, 0 - v.step * (if w.hurry > 0 then 12 else 5))})])
     last = w.shown
@@ -7258,16 +7415,13 @@ define carry_wide(w: Round, to: Given):
     draw_over(to)
     draw(w.carry, 6, 1, [one(LayerOf{layer: 0, down: part_rows, rows: to.height}), w.blocks])
 
-# The large blocks: what light goes on to where the small ones end. They are made anew a fourth as often, and in a picture
-# where no small ones are, if there is one before the next is due: two layers in some pictures and none in others is felt.
-define keep_wide(edit r: Render, edit w: Round, v: View, air: Air, everything: list of Copies, small: f32, is_busy: truth):
+# The large blocks: what light goes on to where the small ones end. They are made anew a fourth as often.
+define keep_wide(edit r: Render, edit w: Round, v: View, air: Air, everything: list of Copies, small: f32):
     cell = small * far_times
     low = low_round(air, v, cell)
-    if is_elsewhere(low, cell, w.wide.begun): w.wide = Wide{slabs: loop _i in 0 until grid_layers: collect no_slab, middle: no_slab, begun: middle_of(low, cell, r), next: 0, made: 0, owed: 0}
+    if is_elsewhere(low, cell, w.wide.begun): w.wide = Wide{slabs: loop _i in 0 until grid_layers: collect no_slab, middle: no_slab, begun: middle_of(low, cell, r), next: 0, made: 0}
     at_once = v.step is 0 and w.wide.made is 0
-    w.wide.owed = min(w.wide.owed + v.step * grid_layers / (if w.hurry > 0 then block_hurries else block_lasts[level_of(r)] * slower_now(r, w)) / far_times, 2)
-    if v.step > 0 and w.wide.made >= grid_layers and not is_due(w.wide.owed, is_busy): return
-    w.wide.owed = max(w.wide.owed - 1, 0)
+    if v.step > 0 and w.wide.made >= grid_layers and w.share.wide is 0: return
     all = in_blocks_of(everything, r, air, cell)
     edit mine = Round{..w, slabs: w.wide.slabs, next: w.wide.next}
     loop _i in 0 until (if at_once then grid_layers else 1):
@@ -7278,11 +7432,6 @@ define keep_wide(edit r: Render, edit w: Round, v: View, air: Air, everything: l
     if w.wide.made >= grid_layers:
         w.wide.middle = middle_of(low, cell, r)
         w.wide.begun = w.wide.middle
-
-define is_due(owed: f32, is_busy: truth) -> truth: owed >= (if is_busy then 1.9 else 1)
-
-define test_a_wide_layer_waits_for_a_picture_with_nothing_else_to_do():
-    require is_due(1, false) and not is_due(1.2, true) and is_due(2, true) and not is_due(0.9, false)
 
 # The lowest corner, in blocks, of those that lie round the eye and most of them before it.
 define middle_ahead(air: Air, v: View, cell: f32) -> Vec3:
@@ -7442,9 +7591,9 @@ define new_round(clouds: truth) -> Round:
         bounce: looks["bounce"], move: looks["move"], say_where: looks["say_where"], black: black,
         layer_facing: [picture(grid_across, grid_across, []), picture(grid_across, grid_across, [])], layer_open: light_picture(grid_across, grid_across), layer_light: light_picture(grid_across, grid_across),
         blocks: sets[0], slabs: none_there, middle: no_slab, next: 0, coming: Coming{blocks: sets[1], slabs: none_there, low: vec3(0, 0, 0), cell: 0, done: -1},
-        wide: Wide{slabs: none_there, middle: no_slab, begun: no_slab, next: 0, made: 0, owed: 0}, carry: looks["carry"], bounced: 0,
+        wide: Wide{slabs: none_there, middle: no_slab, begun: no_slab, next: 0, made: 0}, carry: looks["carry"], bounced: 0,
         points: points[1], shown: points[2], shown_next: points[3], shown_spreads: loop _i in 0 until points_layers * 2: collect no_spread, ease_points: looks["ease_points"], point_turns: points[0], sent: light_picture(points_across * 6, points_across * 8), six: light_picture(points_across * 3, points_across * 2), six_all: light_picture(points_across * 3, points_across * 2), six_noted: light_picture(points_across * 3, points_across * 2),
-        spreads: loop _i in 0 until points_layers * 2: collect no_spread, was_spread: loop _i in 0 until points_layers * 2 * turns: collect no_spread, turn: 0, done: 0, owed: 0, come: 0, lit_then: [], sun_then: vec3(0, 0, 0), looked: 0, hurry: 1.2, halves: 0, count: 0, rest: 0, rest_low: vec3(0, 0, 0), wanted: light_picture(points_across, points_across), find_wanted: looks["find_wanted"],
+        spreads: loop _i in 0 until points_layers * 2: collect no_spread, was_spread: loop _i in 0 until points_layers * 2 * turns: collect no_spread, turn: 0, done: 0, due: vec3(0, 0, 0), sum: 0, share: Share{blocks: 0, wide: 0, points: 0}, come: 0, lit_then: [], sun_then: vec3(0, 0, 0), looked: 0, hurry: 1.2, halves: 0, count: 0, rest: 0, rest_low: vec3(0, 0, 0), wanted: light_picture(points_across, points_across), find_wanted: looks["find_wanted"],
         send_rays: looks["send_rays"], sum_rays: looks["sum_rays"], join_turns: looks["join_turns"], note_turn: looks["note_turn"], ahead: vec3(0, 0, 0), ahead_far: vec3(0, 0, 0)}
 
 # Counts the mist for this picture, and answers what looks read. It is made the first time
@@ -7585,7 +7734,7 @@ define test_no_place_leaps_to_another_ring():
 define test_a_sun_that_goes_slowly_takes_steps():
     v = View{..morning(), step: 0.016}
     edit r = a_render()
-    r.shades = [Shade{x: 0, y: 0, wide: 14, sun: v.light.sun, from: 0, age: 0, still_age: 0, standing: 0, moved: false, laid: false}]
+    r.shades = [Shade{x: 0, y: 0, wide: 14, sun: v.light.sun, from: 0, age: 0, still_age: 0, eye: vec3(0, 0, 0), standing: 0, moved: false, laid: false}]
     sun = v.light.sun
     turned = (by: f32) -> View: View{..v, light: Daylight{..v.light, sun: norm(vec3(sun.x + by, sun.y, sun.z))}}
     r.sun_age = 1
@@ -7594,6 +7743,22 @@ define test_a_sun_that_goes_slowly_takes_steps():
     r.sun_age = 0.05
     require not now_other(held_sun(r, turned(0.01)), sun)
     require now_other(held_sun(r, turned(0.2)), sun)
+
+define test_a_step_of_the_sun_waits_until_all_rings_have_it():
+    v = View{..morning(), step: 0.016}
+    edit r = a_render()
+    here = air_of(v)
+    ring = Shade{x: 0, y: 0, wide: 14, sun: here.sun, from: here.sun_from, age: 0, still_age: 0, eye: vec3(0, 0, 0), standing: 0, moved: false, laid: true}
+    r.shades = [ring, ring]
+    turned = (by: f32) -> Air: air_of(View{..v, light: Daylight{..v.light, sun: norm(vec3(here.sun.x + by, here.sun.y, here.sun.z))}})
+    require not steps_softly(r, v, here) and steps_softly(r, v, turned(0.01)) and not steps_softly(r, v, turned(0.3))
+    require not steps_softly(r, View{..v, step: 0}, turned(0.01))
+    require not now_other(sun_for_now(edit r, turned(0.01)), here.sun)
+    # It goes on its way to where it was going, wherever the sun has come meanwhile.
+    r.next_sun = NextSun{..r.next_sun, done: 1}
+    require not now_other(sun_for_now(edit r, turned(0.012)), here.sun)
+    r.next_sun = NextSun{..r.next_sun, done: 2}
+    require not now_other(sun_for_now(edit r, turned(0.014)), turned(0.01).sun)
 
 define test_a_picture_without_lamps_keeps_the_rest_of_the_light():
     # A function that is left out answers with the first it is given of its kind: that is the light before the lamps.
@@ -7955,7 +8120,7 @@ define no_look() -> Look: Look{id: 0, name: "", inputs: [], beside: [], asks: []
 define a_render() -> Render:
     nothing = no_look()
     none_yet = Work{id: 0, name: "", inputs: []}
-    Render{aside: false, has_shown: {}, lit_before: none, edges: new_edges, effort: full(), peak: 1, eased: none, wished: full(), raised: none, made_for: full(), unshaded: nothing_given(), develop_plain: nothing, fine: 0, fault: 1, hides: false, hides_from: 700000, settles: true, farthest: nothing, farther: nothing, halve: nothing, farthest_of_all: nothing, cutting: none, to_cut: unmade(), leaner: {}, lean_of: {}, bounce: 0, turned: 0, round: none, fog: none, pupil: none, mood: none, used_to: [], is_used: false, heaven: none, through: none, beams: [], marks: [], shaded_lamps: 16, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, open_few: nothing, even: nothing, even_few: nothing, spread_few: nothing, spread_four: nothing, see_missing: nothing, see_soft: nothing, see_light: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, about: nothing, round_about: nothing_given(), going: nothing, solid_gone: nothing, went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, worn: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, numbers: {}, ordering: none_yet, was_shown: [], copying: none_yet, copying_items: none_yet, copying_fours: none_yet, held: [], holds: false, gathering: true, smooth: false, much: 0, held_from: seen_nowhere, shifted: 0, help: none, by: "", last: nothing, white: nothing_given(), still: nothing_given(), unsaid: nothing_given(), solids: nothing_given(), mirrors: nothing_given(), mirrors_far: nothing_given(), lay_whole: nothing, nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], still_shade: nothing_given(), rough_shade: nothing_given(), no_depth: nothing_given(), sun_age: 0, sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_fewer: none_yet, tell_turns: none_yet, gather: none_yet, one: none_yet}, pool: no_pool(), rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, longest: 0, turns: 0, pace: new_pace(), dense: false, took: 0, above: 0, rest: 0, rests: 8, owed: 0, goal: 60, aims: 120, stirred: false, grains: none, shades: [], lit_by: no_lamps(nothing_given(), nothing_given())}
+    Render{aside: false, has_shown: {}, lit_before: none, edges: new_edges, effort: full(), peak: 1, eased: none, wished: full(), raised: none, made_for: full(), unshaded: nothing_given(), develop_plain: nothing, fine: 0, fault: 1, hides: false, hides_from: 700000, settles: true, farthest: nothing, farther: nothing, halve: nothing, farthest_of_all: nothing, cutting: none, to_cut: unmade(), leaner: {}, lean_of: {}, bounce: 0, turned: 0, round: none, fog: none, pupil: none, mood: none, used_to: [], is_used: false, heaven: none, through: none, beams: [], marks: [], shaded_lamps: 16, drifted: vec3(0, 0, 0), misting: none, solid: nothing, depth: nothing, blank: nothing, sky: nothing, lay: nothing, open: nothing, open_few: nothing, even: nothing, even_few: nothing, spread_few: nothing, spread_four: nothing, see_missing: nothing, see_soft: nothing, see_light: nothing, smaller: nothing, spread: nothing, develop: nothing, hold: nothing, about: nothing, round_about: nothing_given(), going: nothing, solid_gone: nothing, went: nothing_given(), went_before: nothing_given(), went_there: false, barer: {}, worn: {}, drawn_so_far: 0, goes: false, movers: [], kin: {}, trail: {}, stamps: {}, numbers: {}, ordering: none_yet, was_shown: [], copying: none_yet, copying_items: none_yet, copying_fours: none_yet, held: [], holds: false, gathering: true, smooth: false, much: 0, held_from: seen_nowhere, shifted: 0, help: none, by: "", last: nothing, white: nothing_given(), still: nothing_given(), unsaid: nothing_given(), solids: nothing_given(), mirrors: nothing_given(), mirrors_far: nothing_given(), lay_whole: nothing, nothing: nothing_given(), near_shade: nothing_given(), far_shade: nothing_given(), made: [], before: [], still_shade: nothing_given(), next_shade: nothing_given(), next_sun: no_next_sun, rough_shade: nothing_given(), no_depth: nothing_given(), sun_age: 0, sorting: Sorting{mark: none_yet, late: none_yet, sum: none_yet, top: none_yet, before: none_yet, tell: none_yet, tell_fewer: none_yet, tell_turns: none_yet, gather: none_yet, one: none_yet}, pool: no_pool(), rooms: [], width: 0, height: 0, level: -1, highest: 0, rises: false, good: 0, slow: 0, longest: 0, turns: 0, pace: new_pace(), dense: false, took: 0, above: 0, rest: 0, rests: 8, goal: 60, aims: 120, stirred: false, grains: none, shades: [], lit_by: no_lamps(nothing_given(), nothing_given())}
 
 define test_lists_are_known_when_one_comes_before_them():
     edit r = a_render()
@@ -8108,11 +8273,26 @@ define test_what_lies_under_a_floor_does_not_light_it():
     wide = points_across * 24
     known = loop i in 0 until wide * points_across * 8:
         layer = i // wide // (points_across * 2) % 2 * 8 + i % wide // (points_across * 3)
-        collect if layer < 8 then vec4(9, 9, 9, 47) else if layer is 8 then vec4(0, 0, 0, 0) else vec4(1, 1, 1, 47)
+        collect if layer < 8 then vec4(9, 9, 9, 47) else if layer is 8 then vec4(0, 0, 0, 1) else vec4(1, 1, 1, 47)
     spreads = loop i in 0 until points_layers * 2: collect if i < points_layers then Spread{low: vec3(0, i, 0), step: 1} else no_spread
     points = Picture{width: wide, height: points_across * 8, pixels: known}
     c = light_at(vec3(9.5, 8.05, 9.5), vec3(0, 1, 0), vec3(0, 1, 0), air_of(morning()), points, spreads, 1)
     require abs(c.x - 1) < 0.05
+
+# One who runs comes to places before the points there have been asked. The ground was nearly black there, in bands with steps.
+define test_where_no_point_has_been_asked_yet_it_is_under_the_sky():
+    wide = points_across * 24
+    points_of = (told: f32) -> Picture: Picture{width: wide, height: points_across * 8, pixels: loop _i in 0 until wide * points_across * 8: collect vec4(0, 0, 0, told)}
+    spreads = loop i in 0 until points_layers * 2: collect if i < points_layers then Spread{low: vec3(0, i, 0), step: 1} else Spread{low: vec3(0, i - points_layers, 0), step: 4}
+    up = vec3(0, 1, 0)
+    air = air_of(morning())
+    seen_at = (points: Picture, x: f32) -> Vec3: light_at(vec3(x, 8.05, 9.5), up, up, air, points, spreads, 1)
+    sky = around_it(up, air)
+    require distance(seen_at(points_of(0), 9.5), sky) < 0.01
+    # Nor where the layers have not come that far.
+    require distance(seen_at(points_of(1), 400), sky) < 0.01
+    # Inside of something it is dark.
+    require seen_at(points_of(1), 9.5).x < sky.x * 0.3
 
 define test_the_grain_goes_with_the_thing():
     corners = packed_corners([Corner{at: vec3(0.5, 0.5, 0.5), facing: vec3(0, 1, 0), on: vec2(0, 0)}])
@@ -8294,6 +8474,20 @@ define test_pixels_given_up_for_nothing_come_back():
     late = loop l in paced(edit slow, v, 14, 8, 40000).levels_had where l > 0: collect l
     require slow.level is 0 and length(late) < 3000
 
+# A walk in Bramblewick on an RTX 3050: the card stopped for more than two seconds now and then, and each time all went to half
+# the pixels each way and back again, which is seen as trees that flicker.
+define test_the_card_stopping_for_a_picture_takes_no_pixels():
+    v = View{..morning(), width: 2223, height: 1264, dense: 1, step: 1 / 60}
+    edit r = a_render()
+    _ = paced(edit r, v, 12, 0.5, 1000)
+    require r.level is whole_level
+    loop _i in 0 until 10:
+        require paced(edit r, v, 2400, 0.5, 1).changes is 0
+        require paced(edit r, v, 12, 0.5, 300).changes is 0
+    # What goes on being slow still gets fewer pixels, and soon.
+    _ = paced(edit r, v, 5, 12, 200)
+    require r.level < whole_level
+
 define test_a_larger_window_keeps_the_pixels_it_had():
     small = View{..morning(), width: 900, height: 600, step: 1 / 60}
     edit r = a_render()
@@ -8372,9 +8566,11 @@ define test_what_changes_stirs_the_light_and_what_always_does_not():
 
 # How many layers are drawn in six seconds.
 define layers_in_six(level: number, dense: truth, pictures: number) -> number:
-    edit r = Render{..a_render(), level: level, dense: dense}
+    r = Render{..a_render(), level: level, dense: dense}
+    edit due = vec3(0, 0, 0)
+    edit sum: f32 = 0
     edit drawn = 0
-    loop _i in 0 until pictures * 6: drawn += layers_now(edit r, View{..morning(), step: 1 / pictures}, drawn % grid_layers, soon)
+    loop _i in 0 until pictures * 6: drawn += shared_out(edit due, edit sum, layers_a_second(level_of(r), false, 1), 1 / pictures).blocks
     drawn
 
 # The blocks are all new after the same time, however many pictures there are in it.

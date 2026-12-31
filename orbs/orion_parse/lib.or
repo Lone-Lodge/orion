@@ -99,7 +99,8 @@ define psr_parse_type(tokens: [table], position: number) -> table:
     sp_word = psr_peek_value(tokens, position)
     is_spoken_wrap = psr_peek_kind(tokens, position) is "ident" and (sp_word is "maybe" or sp_word is "result") and psr_peek_kind(tokens, position + 1) is not "eof"
     if is_spoken_wrap:
-        sp_inner = psr_parse_type(tokens, position + 1)
+        # `maybe of number` as well, since it is `list of number`.
+        sp_inner = psr_parse_type(tokens, if psr_peek_value(tokens, position + 1) is "of" then position + 2 else position + 1)
         sp_name = if sp_word is "maybe" then "Option" else "Result"
         after = get_int(sp_inner, "next")
         if sp_name is "Option": return {"node": {"kind": "Named", "name": sp_name, "args": append([], get_map(sp_inner, "node"))}, "next": after}
@@ -1183,6 +1184,19 @@ define psr_parse_par_loop(tokens: [table], position: number) -> table:
 # The directory (with trailing slash) of the source file that owns bundle
 # line `line` - the driver's chunk map (`src:map:*`), the same table the
 # diagnostics walk. "" when there is no map (an already-bundled text): an
+# A game that is handed out (`--shipped`) carries no comments from its config-family text. Those formats read `#` as a
+# comment everywhere (orbs/config), so dropping whole-line comments changes nothing the game reads, and takes away prose
+# that would otherwise lie in the program for anybody to read. Only when shipped, only these kinds, only full-line comments.
+define psr_shipped_clean(path: text, content: text) -> text:
+    if not slot_has("drv:shipped") or not psr_config_family(path): return content
+    out = loop line in split(replace(content, text_of([13]), ""), text_of([10])) where not starts_with(trim(line), "#"): line
+    join(out, text_of([10]))
+
+define psr_config_family(path: text) -> truth:
+    loop end in [".config", ".scene", ".rules", ".tune", ".ui", ".effects", ".minds"]:
+        if ends_with(path, end): return true
+    false
+
 # embed path is then relative to the working directory.
 define psr_embed_dir(line: number) -> text:
     total = if slot_has("src:map:n") then slot_get_number("src:map:n") else 0
@@ -1446,7 +1460,7 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
         else if is_beside:
             result = {"node": {"kind": "Str", "value": psr_beside(embed_full, embed_content)}, "next": embed_at + 1}
         else:
-            result = {"node": {"kind": "Str", "value": embed_content, "embed": embed_full}, "next": embed_at + 1}
+            result = {"node": {"kind": "Str", "value": psr_shipped_clean(embed_rel, embed_content), "embed": embed_full}, "next": embed_at + 1}
     if is_ident and not is_call and not is_if and not is_match_expr and not is_for and not is_fn_lambda and not is_true and not is_false and not is_perform and not is_embed:
         next_kind = psr_peek_kind(tokens, position + 1)
         next_value = psr_peek_value(tokens, position + 1)
@@ -2322,7 +2336,9 @@ define psr_parse_call(tokens: [table], position: number, callee_name: text) -> t
         if slot_get_number("psr:wraps") is 0:
             return {"node": {"kind": "Error", "why": "`wrapped` lets the `+`, `-` and `*` written inside it go round, and there are none", "line": callee_line, "col": callee_col}, "next": cursor}
         return {"node": around, "next": cursor}
-    {"node": {"kind": "Call", "callee": psr_spoken_builtin(callee_name), "args": args, "line": callee_line, "col": callee_col}, "next": cursor}
+    # Of a list it is the largest in it. The driver has brought `max_of` along (`drv_called_in`).
+    is_of_list = (callee_name is "max" or callee_name is "min") and length(args) is 1 and not slot_has("psr:own max:{psr_turn()}:{slot_get("psr:orb")}:{callee_name}")
+    {"node": {"kind": "Call", "callee": if is_of_list then "{callee_name}_of" else psr_spoken_builtin(callee_name), "args": args, "line": callee_line, "col": callee_col}, "next": cursor}
 
 # `wrapped(h * 31 + c)`: the arithmetic written inside goes round past the
 # largest whole number instead of stopping the program.
@@ -3473,6 +3489,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             mut_name = psr_peek_value(tokens, cursor + 1)
             mut_expr_result = psr_parse_expr(tokens, cursor + 3)
             if get(get_map(mut_expr_result, "node"), "kind") is "MapLit" and length(get_list(get_map(mut_expr_result, "node"), "pairs")) is 0: slot_set("psr:bare_table", 1)
+            if get(get_map(mut_expr_result, "node"), "kind") is "ListLit" and length(get_list(get_map(mut_expr_result, "node"), "items")) is 0: slot_set("psr:bare_list", 1)
             statements = append(statements, psr_made_as({"kind": "MutLet", "name": mut_name, "value": get_map(mut_expr_result, "node"), "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)}))
             cursor = get_int(mut_expr_result, "next")
         if is_typed_mut_decl:
@@ -4045,8 +4062,7 @@ define psr_parse_data(tokens: [table], position: number) -> table:
     if indented:
         cursor = psr_skip_newlines(tokens, cursor)
         body_col = psr_peek_col(tokens, cursor)
-    fields = []
-    edit field_list = fields
+    edit field_list: [table] = []
     loop:
         if indented:
             cursor = psr_skip_newlines(tokens, cursor)
@@ -4068,6 +4084,15 @@ define psr_parse_data(tokens: [table], position: number) -> table:
             colon_val = psr_peek_value(tokens, cursor)
             if colon_kind is "symbol" and colon_val is ":":
                 cursor = cursor + 1
+            # `Box: number, number` is meant as one of several.
+            if psr_is_symbol(tokens, cursor, ",") or psr_peek_kind(tokens, cursor) is "newline" or psr_peek_kind(tokens, cursor) is "eof":
+                is_word = field_name is "number" or field_name is "text" or field_name is "truth"
+                edit before = "Box"
+                loop f in field_list where not has(f, "wrong"): before = get(f, "name")
+                why = if is_word then "a field is `name: {field_name}`; a type that is one of several has their fields in brackets, `{before}(a: number, b: {field_name})`" else "the field `{field_name}` has no type; write `{field_name}: number`, or what it is"
+                field_list = append(field_list, {"name": field_name, "type": {"kind": "Named", "name": "number", "args": []}, "wrong": {"kind": "Error", "why": why, "line": psr_peek_line(tokens, cursor - 1), "col": psr_peek_col(tokens, cursor - 1)}})
+                if psr_is_symbol(tokens, cursor, ","): cursor += 1
+                continue
             type_result = psr_parse_type(tokens, cursor)
             cursor = get_int(type_result, "next")
             if psr_is_symbol(tokens, cursor, "="):
@@ -4539,6 +4564,7 @@ public define is_builtin_name(n: text) -> truth:
 define psr_note_own_words(tokens: [table]):
     edit orb = ""
     edit said: [[text]] = []
+    edit mine: [[text]] = []
     edit uses: [[text]] = []
     edit types: [[text]] = []
     edit picks: table of truth = {}
@@ -4548,11 +4574,19 @@ define psr_note_own_words(tokens: [table]):
             before = if i > 0 then psr_peek_value(tokens, i - 1) else ""
             if before is "public" and not has(picks, orb): picks[orb] = true
             is_new = before is not "external" and (psr_is_symbol(tokens, i + 2, "(") or psr_peek_value(tokens, i + 2) is "given")
-            if is_new and is_builtin_name(psr_peek_value(tokens, i + 1)): said = append(said, [orb, psr_peek_value(tokens, i + 1), before])
+            made = psr_peek_value(tokens, i + 1)
+            if made is "max" or made is "min": mine = append(mine, [orb, made])
+            if is_new and is_builtin_name(made): said = append(said, [orb, psr_peek_value(tokens, i + 1), before])
         else if word is "orb" and get_int(tokens[i], "col") is 0 and psr_peek_kind(tokens, i + 1) is "str": orb = psr_peek_value(tokens, i + 1)
         else if word is "use" and get_int(tokens[i], "col") is 0: uses = append(uses, [orb, psr_peek_value(tokens, i + 1)])
+        else if (word is "max" or word is "min") and (psr_is_symbol(tokens, i + 1, "=") or (psr_is_symbol(tokens, i + 1, ":") and psr_peek_value(tokens, i + 2) is "function")): mine = append(mine, [orb, word])
         else if word is "type" and orb is not "core" and (psr_peek_value(tokens, i + 1) is "Option" or psr_peek_value(tokens, i + 1) is "Result") and not psr_is_like_core(tokens, i):
             types = append(types, [orb, psr_peek_value(tokens, i + 1)])
+    # Only what the file itself calls by these names: the ones of `num` are everybody's.
+    loop one in mine:
+        slot_set("psr:own max:{psr_turn()}:{one[0]}:{one[1]}", 1)
+        if one[0] is not "num":
+            loop u in uses where u[1] is one[0]: slot_set("psr:own max:{psr_turn()}:{u[0]}:{one[1]}", 1)
     loop one in types:
         slot_set("psr:own types", 1)
         slot_set("psr:own word:{psr_turn()}:{one[0]}:{one[1]}", 1)

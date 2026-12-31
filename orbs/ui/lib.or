@@ -5,7 +5,7 @@
 #   title  words  spelled  icon  button  prompt  card  toggle  slider  amount  choice  field
 #   tabs  slot  bar  ring  image  patch  trace  gap  space  divider
 #   hung  tell_seen  seen_with  SeenWith  on_plane  fit_of
-#   tell_keys  action_key  words_with_keys  key_hints
+#   tell_keys  action_key  words_with_keys  key_hints  key_button  tapped_keys  plays_by_touch  let_touch
 #   heard_in_ui  hear_in_ui  HeardInUi  read_aloud  read_in_ui
 #   off  tip  tinted  toned  small  centred  sized  grow  broad  also  drag  drop_on  drop_beside  ready_to_write  pointed
 #   keyed  hold_for  when_read  ranked  badged  recharging  arriving
@@ -40,7 +40,7 @@
 use gpu
 use math
 use shader
-use svg
+use images
 use typeface
 use window
 
@@ -329,14 +329,17 @@ define menu_keys() -> table of list of text: {"menu choose": ["enter", "south"],
 define keys_told() -> table of list of text: if slot_has("ui:keys") then slot_get("ui:keys", menu_keys()) else menu_keys()
 
 # What the keys do here, for the foot of a menu: `key_hints(ui, [("menu choose", "Choose"), ("menu back", "Back")])`. One that has no key on what
-# the person has in their hands is left out, and with fingers there are none.
+# the person has in their hands is left out, and with fingers there is only their room.
 public define key_hints given wish (ui: Ui, hints: list of (text, text), size: f32 = 14) -> list of Part<wish>:
     # no example: needs a type for its words - proven by test_the_foot_of_a_menu_tells_its_keys
     edit out: list of Part<wish> = []
     loop (action, says) in hints:
         key: Part<wish> = action_key(action, size)
         if length(caps_of(ui, key)) > 0: out = append(out, row([key, sized(words(says), size)], gap: 7))
-    if length(out) is 0 then [] else [row([space()] + out + [space()], gap: 20)]
+    # The first finger on a menu takes the keys away. Their room is left, or what it came down on would move from under it.
+    if length(out) is 0 and ui.hands is "touch": [row([sized(words(" "), size)])]
+    else if length(out) is 0: []
+    else: [row([space()] + out + [space()], gap: 20)]
 
 # What a text says and the keys in it, turn about: "Press [jump]" is `["Press ", "jump", ""]`. What stands in brackets and is no action is let be.
 define around_keys(says: text, known: table of list of text) -> list of text:
@@ -352,11 +355,52 @@ public define action_key given wish (action: text, size: f32 = text_size) -> Par
     # no example: needs a type for its words - proven by test_an_action_in_a_text_is_its_key
     Part{..plain(a_cap, "", []), keys: get_or(keys_told(), action, ["", ""]), size: size}
 
+# Whether it is played with fingers now, in a game that is made for it. The engine tells it, for a game that says `touch = true` under `steering`.
+public define plays_by_touch() -> truth:
+    # no example: hangs on what was told - proven by test_a_key_is_pressed_with_a_finger
+    slot_get_number("ui:touch") is 1
+
+public define let_touch(on: truth):
+    # no example: keeps what it is told - proven by test_a_key_is_pressed_with_a_finger
+    if plays_by_touch() is not on: slot_set("ui:touch", if on then 1 else 0)
+
+# What a key does, to press with a finger, also while another finger steers: the game hears the key, as `rest_of` tells it, for as long as
+# the finger is there.
+public define key_button given wish (says: text, key: text) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_a_key_is_pressed_with_a_finger
+    require key is not ""
+    Part{..plain(a_button, says, []), keys: [key, ""]}
+
+# The keys that fingers hold down on a `key_button` now, which nobody has pressed on a keyboard.
+public define tapped_keys() -> list of text:
+    # no example: hangs on what was done - proven by test_a_key_is_pressed_with_a_finger
+    slot_get("ui:tapped", no_names())
+
+define is_key_button given wish (p: Part<wish>) -> truth: p.kind is a_button and length(p.does) is 0 and length(p.keys) > 0
+
+# What a finger presses for an action: a key, or the button of a pad where only the mouse does it.
+define key_to_tap(keys: list of text) -> text:
+    loop k in part(keys, 0, 2) where k is not "" and k is not "stick" and not starts_with(k, "mouse") and not contains(k, "\n"): return k
+    ""
+
+# A text with keys for who has only fingers: "[talk] Talk" is something to press. What the thumb stick does, or a round button that says
+# the same, is not told again.
+define words_to_tap given wish (pieces: list of text, looks: function(Part<wish>) -> Part<wish>) -> Part<wish>:
+    known = keys_told()
+    if length(pieces) is 3 and trim(pieces[0]) is "" and trim(pieces[2]) is not "":
+        says = trim(pieces[2])
+        key = key_to_tap(known[pieces[1]])
+        round_one = get_or(known[pieces[1]], 2, "")
+        if key is "" or round_one is not "" and starts_with(lower(says), lower(round_one)): return looks(words(""))
+        return key_button(says, key)
+    looks(words(join(loop i, piece in pieces: collect if i % 2 is 0 then piece else if get_or(known[piece], 2, "") is not "" then known[piece][2] else piece, "")))
+
 # Text where `[jump]` is the key that jumps now, the one of the pad while that is what is used: "Press [jump] to leap". `looks` dresses the words.
 public define words_with_keys given wish (says: text, looks: function(Part<wish>) -> Part<wish>) -> Part<wish>:
     # no example: needs a type for its words - proven by test_an_action_in_a_text_is_its_key
     pieces = around_keys(says, keys_told())
     if length(pieces) is 1: return looks(words(says))
+    if plays_by_touch(): return words_to_tap(pieces, looks)
     size = looks(words("")).size
     flowing(keep(loop i, piece in pieces: collect if i % 2 is 1 then action_key(piece, size) else looks(words(piece)), (p: Part<wish>) -> truth: p.kind is a_cap or p.says is not ""))
 
@@ -1466,7 +1510,11 @@ type Spot: name: text, says: text, box: Box
 # the edges of a television or from a telephone's round corners. `mirrored` is for a language that is
 # written from right to left: all of it changes sides, but for pictures, maps and the game's own places. `clearer(theme)` is for the one
 # who sees badly. What follows after those is the orb's own.
-public type Ui: size: f32, theme: Theme, calm: truth, margin: f32, fonts: table of Font, further: list of Font, mirrored: truth, across: f32, dressed_as: text, icons: table of text, icon_index: table of number, icon_letters: list of Letter, hands: text, step: f32, tight: list of text, spelling: truth, hurry: truth, held_key: text, held_name: text, taken: list of text, pointed_at: text, body: Face, head: Face, lines: list of Vec4, slices: list of Slice, grew: truth, runs: table of Run, runs_now: table of Run, inks: list of Ink, batches: list of Batch, pens: list of Pens, focus: text, ringed: truth, room: Vec2, hold: text, hold_y: f32, held_from: Vec2, held_for: f32, grab: Vec2, carry: text, hides_carried: truth, lifted: text, by_keys: truth, popped: Vec2, panes: list of text, pane_spots: table of f32, sweep: list of Vec2, sweep_done: truth, landing: truth, asked: text, focus_at: Vec2, unit: f32, copied: list of text, write_boxes: list of Box, dragged: truth, pointing: truth, mouse: Vec2, caret: number, mark: number, typing: text, typed: text, pulled: truth, again: f32, again_key: text, warm: table of f32, warm_now: table of f32, scrolls: table of f32, menu: truth, steered: truth, writes: truth, covers: truth, spots: list of Spot, hovered: f32, tip_of: text, sizes: list of SizeSeen, open: list of text, stays: truth, sought: text, opened: truth, seek: list of Box, past: list of Before, undone: list of Before, past_of: text, past_age: f32, past_at: number, past_erased: truth, goal: f32, clicks: number, fling: Vec2, fling_at: Vec2, hold_x: f32, toasts: list of Toast, last_toast: number, asks: number, lives: truth, warmed: list of text, hung: list of Hung = [], noticed: text = "", unfolded: number = 0, had_menu: truth = false, beside: list of Vec4
+public type Ui: size: f32, theme: Theme, calm: truth, margin: f32, fonts: table of Font, further: list of Font, mirrored: truth, across: f32, dressed_as: text, icons: table of text, icon_index: table of number, icon_letters: list of Letter, hands: text, step: f32, tight: list of text, spelling: truth, hurry: truth, held_key: text, held_name: text, taken: list of text, pointed_at: text, body: Face, head: Face, lines: list of Vec4, slices: list of Slice, grew: truth, runs: table of Run, runs_now: table of Run, inks: list of Ink, batches: list of Batch, pens: list of Pens, focus: text, ringed: truth, room: Vec2, hold: text, hold_y: f32, held_from: Vec2, held_for: f32, grab: Vec2, carry: text, hides_carried: truth, lifted: text, by_keys: truth, popped: Vec2, panes: list of text, pane_spots: table of f32, sweep: list of Vec2, sweep_done: truth, landing: truth, asked: text, focus_at: Vec2, unit: f32, copied: list of text, write_boxes: list of Box, dragged: truth, pointing: truth, mouse: Vec2, caret: number, mark: number, typing: text, typed: text, pulled: truth, again: f32, again_key: text, warm: table of f32, warm_now: table of f32, scrolls: table of f32, menu: truth, steered: truth, writes: truth, covers: truth, spots: list of Spot, hovered: f32, tip_of: text, sizes: list of SizeSeen, open: list of text, stays: truth, sought: text, opened: truth, seek: list of Box, past: list of Before, undone: list of Before, past_of: text, past_age: f32, past_at: number, past_erased: truth, goal: f32, clicks: number, fling: Vec2, fling_at: Vec2, hold_x: f32, toasts: list of Toast, last_toast: number, asks: number, lives: truth, warmed: list of text, hung: list of Hung = [], taps: list of Tap = [], noticed: text = "", unfolded: number = 0, had_menu: truth = false, beside: list of Vec4
+
+# A finger on a `key_button`: the key it holds down. `is_new` in the picture where it came and `is_gone` in the one where it went, and
+# `is_mouse` for the finger that the mouse is too.
+type Tap: finger: text, key: text, is_new: truth, is_gone: truth, is_mouse: truth
 
 # What stood in a field before it was changed, and where one wrote.
 type Before: written: text, caret: number
@@ -3401,7 +3449,22 @@ define was_held(s: Screen, keys: list of text) -> truth:
 # Shows it too, when `draw_ui` comes.
 public define ask given wish (edit ui: Ui, s: Screen, view: Part<wish>) -> list of Did<wish>:
     # no example: needs a type for its words - proven by test_a_click_says_its_word
+    taps_go_on(edit ui)
     asked_anew(edit ui, s, hung_up(edit ui, view), said_again(edit ui, s)).dids
+
+# A finger that came or went in the last picture is no news in this.
+define taps_go_on(edit ui: Ui):
+    if length(ui.taps) is 0: return
+    ui.taps = loop t in ui.taps where not t.is_gone: collect Tap{..t, is_new: false}
+    slot_set("ui:tapped", loop t in ui.taps: collect t.key)
+
+define tapped_on given wish (edit ui: Ui, laid: Laid<wish>, e: Event, s: Screen):
+    loop i in laid.items where is_key_button(i.p) and i.menu is laid.menus and not i.p.off and under(i, hand_at(ui, e.x, e.y)):
+        is_mouse = any(s.events, (m: Event) -> truth: m.what is "mouse_down" and m.x is e.x and m.y is e.y)
+        ui.taps = append(ui.taps, Tap{finger: e.key, key: i.p.keys[0], is_new: true, is_gone: false, is_mouse: is_mouse})
+        slot_set("ui:tapped", loop t in ui.taps: collect t.key)
+        ui.warm_now["{i.name}/pressed"] = 1
+        return
 
 # What was done, where everything lies, and how far the paint had come at each thing and at the end.
 # `is_late` is whether something comes, goes or glides.
@@ -3493,6 +3556,8 @@ define asked_anew given wish (edit ui: Ui, s: Screen, view: Part<wish>, again: t
                     ui.dragged = false
                     # A finger that is lifted points at nothing, and a mouse soon moves.
                     ui.pointing = false
+            "finger_down" then tapped_on(edit ui, laid, e, s)
+            "finger_up" then ui.taps = loop t in ui.taps: collect if t.finger is e.key then Tap{..t, is_gone: true} else t
             "wheel" then:
                 ui.fling = vec2(0, 0)
                 aside = if held_shift and e.x is 0 then e.y else e.x
@@ -3532,6 +3597,7 @@ define asked_anew given wish (edit ui: Ui, s: Screen, view: Part<wish>, again: t
                 if n >= 0 and laid.items[n].p.kind is a_field: command_in_field(edit ui, edit dids, laid.items[n], e.key)
             "blur" then:
                 put_back(edit ui)
+                ui.taps = loop t in ui.taps: collect Tap{..t, is_gone: true}
                 ui.sweep = []
                 ui.hold = ""
                 ui.dragged = false
@@ -3666,6 +3732,7 @@ public define new_kept given wish () -> Kept<wish>:
 # when nothing has happened nothing is done. It goes by the things in the outermost `screen`, so give each panel a place of its own there.
 public define ask_kept given wish (edit kept_was: Kept<wish>, edit ui: Ui, s: Screen, given: Part<wish>) -> list of Did<wish>:
     # no example: needs a type for its words - proven by test_only_what_is_new_is_laid_out
+    taps_go_on(edit ui)
     view = hung_up(edit ui, given)
     again = said_again(edit ui, s)
     if again is "" and still_as_it_was(kept_was, ui, s, view) and asked_again(edit kept_was, edit ui, s, view): return []
@@ -4125,12 +4192,18 @@ public define rest_of(ui: Ui, s: Screen) -> Screen:
     example length(rest_of(new_ui(), Screen{width: 9, height: 9, scale: 1, time: 0, step: 0, events: [Event{what: "key_down", key: "a", x: 0, y: 0}], down: ["a"], mouse_x: 0, mouse_y: 0}).down) is 1
     all_keys = ui.menu or ui.writes
     edit events: list of Event = []
+    # A finger on a key is that key and nothing else.
+    is_mouse = any(ui.taps, (t: Tap) -> truth: t.is_mouse)
+    loop t in ui.taps where t.is_new: events = append(events, Event{what: "key_down", key: t.key, x: 0, y: 0})
+    loop t in ui.taps where t.is_gone: events = append(events, Event{what: "key_up", key: t.key, x: 0, y: 0})
     loop e in s.events:
+        if starts_with(e.what, "finger") and any(ui.taps, (t: Tap) -> truth: t.finger is e.key) or is_mouse and starts_with(e.what, "mouse"): continue
         mouse = has(["mouse_down", "finger_down", "wheel"], e.what)
         key = has(["key_down", "text", "paste", "command"], e.what)
         if not (mouse and ui.covers or key and (all_keys or e.what is "key_down" and (has(ui.taken, e.key) or ui.steered and steers(e.key)))): events = append(events, e)
-    edit down: list of text = []
+    edit down: list of text = loop t in ui.taps where not t.is_gone: collect t.key
     loop k in s.down:
+        if is_mouse and starts_with(k, "mouse"): continue
         if not (if starts_with(k, "mouse") then ui.covers else all_keys or has(ui.taken, k) or ui.steered and steers(k)): down = append(down, k)
     Screen{..s, events: events, down: down}
 
@@ -6405,6 +6478,34 @@ define test_an_action_in_a_text_is_its_key():
     require names_of(ask(edit by_keys, keys(["space"]), screen([act]))) is ["go_on"]
     tell_keys({})
 
+define test_a_key_is_pressed_with_a_finger():
+    tell_keys({"talk": ["e", "west", ""], "jump": ["space", "south", "Jump"], "go": ["w\na", "stick", ""], "strike": ["mouse_left", "north", ""]})
+    edit ui = new_ui()
+    says = (what: text) -> Part<Wish>: part_told("words", "", says: what)
+    require says("[talk] Talk").kind is not a_button
+    let_touch(true)
+    require is_key_button(says("[talk] Talk")) and says("[talk] Talk").says is "Talk" and says("[strike] Strike").keys[0] is "north"
+    require says("[go] Walk").says is "" and says("[jump] jump, again in the air").says is "" and says("Press [jump] to leap").says is "Press Jump to leap"
+    view: Part<Wish> = screen([pinned(top_left, says("[talk] Talk"))])
+    _ = ask(edit ui, screen_of([]), view)
+    at = middle_of(laid_out(edit ui, view, 800, 600, 1).items[0].box)
+    # Another finger steers all the while, and is let be.
+    down = screen_of([did("finger_move", "1", vec2(700, 500)), did("finger_down", "2", at)])
+    require names_of(ask(edit ui, down, view)) is []
+    left = rest_of(ui, down)
+    require (loop e in left.events: collect "{e.what} {e.key}") is ["key_down e", "finger_move 1"] and has(left.down, "e") and tapped_keys() is ["e"]
+    _ = ask(edit ui, screen_of([]), view)
+    require length(rest_of(ui, screen_of([])).events) is 0 and has(rest_of(ui, screen_of([])).down, "e")
+    up = screen_of([did("finger_up", "2", at)])
+    _ = ask(edit ui, up, view)
+    require (loop e in rest_of(ui, up).events: collect "{e.what} {e.key}") is ["key_up e"] and not has(rest_of(ui, up).down, "e")
+    # The first finger is the mouse too, which then is for nobody.
+    first = screen_of([did("finger_down", "1", at), did("mouse_down", "mouse_left", at)])
+    _ = ask(edit ui, first, view)
+    require (loop e in rest_of(ui, first).events: collect e.what) is ["key_down"]
+    let_touch(false)
+    tell_keys({})
+
 define test_the_foot_of_a_menu_tells_its_keys():
     tell_keys({"jump": ["space", "south"]})
     edit ui = new_ui()
@@ -6417,6 +6518,12 @@ define test_the_foot_of_a_menu_tells_its_keys():
     require contains(told(ui), "Category") and contains(told(ui), "Back")
     ui.hands = "touch"
     require not contains(told(ui), "Choose")
+    # What a finger came down on is still under it.
+    high = (ui: Ui) -> f32:
+        parts: list of Part<Wish> = key_hints(ui, hints)
+        edit by = ui
+        size_of(edit by, dressed_once(by, column(parts)), 800).y
+    require high(ui) is high(new_ui()) and high(ui) > 0
     # Also in a theme that has only words, as the menu over a game.
     white = vec4(1, 1, 1, 1)
     bare = with_seen_keys(Theme{..tool_theme(), panel: vec4(1, 1, 1, 0), ink: white, accent: vec4(1, 1, 1, 0)})

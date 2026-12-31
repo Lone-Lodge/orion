@@ -87,7 +87,7 @@ Which one a place gets comes out of how warm and wet it is, colder high up and w
 fresh water, and they go over into one another.
 
 ```orion
-moor = Biome{name: "moor", warm: 0.3, wet: 0.9, ground: vec3(0.3, 0.33, 0.2), patch: vec3(0.4, 0.3, 0.2), hilly: 0.3, grows: [Growing{sprout: Sprout.tuft, often: 0.5, tall: 0.8, paint: vec3(0.5, 0.5, 0.25)}]}
+moor = Biome{name: "moor", warm: 0.3, wet: 0.9, ground: vec3(0.3, 0.33, 0.2), patch: vec3(0.4, 0.3, 0.2), hilly: 0.3, grows: [BiomePlant{sprout: Sprout.tuft, often: 0.5, tall: 0.8, paint: vec3(0.5, 0.5, 0.25)}]}
 land = new_terrain(7, Nature{..usual_nature(), high: 160, sea: 0.3}, append(usual_biomes(), moor))
 ```
 

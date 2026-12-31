@@ -4,10 +4,11 @@
 #
 #   bash tools/whole_test.sh            # all of them
 #   bash tools/whole_test.sh yard       # this one
+#   SLICE=2/3 bash tools/whole_test.sh  # the second third of them, as GitHub does it
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-export ROOT WORK="$ROOT/dist/.whole_test"
+export ROOT WORK="$ROOT/dist/.whole_test${SLICE:+_${SLICE%/*}}"
 rm -rf "$WORK"; mkdir -p "$WORK"
 games="tests/whole/yard tests/whole/hill tests/whole/course tests/whole/wood tests/whole/room examples/ten_coins examples/greenhouse examples/showcase templates/3d"
 
@@ -18,9 +19,10 @@ try() {
     if [ "$name" = course ]; then cp -R "$ROOT/templates/2d/." . && mv start.or began.or.txt && rm -f Orbit.toml && cp "$ROOT/$1/Orbit.toml" .; fi
     # A template is called `start`, and what is asked of it is not in the game that people get.
     local main="$name"; if [ -f start.or ]; then main=start; cat "$ROOT/tests/whole/$name.txt" >> start.or; fi
-    if "$ROOT/dist/orbit.exe" test "$main.or" > "$WORK/$name.log" 2>&1; then echo "  $name: ok, $(grep -c '\.\.\. ok' "$WORK/$name.log") tests"
+    if "$ROOT/dist/orbit.exe" test "$main.or" > "$WORK/$name.log" 2>&1; then echo "  $name: $(tail -1 "$WORK/$name.log")"
     else echo "  $name: FAIL"; tail -12 "$WORK/$name.log"; return 1; fi
 }
 export -f try
+at="${SLICE:-1/1}"
 # Two at a time: each takes some gigabytes while it is built.
-for game in $games; do case " ${*:-$game} " in *" $(basename "$game") "*|*" $game "*) echo "$game" ;; esac; done | xargs -P 2 -I {} bash -c 'try "$1"' _ {}
+for game in $games; do case " ${*:-$game} " in *" $(basename "$game") "*|*" $game "*) echo "$game" ;; esac; done | awk -v at="${at%/*}" -v of="${at#*/}" 'NR % of == at % of' | xargs -P 2 -I {} bash -c 'try "$1"' _ {}

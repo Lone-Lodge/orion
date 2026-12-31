@@ -16,7 +16,7 @@ draw_scene(edit r, v, [ground] + wood_round(edit w, v.eye.from, v.time, high_at,
 |---|---|
 | bring in | `oldwood` `load_more`, or `timber` on another core and then `oldwood_of` |
 | draw | `wood_round` `wood_floor` `wood_crag` `grow_anew` `far_firs` `firs_from` `far_shrubs` |
-| by hand | `stand` `Lying` `lying` `on_slope` |
+| by hand | `plant_one` `Lying` `lying` `on_slope` |
 | light | `wood_light` `wood_fog` |
 | a look of your own | `stand_tree` `stand_plant` `Blown` |
 
@@ -39,7 +39,7 @@ The world [`wildwood`](../wildwood/README.md) has it all round.
 ## Good to know
 
 - **Plants give way** to who goes through, and lie down for a while after: hand `wood_round` what `tracks_given` of
-  [`tracks`](../../orbs/tracks/README.md) says.
+  [`tracks`](../../orbs/foliage/docs/tracks.md) says.
 - `lying` is logs, stumps, roots and rocks by hand, one list for each kind however many there are.
 - `wood_crag` paints rock of your own making: beds, cracks, moss where it faces up, snow, and water that seeps down inside. What is `dry` has no snow.
 

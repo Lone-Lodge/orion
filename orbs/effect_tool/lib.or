@@ -1,18 +1,20 @@
-# effect_tool - fire, smoke and sparks in the engine's editor: put out where the hand is, and changed in place while they burn.
+# effect_tool - fire, smoke and sparks in the engine's editor: put out where the hand is, and pulled as if one had hold of the flame itself.
 #
 #   effect_tool
 #
 # `engine` has it by itself, and it says something in a game that uses `effects`. See README.md.
 
 use bridge
+use craft (Looker, Slide, looker, met_level, place_seen)
 use editor (Deed, DeedAt, Tool, ToolSide, Worked, WouldBe, deed, deed_done, deed_pull, deed_there, new_desk, place_let_go, tool, with_deeds, with_new_thing, with_preview)
-use inspect (all_chosen, place_ahead)
+use inspect (Sights, ThingBox, all_chosen, place_ahead, place_under, signs_in_picture, thing_box, thing_under)
 use log
 use math
 use preview
 use scene
+use signs (Sign, pull_signs)
 use ui
-use window (Screen)
+use window (Event, Screen)
 
 # --- What can be done with one ---
 
@@ -22,16 +24,16 @@ type EffectLook: name: text, sign: text, values: list of BridgeValue
 # What the sliders and the looks change, in the words of the scene: what it is called, and how far it goes.
 type EffectPull: name: text, sign: text, field: text, least: f32, most: f32
 
-pulls = [EffectPull{name: "Amount", sign: "multiselect", field: "much", least: 0, most: 3}, EffectPull{name: "Size", sign: "scale", field: "size", least: 0.2, most: 3}, EffectPull{name: "Height", sign: "chevron up", field: "high", least: 0.2, most: 3}, EffectPull{name: "Lasts", sign: "time", field: "life", least: 0.2, most: 3}, EffectPull{name: "Whirl", sign: "rotate", field: "whirl", least: 0, most: 3}, EffectPull{name: "Glow", sign: "light", field: "glow", least: 0, most: 4}]
+pulls = [EffectPull{name: "Amount", sign: "multiselect", field: "much", least: 0, most: 3}, EffectPull{name: "Size", sign: "scale", field: "size", least: 0.2, most: 3}, EffectPull{name: "Height", sign: "chevron up", field: "high", least: 0.2, most: 3}, EffectPull{name: "Lasts", sign: "time", field: "life", least: 0.2, most: 3}, EffectPull{name: "Whirl", sign: "rotate", field: "whirl", least: 0, most: 3}, EffectPull{name: "Glow", sign: "light", field: "glow", least: 0, most: 4}, EffectPull{name: "Pace", sign: "play", field: "pace", least: 0.2, most: 4}]
 
-# An effect there is, with the names of what it is made of.
-type EffectKnown: name: text, parts: list of text
+# An effect there is, with the names of what it is made of, how fast it goes up and how high it comes.
+type EffectKnown: name: text, parts: list of text, rises: f32 = 1, tall: f32 = 1.5
 
 # As the orb `effects` last said them. None in a game without it, and `vfx` is not taken in for the sake of the tool.
 define effects_known() -> list of EffectKnown:
     if not slot_has("effects:known"): return []
-    known: list of (text, list of text) = slot_get("effects:known")
-    loop (name, parts) in known: collect EffectKnown{name: name, parts: parts}
+    known: list of (text, list of text, f32, f32) = slot_get("effects:known")
+    loop (name, parts, rises, tall) in known: collect EffectKnown{name: name, parts: parts, rises: rises, tall: tall}
 
 define said_as(values: list of BridgeValue, field: text) -> text:
     loop v in values where v.field is field: return v.value
@@ -77,14 +79,10 @@ define moods_of(values: list of BridgeValue) -> list of EffectLook:
     out = [
         EffectLook{name: "Calm", sign: "drop to ground", values: [times("high", 0.75), times("whirl", 0.45), times("much", 0.8)]},
         EffectLook{name: "Wild", sign: "particle", values: [times("high", 1.3), times("whirl", 1.8), times("much", 1.3)]},
-        EffectLook{name: "Tall", sign: "chevron up", values: [times("high", 1.6)]},
-        EffectLook{name: "Low", sign: "chevron down", values: [times("high", 0.6)]},
-        EffectLook{name: "Large", sign: "scale", values: [times("size", 1.5)]},
-        EffectLook{name: "Small", sign: "scale", values: [times("size", 0.65)]},
         EffectLook{name: "Bright", sign: "light", values: [times("glow", 1.7)]},
         EffectLook{name: "Dim", sign: "hidden", values: [times("glow", 0.55)]}]
     # One that says nothing new is not there to be pressed.
-    append(keep(out, (l: EffectLook) -> truth: any(l.values, (v: BridgeValue) -> truth: said_as(values, v.field) is not v.value)), EffectLook{name: "As it was", sign: "revert", values: loop f in ["much", "size", "high", "life", "whirl", "glow", "tint", "parts"]: collect BridgeValue{field: "effect.{f}", value: "none"}})
+    append(keep(out, (l: EffectLook) -> truth: any(l.values, (v: BridgeValue) -> truth: said_as(values, v.field) is not v.value)), EffectLook{name: "As it was", sign: "revert", values: loop f in ["much", "size", "high", "life", "whirl", "glow", "tint", "parts", "pace", "wind"]: collect BridgeValue{field: "effect.{f}", value: "none"}})
 
 # What it is made of, each to be taken away or brought back. With one part there is nothing left without it.
 define parts_of(values: list of BridgeValue, known: list of EffectKnown) -> list of EffectLook:
@@ -110,16 +108,18 @@ define tints() -> list of EffectLook:
 
 # --- The tool ---
 
-type EffectWish: put_out(number), pull_one(text), pull_part(text), keep_it, look_round
+type EffectWish: put_out(number), pull_one(text), pull_part(text), keep_it, look_round, take_tint(number), go_faster, go_slower, fine_tune
 
 # What it shows on the desk, beside the thing and in the rings.
 # no example: needs a running game - proven by test_a_fire_is_changed_and_kept
 public define effect_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
     made: Tool<game, parts> = tool("Effects", ToolSide.right_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<EffectWish>: effect_shown(chosen_values(w), effects_known(), w.desk.inside.said_wrong, room.x), (w: Worked<game, parts>, _did: Did<EffectWish>) -> Worked<game, parts>: w, "particle")
-    beside = (w: Worked<game, parts>, s: Screen) -> list of Part<text>: as_text(effect_beside(chosen_values(w), effects_known(), w.desk.aside_at, s))
+    beside = (w: Worked<game, parts>, s: Screen) -> list of Part<text>:
+        if w.desk.aside is "Effects": return as_text(effect_beside(chosen_values(w), effects_known(), w.desk.aside_at, s))
+        as_text(effect_strip(chosen_values(w), w.desk.strip_at, s))
     Tool{..made, over: some(beside), did: (w: Worked<game, parts>, _room: Vec2, dids: list of Did<text>) -> Worked<game, parts>: effect_heard(w, dids),
         would: (w: Worked<game, parts>, held: text) -> maybe WouldBe: effect_would(place_let_go(w.desk, 0), held),
-        deeds: (w: Worked<game, parts>) -> list of Deed<game, parts>: effect_deeds(w)}
+        deeds: (w: Worked<game, parts>) -> list of Deed<game, parts>: effect_deeds(w), grips: some((w: Worked<game, parts>, s: Screen) -> Worked<game, parts>: effect_gripped(w, s))}
 
 define chosen_values given game, parts (w: Worked<game, parts>) -> list of BridgeValue: values_at(w, w.desk.inside.chosen)
 
@@ -176,11 +176,7 @@ define effect_deeds given game, parts (w: Worked<game, parts>) -> list of Deed<g
         one = deed(l.name, ring, (_w: Worked<game, parts>, path: text) -> maybe WouldBe: some(would_change(path, said)), sign: l.sign, fits: burns)
         # A tint is seen as its colour.
         out = append(out, with_window(if starts_with(l.sign, "#") then Deed{..one, sign: l.sign} else one))
-    loop p in pulls:
-        field = p.field
-        now = (w: Worked<game, parts>, path: text) -> f32: number_as(values_at(w, path), "effect.{field}", 1)
-        out = append(out, with_window(deed_pull(p.name, "Dials", p.least, p.most, now, (_w: Worked<game, parts>, path: text, x: f32) -> maybe WouldBe: some(would_change(path, [set_to("effect.{field}", x)])), sign: p.sign, fits: burns)))
-    out = append(out, deed_done("All sliders", "Dials", (w: Worked<game, parts>, _on: DeedAt) -> Worked<game, parts>: with_sliders(w), sign: "dials", fits: burns))
+    out = append(out, deed_done("Fine tune", "Keep", (w: Worked<game, parts>, _on: DeedAt) -> Worked<game, parts>: with_sliders(w), sign: "dials", fits: burns))
     append(out, deed_done("Keep effect", "Keep", (w: Worked<game, parts>, _on: DeedAt) -> Worked<game, parts>: effect_kept(w), sign: "keep", fits: burns))
 
 define put_out_deed given game, parts (name: text) -> Deed<game, parts>:
@@ -200,7 +196,274 @@ define effect_would(at: Vec3, held: text) -> maybe WouldBe:
     loop i, m in effects_known() where held is "{put_out(i)}": return some(would_add("thing {m.name}:\n    {lines_for(m.name)}\n", at))
     none
 
+# --- The flame in the hand ---
+
+# What of it the hand is over: its foot is moved over the ground, its edge makes it larger, and the rest of it goes higher and to where it blows.
+type FlameHold: by_foot, by_edge, by_flame
+
+# How one stands in the picture: its foot, how far up it comes, how far it goes aside for each metre up, and how wide it is.
+type Flame: foot: Vec3, tall: f32, slope: Vec3, wide: f32, rises: f32
+
+# A pull that goes on: how the flame was, and where on it the hand began, up from the foot and aside from its middle.
+type FlamePull: hold: FlameHold, was: Flame, high: f32, size: f32, wind: Vec3, up: f32, aside: Vec3, far: f32, says: list of BridgeValue, path: text, began: Vec2, goes: truth
+
+define vec_said(values: list of BridgeValue, field: text, otherwise: Vec3) -> Vec3:
+    said = said_as(values, field)
+    c = if starts_with(said, "(") then split(part(said, 1, length(said) - 1), ", ") else []
+    if length(c) is 3 and all(c, (x: text) -> truth: is_number(x)) then vec3(c[0] as number, c[1] as number, c[2] as number) else otherwise
+
+define flame_of(values: list of BridgeValue, m: EffectKnown, box: ThingBox) -> Flame:
+    size = vec_said(values, "size", vec3(1, 1, 1))
+    wide = (size.x + size.z) / 2
+    # What is twice as wide goes as much faster as its root, see `fast_as` in `vfx`.
+    high = number_as(values, "effect.high", 1) * sqrt(max(wide, 0.01))
+    rises = m.rises * high
+    Flame{foot: sub(box.at, vec3(0, box.size.y / 2, 0)), tall: max(0.3, m.tall * high * number_as(values, "effect.life", 1)), slope: scale(vec_said(values, "effect.wind", vec3(0, 0, 0)), 1 / max(rises, 0.1)), wide: wide * max(0.4, number_as(values, "effect.size", 1)), rises: rises}
+
+# The middle of it so far up.
+define flame_at(f: Flame, up: f32) -> Vec3: add(f.foot, add(vec3(0, up, 0), scale(f.slope, up)))
+
+# Which part of it is at `p`, and how far up that is. A finger is broad, so there is a little room round it.
+define flame_under(f: Flame, l: Looker, p: Vec2, unit: f32) -> maybe (FlameHold, f32):
+    edit near: f32 = 1000000
+    edit up: f32 = 0
+    loop i in 0 to 16:
+        high = f.tall * i / 16
+        choose place_seen(l, flame_at(f, high)):
+            none then return none
+            some(q) then:
+                far = distance2(p, q)
+                if far < near:
+                    near = far
+                    up = high
+    half = flame_half(f, l, unit)
+    if near > half * 1.5 + 8 * unit: none
+    else if up < f.tall * 0.14: some((by_foot, up))
+    else if near > half * 0.8: some((by_edge, up))
+    else: some((by_flame, up))
+
+# From its middle to its edge in the picture.
+define flame_half(f: Flame, l: Looker, unit: f32) -> f32:
+    middle = flame_at(f, f.tall * 0.35)
+    choose (place_seen(l, middle), place_seen(l, add(middle, scale(l.right, f.wide * 0.45)))):
+        (some(a), some(b)) then max(14 * unit, distance2(a, b))
+        _ then 14 * unit
+
+# The level in front of the eye that stands upright, which a flame is pulled on.
+define upright(l: Looker) -> Vec3:
+    level = vec3(l.ahead.x, 0, l.ahead.z)
+    if magnitude(level) < 0.05 then l.ahead else norm(level)
+
+# What it is as when what the hand took hold of is at `to`. Almost upright is upright, so that a calm fire is easy to get back.
+define flame_pulled(p: FlamePull, l: Looker, to: Vec3) -> list of BridgeValue:
+    top = sub(sub(to, p.aside), p.was.foot)
+    more = clamp(max(top.y, 0.05) / max(p.up, 0.05), 0.05, 20)
+    high = kept_within("high", p.high * more)
+    rises = p.was.rises * high / max(p.high, 0.01)
+    # Only what lies across the picture is pulled, and what blows to or from the eye stays.
+    across = dot(top, l.right) / max(top.y, p.up * 0.4)
+    along = sub(p.was.slope, scale(l.right, dot(p.was.slope, l.right)))
+    slope = add(along, scale(l.right, if abs(across) < 0.07 then 0 else clamp(across, -2.5, 2.5)))
+    wind = scale(slope, rises)
+    calm = magnitude(wind) < 0.05
+    [set_to("effect.high", high), BridgeValue{field: "effect.wind", value: if calm then "none" else "({short(wind.x)}, 0, {short(wind.z)})"}]
+
+define flame_grown(p: FlamePull, far: f32) -> list of BridgeValue:
+    size = clamp(p.size * far / max(p.far, 1), 0.15, 12)
+    [BridgeValue{field: "size", value: if short(size) is 1 then "none" else "({short(size)}, {short(size)}, {short(size)})"}]
+
+define pull_now() -> maybe FlamePull:
+    if not slot_has("effect_tool:pull"): return none
+    held: maybe FlamePull = slot_get("effect_tool:pull")
+    held
+
+# How it is said beside the hand.
+define pull_said(p: FlamePull) -> text:
+    choose p.hold:
+        by_foot then ""
+        by_edge then "{round(max(vec_said(p.says, "size", vec3(1, 1, 1)).x, 0) * 100)} %"
+        by_flame then:
+            blows = magnitude(vec_said(p.says, "effect.wind", vec3(0, 0, 0)))
+            high = "{round(number_as(p.says, "effect.high", 1) * 100)} % high"
+            if blows > 0 then "{high}, wind {round(blows * 10) / 10} m/s" else high
+
+# One that is pressed is chosen at once, so that it is pulled in the same go.
+define with_burning_pressed given game, parts (before: Worked<game, parts>, s: Screen) -> Worked<game, parts>:
+    if pull_now() is not none or any(["shift", "right_shift", "control", "right_control"], (key: text) -> truth: has(s.down, key)): return before
+    loop e in s.events where e.what is "mouse_down" and e.key is "mouse_left":
+        under = burning_under(before, s, vec2(e.x, e.y))
+        if under is "" or under is before.desk.inside.chosen: return before
+        edit w = before
+        w.desk.inside.chosen = under
+        w.desk.inside.also = []
+        return w
+    before
+
+# The flame at `p`, all the way up, unless something else that one may press stands in front of it.
+define burning_under given game, parts (w: Worked<game, parts>, s: Screen, p: Vec2) -> text:
+    told = w.desk.told
+    l = looker(told.from, told.at, told.fov, s.width, s.height)
+    known = effects_known()
+    first = thing_under(told, s, p)
+    edit least: f32 = 1000000
+    loop b in told.boxes where b.path is first: least = distance(told.from, b.at)
+    if name_in(values_at(w, first)) is not "": return first
+    edit out = ""
+    loop t in w.live.scene.things:
+        values = values_of(t.has)
+        choose made_in(values, known):
+            none then _ = 0
+            some(m) then: loop b in told.boxes where b.path is t.path:
+                far = distance(told.from, b.at)
+                if far < least and flame_under(flame_of(values, m, b), l, p, max(0.25, s.scale)) is not none:
+                    out = t.path
+                    least = far
+    out
+
+# One picture with an effect chosen and nothing in the hand: the arrows where the hand is, and the pull. It is seen in the game while it goes on, and
+# written once when the hand lets go. The wheel makes it slower and faster meanwhile.
+define effect_gripped given game, parts (before: Worked<game, parts>, s: Screen) -> Worked<game, parts>:
+    edit w = with_burning_pressed(before, s)
+    values = chosen_values(w)
+    path = w.desk.inside.chosen
+    edit held = pull_now()
+    edit found: maybe Flame = none
+    choose made_in(values, effects_known()):
+        some(m) then:
+            loop b in w.desk.told.boxes where b.path is path: found = some(flame_of(values, m, b))
+        none then _ = 0
+    choose found:
+        none then:
+            slot_set("effect_tool:pull", none)
+            return w
+        some(f) then:
+            told = w.desk.told
+            l = looker(told.from, told.at, told.fov, s.width, s.height)
+            unit = max(0.25, s.scale)
+            mouse = vec2(s.mouse_x, s.mouse_y)
+            w.desk.grip = "near"
+            choose place_seen(l, f.foot):
+                some(q) then:
+                    w.desk.strip_at = q
+                none then _ = 0
+            loop e in s.events:
+                p = vec2(e.x, e.y)
+                if e.what is "mouse_down" and e.key is "mouse_left": held = taken_hold(f, values, path, l, p, unit)
+                if e.what is "mouse_move" or e.what is "mouse_up" and e.key is "mouse_left":
+                    choose held:
+                        some(h) then: held = some(pulled_to(h, l, w.desk.told, s, p, unit))
+                        none then _ = 0
+                if e.what is "wheel":
+                    choose held:
+                        some(h) then:
+                            pace = kept_within("pace", number_as(h.says, "effect.pace", number_as(values, "effect.pace", 1)) * pow(1.12, e.y))
+                            held = some(FlamePull{..h, goes: true, says: append(keep(h.says, (v: BridgeValue) -> truth: v.field is not "effect.pace"), set_to("effect.pace", pace))})
+                        none then _ = 0
+                if e.what is "mouse_up" and e.key is "mouse_left":
+                    choose held:
+                        some(h) then:
+                            if h.goes: w = flame_kept(w, h)
+                            held = none
+                            w.desk.would = none
+                        none then _ = 0
+            choose held:
+                some(h) then:
+                    if h.path is not path or pressed_escape(s):
+                        held = none
+                        w.desk.would = none
+                    else:
+                        w.desk.grip = "held"
+                        if h.goes: w.desk.would = some(would_change(path, h.says))
+                        w.desk.inside.hand_at = mouse
+                        w.desk.inside.pull_says = if h.goes then pull_said(h) else ""
+                none then _ = 0
+            slot_set("effect_tool:pull", held)
+            see_hold(edit w, f, held, l, mouse, unit)
+    w
+
+define pressed_escape(s: Screen) -> truth: any(s.events, (e: Event) -> truth: e.what is "key_down" and e.key is "escape")
+
+define taken_hold(f: Flame, values: list of BridgeValue, path: text, l: Looker, p: Vec2, unit: f32) -> maybe FlamePull:
+    choose flame_under(f, l, p, unit):
+        none then none
+        some(there) then:
+            (hold, up) = there
+            middle = flame_at(f, max(up, f.tall * 0.14))
+            on = choose met_level(l, p, middle, upright(l)):
+                some(q) then q
+                none then middle
+            far = choose place_seen(l, middle):
+                some(q) then distance2(p, q)
+                none then 1
+            size = vec_said(values, "size", vec3(1, 1, 1))
+            some(FlamePull{hold: hold, was: f, high: number_as(values, "effect.high", 1), size: (size.x + size.z) / 2, wind: vec_said(values, "effect.wind", vec3(0, 0, 0)), up: middle.y - f.foot.y, aside: sub(on, middle), far: far, says: [], path: path, began: p, goes: false})
+
+define pulled_to(h: FlamePull, l: Looker, told: Sights, s: Screen, p: Vec2, unit: f32) -> FlamePull:
+    # A press that trembles is a press.
+    if not h.goes and distance2(p, h.began) < 4 * unit: return h
+    pace = keep(h.says, (v: BridgeValue) -> truth: v.field is "effect.pace")
+    middle = flame_at(h.was, h.up)
+    new = choose h.hold:
+        by_foot then:
+            at = place_under(Sights{..told, boxes: keep(told.boxes, (b: ThingBox) -> truth: b.path is not h.path)}, s, p, 0)
+            [BridgeValue{field: "at", value: "({short(at.x)}, {short(at.y)}, {short(at.z)})"}]
+        by_edge then:
+            choose place_seen(l, middle):
+                some(q) then flame_grown(h, distance2(p, q))
+                none then h.says
+        by_flame then:
+            choose met_level(l, p, middle, upright(l)):
+                some(q) then flame_pulled(h, l, q)
+                none then h.says
+    FlamePull{..h, says: new + pace, goes: true}
+
+# All of a pull is one change to undo.
+define flame_kept given game, parts (before: Worked<game, parts>, h: FlamePull) -> Worked<game, parts>:
+    edit w = before
+    edit live = w.live
+    choose change_values(edit live, h.path, h.says, ""):
+        ok(_) then w.desk.inside.said_wrong = ""
+        error(why) then w.desk.inside.said_wrong = why
+    w.live = live
+    w
+
+# White arrows where the hand is, for the ways that what is under it goes.
+define see_hold given game, parts (edit w: Worked<game, parts>, f: Flame, held: maybe FlamePull, l: Looker, mouse: Vec2, unit: f32):
+    under = choose held:
+        some(h) then some((h.hold, h.up))
+        none then flame_under(f, l, mouse, unit)
+    choose under:
+        none then return
+        some(there) then:
+            (hold, up) = there
+            edit slide = Slide.on_a_level(upright(l))
+            edit at = flame_at(f, up)
+            if hold is by_foot:
+                slide = Slide.over_ground
+                at = f.foot
+            if hold is by_edge: slide = Slide.slides_along(l.right)
+            edit it = w.desk.inside
+            moved = loop a in pull_signs(l, at, slide, unit): collect a
+            choose place_seen(l, at):
+                some(from) then: signs_in_picture(edit it, loop a in moved: collect Sign{..a, at: vec2(a.at.x - from.x + mouse.x, a.at.y - from.y + mouse.y)})
+                none then _ = 0
+            w.desk.inside = it
+
 # --- On the desk and beside the thing ---
+
+# What a hand cannot pull, in one line under the flame: its colours, slower and faster, and the way to all the rest.
+define effect_strip(values: list of BridgeValue, at: Vec2, s: Screen) -> list of Part<EffectWish>:
+    unit = max(0.25, s.scale)
+    now = said_as(values, "effect.tint")
+    edit inside: list of Part<EffectWish> = []
+    loop i, (name, value) in effect_paints:
+        is_now = now is value or now is "" and i is 0
+        face = if i is 0 then icon("revert", 14) else tinted(patch(16, 16, 8), colour_from(paint_signs[i], vec4(1, 1, 1, 1)))
+        inside = append(inside, tip(Part{..quiet(card([face], take_tint(i), on: is_now)), pad: 5}, if i is 0 then "Its own colour" else name))
+    inside = inside + [tip(Part{..quiet(card([icon("chevron left", 14)], go_slower)), pad: 5}, "Slower"), tip(Part{..quiet(card([icon("chevron right", 14)], go_faster)), pad: 5}, "Faster"), tip(Part{..quiet(card([icon("dials", 14)], fine_tune)), pad: 5}, "Fine tune")]
+    half = 145 * unit
+    # Under the foot of it, or at the bottom when that is not in the picture.
+    [over(clamp(at.x, half, max(half, s.width - half)), clamp(at.y + 62 * unit, 40 * unit, max(40 * unit, s.height - 12 * unit)), Part{..panel([row(inside, gap: 1)]), pad: 4})]
 
 # How wide it is beside a thing, in the designer's pixels.
 beside_wide = 260
@@ -215,11 +478,11 @@ define quiet_words(says: text) -> Part<EffectWish>: toned(small(words(says)), qu
 define effect_shown(values: list of BridgeValue, known: list of EffectKnown, wrong: text, wide: f32) -> list of Part<EffectWish>:
     if length(known) is 0: return [quiet_words("No effects are drawn in this scene.")]
     edit out: list of Part<EffectWish> = if wrong is "" then [] else [toned(small(words(wrong)), bad_tint)]
-    if name_in(values) is not "": return effect_window(values, wide) + out + effect_sliders(values, known)
+    if name_in(values) is not "": out = out + [quiet_words("Pull the flame itself: up, to a side, or by its edge")]
     tiles = loop i, m in known:
-        inside: list of Part<EffectWish> = [row([icon(sign_of(m.name), 14), grow(words(put_name(m.name)))], gap: 6)]
+        inside: list of Part<EffectWish> = [grow(row([icon(sign_of(m.name), 14), grow(words(put_name(m.name)))], gap: 6))]
         collect drag(Part{..quiet(card(inside, put_out(i))), pad: 5}, put_out(i))
-    append(append(out, quiet_words("Drag one to where it is to be")), grid(max(1, to_whole(floor(wide / 120))), tiles, gap: 0))
+    append(append(out, quiet_words("Drag one of these to where it is to be")), grid(max(1, to_whole(floor(wide / 120))), tiles, gap: 0))
 
 define effect_sliders(values: list of BridgeValue, known: list of EffectKnown) -> list of Part<EffectWish>:
     edit out = loop p in pulls: collect slider(p.name, number_as(values, "effect.{p.field}", 1), pull_one(p.field), low: p.least, high: p.most)
@@ -239,7 +502,7 @@ define effect_window(values: list of BridgeValue, wide: f32) -> list of Part<Eff
 define effect_heard given game, parts (before: Worked<game, parts>, dids: list of Did<text>) -> Worked<game, parts>:
     edit w = before
     known = effects_known()
-    edit all: list of EffectWish = [keep_it, look_round]
+    edit all: list of EffectWish = [keep_it, look_round, go_faster, go_slower, fine_tune] + (loop i, _t in effect_paints: collect take_tint(i))
     loop p in pulls: all = append(all, pull_one(p.field))
     loop i, m in known:
         all = append(all, put_out(i))
@@ -259,8 +522,18 @@ define effect_did given game, parts (w: Worked<game, parts>, what: EffectWish, v
         pull_one(field) then with_effect(w, [set_to("effect.{field}", value)], "{chosen} {field}")
         pull_part(name) then with_effect(w, [with_part(chosen_values(w), name, value)], "{chosen} part {name}")
         keep_it then effect_kept(w)
+        take_tint(i) then with_effect(w, [BridgeValue{field: "effect.tint", value: tints()[i].values[0].value}], "")
+        go_faster then paced(w, 1.25)
+        go_slower then paced(w, 0.8)
+        fine_tune then:
+            edit out = with_sliders(w)
+            out.desk.aside_at = w.desk.strip_at
+            out
         # A pull in the window, and that needs more than a value: see `effect_heard`.
         look_round then w
+
+define paced given game, parts (w: Worked<game, parts>, by: f32) -> Worked<game, parts>:
+    with_effect(w, [set_to("effect.pace", kept_within("pace", number_as(chosen_values(w), "effect.pace", 1) * by))], "{w.desk.inside.chosen} pace")
 
 # On all that is chosen and burns. What is said with the same `about` in one pull is one change to undo.
 define with_effect given game, parts (before: Worked<game, parts>, values: list of BridgeValue, about: text) -> Worked<game, parts>:
@@ -291,8 +564,8 @@ define effect_kept given game, parts (before: Worked<game, parts>) -> Worked<gam
 
 # --- Tests ---
 
-type EffectTestEffect: name: text, much: maybe f32, size: maybe f32, high: maybe f32, life: maybe f32, whirl: maybe f32, glow: maybe f32, tint: maybe Vec3, parts: maybe table of f32
-type EffectTestHas: at: maybe Vec3, paint: maybe Vec3, effect: maybe EffectTestEffect
+type EffectTestEffect: name: text, much: maybe f32, size: maybe f32, high: maybe f32, life: maybe f32, whirl: maybe f32, glow: maybe f32, tint: maybe Vec3, parts: maybe table of f32, pace: maybe f32, wind: maybe Vec3
+type EffectTestHas: at: maybe Vec3, size: maybe Vec3, paint: maybe Vec3, effect: maybe EffectTestEffect
 type EffectTestGame: scene: Scene<EffectTestHas>
 
 define effect_test_met(edit w: Worked<EffectTestGame, EffectTestHas>):
@@ -308,14 +581,14 @@ define test_a_fire_is_changed_and_kept():
     edit live: Bridge<EffectTestGame, EffectTestHas> = open_bridge("", 0)
     require live.is_on
     give_text(edit live, "thing hearth:\n    at = (1, 0, 0)\n    effect = (name: \"fire\")\nthing stone:\n    at = (2, 0, 0)\n")
-    said: list of (text, list of text) = loop m in effect_test_known: collect (m.name, m.parts)
+    said: list of (text, list of text, f32, f32) = loop m in effect_test_known: collect (m.name, m.parts, m.rises, m.tall)
     slot_set("effects:known", said)
     edit w = Worked{game: EffectTestGame{scene: Scene{things: []}}, live: live, desk: new_desk("nobody has this title")}
     effect_test_met(edit w)
     w.desk.inside.chosen = "hearth"
     before = bridge_text(w.live)
-    w = effect_test_taken(w, "Tall")
-    require number_as(chosen_values(w), "effect.high", 1) is 1.6
+    w = effect_test_taken(w, "Wild")
+    require number_as(chosen_values(w), "effect.high", 1) is 1.3
     w = effect_test_taken(w, "No smoke")
     require get_or(parts_in(chosen_values(w)), "smoke", 1) is 0
     w = effect_did(w, pull_part("flames"), 2, false)
@@ -324,7 +597,7 @@ define test_a_fire_is_changed_and_kept():
     require parts_in(chosen_values(w)) is {"flames": 2}
     w = effect_test_taken(w, "Blue")
     w = effect_test_taken(w, "Keep effect")
-    require templates_of(w.live) is ["my_fire"] and contains(bridge_text(w.live), "high: 1.6") and w.desk.inside.said_wrong is ""
+    require templates_of(w.live) is ["my_fire"] and contains(bridge_text(w.live), "high: 1.3") and w.desk.inside.said_wrong is ""
     require any(template_values(w.live, "my_fire"), (v): v.field is "effect.tint") and not any(template_values(w.live, "my_fire"), (v): v.field is "at")
     # All of it goes back, a step at a time.
     edit back = w.live
@@ -354,12 +627,10 @@ define test_a_ring_is_for_what_burns():
     effect_test_met(edit w)
     w.desk.inside.chosen = "hearth"
     require length(effect_deeds(w)) is 0
-    said: list of (text, list of text) = loop m in effect_test_known: collect (m.name, m.parts)
+    said: list of (text, list of text, f32, f32) = loop m in effect_test_known: collect (m.name, m.parts, m.rises, m.tall)
     slot_set("effects:known", said)
     names = loop d in effect_deeds(w): collect "{d.kind}: {d.name}"
-    require has(names, "Parts: No smoke") and has(names, "Tint: Blue") and has(names, "Dials: Height") and has(names, "Keep: Keep effect") and has(names, "Effects: Burst")
-    # At its highest it cannot be made taller.
-    require not has(names, "Mood: Tall") and has(names, "Mood: Low")
+    require has(names, "Parts: No smoke") and has(names, "Tint: Blue") and has(names, "Keep: Fine tune") and has(names, "Keep: Keep effect") and has(names, "Effects: Burst")
     w.desk.inside.chosen = "stone"
     require (loop d in effect_deeds(w): collect d.name) is ["Fire", "Burst"]
 
@@ -380,7 +651,7 @@ define test_the_window_beside_the_ring_has_the_whole_effect():
     edit live: Bridge<EffectTestGame, EffectTestHas> = open_bridge("", 0)
     require live.is_on
     give_text(edit live, "thing hearth:\n    effect = (name: \"fire\", high: 3)\n")
-    said: list of (text, list of text) = loop m in effect_test_known: collect (m.name, m.parts)
+    said: list of (text, list of text, f32, f32) = loop m in effect_test_known: collect (m.name, m.parts, m.rises, m.tall)
     slot_set("effects:known", said)
     slot_set("effects:alone", (one: text) -> Showing:
         slot_set("effects:test", one)
@@ -393,3 +664,69 @@ define test_the_window_beside_the_ring_has_the_whole_effect():
             some(shows) then: _ = shows(w, DeedAt{path: "hearth", at: vec3(0, 0, 0), value: 0})
             none then require false
     require slot_get("effects:test", "") is "name = \"fire\"\nhigh = 3\ntint = (0.05, 0.3, 1)"
+
+# A fire of one metre, seen from straight before it: the foot is at 100, 80 in the picture.
+define effect_test_seen(w: Worked<EffectTestGame, EffectTestHas>) -> Worked<EffectTestGame, EffectTestHas>:
+    edit out = w
+    out.desk.told = Sights{from: vec3(0, 1, 6), at: vec3(0, 1, 0), up: vec3(0, 1, 0), fov: 0.8, boxes: [thing_box("hearth", vec3(0, 0.6, 0), vec3(0.9, 1.2, 0.9))]}
+    out
+
+define effect_test_screen(events: list of Event, at: Vec2) -> Screen: Screen{width: 800, height: 600, scale: 1, time: 0, step: 0.016, events: events, down: [], mouse_x: at.x, mouse_y: at.y}
+
+# Where a place in the world is in that picture.
+define effect_test_at(w: Worked<EffectTestGame, EffectTestHas>, at: Vec3) -> Vec2:
+    choose place_seen(looker(w.desk.told.from, w.desk.told.at, w.desk.told.fov, 800, 600), at):
+        some(p) then p
+        none then vec2(-1, -1)
+
+define effect_test_pull(before: Worked<EffectTestGame, EffectTestHas>, from: Vec3, to: Vec3) -> Worked<EffectTestGame, EffectTestHas>:
+    a = effect_test_at(before, from)
+    b = effect_test_at(before, to)
+    said = (what: text, p: Vec2) -> Event: Event{what: what, key: if what is "mouse_move" then "" else "mouse_left", x: p.x, y: p.y}
+    held = effect_gripped(before, effect_test_screen([said("mouse_down", a)], a))
+    require held.desk.grip is "held" and held.desk.would is none
+    moved = effect_gripped(held, effect_test_screen([said("mouse_move", b)], b))
+    # It is seen while it is pulled, and written once.
+    require moved.desk.would is not none and bridge_text(moved.live) is bridge_text(before.live)
+    out = effect_gripped(moved, effect_test_screen([said("mouse_up", b)], b))
+    require out.desk.grip is "near" and out.desk.would is none
+    out
+
+define test_a_flame_is_pulled_as_one_wants_it():
+    edit live: Bridge<EffectTestGame, EffectTestHas> = open_bridge("", 0)
+    require live.is_on
+    give_text(edit live, "thing hearth:\n    at = (0, 0, 0)\n    effect = (name: \"fire\")\nthing stone:\n    at = (2, 0, 0)\n")
+    said: list of (text, list of text, f32, f32) = loop m in effect_test_known: collect (m.name, m.parts, 2, 2)
+    slot_set("effects:known", said)
+    edit w = Worked{game: EffectTestGame{scene: Scene{things: []}}, live: live, desk: new_desk("nobody has this title")}
+    effect_test_met(edit w)
+    w.desk.inside.chosen = "hearth"
+    w = effect_test_seen(w)
+    before = bridge_text(w.live)
+    # The place that was taken hold of comes to where the hand lets go.
+    w = effect_test_pull(w, vec3(0, 1, 0), vec3(0, 2, 0))
+    effect_test_met(edit w)
+    require number_as(chosen_values(w), "effect.high", 1) is 2 and said_as(chosen_values(w), "effect.wind") is ""
+    # Aside is wind from there, as strong as it takes: it goes up at 4 m/s, and a metre aside for each up.
+    w = effect_test_pull(w, vec3(0, 1, 0), vec3(1, 1, 0))
+    effect_test_met(edit w)
+    require abs(vec_said(chosen_values(w), "effect.wind", vec3(0, 0, 0)).x - 4) < 0.1 and number_as(chosen_values(w), "effect.high", 1) is 2
+    # Pulled upright it is calm again.
+    w = effect_test_pull(w, vec3(1, 1, 0), vec3(0.02, 1, 0))
+    effect_test_met(edit w)
+    require said_as(chosen_values(w), "effect.wind") is ""
+    # By its edge it is larger as a whole.
+    w = effect_test_pull(w, vec3(0.45, 1, 0), vec3(0.9, 1, 0))
+    effect_test_met(edit w)
+    require abs(vec_said(chosen_values(w), "size", vec3(1, 1, 1)).y - 2) < 0.05
+    # Four pulls are four steps back.
+    edit back = w.live
+    loop _i in 0 until 4: _ = undo_change(edit back)
+    require bridge_text(back) is before
+    # High up on it one has hold of it as well, though its box is small, and beside it there is nothing.
+    over = (x: f32, y: f32) -> text: burning_under(w, effect_test_screen([], vec2(0, 0)), effect_test_at(w, vec3(x, y, 0)))
+    require over(0, 1.6) is "hearth" and over(1.5, 1) is ""
+    # What does not burn is none of its own.
+    w.desk.inside.chosen = "stone"
+    w.desk.grip = ""
+    require effect_gripped(w, effect_test_screen([], vec2(0, 0))).desk.grip is ""

@@ -18,7 +18,7 @@ today's, so nothing is built or tested again (9 s). `--fresh` begins from the se
 ## Prove it
 
 ```sh
-ONLY="flat ui" bash tools/gates.sh orb_test example    # these orbs, while you work
+ONLY="flat ui" bash tools/gates.sh orb_test    # these orbs, while you work
 bash tools/gates.sh --touched    # what your change touches and reaches: once, when it is done
 bash tools/gates.sh              # every gate, as CI runs them on `dev`
 bash tools/gates.sh negative lsp # only the ones whose name contains a word
@@ -100,6 +100,9 @@ A pull request goes into `dev` as one commit, and its number is the CL number:
 
 What `#Build`, `#Pages` and `#Docs` make lies in the run `tags` on GitHub for two weeks. Push after you
 have written `#Slow`: words alone do not start the gates again.
+
+Write nothing in `CHANGELOG.md`: `bash tools/cl.sh version minor` makes its list from these words when the version is
+raised, and `bash tools/cl.sh news` shows what will stand there.
 
 `bash tools/cl.sh merge 494` checks the words, writes the commit and merges. Use it and not the button.
 

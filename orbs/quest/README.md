@@ -36,17 +36,27 @@ when it opens. Other goals can use facts that already hold.
 
 ## Try it in every order
 
-```orion
-loop fault in stuck_quests(book, {"wolf slain": 2, "key": 0}): print_line(fault)
-# `wolves` can never be done after: wolf slain, promised
+`orbit test` in a game with `.quests` files does all that a player could do, in every order there is, and tells of a quest
+that can never be begun, never be done, or be begun so that it never ends, and of a line in the `.talks` that can never be
+said. There is nothing to write.
+
+```
+`bell` can never be done after:
+    1. talk with Runa: "He is up there." (`runa.asks`)
+    2. answer "I will go" (`runa.asks.take`)
+    3. talk with Eskil: "Is it down?" (`eskil.tells`)
+    4. answer "Hush" (`eskil.tells.hush`)
+    Left to do: `bell.eskil`
 ```
 
-does all that a player could do, in every order there is, and tells of a quest that can never be
-begun, never be done, or be begun so that it never ends, with the shortest way there. Say how many
-there are of what the world has only a few of; there is plenty of the rest. What one quest gives
-another is counted, and one whose `needs` hold begins at once, as in a game. What it tells of is surely
-stuck. That it tells of nothing holds as long as nobody takes what the player has: a talk or a trade
-that does, and time that runs out, it does not see. Put it in a test: `require stuck_quests(book, there_is) is []`.
+What a talk or a quest gives comes from there, and from the rest of the game if that speaks of it too. Of all else there is
+plenty. When the world has only a few of something, say so in a test of your own, and that one is run instead:
+
+```orion
+require stuck_quests(quests, {"wolf slain": 2, "key": 0}, talks) is []
+```
+
+No time goes, nobody walks off in the middle of a talk, and nothing is taken but what talks and quests take.
 
 ## In a game
 

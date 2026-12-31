@@ -3259,12 +3259,13 @@ static void orion_sched_poll_procs(void) {
 
 /* Outside a task there is nobody else to run: slice-poll until exit/deadline. */
 static long long orion_proc_wait_blocking(long long id, long long ms) {
-    long long deadline = __orion_monotonic_ms() + (ms > 0 ? ms : 0);
+    long long deadline = __orion_monotonic_ms() + (ms > 0 ? ms : 0), nap = 0;
     for (;;) {
         if (orion_proc_poll((int)id)) return 1;
+        if (nap < 10) nap++;
         long long left = deadline - __orion_monotonic_ms();
         if (left <= 0) return 0;
-        __orion_sleep_ms(left < 10 ? left : 10);
+        __orion_sleep_ms(left < nap ? left : nap);
     }
 }
 
@@ -4406,8 +4407,114 @@ static int pack_take(void *to, long long n) {
     unpacking.at += n;
     return 1;
 }
+/* ---- Values that are made up, for a test that takes something (`orbit test`) ----
+ * `define test_pay(h: Hero, price: number)` is called a hundred times. What would unpack a
+ * value is given numbers by chance instead, the smallest first. All that was drawn is told
+ * before the call: with a shorter or smaller row of it in ORION_TRIES the same test is
+ * called once more, and so `orbit test` finds the simplest value that it falls for. */
+#define TRIES_MOST 4096
+#define TRIES_WANTED 100
+static struct {
+    int on, is_given;
+    long long begun, made, size, at, count, drawn[TRIES_MOST];
+    unsigned long long chance;
+} tries;
+static unsigned long long tries_chance(void) {
+    unsigned long long x = tries.chance += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ x >> 30) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ x >> 27) * 0x94D049BB133111EBULL;
+    return x ^ x >> 31;
+}
+/* A number below `most`; 0 is the simplest there is. */
+static long long tries_draw(long long most) {
+    long long drawn = 0;
+    if (tries.is_given) return tries.at < tries.count ? tries.drawn[tries.at++] % most : 0;
+    if (tries.count >= TRIES_MOST) return 0;
+    /* Past this the rest is as small as can be, so that a tree of trees has an end. */
+    if (tries.count < 40 + tries.size * 10) drawn = (long long)(tries_chance() % (unsigned long long)most);
+    return tries.drawn[tries.count++] = drawn;
+}
+/* 0, 1, -1, 2, -2 ..: small ones mostly, and now and then a large one. */
+static long long tries_whole(long long width) {
+    long long bytes = width < 0 ? -width : width, both = width < 0 || bytes == 8, last = 2000000;
+    if (bytes < 4) last = (1LL << (bytes * 8)) - 1;
+    long long most = !tries.is_given && tries_chance() % 8 ? 2 + tries.size * 2 : last + 1;
+    long long drawn = tries_draw(most > last ? last + 1 : most);
+    return !both ? drawn : drawn & 1 ? drawn / 2 + 1 : -(drawn / 2);
+}
+static double tries_real(void) {
+    static const double rest[] = {0, 0.5, 0.25, 0.1, 0.999};
+    double whole = (double)tries_whole(8);
+    return whole + rest[tries_draw(5)];
+}
+static const char *tries_text(void) {
+    static const char *letters[] = {"a", "b", "Z", "0", " ", "_", ".", "-", "\"", "\n", "\\", "{", "}", ",", "\xC3\xA5", "\xE2\x82\xAC", "\xF0\x9F\x98\x80"};
+    char said[4 * 32 + 1];
+    size_t used = 0;
+    long long most = tries.is_given || tries.size > 30 ? 32 : 2 + tries.size;
+    for (long long n = tries_draw(most); n > 0; n--) {
+        const char *one = letters[tries_draw((long long)(sizeof letters / sizeof *letters))];
+        memcpy(said + used, one, strlen(one));
+        used += strlen(one);
+    }
+    said[used] = 0;
+    return orion_text_from_c(said);
+}
+/* Is there one more to try? Those that a type does not allow, as 13 for a `1 to 12`, are passed over. */
+long long tries_more(void) {
+    if (tries.begun == 0) {
+        const char *way = getenv("ORION_TRIES");
+        tries.is_given = way && way[0];
+        if (tries.is_given) for (char *next; tries.count < TRIES_MOST && *way; way = *next ? next + 1 : next) {
+            tries.drawn[tries.count++] = strtoll(way, &next, 10);
+            if (next == way) break;
+        }
+    }
+    if (tries.made >= TRIES_WANTED || tries.begun >= TRIES_WANTED * 20 || (tries.is_given && tries.begun)) {
+        if (!tries.made && !tries.is_given) { fprintf(stderr, "orion: no value was found that its types allow\n"); exit(70); }
+        tries.begun = tries.made = tries.count = 0;
+        return 0;
+    }
+    tries.begun++;
+    tries.size = tries.made;
+    tries.chance = (unsigned long long)tries.begun * 1000003ULL;
+    tries.at = 0;
+    if (!tries.is_given) tries.count = 0;
+    tries.on = 1;
+    unpacking.broken = 0;
+    config_softly();
+    return 1;
+}
+/* All are drawn: may the test have them? */
+long long tries_fits(void) {
+    tries.on = 0;
+    if (softly.on) softly.on--;
+    if (unpacking.broken) return 0;
+    tries.made++;
+    printf("\n@@drew ");
+    for (long long i = 0; i < tries.count; i++) printf("%s%lld", i ? "," : "", tries.drawn[i]);
+    printf("\n");
+    fflush(stdout);
+    return 1;
+}
+/* What they are is only written out for the one that is shown. */
+long long tries_shown(void) { return tries.is_given; }
+
+/* `orbit test` begins again after a test that fell: from ORION_TEST, and that one alone when it is told what to try.
+ * The marks say in the output which test it is, and that it held. */
+long long tests_ask(long long at) {
+    const char *from = getenv("ORION_TEST"), *way = getenv("ORION_TRIES");
+    long long first = from ? strtoll(from, NULL, 10) : 0;
+    if (at < first || (way && way[0] && at > first)) return 0;
+    printf("\n@@test %lld\n", at);
+    fflush(stdout);
+    return 1;
+}
+long long tests_held(void) { printf("\n@@held\n"); return 0; }
+
 /* A width below zero is one of a number that can be below zero too. */
 long long config_take(long long width) {
+    if (tries.on) return tries_whole(width);
     long long word = 0, bytes = width < 0 ? -width : width;
     if (!pack_take(&word, bytes)) return 0;
     if (width < 0 && bytes < 8 && word >> (bytes * 8 - 1)) word -= 1LL << (bytes * 8);
@@ -4415,12 +4522,21 @@ long long config_take(long long width) {
 }
 /* Which of `count` choices, 0 and broken when the bytes say one there is not. */
 long long config_take_choice(long long count) {
+    if (tries.on) return tries_draw(count);
     long long at = config_take(4);
     if (at < count) return at;
     unpacking.broken = 1;
     return 0;
 }
+/* The same for a type that may hold another of its own, where `least` holds none. */
+long long config_take_choice_of(long long least, long long count) {
+    if (!tries.on) return config_take_choice(count);
+    long long drawn = tries_draw(count);
+    return drawn == 0 ? least : drawn <= least ? drawn - 1 : drawn;
+}
+long long config_take_truth(long long width) { return tries.on ? tries_draw(2) : config_take(width); }
 double config_take_real(long long width) {
+    if (tries.on) return tries_real();
     float narrow = 0;
     double value = 0;
     if (width == 4) { pack_take(&narrow, 4); return narrow; }
@@ -4429,11 +4545,13 @@ double config_take_real(long long width) {
 }
 /* How many follow. Each takes a byte at least, so no count can ask for more than is there. */
 long long config_take_count(void) {
+    if (tries.on) return tries_draw(tries.is_given || tries.size > 40 ? 12 : 2 + tries.size / 4);
     long long n = config_take(4);
     if (n > unpacking.end - unpacking.at) { unpacking.broken = 1; return 0; }
     return n;
 }
 const char *config_take_text(void) {
+    if (tries.on) return tries_text();
     long long n = config_take_count();
     char *out = orion_text_alloc(n);
     pack_take(out, n);
@@ -4517,7 +4635,7 @@ const char *folder_files(const char *folder) { (void)folder; return orion_text_e
 const char *folder_beside(const char *name) { (void)name; return orion_text_empty(); }
 const char *given_next(void) { return save_fetch(host_given_size()); }
 /* A browser reads a .jpg ten times as fast as a page's program can. Nothing where it cannot,
- * and then orbs/jpg reads it. */
+ * and then orbs/images reads it. */
 void *jpg_by_browser(const char *bytes, long long width, long long height) {
     if (width * height > 1 << 26) return orion_list_make_shaped(0, SHAPE_U32); /* a broken file may say any size */
     void *list = orion_list_make_shaped(width * height, SHAPE_U32);

@@ -8,6 +8,14 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Added
 - **Trees of what one can learn** - the orb `talents`: experience, levels and points out of a `.talents` file, drawn as a tree, and what each talent does with the numbers
   of the game. In Darkwood one has a bag (I), what the warden has learnt (K) and a journal (J), and a first quest: Runa by the stairs in the town has lost her son.
+- **Something to gain in Darkwood** - the fallen are searched, herbs are picked, and what one finds is eaten, drunk, rubbed on the blade, made into something better or sold to a
+  trader. Three contracts hang on a board in the square, and what one told Runa leads to one of two more quests. What one gets is told at the edge as it comes, and the game is kept.
+- **Splashes in every game** - who walks, runs or falls into water with `use adventure` throws it up and is heard, with no line of its own.
+- **One ring for everything in the editor** - Space over a thing has what is done with it, and over the ground all there is to take. Write while it is open, and it is a search in its middle: Space, "wall", Enter, and the
+  wall is in the hand. F2, Ctrl F and Ctrl K open it too. W, E, R and Q choose between move, turn, size and all of them, Ctrl P plays and pauses, and the right button with W A S D flies. Only the scene, the values and the library stand there at first;
+  what is in the hand brings its own tool. `toolbelt` has the search for every game.
+- **A calmer editor** - a press on a thing only chooses it, and the ring comes with Space or the right button. The values lie over the picture while something is chosen, on the side where it is not and no taller than
+  they need, so the picture never jumps. The header has one button for the tools in place of five, Esc no longer shuts the editor, a copy stands beside what it was made from, and what a pen has drawn is chosen. Stop shows the whole world as it began, where it left an empty one.
 - **What one walks on remembers it** - the orb `tracks`: grass lies down where somebody goes and rises again, snow and sand keep the print of each foot
   until snow falls or a wave takes it, bushes and flowers give way and swing back, and trees are firm. It costs the card nothing before anybody has trodden.
   `scenery`, `turf`, `flora`, `woodland` and `adventure` know it, and in Bramblewick one leaves tracks on foot (P).
@@ -20,7 +28,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   of its own in place of the scene.
 - **A large game starts sooner the first time** - a look is made for the sort of picture it says it is drawn on (`onto`), and the rest when the game has begun. Darkwood made 316
   shaders before it was there and drew with 99 of them.
-- **What is far off costs less** - `in_dots` and `only_seen` in `detail` make a town for the eye far away: no corner finer than a pixel, and nothing that stands inside or behind.
+- **What is far off costs less** - `place_model` in `patchwork` is for a town one walks in: each part of it gets simpler by itself as it is farther off, with no corner finer than a pixel
+  and nothing that stands inside or behind (`in_dots` and `only_seen` in `detail`).
   Figures of `extras` and `flesh` throw simpler shadows in the wide rings, where a pixel is larger than the difference, and their own close by.
 - **Barrels, crates and baskets are pushed** - the orb `jostle`: what stands loose in a large place is reckoned with only where somebody is, and is pushed by who plays, a horse and the people
   there. Darkwood's town has 65 of them.
@@ -59,10 +68,14 @@ versions follow [Semantic Versioning](https://semver.org/).
   `window_beside` in `window`, `show_beside_window` in `gpu` and `draw_ui_beside` in `ui` do the same for any program.
 - **Four views and layouts in the editor** - see the scene from above, from the front and from the side beside the game, and choose and pull things in any of them. Set the desk
   as you like and keep it under a name, for every game. A view that is away costs nothing. `show_beside` in `render`.
+- **An error says where the wrong value came from** - "argument 1 to `total` is a `[text]` but the parameter is declared `[number]`; `b` is given on line 9, from `names` on line 2". One mistake is told once, and not again of all that is read from it.
 - **The 3D template starts each time again** - now and then it stopped before the first picture, for something a picture that is only gone through had given back.
 - **A packaged game does not say what files it is made of** - where it would say `foes.or:137` it says `#3f2a9c1b-12`, and `orbit way` tells its maker which line that is.
   `licences.txt` goes along with every game, with the thanks that the fonts, faces and recordings in it ask for. `orbit get` says when an orb is somebody else's code.
 - **`orbit package` again with nothing changed is at once** - before 40 s for the 3D template on three systems.
+- **An orb from somebody else reaches only what you allow** - `orbit add` asks before it takes one in: files, the net, other programs, the rest of the computer, or
+  C code that nobody can check. The answer stands under `[allow]` in Orbit.toml. The compiler follows everything the orb calls and makes no program when it reaches more, and
+  `orbit update` asks again when a new version wants more. Before, an orb had all that the program has.
 - **A function says which errors it can give** - `-> result number or BuyError`, where `BuyError` is a type of one's own. A `choose` must have an arm for each, and the build names the
   one that is missing. `?` hands on an error of the same type, puts it in the case that is there for it in another, and makes it a text for a plain `result T`.
 - **Types with a condition** - `type Month = 1 to 12`, `type Share = 0.0 to 1.0`, `type Name = text where length(value) > 0`. A value that is not one is stopped when the program is
@@ -77,6 +90,11 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **A new game is there at once** - what `orbit new` makes is the template under another name until something is changed in it, so it starts as the program
   that the template was built to before: 0.1 s to its window, before 28 s. Its own code is built meanwhile, and a first change is seen as fast as any. The launcher of an
   installed Orion builds the templates while one looks around.
+- **`orbit check` says what is wrong in seconds** - it makes no program any longer, so a whole game takes 25 s and not 83, and the compiler stays for five minutes: after a
+  change the answer is there in 2 to 3 s. `--whole` goes through all of the orbs as well. A change in a game's main file is seen as fast as one in any other under `orbit run`, and
+  one mistake is no longer told of as several.
+- **What moves goes evenly on fast screens** - the time that a program is told was in whole milliseconds, so on a screen with 165 pictures a second a step was 6 or 7 ms for 6.06.
+  Now it is exact, and evened out by how the screen shows its pictures. Turns that come as they can are told as they are.
 - **An installer that takes away only its own** - the setup exe of a game keeps a list of what it laid there, and uninstalling removes that and nothing else;
   before, it removed the whole folder, whatever folder one had chosen. It has the game's icon and name, speaks English or Swedish, can be made on Linux
   too, and runs without its window with `--silent --to=C:/Games/boat`.
@@ -167,6 +185,9 @@ versions follow [Semantic Versioning](https://semver.org/).
   holds only those it asks for.
 - **A public name means one thing** - 118 names that two or more orbs shared have names of their own, as `CrowdPlace` in `throng` and `LandPlace` in `terrain`, so that a program that uses both need not say
   which, and none stops building because an orb took a name. `shared_names_test` refuses new ones. 45 are left, to go when their orbs are joined.
+- **Fewer orbs, each a whole** - small orbs that one wants together are being joined, with their old names as parts of the new one. First `models`: `glb`, `convert` and `bvh`, so `use models` in their place. `images`: `png`, `jpg`, `svg`, `aseprite`, `texels` and `qr`. `water`: `water` and `sea`. `weather`: `weather`, `outdoors`, `seasons`, `climate`, `scenery` and `skydial`. `foliage`: `turf`, `flora`, `garden`, `woodland`, `vine`, `thrive` and `tracks`. `cloth`: `cloth` and `soft`. `motion`: `motion`, `mimic`, `movebook`, `puppet` and `posture`. `camera`: `camera`, `photo`, `film` and `travel`.
+- **An orb is its folder** - every `.or` file in it is a part of the orb, whatever it is called, and they see each other as one file would. Only `Orb.toml` has a name of its own.
+  A file that begins `with engine` is what a game that uses the orb is given besides, and `with no main` how a program begins that does not say it: before, they had to be called `systems.or` and `start.or`.
 - **Every orb says what it is in one form** - an `Orb.toml` holds its name, version and one line of what it is, also for the 15 that had none. The list of what an orb uses is gone from there:
   it stands in the `use` lines, and the list by hand was wrong in 19 of 90. A gate, `orb_form_test`, keeps it so.
 - **Who walks is heard** - in time with the feet and by what is underfoot, in 3D (`adventure`, with `underfoot` in the scene) and in the plane (`arches`). The orb `thuds` has 103 recorded steps and blows.
@@ -1218,6 +1239,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   making anything coarser, and `in_pieces` gives up on what hardly gets coarser, as loose stones, which took seconds.
 - **Pixels given up for nothing come back** - a picture that is late with the fewest pixels tries, now and then, whether finer ones cost anything. Before, one made
   coarse while a land was laid out could stay so.
+- **A game's tests in half the time** - `orbit test` leaves out what a game does not use of the orbs, as `orbit run` does, and is built to be made fast and not to run fast:
+  407 s is 189 s for Bramblewick, with the same tests.
 - **The grass of `terrace` costs less** - its blades are lit as those of a lawn and not as stone, and none lies there twice. It is most of what stands in the 3D template.
 - **Fuller pieces in `detail`** - no group of pieces ends in a nearly empty one, and the last few become one: a vase far away is 1 piece where it was 11.
 - **A fixed size is not dearer than the automatic one** - `fine: 1` or less asks for light in one pixel of four too; `fine: 2` still asks in all. A model in pieces may be a whole pixel off, before 0.6.
@@ -1374,11 +1397,21 @@ versions follow [Semantic Versioning](https://semver.org/).
   In Darkwood the sun's shadows were drawn in all four rings in every picture on horseback.
 - **A new key goes at once, everywhere** - an action that a game has in two modes, as to mount and to get off, changed in one of them only, so the menu showed the old key and
   two actions had the same. Now it changes in all of them, and the settings menu says who got the old key, which key does two things, and why nothing was changed.
+- **Autumn trees and hilltops** - a red tree in the sun is red and no longer burnt out to white, a tree far away stands on its trunk, its leaves there
+  are half as large for one who draws few trees leaf by leaf, and grass along the top of a hill is lit as the grass below it and not black.
 - **The editor goes on where it stopped** - a hand that moved and let go in the same picture, as where a picture takes long, or Escape in the middle of a pull stopped
   the program, and so did the figure's window in a pane with no room for it. `play_test` has one who builds in the 3D template without a thought.
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of
   its own is changed where the scene says it, as `spins` or `own.spins`, and not beside it, where nobody read it.
 - **The keys in the texts are the game's** - the free flight in the editor and in photo mode told of its own, and `[jump]` was left as it is written.
+- **A list of constants never stops a program** - `f([3])` could end in "the program reached for memory that is not its own" in a program made with `-O1`, as `orbit run` makes a
+  large game. Only a list on the heap is asked what it holds.
+- **Winter holds together** - a bare wood far off has trunks and twigs and not loose triangles, the sky is as grey as the snowfall under it, the sea freezes after
+  the lakes and no waves go under ice, flowers lie under the snow, and feet leave prints in snow on stones.
+- **No dark bands before one who runs** - where the light from round about was not worked out yet the ground was nearly black, in bands and patches with steps.
+  It is as light as under the sky there until it is known.
+- **A stop on the card takes no pixels** - one picture that the card held for seconds made all the picture coarse and then fine again, seen as trees that flicker.
+- **`orbit run --record` does not hang at the start on Windows** - a program that loaded a dll, as a graphics driver does, while it was looked at could stand still for ever.
 - **Craggy stones are cheaper from afar** - one bad step no longer spoils the coarser models of a `fine_model`: as fair to the eye, the rocks of Bramblewick are
   1.6 million triangles in a picture and were 2.8.
 - **Stone from close by looks like stone** - the grain one sees there is small pits, and no longer dark spots as on a hide.

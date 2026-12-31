@@ -1,0 +1,187 @@
+# orion_reach - what an orb that somebody else has made may reach of the computer.
+#
+#     use weblib                      fetched by `orbit add` into orbs_pkg/weblib
+#     [allow]                         in the project's Orbit.toml
+#     weblib = "net"
+#
+# An orb is a stranger's when it lies in `orbs_pkg`. Everything its functions call is followed to the end, through
+# Orion's own orbs too, and what they come to is one of these:
+#
+#     files      reads or writes on the disk
+#     net        sends or fetches over the net
+#     programs   starts other programs
+#     computer   the environment, the registry, the microphone, the clipboard, other windows
+#     native     C code of its own, or words that go round the compiler's checks: nobody can tell what it reaches
+#
+# What the project has not allowed is an error, so no program is made. Only what is called counts: a game that hands
+# the orb a function of its own has let that function go with it.
+
+use orion_ir
+use orion_lex
+
+# The names of the C functions behind each word. One that ends with `_` stands for all that begin so.
+files_names = "file_ mkdir_all remove_file is_dir is_file fs_ orion_dir_ pick_folder folder_ given_next load_ save_ sq_ wh_ rec_save flt_ icon_base64 host_lines_of setup_extract setup_stitch setup_section setup_bare"
+net_names = "tcp_ udp_ sock_ outw_ wire_ page_wire_ live_ stm_"
+programs_names = "sys_ capture capture_all proc_ shell_open own_window_ system popen exec"
+computer_names = "env_get env_put exe_path reg_ orion_mic_ wnd_copy outw_clip outw_clip_end win_ argc argv arguments"
+
+# Those that reach nothing outside the program: its own window, picture, sound, memory, clock and what it prints.
+harmless_names = "wnd_ gpu_ oi_ spk_ aside_ dl_ rec_ config_ text_ table_ orion_task_ orion_ms_ covers_ host_ psr_ slot_ slots_ orion_err_ stop_with exit_with eprint now unix_now monotonic_ms time_ entropy_bytes interrupt_seen language_of_computer orion_stdin_ orion_stdout_write orion_stderr_line orion_persist_text orion_text_join orion_f64_literal_hex orion_console_color orion_os_private_kb fmt_float sha256_hex jpg_by_browser list_item_bytes stretch_held"
+
+public define reach_words() -> [text]: ["files", "net", "programs", "computer", "native"]
+
+# What the C function `name` reaches: a word, "" for nothing, or "computer" too when nobody has said.
+public define reach_of(name: text) -> text:
+    example reach_of("tcp_connect") is "net"
+    example reach_of("outw_clip") is "computer"
+    example reach_of("wnd_open") is ""
+    example reach_of("getpid") is "computer"
+    said = reach_said(name)
+    if said is "none" then "" else if said is "" then "computer" else said
+
+# The same, but "none" for nothing and "" when nobody has said. tools/strangers_test.sh sees to it that somebody has.
+public define reach_said(name: text) -> text:
+    example reach_said("wnd_open") is "none"
+    example reach_said("getpid") is ""
+    edit best = ""
+    edit most = 0
+    loop i, names in [files_names, net_names, programs_names, computer_names, harmless_names]:
+        loop one in split(names, " "):
+            n = bytes_count(one)
+            fits = one is name or (ends_with(one, "_") and starts_with(name, one))
+            if fits and n > most:
+                most = n
+                best = ["files", "net", "programs", "computer", "none"][i]
+    best
+
+# The package that the file at `path` was fetched in, or "": the folder after `orbs_pkg/`.
+public define package_of(path: text) -> text:
+    example package_of("../orbs_pkg/weblib/lib.or") is "weblib"
+    example package_of("orbs/json/lib.or") is ""
+    plain = "/{replace(path, "\\", "/")}"
+    at = index_of(plain, "/orbs_pkg/")
+    if at < 0 then "" else split(part(plain, at + 10, length(plain)), "/")[0]
+
+# The project that has it: what stands before `orbs_pkg`.
+public define project_of(path: text) -> text:
+    example project_of("../orbs_pkg/weblib/lib.or") is "../"
+    plain = replace(path, "\\", "/")
+    at = index_of("/{plain}", "/orbs_pkg/")
+    if at < 0 then "" else part(plain, 0, at)
+
+# What `package` may reach, from the `[allow]` of an Orbit.toml.
+public define allowed_in(manifest: text, package: text) -> [text]:
+    example join(allowed_in("[deps]\nweb = \"git:x\"\n[allow]\nweb = \"net, files\"  # a\n", "web"), "+") is "net+files"
+    example join(allowed_in("[allow]\nwebs = \"net\"\n", "web"), "+") is ""
+    edit here = ""
+    edit out = part([""], 0, 0)
+    loop written in split(replace(manifest, "\r", ""), "\n"):
+        line = trim(split(written, "#")[0])
+        if starts_with(line, "["): here = line
+        else if here is "[allow]" and index_of(line, "=") > 0 and trim(split(line, "=")[0]) is package:
+            out = out + reach_listed(replace(split(line, "=")[1], "\"", ""))
+    out
+
+# `net, files` as a list.
+public define reach_listed(said: text) -> [text]:
+    example join(reach_listed(" net,files "), "+") is "net+files"
+    edit out = part([""], 0, 0)
+    loop word in split(replace(said, ",", " "), " "):
+        if word is not "": out = append(out, word)
+    out
+
+# ---- What is written in the orb itself ----
+
+# Something in a stranger's file that no walk through its calls would find: what it is, and at which token.
+public type Unchecked: at: number, why: text
+
+public define unchecked_in(orb: text, tokens: [table]) -> list of Unchecked:
+    edit out: list of Unchecked = part([Unchecked{at: 0, why: ""}], 0, 0)
+    loop i in 0 until length(tokens):
+        if get(tokens[i], "kind") is not "str":
+            why = unchecked_word(orb, tokens, i)
+            if why is not "": out = append(out, Unchecked{at: i, why: why})
+    out
+
+define unchecked_word(orb: text, tokens: [table], at: number) -> text:
+    word = get(tokens[at], "value")
+    next = if at + 1 < length(tokens) then get(tokens[at + 1], "value") else ""
+    if word is "external": return "has C code of its own, `external define {if at + 2 < length(tokens) then get(tokens[at + 2], "value") else ""}`"
+    if starts_with(word, "__") or word is "call_ptr" or word is "par_run": return "uses `{word}`, which goes round what the compiler checks"
+    if starts_with(word, "slot_"):
+        # A slot is there for the whole program, and what lies in one is believed.
+        is_own = at + 2 < length(tokens) and next is "(" and get(tokens[at + 2], "kind") is "str" and starts_with(get(tokens[at + 2], "value"), "{orb}:")
+        if not is_own: return "uses `{word}` with a name that does not begin with \"{orb}:\""
+    ""
+
+# A file that `embed` takes into the program is read while it is built, so it has to lie in the orb.
+public define embeds_outside(tokens: [table]) -> list of Unchecked:
+    edit out: list of Unchecked = part([Unchecked{at: 0, why: ""}], 0, 0)
+    loop i in 1 until length(tokens):
+        if get(tokens[i], "kind") is "str":
+            before = get(tokens[i - 1], "value")
+            is_embed = before is "embed" or (before is "beside" and i > 1 and get(tokens[i - 2], "value") is "embed")
+            if is_embed and not is_inside(get(tokens[i], "value")): out = append(out, Unchecked{at: i, why: "takes in `{get(tokens[i], "value")}`, which lies outside the orb"})
+    out
+
+public define is_inside(path: text) -> truth:
+    example is_inside("pictures/a.png")
+    example not is_inside("a/../../b")
+    example not is_inside("/etc/passwd")
+    example not is_inside("C:x")
+    plain = replace(path, "\\", "/")
+    edit fine = plain is not "" and not starts_with(plain, "/") and not contains(plain, ":") and not contains(plain, "\{")
+    loop step in split(plain, "/"):
+        if step is "..": fine = false
+    fine
+
+# ---- What its functions come to ----
+
+# How a word was come to: from which function of the orb, and through what.
+public type ReachedBy: from: text, through: text
+
+# The words that are reached from the functions named in `from`, each with the first way there that is found.
+public define reached_from(module: IRModule, place: table of number, from: [text]) -> table of ReachedBy:
+    edit way: table of ReachedBy = {}
+    edit seen: table of truth = {}
+    edit begins: table of text = {}
+    edit next = part([""], 0, 0)
+    loop name in from:
+        if not has(seen, name):
+            seen[name] = true
+            begins[name] = name
+            next = append(next, name)
+    edit through: table of text = {}
+    edit at = 0
+    loop:
+        if at >= length(next): break
+        name = next[at]
+        at += 1
+        steps = if has(through, name) then through[name] else ""
+        if not has(place, name): continue
+        loop inst in module.functions[place[name]].instructions:
+            own = reach_inside(inst.op)
+            if own is not "" and not has(way, own): way[own] = ReachedBy{from: begins[name], through: steps}
+            if names_a_function(inst.op) or inst.op is "closure_call":
+                if has(place, inst.name) and not has(seen, inst.name):
+                    seen[inst.name] = true
+                    begins[inst.name] = begins[name]
+                    called = "`{reach_plain(inst.name)}`"
+                    # A lambda is not a step anybody has named.
+                    through[inst.name] = if contains(inst.name, "lambda_") then steps else if steps is "" then called else "{split(steps, ", ")[0]}, {called}"
+                    if length(module.functions[place[inst.name]].instructions) is 0:
+                        word = reach_of(inst.name)
+                        if word is not "" and not has(way, word): way[word] = ReachedBy{from: begins[name], through: through[inst.name]}
+                    else: next = append(next, inst.name)
+    way
+
+# What an instruction reaches by itself.
+define reach_inside(op: text) -> text:
+    if op is "file_read" or op is "file_write" then "files" else if op is "argc" or op is "argv" or op is "arguments" then "computer" else ""
+
+# `weblib__go$123` -> `go`.
+public define reach_plain(name: text) -> text:
+    example reach_plain("weblib__go$12") is "go"
+    example reach_plain("tcp_send") is "tcp_send"
+    at = index_of(name, "__")
+    split(if at < 0 then name else part(name, at + 2, length(name)), "$")[0]

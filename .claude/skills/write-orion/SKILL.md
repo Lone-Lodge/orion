@@ -35,13 +35,13 @@ of which the compiler rejects, so look the form up: `docs/SYNTAX.sv.md` is one p
      returns that code. `bash tools/test.sh <name>`
    - **Must not compile**: `tests/suite/negative/<name>.or`, line 1
      `# expect: <text the compiler prints>`. `bash tools/gates.sh negative`
-   - **Orb function**: an `example f(2) is 4` line under a `public` signature (the
-     gate calls it from outside), and
-     `define test_*` in the same `lib.or`, asserting with `require`, for what one
-     line cannot show. Run them: `ONLY="<orb>" bash tools/gates.sh example orb_test`
-5. Exported functions changed: the function lists kept by hand in the orb's
-   `README.md` and `lib.or` header. Exported types changed: `bash tools/orb_shapes.sh`,
-   and commit `tools/shapes/<orb>.txt`.
+   - **Function**: an `example f(2) is 4` line under its signature, and `define test_*` in the
+     same file, with `require`, for what one line cannot show. Rather a rule than ten cases:
+     `define test_pay(h: Hero, price: number): require pay(h, price).gold >= 0` is called with a hundred
+     values that are made up, and the simplest that it falls for is told. `if` lets out what does not count.
+     Run them: `orbit test`, or here `ONLY="<orb>" bash tools/orb_test.sh`
+5. Docs are the remark above a function and its `example`: `orbit learn` and `orbit map` read them out of
+   the code. Write no list of functions by hand, in a README or in a file's first lines.
 6. Once, when it is done: `bash tools/gates.sh --touched`. Not the whole suite.
 
 ## A game

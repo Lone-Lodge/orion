@@ -23,7 +23,7 @@ cd "$ROOT"
 export LOGS="$ROOT/dist/.gates"
 mkdir -p "$LOGS"
 
-GATES="demos_smoke test_workspace wasm_conformance orb_shapes"
+GATES="demos_smoke test_workspace wasm_conformance"
 for f in tools/*_test.sh tools/*_check.sh; do GATES="$GATES $(basename "$f" .sh)"; done
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) ;;
@@ -31,7 +31,7 @@ case "$(uname -s)" in
 esac
 
 # What changed, and with it which of the slow gates have something to say about it.
-touched="" slices="wasm_conformance screen_test orb_test" slow="$GATES"
+touched="" slices="wasm_conformance screen_test orb_test whole_test" slow="$GATES"
 if [ "${1:-}" = --touched ]; then
     touched="$ROOT/dist/.gates/touched.txt"
     bash tools/touched.sh ${2:-} > "$touched" || exit 1
@@ -52,7 +52,7 @@ $name"*) return 0 ;; esac; done
     # Whether an orb was changed that says how things look. Most of what flickered came with one of these.
     draws() {
         local name
-        for name in render gpu shader vista climate heaven turf flora scenery sea woodland beams flat shine tiles flaws engine; do
+        for name in render gpu shader vista weather heaven foliage water beams flat shine tiles flaws engine; do
             case " $ONLY" in *" $name "*) return 0 ;; esac
         done
         case "$files" in *games/bramblewick/*) return 0 ;; esac
@@ -65,13 +65,13 @@ $name"*) return 0 ;; esac; done
             case "$word" in
                 tests/) ;;
                 tests/*) grep -qE "^(reached|within|file) $word" "$touched" && return 0 ;;
-                *) grep -qxE "(reached|within) (orbs|kits)/$word/lib.or" "$touched" && return 0 ;;
+                *) grep -qxE "(reached|within) (orbs|kits)/$word/[^/]+\.or" "$touched" && return 0 ;;
             esac
         done
         return 1
     }
     games=yes; ! grep -qxE 'base|compiler' "$touched" || games=""
-    ! printf '%s\n' $files | grep -E '^(tools|runtime|\.github)/' | grep -qv '^tools/shapes/' || games=""
+    ! printf '%s\n' $files | grep -qE '^(tools|runtime|\.github)/' || games=""
     compiler=""; grep -qx compiler "$touched" && compiler=yes
     export COMPILER="$compiler"
     slow=""
@@ -79,7 +79,7 @@ $name"*) return 0 ;; esac; done
         case "$gate" in
             test) [ -n "$compiler" ] || case "$files" in *tests/suite/*) ;; *) continue ;; esac ;;
             wasm_conformance) [ -n "$compiler" ] || about "$gate" || continue ;;
-            example_check|orb_test) [ -n "${ONLY// /}" ] || about "$gate" || continue ;;
+            orb_test) [ -n "${ONLY// /}" ] || about "$gate" || continue ;;
             screen_test)
                 export SCREENS=""
                 about "$gate" || { SCREENS="$(echo $(bash tools/screen_test.sh --about $ONLY $files))"; [ -n "$SCREENS" ] || continue
@@ -87,8 +87,8 @@ $name"*) return 0 ;; esac; done
                     [ "$(echo $SCREENS | wc -w)" -gt 6 ] || slices="${slices/ screen_test/}"; } ;;
             # They look at whole games, so what they see comes from all that draws.
             flaws_test|blinks_test) about "$gate" || draws || continue ;;
-            value_check|count_test|speed_test|play_test|project_test|first_game_test|bridge_test) about "$gate" || continue ;;
-            docs_check|orb_shapes|orb_form_test|shared_names_test) ;;
+            value_check|count_test|speed_test|play_test|project_test|new_game_test|first_game_test|bridge_test) about "$gate" || continue ;;
+            docs_check|orb_form_test|shared_names_test) ;;
             *) [ -z "$games" ] || about "$gate" || builds_reached "$gate" || continue ;;
         esac
         slow="$slow $gate"
@@ -111,7 +111,6 @@ export cut_off
 # A gate, or a slice of one: wasm_conformance:2of3.
 run_gate() {
     local gate="$1" arg="" t=$SECONDS rc
-    [ "$gate" = orb_shapes ] && arg=--check
     case "$gate" in *:*) export SLICE="${gate#*:}"; SLICE="${SLICE/of//}" ;; esac
     gate="${gate/:/_}"
     $cut_off bash "tools/${1%%:*}.sh" $arg > "$LOGS/$gate.log" 2>&1; rc=$?
@@ -140,19 +139,19 @@ weight() {
     case "$1" in
         reached:*) echo $((10 + $(echo $REACHED | wc -w) / 3)) ;;
         orb_test:*) echo 330 ;;
-        example_check|orb_test) [ -n "$touched" ] && echo 110 || echo 250 ;;
+        orb_test) [ -n "$touched" ] && echo 150 || echo 400 ;;
         wasm_conformance:*) [ -n "$touched" ] && echo 100 || echo 250 ;; value_check) echo 180 ;;
         speed_test) [ "$(uname -s)" = Linux ] && echo 120 || echo 230 ;; test) echo 100 ;; fuzz_test) echo 40 ;;
         play_test) [ "$(uname -s)" = Linux ] && echo 420 || echo 1 ;;
         # Linux on GitHub draws all of it, with a graphics card made of software.
-        screen_test) echo 60 ;;
+        screen_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 60 ;;
         screen_test:*) [ "$(uname -s)" = Linux ] && echo 340 || echo 70 ;;
         count_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 100 ;;
-        blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 310 || echo 700; } ;;
+        blinks_test) [ "$(uname -s)" != Linux ] && echo 1 || { [ -n "$touched" ] && echo 700 || echo 1400; } ;;
         flaws_test) [ "$(uname -s)" = Linux ] && echo 260 || echo 60 ;;
-        project_test) echo 420 ;; negative_test) echo 270 ;; project_identity_test) echo 330 ;; learn_test) echo 110 ;;
-        whole_test|games_test) echo 270 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;;
-        bridge_test) echo 45 ;; memory_test) echo 130 ;; first_game_test|orb_shapes|combo_test|lsp_test|wire_test) echo 30 ;;
+        project_test) echo 150 ;; new_game_test) echo 300 ;; negative_test) echo 270 ;; project_identity_test) echo 330 ;; learn_test) echo 110 ;;
+        whole_test:*) echo 210 ;; whole_test) echo 550 ;; games_test) echo 370 ;; ui_files_test) echo 75 ;; steam_test) echo 50 ;;
+        bridge_test) echo 45 ;; memory_test) echo 130 ;; first_game_test|combo_test|lsp_test|wire_test) echo 30 ;;
         *) echo 15 ;;
     esac
 }
@@ -200,7 +199,7 @@ fail=0
 rest=""
 for gate in $picked; do
     case "$gate" in
-        test|wasm_conformance*|reached*|orb_test*|screen_test*|value_check|count_test|example_check|speed_test|play_test|fuzz_test) run_gate "$gate" || fail=1 ;;
+        test|wasm_conformance*|reached*|orb_test*|screen_test*|value_check|count_test|speed_test|play_test|fuzz_test) run_gate "$gate" || fail=1 ;;
         *) rest="$rest $gate" ;;
     esac
 done

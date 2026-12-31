@@ -1,6 +1,6 @@
 # extras
 
-Crowds of people from Blender, in clothes that can be mixed, no two alike. On top of [`glb`](../glb) and
+Crowds of people from Blender, in clothes that can be mixed, no two alike. On top of [`glb`](../models) and
 [`render`](../render).
 
 ```orion

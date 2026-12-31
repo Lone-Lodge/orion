@@ -88,6 +88,7 @@ title fallen:
   `-> list of Lamp` lamps, and `-> list of Playing` what is heard all the while: `wide: vec3(40, 6, 40)` has it come from all of a place that large and not from one spot in it.
 - **What is heard once** is an event, `PlaySound{sound: chime(), at: some(at), group: "steps"}`. How a group is mixed is said in the scene, and
   `sounds.mood = "combat"` brings a mood: [`mixer`](../orbs/mixer/README.md).
+- **What is seen once** is an event too: `PlayEffect{name: "sparks", at: p, size: 0.5}`, in a game that says `use effects`.
 - A place with a sound of its own, as a cave or a brook, is `sound_zone = (size: (8, 3, 8), bed: "drips", room: 2.4)` on a thing: [`ambience`](../orbs/ambience/README.md).
 - **How a thing looks** are components too: `edit paint`, `edit coat`, `edit light`, `edit words`, `edit hidden`, and `under` is what it stands under.
 - **What a model from Blender does** is `edit moves`, the name of a movement in its file, and `send(edit world, PlayMove{to: wolf, move: "Attack"})` has it do one once. Recordings in the folder `moves`, `.bvh` or `.glb`, are for every body on two legs: `moves = "sword/Slash"`, and one made by hand in Animate is `moves/name.move`. Several at once: `moves = "dance + wave on left arm at 0.5"`.
@@ -153,7 +154,7 @@ system comfort_settings(it: Comfort) -> list of Setting:
 `name` is the field that is changed, so a name that leads nowhere does not build. `group` is the category, and after a `/` a heading
 in it: one that is not there comes by being said. `also` shows the same one in a second place, and `rests: true` one that means nothing just now. Besides `a_level` and `a_switch` there is
 `one_of(["Near", "Far"], it.far)` and `a_text_of(it.name)`. Any system reads the singleton as usual. It is for how a game is seen, heard and
-steered: a rule that one could cheat with belongs to the game. An orb brings its own in `systems.or`, as `adventure` has them for the mouse and the camera.
+steered: a rule that one could cheat with belongs to the game. An orb brings its own in a file that begins `with engine`, as `adventure` has them for the mouse and the camera.
 
 The engine's own rows are there without a word: the picture, its light one by one, every group that a sound is played in (`play(.., group: "music")`), and less
 shaking and flashes for a game whose camera shakes or whose sky has lightning. What else shakes or flashes asks [`gentle`](../orbs/gentle/README.md) how much is wanted.
@@ -172,7 +173,7 @@ grass, effects and textures, each only in a game that has such a thing. `game.co
 
 What is in `actions` and `modes` is there too, under Controls, each mode under a heading of its own: one presses the row and then the key.
 
-**What the game says itself** goes before what `start.or` says. All of it can be left out:
+**What the game says itself** goes before what `engine` says. All of it can be left out:
 
 | | |
 |---|---|
@@ -195,21 +196,25 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 [`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`flat`](../orbs/flat/README.md), all but
 `materials` and `editor_tools` are the same.
 
-`orbit test` runs the tests and asks every `example` in all files of the game, in the game as it is.
+`orbit test` asks every `example` and every `define test_` in all files of the game, in the game as it is. There is nothing to list or set up, and all
+that hold are only counted. A test that takes something, `define test_pay(h: Hero, price: number): require pay(h, price).gold >= 0`, is a rule: a hundred
+heroes and prices are made up for it, and the simplest that it falls for is told. `orbit learn` in the folder of the game begins with
+pages made of its own code: each function with the remark above it, its examples, and who uses it.
 
 The whole game is one value, so it can be saved, sent and played again from any step. In a test, or on a server, a program with a `main` of its own takes the
 steps: `edit g = new_game()`, `spawn_now(edit g, Entity{life: some(10)})`, `step(edit g)`. `enable(edit g, "poison", false)` rests
 a file's systems, `component gold: number only owner` is left out of what `known_to` gives others, `only server` of all it gives,
 and `on server` after a system keeps it there.
 
-An orb or a kit can bring components and systems of its own, in a `systems.or` beside its `lib.or`. A line of `use` is all:
+An orb or a kit can bring components and systems of its own, in a file in its folder that begins `with engine`, whatever it is called. A line of `use` is all:
 
 | | what it brings |
 |---|---|
-| [`adventure`](../orbs/adventure) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own, or `walk_on_land` with [`outdoors`](../orbs/outdoors) for ice, water, trunks and steps; `lets_through` and `layer` say who goes through what; `door`, that opens for who comes, and `loose`, what is shoved, carried and thrown |
+| [`adventure`](../orbs/adventure) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own, or `walk_on_land` with [`outdoors`](../orbs/weather) for ice, water, trunks and steps; `lets_through` and `layer` say who goes through what; `door`, that opens for who comes, and `loose`, what is shoved, carried and thrown |
 | [`ability`](../orbs/ability) | `states` and `team`: health, damage, states and abilities by the `.rules` beside the program |
 | [`mind`](../orbs/mind) | `mind`: figures that see, remember, choose and act, by the `.minds`; takes in `ability` and `path` |
 | [`character`](../orbs/character) | `character = 1.75`: somebody on two legs who goes where the thing goes, whoever moves it, on feet that do not slide; `ragdoll = 8` lets the body fall when the thing is destroyed |
+| [`wildlife`](../kits/wildlife) | `animal = "wolf"`, `"stag"` or `"hind"`: a body on four legs that goes where the thing goes, bites and flinches; `lies_dead = 8` lets it lie on its side when the thing is destroyed |
 | [`path`](../orbs/path) | `walk_speed`, and `GoTo` finds the way round what is `solid` |
 | [`inventory`](../orbs/inventory) | `carries`, `pickup` and `holds_goods`: bags, what lies about and chests, by the `.goods` |
 | [`talents`](../orbs/talents) | trees of what one can learn by the `.talents`, with experience, levels and points |
@@ -217,7 +222,7 @@ An orb or a kit can bring components and systems of its own, in a `systems.or` b
 | [`dialogue`](../orbs/dialogue) | `talks`: somebody to talk with, by the `.talks` |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`terrace`](../kits/terrace) | stone with grass on it in any size, ramps, gates, arches, and hills far off |
-| [`garden`](../orbs/garden) | `plant` in the scene grows |
+| [`garden`](../orbs/foliage) | `plant` in the scene grows |
 | [`effects`](../orbs/effects) | `effect` in the scene burns, smokes or sprays |
 | [`nursery`](../orbs/nursery) | the tool Plants in the editor |
 | [`tiles`](../orbs/tiles) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
@@ -258,8 +263,8 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 | `ui/` | what is on the screen, as `.ui`. `ui/coins.ui` goes with `coins.or`: without `use coins` neither is there |
 | `models/` | `model = "lantern"` in a scene looks like `models/lantern.glb`. A `.gltf` or an `.obj` that is put there is made into one, and with Blender on the computer a `.blend`, `.fbx`, `.stl` or `.ply` |
 | `sounds/` | `.wav` and `.ogg`, when the game has its own. An `.mp3`, `.flac` or `.m4a` is made into an `.ogg` with Blender |
-| `game.config` | the window, the sound and other settings the game begins with. `first = "menu"` shows the menu while the world is made |
-| `Orbit.toml` | the name and version, which Orion it is for, what goes along, how a phone holds it |
+| `game.config` | the window, the sound and other settings the game begins with. `first = "menu"` shows the menu while the world is made. `touch = true` under `steering` is for a game that is played with fingers as well: a thumb stick and round buttons come, and a prompt such as `[talk] Talk` is itself what one presses |
+| `Orbit.toml` | the name and version, which Orion it is for, what goes along, how a phone holds it, and under `[allow]` what the orbs of others may reach |
 
 With an `Orbit.toml` there, `use heroes` takes in `heroes.or` from the same folder:
 

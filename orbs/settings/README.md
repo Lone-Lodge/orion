@@ -40,6 +40,7 @@ steering:
     up_is_down = false
     stays = true                   # "fast" is pressed once, and not held
     thumbs = false                 # nobody goes anywhere: no thumb stick on a phone
+    touch = true                   # made for fingers as well: a thumb stick, round buttons, and prompts to press. Else a finger is a mouse
 own = {"eased shake": "0.5"}       # how much of shake, flash and pad, from 0 to 1
 language = "sv"
 ```

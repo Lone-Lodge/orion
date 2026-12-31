@@ -7,6 +7,7 @@ CONTRIBUTING.md has the branch, commit and diff rules.
 ```sh
 bash tools/bootstrap.sh          # fresh clone -> dist/orion.exe, dist/orbit.exe
 dist/orbit.exe run file.or       # compile, link, run; exit code is what main returns
+dist/orbit.exe check file.or     # all that is wrong, and nothing is made; in a project the second time takes 2 s
 dist/orbit.exe worst             # what is slow or wrong in the program that runs now, with file and line
 dist/orbit.exe map quat_mix      # what a name is, what it uses, who uses it
 bash tools/test.sh sum_types     # smoke tests whose name contains the word
@@ -17,13 +18,13 @@ bash tools/gates.sh [word...]    # every gate, or the matching ones; GitHub does
 - Ask `orbit map` before grep or reading a `lib.or` whole: `map name` or `map orb.name`
   before a change, `map orb` for what an orb offers, `map wave height` when the name is
   not known. It costs a third to a tenth of the tokens. Then read only the lines it names.
-- While you work, run only what you touched: `ONLY="flat ui" bash tools/gates.sh orb_test example`,
+- While you work, run only what you touched: `ONLY="flat ui" bash tools/gates.sh orb_test`,
   `SCREENS=flat bash tools/screen_test.sh`, `bash tools/test.sh word`. `--touched` once at the
   end. Never the whole suite by hand, and never again what is green and has not changed.
+- Write nothing in `CHANGELOG.md`: it is made from the title and points of each pull request.
 - The binaries are named `.exe` on every platform. On Windows, run the scripts in Git Bash.
-- Everything under `dist/` is generated. So are `docs/reference.html` (not committed),
-  `docs/samples.json`, `docs/syntax.sv.html`, `docs/first_game.sv.html`,
-  `lyktorna.or`, `scenes/start.scene` and `ui/lanterns.ui` in `examples/first` and `tools/shapes/`: a red gate
+- Everything under `dist/` is generated, and what `tools/site.sh` makes in `docs/` (not committed). So are
+  `lyktorna.or`, `scenes/start.scene` and `ui/lanterns.ui` in `examples/first`: a red gate
   names the script that rewrites them.
 - Orion looks like Python and is not. Use the `write-orion` skill before writing
   any `.or`, and `change-compiler` before touching `orbs/orion_*` or `runtime/`.
