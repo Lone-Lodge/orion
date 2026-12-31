@@ -18,6 +18,7 @@ its thing moves, whoever moves it: `path`, `mind` or a system that writes `at`. 
 
 `moves = "wave, idle"` is what it does over how it goes: a movement out of the folder `moves`, a `.glb`, a `.bvh` or a `.move`
 that is written by hand or in the editor. Who stands does it with all of the body, and who walks only above the legs.
+In the editor they are in the ring "Moves" of who is pointed at, and "wave" under "Bring in" gives the game a few to begin with.
 `send(edit world, PlayMove{to: id, move: "wave"})` has it done once, and so has `move = "strike"` on an ability in the `.rules`.
 
 A body that falls keeps the speed it had and meets what is `solid` within a few metres; on land of your own it lies as if that was flat there.
