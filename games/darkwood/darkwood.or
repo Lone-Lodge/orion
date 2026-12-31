@@ -23,7 +23,7 @@ use pending (note_working)
 use motion (rig_of)
 use render (Copies, Effort, Render)
 use saddled (rounds_of)
-use steer (Steer, action, mode)
+use steer (Steer, action, all_actions, mode, new_steering, shares_key)
 use soon (Later, there, unmade)
 use swordplay (read_style, stroke_named, style_lacks)
 use spoils
@@ -36,24 +36,27 @@ use effects (learn_effect)
 use vale (off_path)
 use warden
 use wilds (wild_sounds)
+use widgets (Setting)
 use window (Screen)
 use world
 
 modes = [
     mode("ride", locked, [
-        action("wood", ["1", "dpad_up"], "Up in the wood"), action("deer", ["2", "west"], "To the deer"), action("battle", ["3", "dpad_right"], "To the battle"),
-        action("town", ["4", "dpad_down"], "To the town"), action("warden", ["5", "r3"], "On foot, with the sword"), action("mounts", ["x", "dpad_left"], "Get off")]),
+        action("mounts", ["x", "dpad_left"], "Get off")]),
     mode("foot", locked, [
         action("light", ["mouse_left", "west"], "Strike, and hold to strike hard"), action("heavy", ["north"], "Strike hard at once"), action("guard", ["mouse_right", "l1"], "Guard, and turn a blow back"),
         action("aside", ["space", "south"], "Step aside, twice to roll, or up where nobody is near"), action("cast", ["r", "r2"], "Do the spell one has ready"), action("wheel", ["q", "l2"], "Hold to choose another spell"),
-        action("drink", ["v", "dpad_right"], "Drink out of a flask"), action("keep", ["mouse_middle", "r3"], "Keep an eye on one"), action("sword", ["h", "dpad_down"], "Draw the sword, or put it away"), action("mounts", ["x", "dpad_left"], "Get on the horse"), action("look", ["f", "l3"], "Look, and talk"), action("ride", ["1", "dpad_up"], "Ride")]),
-    mode("film", free, [])]
+        action("drink", ["v", "dpad_right"], "Drink out of a flask"), action("keep", ["mouse_middle", "r3"], "Keep an eye on one"), action("sword", ["h", "dpad_down"], "Draw the sword, or put it away"), action("mounts", ["x", "dpad_left"], "Get on the horse"), action("look", ["f", "l3"], "Look, and talk")]),
+    mode("film", free, [action("leave the film", ["space", "south"], "Ride on")])]
 
 menu_look = folio_look()
 kept_as = "Darkwood"
 
-# The same key goes into the film and out of it.
-actions = [action("film", ["6"], "The film, or ride"), action("menus", ["tab", "back"], "The menus"), action("bag", ["i"], "The bag"), action("warden page", ["k"], "What the warden has learnt"), action("journal", ["j"], "The journal")]
+# The keys that throw one to another place, which only work with `Travel` on: an ordinary key never takes one from where one is.
+jumps = [action("wood", ["1"], "Up in the wood, with travel by keys on"), action("deer", ["2"], "To the deer, with travel by keys on"), action("battle", ["3"], "To the battle, with travel by keys on"),
+    action("town", ["4"], "To the town, with travel by keys on"), action("warden", ["5"], "On foot, with travel by keys on"), action("film", ["6"], "The film, or ride, with travel by keys on")]
+
+actions = jumps + [action("menus", ["tab", "back"], "The menus"), action("bag", ["i"], "The bag"), action("warden page", ["k"], "What the warden has learnt"), action("journal", ["j"], "The journal")]
 
 # So far along the path, where 0 is the town.
 type Halt: name: text, z: f32
@@ -116,11 +119,18 @@ system mounts(hands, edit outing: Outing, edit afoot: Afoot, edit world):
         slot_set("darkwood:up", false)
         if afoot.mounts: send(edit world, ToRide{here: true, turned: slot_get("darkwood:turned", 0.0 as f32)})
 
-system chooses(hands, outing: Outing, edit world):
+# For whoever tries the world or measures it.
+singleton Travel: by_keys: truth = false
+
+system travel_settings(it: Travel) -> list of Setting:
+    [Setting{name: "travel.by_keys", says: "Travel by keys", group: "Gameplay/For testing", held: a_switch(it.by_keys), hint: "1 to 5 go to a place at once, and 6 shows the film. What one was doing is left."}]
+
+system chooses(hands, outing: Outing, travel: Travel, edit world):
+    if outing.film and presses(hands, "leave the film"): send(edit world, ToRide{})
+    if not travel.by_keys: return
     loop h in halts: if presses(hands, h.name): send(edit world, ToRide{z: h.z})
     if presses(hands, "film") and outing.film: send(edit world, ToRide{})
     if presses(hands, "film") and not outing.film: send(edit world, ToFilm{})
-    if presses(hands, "ride"): send(edit world, ToRide{})
     if presses(hands, "warden"): send(edit world, ToFoot{})
 
 what_it_does = ["light", "heavy", "aside", "sword", "keep", "drink"]
@@ -437,7 +447,10 @@ define with_keys(g: OrionGame, key: text, seconds: f32, go: Vec2 = Vec2{x: 0, y:
 
 define test_the_keys_are_heard():
     slot_set("darkwood:made", true)
-    first = first_stood(orion_engine())
+    edit first = first_stood(orion_engine())
+    # No key throws one to another place unless that is asked for.
+    loop a in jumps: require with_keys(first, a.name, 0.2).now.game.outing.times is first.now.game.outing.times and not with_keys(first, a.name, 0.2).now.game.outing.film
+    first.now.game.travel.by_keys = true
     rides = with_keys(first, "town", 0.5).now.game.outing
     require rides.z is -58 and rides.reins.go.y is 1 and rides.reins.fast and rides.reins.turned < reins_at(-58).turned - 0.2
     film = with_keys(first, "film", 2).now.game.outing
@@ -445,6 +458,18 @@ define test_the_keys_are_heard():
     require film.film and film.at > 1.9 and film.at < 2.1
     # The same key leads out of it.
     require not with_keys(with_keys(first, "film", 2), "film", 0.1).now.game.outing.film
+    require not with_keys(with_keys(first, "film", 2), "leave the film", 0.1).now.game.outing.film
+
+# On foot, in the saddle and in the film: whoever presses a key gets one thing.
+define test_no_key_does_two_things():
+    all = all_actions(actions, modes)
+    t = new_steering(all)
+    loop a in all:
+        shared = shares_key(t, a.name)
+        if length(shared) > 0: _ = stop_with("the key of `{a.name}` is also that of {join(shares_key(t, a.name), ", ")}")
+        loop b in all where b.name is not a.name and (a.mode is "" or b.mode is "" or a.mode is b.mode): loop k in b.keys: if has(a.keys, k): _ = stop_with("`{k}` is both `{a.name}` and `{b.name}`")
+    # What lies there and who stands there is asked with one key.
+    loop a in all where has(a.keys, "f"): require a.name is "look"
 
 define test_the_menus_open_as_one_left_them():
     slot_set("darkwood:made", true)
@@ -462,8 +487,6 @@ define test_on_foot_what_is_asked_for_is_heard_once():
     foot = with_keys(first, "light", 0.5).now.game
     require foot.doing.now is "foot" and foot.afoot.goes and foot.afoot.asks is ["light"]
     require foot.afoot.go.y is 1 and foot.afoot.look.x > 0.2
-    # And back into the saddle.
-    require not with_keys(first, "ride", 0.2).now.game.afoot.goes
 
 # The picture answers for the horse: it has stopped, and one is up in the saddle.
 define test_one_key_leads_off_the_horse_and_on_again():
