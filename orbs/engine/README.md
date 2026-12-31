@@ -55,7 +55,7 @@ gives one with only a step.
 | for `draw` | |
 |---|---|
 | `Sight` | the game as it `was` and is `now`, and which `part` of the way between them to show |
-| `Stage` | what is on the card (`art`), the `speakers`, and the `effort` a picture may cost by what the player chose, for `use_effort` in [`render`](../render/README.md) |
+| `Stage` | what is on the card (`art`), the `speakers`, and the `effort` a picture may cost by what the player chose, for `use_effort` in [`render`](../render/docs/render.md) |
 
 - **It rests**: a menu goes at 60 pictures a second and at 30 when nobody touches it, and in a window that is hidden nothing is drawn.
   `before.unseen` in a `draw` of your own says so: play what is to be heard, and leave out the rest. How many pictures a second there may be is chosen in the menu, or by `screen: most` in `game.config`.
@@ -154,10 +154,10 @@ them, `bright` how strong the day is, and `lit` more lamps than those in the sce
 | while the game runs | |
 |---|---|
 | `thing_named` `path_in` `things_where` | finds one by its path, says the path of one, finds those that something is true of |
-| `has_now` `change_thing` | reads what a thing has, and gives it something else |
+| `has_now` `set_thing` | reads what a thing has, and gives it something else |
 | `move_thing` | another place and turn, the quick way: for what moves in every step |
 | `things_go` | lets what has a way in the scene go on it, say it in every step: see [`travel`](../camera/docs/travel.md) |
-| `add_thing` `remove_thing` | makes one that the scene does not have, and takes one away with all under it |
+| `put_thing` `take_away_thing` | makes one that the scene does not have, and takes one away with all under it |
 | `place_in` | where one is in the world |
 
 Only what has changed since the picture before is worked out and sent to the card, so ten thousand things that

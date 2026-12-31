@@ -5,7 +5,7 @@ How fast a game goes, in a corner of it, so that whoever sees it lag can say wha
 ```orion
 type Wish: open_meter
 
-loop did in ask(edit g.ui, s, screen([pinned(top_right, meter(g.is_open, open_meter))])):
+loop did in ask(edit g.ui, s, screen([pinned(top_right, frame_meter(g.is_open, open_meter))])):
     choose did.what:
         open_meter then: g.is_open = not g.is_open
 ```
