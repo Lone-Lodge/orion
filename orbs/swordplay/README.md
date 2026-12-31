@@ -43,8 +43,9 @@ blow cut_a:
 
 - **An action asked for a little too early is kept** until the stroke before it opens.
 - **`hits`** is how far into the movement the blade is where it hits. It is seen there just when the blow `lands`, however long that takes.
-- **`held`** is what a blow goes over into while its button is still down (`Wish.holds`), and `charges` for how long that one can be held back.
+- **`held`** is what a blow goes over into while its button is still down (`Wish.holds`), and `charges` for how long that one can be held back. Meanwhile `is_held_back` is true, one stands still, and a leap still comes out of it.
 - **`back`** is the movement that takes the blade home again, from `settles` seconds after it has landed. A leap comes out of a blow only early on the way up, or late on the way back: who strikes sees it through.
+- **`leaves = 1`** lets a leap come out of a blow at any time: for light ones, in a game that is to answer at once.
 - **`flow`** grows when the next blow is asked for just as the one before is done, and `harm_now` with it.
 - **`goes`** is how many metres a stroke takes one along; `goes_now` is how fast that is just now.
 - **`bites`** holds the blade for a moment where it hits: that is where the weight of a blow comes from.

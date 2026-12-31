@@ -1,0 +1,142 @@
+# The ice of a winter by the water: shelves along the shores, and floes that lie loose between them.
+
+ice_step = 0.8
+# How high its top is over the water, and how far down one sees its edge.
+ice_high = 0.07
+ice_down = 0.3
+
+# How deep the water is that it has grown out over, which differs from place to place.
+define ice_reach(p: Vec3) -> f32:
+    0.4 + 3.0 * noise(vec3(p.x * 0.11, 71, p.z * 0.11)) * noise(vec3(p.x * 0.43, 73, p.z * 0.43)) + 0.5 * (noise(vec3(p.x * 1.3, 75, p.z * 1.3)) - 0.5)
+
+# Above 0 where ice lies, and more the farther in on it. A boat keeps the water open round it.
+define iced(p: Vec3) -> f32:
+    deep = lake_water(p)
+    if deep <= 0: return 1
+    # It grows out from a wall as from a shore, though the water is as deep there as anywhere.
+    min(ice_reach(p) - min(deep, 0.1 + 0.42 * to_bank(p)), by_boat(p) - 2.2)
+
+# How far it is to land or to a wall, up to `bank_far`.
+define to_bank(p: Vec3) -> f32:
+    loop i in 1 to 6:
+        far = i * bank_far / 6
+        loop k in 0 until 8: if lake_water(vec3(p.x + far * cos(k * 0.7854), 0, p.z + far * sin(k * 0.7854))) <= 0: return far
+    bank_far + 1
+
+bank_far = 4.2
+
+# How far it is to the nearest boat.
+define by_boat(p: Vec3) -> f32:
+    q = river_own(p)
+    edit near: f32 = 100
+    loop b in river_boats: near = min(near, sqrt((b.x - q.x) * (b.x - q.x) + 0.3 * (b.z - q.z) * (b.z - q.z)))
+    near
+
+# The part of a triangle that is ice, and its broken edge down into the water. `f` is how far in on the ice each corner is.
+define ice_face(edit m: Mesh, p: list of Vec3, f: list of f32):
+    first = length(m.corners)
+    edit edge: list of Vec3 = []
+    loop i in 0 until 3:
+        j = (i + 1) % 3
+        if f[i] > 0: m.corners = append(m.corners, Corner{at: p[i], facing: vec3(0, 1, 0), on: vec2(min(f[i], 1), 0)})
+        if (f[i] > 0) is not (f[j] > 0):
+            at = mix(p[i], p[j], f[i] / (f[i] - f[j]))
+            edge = append(edge, at)
+            m.corners = append(m.corners, Corner{at: at, facing: vec3(0, 1, 0), on: vec2(0, 0)})
+    loop i in first + 1 until length(m.corners) - 1: m.faces = append(m.faces, Face{a: first, b: i, c: i + 1})
+    if length(edge) is not 2: return
+    # Out is away from the corner that lies farthest in, or towards the one that lies in the water.
+    deepest = if f[0] >= max(f[1], f[2]) then 0 else if f[1] >= f[2] then 1 else 2
+    ice_side(edit m, edge[0], edge[1], p[deepest])
+
+# The edge between two corners, seen from the side where `within` is not.
+define ice_side(edit m: Mesh, a: Vec3, b: Vec3, within: Vec3):
+    across = sub(b, a)
+    if magnitude(across) < 0.001: return
+    way = norm(cross(vec3(0, 1, 0), across))
+    turns = dot(way, sub(a, within)) < 0
+    out = if turns then scale(way, -1) else way
+    side = length(m.corners)
+    down = vec3(0, 0 - ice_down, 0)
+    loop q in [a, b, add(b, down), add(a, down)]: m.corners = append(m.corners, Corner{at: q, facing: out, on: vec2(0, 1)})
+    m.faces = m.faces + (if not turns then [Face{a: side, b: side + 1, c: side + 2}, Face{a: side, b: side + 2, c: side + 3}] else [Face{a: side, b: side + 2, c: side + 1}, Face{a: side, b: side + 3, c: side + 2}])
+
+# The shelves that have grown from the shores of the lake and the walls of the river.
+define ice_shelves() -> Mesh:
+    edit m = new_mesh()
+    along = 230
+    aside = 124
+    from = vec3(42, river_water + ice_high, -40)
+    # Not in rows: an edge that is nowhere straight.
+    wide = along + 1
+    corners = loop n in 0 until wide * (aside + 1): collect add(from, vec3((n % wide + 0.45 * dice(n % wide, n // wide, 81)) * ice_step, 0, (n // wide + 0.45 * dice(n % wide, n // wide, 82)) * ice_step))
+    deep = loop p in corners: collect lake_water(p) > 0
+    in_ice = loop n, p in corners: collect if deep[n] then iced(p) else 1.0
+    loop j in 0 until aside:
+        loop i in 0 until along:
+            a = j * wide + i
+            b = a + wide
+            if not (deep[a] or deep[a + 1] or deep[b] or deep[b + 1]): continue
+            loop k in [[a, b, a + 1], [a + 1, b, b + 1]]:
+                f = loop c in k: collect in_ice[c]
+                if max(max(f[0], f[1]), f[2]) > 0: ice_face(edit m, loop c in k: collect corners[c], f)
+    m
+
+# A floe a metre across from its middle, broken to a shape of its own and worn round.
+define floe_mesh(kind: number) -> Mesh:
+    edit m = new_mesh()
+    many = 11 + 2 * kind
+    ring = (i: number, wide: f32, up: f32) -> Vec3:
+        turn = 6.2832 * (i % many + 0.55 * dice(i % many, kind, 83)) / many
+        far = wide * (0.62 + 0.24 * dice(i % many, kind, 84) + 0.14 * sin(turn * 2 + kind))
+        vec3(cos(turn) * far, up, sin(turn) * far)
+    middle = vec3(0, 0.03, 0)
+    m.corners = [Corner{at: middle, facing: vec3(0, 1, 0), on: vec2(1, 0)}]
+    loop i in 0 until many: m.corners = m.corners + [Corner{at: ring(i, 0.78, 0.028), facing: vec3(0, 1, 0), on: vec2(0.35, 0)}, Corner{at: ring(i, 1, 0), facing: norm(add(ring(i, 0.5, 0), vec3(0, 1, 0))), on: vec2(0, 0)}]
+    loop i in 0 until many:
+        a = 1 + 2 * i
+        b = 1 + 2 * ((i + 1) % many)
+        m.faces = m.faces + [Face{a: 0, b: b, c: a}, Face{a: a, b: b, c: b + 1}, Face{a: a, b: b + 1, c: a + 1}]
+        ice_side(edit m, ring(i, 1, 0), ring(i + 1, 1, 0), middle)
+    m
+
+type Floe: at: Vec3, wide: f32, kind: number
+
+floe_kinds = 4
+
+# Where they lie: close together before the shelves they broke from, and few in the open water.
+define floes() -> list of Floe:
+    edit out: list of Floe = []
+    loop n in 0 until 2600:
+        p = if n % 2 is 0 then vec3(100 + 116 * dice(n, 85, 1), 0, 3 + 14 * dice(n, 86, 1)) else vec3(50 + 60 * dice(n, 85, 1), 0, -30 + 78 * dice(n, 86, 1))
+        if lake_water(p) < 0.7: continue
+        wide = 0.18 + 2.1 * dice(n, 87, 1) * dice(n, 88, 1) * dice(n, 89, 1) + 0.2 * dice(n, 90, 1)
+        in_ice = iced(p)
+        if in_ice > -0.05 - 0.2 * wide or dice(n, 91, 1) > (if in_ice > -0.8 then 0.6 else 0.05): continue
+        if by_boat(p) < 2 + wide: continue
+        if any(out, (o): distance(o.at, vec3(p.x, river_water, p.z)) < 0.86 * (o.wide + wide)): continue
+        out = append(out, Floe{at: vec3(p.x, river_water, p.z), wide: wide, kind: n // 2 % floe_kinds})
+    out
+
+# The ice on the lake and the river: a list for the shelves, and one for each shape of floe. `wood_ice` of `oldwood` paints it.
+# no example: needs a graphics card - proven by games/darkwood
+public define winter_ice() -> list of Copies:
+    all = floes()
+    lie: list of Copies = loop kind in 0 until floe_kinds:
+        places = loop i, f in all where f.kind is kind: collect Copy{at: add(f.at, vec3(0, 0.04 + 0.03 * dice(i, 92, 1), 0)), turned: quat_times(quat_about(vec3(0, 1, 0), i * 2.4), quat_about(vec3(1, 0, 0), 0.05 * (dice(i, 93, 1) - 0.5))), size: vec3(f.wide * (1 + 0.7 * dice(i, 94, 1)), 1, f.wide * (1 - 0.35 * dice(i, 94, 1))), paint: unit}
+        collect Copies{..copies(cut_model(floe_mesh(kind)), keep_data(places), Material{..matte, rough: 0.2}), stays: true, until: 150}
+    append(lie, Copies{..copies(cut_model(ice_shelves()), keep_data([copy(vec3(0, 0, 0), unit, unit)]), Material{..matte, rough: 0.2}), stays: true})
+
+define test_the_ice_lies_by_the_shore_and_the_boats_lie_free():
+    all = floes()
+    require length(all) > 60
+    loop f in all: require lake_water(f.at) > 0.5 and by_boat(f.at) > 2
+    m = ice_shelves()
+    require length(m.faces) > 500
+    loop f in m.faces:
+        c = m.corners[f.a as number]
+        n = cross(sub(m.corners[f.b as number].at, c.at), sub(m.corners[f.c as number].at, c.at))
+        # Every face is seen from the side it faces.
+        require dot(n, c.facing) >= 0
+    # The middle of the lake is open.
+    require iced(add(river_place, vec3(-84, 0, 0))) < 0

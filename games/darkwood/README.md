@@ -19,6 +19,10 @@ goes round trees by itself, leaps trunks and fences when it is in haste, and fol
 **X gets off the horse and on again**, from either side, standing or in a run: who gets off in a trot runs on. Far from it X whistles, and it comes. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
 [`swordplay`](../../orbs/swordplay), and what his spells look like is `warden.effects`. Ward is a shield of fire (`firewall.or`): it burns low, and flares up where it is struck.
 
+**One fights from the saddle too**, with the same keys: a blow goes to the side somebody is on, stays lifted until the horse has come up to them, and does the more the
+faster it goes. Who stands before a gallop is ridden down. The horse is frightened by blows and rears in the end, and who is struck hard, or while it rears, is
+thrown off. `warden_fights_mounted` in [`warden.or`](warden.or) has it, and the blows called `saddle` in `warden.style`.
+
 | Key | Pad | |
 | --- | --- | --- |
 | Left button | X | strike. Four follow on each other, and whoever asks for the next just as the one before is done strikes harder each time |

@@ -294,6 +294,8 @@ function screenWindow(canvas) {
     fit();
     events.length = 0;
     for (const key of keys) add(EVENT.keyDown, key);
+    // Where fingers are all there is, that is known before the first of them comes, and no key is spoken of.
+    if (globalThis.matchMedia?.('(pointer: coarse)').matches && !matchMedia('(any-pointer: fine)').matches) add(EVENT.fingerUp, 1);
     on(globalThis, 'blur', rest);
     on(globalThis, 'pagehide', rest);
     on(globalThis, 'focus', () => { for (const raw of told.raw) if (raw.last) send(raw, raw.last); });

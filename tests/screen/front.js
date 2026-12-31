@@ -1,9 +1,10 @@
 // The game's name and what one can choose are there at once and move while its world is made. Who chooses too early sees the loading
 // screen for what is left, and nothing has happened in the game by then.
 //   node front.js folder        (a folder that `orbit web` has filled, with index.html in it that keeps the program as `game`)
+// With FINGERS there is no mouse, and its foot names no keys before the first finger either.
 // With CANNOT_WAIT the program cannot be left while it works, so the menu comes when the world is made.
 const { says, inPage } = require('./in_page.js');
-const cannotWait = !!process.env.CANNOT_WAIT;
+const cannotWait = !!process.env.CANNOT_WAIT, fingers = !!process.env.FINGERS;
 
 inPage(process.argv[2], { width: 480, height: 300 }, async (page) => {
   // What is in the window now: how much of it is words to the left, and how light the sky is to the right.
@@ -18,10 +19,11 @@ inPage(process.argv[2], { width: 480, height: 300 }, async (page) => {
       const { width: w, height: h } = Object.assign(small.canvas, { width: image.width, height: image.height });
       small.drawImage(image, 0, 0);
       const { data } = small.getImageData(0, 0, w, h), blue = (x, y) => data[(y * w + x) * 4 + 2];
-      let words = 0;
+      let words = 0, foot = 0;
+      for (let y = Math.floor(h * 0.85); y < h; y++) for (let x = 0; x < w * 0.5; x++) if (blue(x, y) > 110) foot++;
       for (let y = 0; y < h; y++) for (let x = 0; x < w * 0.4; x++) if (blue(x, y) > 150) words++;
       // The program is not at hand before it has been through its beginning.
-      return { shown: it, words, light: blue(w - 5, h >> 2), isBlack: !data.some((it, i) => i % 4 < 3 && it > 8), isMade: !!globalThis.game && !!Number(game.has_world()), steps: globalThis.game ? Number(game.steps_now()) : 0 };
+      return { shown: it, foot, words, light: blue(w - 5, h >> 2), isBlack: !data.some((it, i) => i % 4 < 3 && it > 8), isMade: !!globalThis.game && !!Number(game.has_world()), steps: globalThis.game ? Number(game.steps_now()) : 0 };
     });
   };
   const seen = [];
@@ -34,6 +36,10 @@ inPage(process.argv[2], { width: 480, height: 300 }, async (page) => {
   };
   const isMenu = (it) => it.words > 300 && it.light < 60;
   says('the menu comes', await comes(isMenu), `${seen.at(-1).words} words, ${seen.at(-1).light} light`);
+  // It has not come with the first picture.
+  await comes((it) => it.foot > 20, 3000);
+  says(fingers ? 'it names no keys to who has fingers' : 'it names its keys', (seen.at(-1).foot > 20) !== fingers, `${seen.at(-1).foot} of them light`);
+  if (fingers) return;
   if (!cannotWait) {
     says('before the world is made', !seen.at(-1).isMade);
     const meanwhile = () => new Set(seen.filter((it) => isMenu(it) && !it.isMade).map((it) => it.shown)).size;

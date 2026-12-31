@@ -376,6 +376,8 @@ define way_text(way: text) -> text:
 
 define helpers(metal: truth) -> text:
     metal_ones = [
+        "static int o_part(int a, int b) \{ int q = a / b; return q * b > a ? q - 1 : q; \}",
+        "static int o_left(int a, int b) \{ int r = a % b; return r < 0 ? r + b : r; \}",
         "static int o_idiv(int a, int b0) \{ int b = b0 == 0 ? 1 : b0; if (b == -1) return as_type<int>(0u - as_type<uint>(a)); int q = a / b; return (a % b != 0 && ((a < 0) != (b < 0))) ? q - 1 : q; \}",
         "static int o_imod(int a, int b0) \{ int b = (b0 == 0 || b0 == -1) ? 1 : b0; int r = a % b; return (r != 0 && ((r < 0) != (b < 0))) ? r + b : r; \}",
         "static uint o_unz(int b) \{ return b == 0 ? 1u : as_type<uint>(b); \}",
@@ -383,6 +385,8 @@ define helpers(metal: truth) -> text:
         "static float o_pow(float a, float b) \{ float p = pow(fabs(a), b); return (a < 0.0f && fmod(fabs(b), 2.0f) == 1.0f) ? -p : p; \}"
     ]
     page_ones = [
+        "fn o_part(a: i32, b: i32) -> i32 \{ let q = a / b; return select(q, q - 1, q * b > a); \}",
+        "fn o_left(a: i32, b: i32) -> i32 \{ let r = a % b; return select(r, r + b, r < 0); \}",
         "fn o_idiv(a: i32, b0: i32) -> i32 \{ let b = select(b0, 1, b0 == 0); if (b == -1) \{ return 0 - a; \} let q = a / b; return select(q, q - 1, a % b != 0 && ((a < 0) != (b < 0))); \}",
         "fn o_imod(a: i32, b0: i32) -> i32 \{ let b = select(b0, 1, b0 == 0 || b0 == -1); let r = a % b; return select(r, r + b, r != 0 && ((r < 0) != (b < 0))); \}",
         "fn o_unz(b: i32) -> u32 \{ return select(bitcast<u32>(b), 1u, b == 0); \}",
@@ -647,6 +651,39 @@ define read_from(words: list of text) -> number:
 
 define read_until(words: list of text) -> number: if words[0] is "let" then asked_until(words) else length(words)
 
+# `//` and `%` for a card. By a number that is written out, as nearly all are, nothing has to be asked of that number.
+# That is more than speed: with those questions Chrome's card in software took 13 GB to build one shader with loops.
+define floored_text(a: text, b: text, rest: truth) -> text:
+    by = written_number(b)
+    twos = twos_in(by)
+    if by <= 0: "{if rest then "o_imod" else "o_idiv"}({a}, {b})"
+    else if twos < 0: "{if rest then "o_left" else "o_part"}({a}, {b})"
+    else if rest: "({a} & {by - 1})"
+    else: "({a} >> {twos}u)"
+
+# The number in `i32(8)` or `int(8)`, and 0 for all else.
+define written_number(word: text) -> number:
+    example written_number("i32(24)") is 24
+    example written_number("int(-3)") is 0
+    example written_number("v24") is 0
+    if not starts_text(word, "i32(") and not starts_text(word, "int("): return 0
+    digits = part(word, 4, length(word) - 1)
+    if length(digits) is 0 or length(digits) > 9: return 0
+    loop i in 0 until length(digits): if byte_at(digits, i) < 48 or byte_at(digits, i) > 57: return 0
+    digits as number
+
+# How many times two goes into a power of two, and -1 for a number that is none.
+define twos_in(x: number) -> number:
+    example twos_in(8) is 3
+    example twos_in(1) is 0
+    example twos_in(24) is -1
+    edit many = 0
+    edit so_far = 1
+    loop while so_far < x:
+        so_far += so_far
+        many += 1
+    if so_far is x then many else -1
+
 # What a line makes, as an expression. `words` begins with what is done.
 define worth(s: Shader, all: list of ShaderInput, words: list of text, kind: text, metal: truth, t: Told) -> text:
     op = words[0]
@@ -681,8 +718,8 @@ define worth(s: Shader, all: list of ShaderInput, words: list of text, kind: tex
         "iadd" then "{back}({unsigned(a, metal)} + {unsigned(b, metal)})"
         "isub" then "{back}({unsigned(a, metal)} - {unsigned(b, metal)})"
         "imul" then "{back}({unsigned(a, metal)} * {unsigned(b, metal)})"
-        "idiv" then "o_idiv({a}, {b})"
-        "imod" then "o_imod({a}, {b})"
+        "idiv" then floored_text(a, b, false)
+        "imod" then floored_text(a, b, true)
         "udiv" then "{back}({unsigned(a, metal)} / o_unz({b}))"
         "umod" then "{back}({unsigned(a, metal)} % o_unz({b}))"
         "bit_and" then "{a} & {b}"
@@ -1122,6 +1159,7 @@ define whole_id(edit z: Spirv, s: Shader, value: number) -> u32:
     z.known[key] = id
     bits: u32 = to_whole(value) as u32
     global_op(edit z, 43, [t, id, bits])
+    if value > 0: z.known["written {id}"] = bits
     id
 
 define real_id(edit z: Spirv, s: Shader, value: f32) -> u32:
@@ -1472,6 +1510,8 @@ define or_one(edit z: Spirv, s: Shader, b: u32) -> u32:
 # `//` floors and `%` takes the sign of what it divides by, as everywhere in Orion.
 define floored(edit z: Spirv, s: Shader, kind: text, a: u32, b0: u32, rest: truth) -> u32:
     real = kind is "real"
+    written = "written {b0}"
+    if not real and has(z.known, written): return floored_by(edit z, s, a, b0, to_whole(z.known[written]), rest)
     b = if real then b0 else or_one(edit z, s, b0)
     r = value_op(edit z, s, if real then 140 else 138, kind, [a, b])
     zero = if real then real_id(edit z, s, 0) else whole_id(edit z, s, 0)
@@ -1486,6 +1526,20 @@ define floored(edit z: Spirv, s: Shader, kind: text, a: u32, b0: u32, rest: trut
     q = value_op(edit z, s, 135, kind, [a, b])
     less = value_op(edit z, s, 130, kind, [q, whole_id(edit z, s, 1)])
     value_op(edit z, s, 169, kind, [off, less, q])
+
+# The same by a number that is written out and more than zero, as in floored_text.
+define floored_by(edit z: Spirv, s: Shader, a: u32, b: u32, by: number, rest: truth) -> u32:
+    twos = twos_in(by)
+    if twos >= 0:
+        if rest: return value_op(edit z, s, 199, "whole", [a, whole_id(edit z, s, by - 1)])
+        return value_op(edit z, s, 195, "whole", [a, whole_id(edit z, s, twos)])
+    if rest:
+        r = value_op(edit z, s, 138, "whole", [a, b])
+        low = value_op(edit z, s, 177, "truth", [r, whole_id(edit z, s, 0)])
+        return value_op(edit z, s, 169, "whole", [low, value_op(edit z, s, 128, "whole", [r, b]), r])
+    q = value_op(edit z, s, 135, "whole", [a, b])
+    over = value_op(edit z, s, 173, "truth", [value_op(edit z, s, 132, "whole", [q, b]), a])
+    value_op(edit z, s, 169, "whole", [over, value_op(edit z, s, 130, "whole", [q, whole_id(edit z, s, 1)]), q])
 
 # A card's own power knows nothing of numbers below zero.
 define power_of(edit z: Spirv, s: Shader, a: u32, b: u32) -> u32:
@@ -1925,3 +1979,7 @@ define test_one_thing_lies_where_a_card_reads_it_as_its_own_number():
 define test_what_is_dear_stays_outside_a_loop():
     said = said_in_wgsl("function 9 real real\nvar 5 real\nlet 0 real given 0\nlet 1 real sqrt 0\nloop\nlet 2 real same 5\nlet 3 truth fless 2 1\nif 3\nlet 4 real number 1.0\nlet 6 real fadd 2 4\nset 5 6\nelse\nbreak\nend\nagain\nend\nreturn 5\ndone paint")
     require contains(said, "let v1: f32 = sqrt(g0);\nloop \{") and contains(said, "let v2: f32 = v5;\nif ((v2 < v1)) \{\nv5 = (v2 + f32(1.0));")
+
+define test_a_written_number_is_divided_by_without_questions():
+    said = said_in_wgsl("function 9 whole whole\nlet 0 whole given 0\nlet 1 whole number 8\nlet 2 whole number 24\nlet 3 whole idiv 0 1\nlet 4 whole imod 3 2\nreturn 4\ndone paint")
+    require contains(said, "(g0 >> 3u)") and contains(said, "o_left(") and not contains(said, "o_imod(")

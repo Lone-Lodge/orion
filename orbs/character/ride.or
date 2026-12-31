@@ -409,13 +409,14 @@ public define steed_bones(b: Build, p: Pose, s: Steed) -> list of SteedBone:
 
 # The back of a horse, and places on it: `at` is where one sits, and `ground` how high the ground is under
 # it. `high` is the horse at its withers, `beat` counts its strides and `pace` is how fast it goes for its legs:
-# a walk below 0.6, a canter from 1.6. `leaps` is 1 in the middle of a leap, where one stands in the stirrups, and 0 on the ground.
-public type Saddle: at: Vec3, turned: Quat, high: f32, ahead: Vec3, speed: Vec3, beat: f32, pace: f32, ground: f32, leaps: f32 = 0
+# a walk below 0.6, a canter from 1.6. `gait` is 0 for a walk, 1 for a trot, 2 for a canter and 3 for a gallop where the horse says so itself,
+# and below 0 where its pace has to tell. `leaps` is 1 in the middle of a leap, where one stands in the stirrups, and 0 on the ground.
+public type Saddle: at: Vec3, turned: Quat, high: f32, ahead: Vec3, speed: Vec3, beat: f32, pace: f32, ground: f32, leaps: f32 = 0, gait: f32 = -1
 
 # The back of any horse, for one that is moved by something else than `move_steeds`.
-public define saddle_on(at: Vec3, turned: Quat, speed: Vec3, beat: f32, ground: f32, high: f32 = 1.6, leaps: f32 = 0) -> Saddle:
+public define saddle_on(at: Vec3, turned: Quat, speed: Vec3, beat: f32, ground: f32, high: f32 = 1.6, leaps: f32 = 0, gait: f32 = -1) -> Saddle:
     example saddle_on(vec3(0, 1.5, 0), quat_none(), vec3(0, 0, 6), 0, 0).pace > 1.6 is true
-    Saddle{at: at, turned: turned, high: high, ahead: norm(ride_flat(turn(turned, Vec3{x: 0, y: 0, z: 1}))), speed: speed, beat: beat, pace: magnitude(speed) / sqrt(9.81 * 0.58 * high), ground: ground, leaps: leaps}
+    Saddle{at: at, turned: turned, high: high, ahead: norm(ride_flat(turn(turned, Vec3{x: 0, y: 0, z: 1}))), speed: speed, beat: beat, pace: magnitude(speed) / sqrt(9.81 * 0.58 * high), ground: ground, leaps: leaps, gait: gait}
 
 define saddle_of(f: Figure, p: Pose) -> Saddle:
     b = f.build
@@ -427,13 +428,15 @@ define saddle_of(f: Figure, p: Pose) -> Saddle:
 define at_saddle(s: Saddle, x: f32, y: f32, z: f32) -> Vec3: add(s.at, turn(s.turned, Vec3{x: x * s.high, y: y * s.high, z: z * s.high}))
 
 # How somebody is held whose hips, ankles and wrists are where they are said to be. `elbows` is 0 when they
-# hang and 1 when they are lifted, over something high.
-type Held: hips: Vec3, up: Vec3, ahead: Vec3, ankle_left: Vec3, ankle_right: Vec3, wrist_left: Vec3, wrist_right: Vec3, toes: f32, elbows: f32
+# hang and 1 when they are lifted, over something high. `seat` is the way up for the hips, which lean as the back they sit on, and `turns` how far
+# the shoulders and the head are turned to the left, before the horse has come round.
+type Held: hips: Vec3, up: Vec3, ahead: Vec3, ankle_left: Vec3, ankle_right: Vec3, wrist_left: Vec3, wrist_right: Vec3, toes: f32, elbows: f32, seat: maybe Vec3 = none, turns: f32 = 0
 
 define pose_so(b: Build, w: Held) -> Pose:
-    hips = faces(w.ahead, norm(add(w.up, upwards)))
-    chest = faces(w.ahead, w.up)
-    head = faces(w.ahead, norm(add(scale(w.up, 0.3), upwards)))
+    side = ride_left_side(w.ahead)
+    hips = faces(w.ahead, w.seat or norm(add(w.up, upwards)))
+    chest = faces(norm(add(w.ahead, scale(side, 0.4 * w.turns))), w.up)
+    head = faces(norm(add(w.ahead, scale(side, w.turns))), norm(add(scale(w.up, 0.3), upwards)))
     top = add(add(w.hips, turn(hips, b.waist)), turn(chest, b.back))
     left = ride_left_side(w.ahead)
     out = 0.55
@@ -455,26 +458,43 @@ define pose_so(b: Build, w: Held) -> Pose:
 # In the saddle: with the back in a walk, up and down with every other step in a trot, rocking deep
 # in a canter, and up in the stirrups with the back low in a gallop.
 define seated(b: Build, r: Rider, s: Saddle) -> Held:
-    gallops = ride_gently((s.pace - 2.3) / 0.8)
-    trots = ride_gently((s.pace - 0.6) / 0.25) * (1 - ride_gently((s.pace - 1.4) / 0.3))
-    canters = ride_gently((s.pace - 1.4) / 0.3) * (1 - gallops)
-    walks = ride_gently(s.pace / 0.2) * (1 - ride_gently((s.pace - 0.6) / 0.25))
+    told = s.gait >= 0
+    # On a horse that has gaits of its own one sits firmly, and is only a little late in what it does.
+    lean = scale(r.lean, if told then 0.3 else 1)
+    near = (gait: f32) -> f32: ride_gently(1 - abs(s.gait - gait))
+    gallops = if told then near(3) else ride_gently((s.pace - 2.3) / 0.8)
+    trots = if told then near(1) else ride_gently((s.pace - 0.6) / 0.25) * (1 - ride_gently((s.pace - 1.4) / 0.3))
+    canters = if told then near(2) else ride_gently((s.pace - 1.4) / 0.3) * (1 - gallops)
+    walks = ride_gently(s.pace / 0.2) * (if told then near(0) else 1 - ride_gently((s.pace - 0.6) / 0.25))
     h = b.high
-    rises = h * (0.035 + 0.045 * trots * (1 - wave(s.beat + 0.1)) * 0.5 + 0.06 * max(gallops, s.leaps) + 0.012 * gallops * wave(s.beat + 0.3) + 0.006 * canters * wave(s.beat + 0.3))
+    # In a gallop one is only just off the saddle, with bent knees.
+    stands = max(gallops, s.leaps)
+    up_now = (1 - wave(s.beat + 0.1)) * 0.5
+    rises = h * (0.035 + 0.045 * trots * up_now + 0.032 * gallops + 0.05 * s.leaps * (1 - gallops) + 0.012 * gallops * wave(s.beat + 0.3) + 0.006 * canters * wave(s.beat + 0.3))
     # A long lean takes the hips along a little.
-    off = scale(r.lean, 0.12 * h)
+    off = scale(lean, 0.05 * h)
     # The seat goes with the back, forwards with every stride and from side to side in a walk.
     rocks = 0.018 * canters * wave(s.beat + 0.2) + 0.007 * walks * wave(s.beat * 2) - 0.012 * trots * wave(s.beat + 0.1)
-    hips = add(add(at_saddle(s, 0.008 * walks * wave(s.beat), 0, 0 - 0.015 - 0.03 * gallops + rocks), scale(turn(s.turned, upwards), rises)), off)
+    hips = add(add(at_saddle(s, 0.008 * walks * wave(s.beat), 0, 0 - 0.015 - 0.06 * gallops + rocks), scale(turn(s.turned, upwards), rises)), off)
     breathes = 0.008 * wave(r.since * 0.27)
-    bends = add(scale(s.ahead, 0.03 + breathes + 0.5 * max(gallops, 0.9 * s.leaps) + 0.14 * trots + canters * (0.07 - 0.05 * wave(s.beat + 0.2))), add(r.lean, scale(r.pulls, 0.06)))
+    # Into a bend one leans with the horse, no farther than it does.
+    left = ride_left_side(s.ahead)
+    aside = dot(r.pulls, left)
+    into = clamp(0.06 * aside, -0.3, 0.3) + 0.025 * walks * wave(s.beat + 0.1)
+    # Up a hill one leans ahead and reaches along the neck.
+    climbs = max(turn(s.turned, Vec3{x: 0, y: 0, z: 1}).y, 0)
+    onward = 0.03 + breathes + 0.7 * climbs + 0.06 * dot(r.pulls, s.ahead) + 0.78 * max(gallops, 0.7 * s.leaps) + trots * (0.09 + 0.12 * up_now) + canters * (0.10 - 0.10 * wave(s.beat + 0.2)) + 0.02 * walks * wave(s.beat * 2 + 0.2)
+    bends = add(add(scale(s.ahead, onward), scale(left, into)), lean)
+    up = norm(add(upwards, bends))
+    # The hips go with the back they sit on, and the shoulders stay calmer above them.
+    seat = norm(mix(norm(add(up, upwards)), turn(s.turned, upwards), 0.65 * (1 - stands)))
     # The hands follow the horse's mouth, and hold on when it goes wrong.
-    grips = ride_gently(magnitude(r.lean) * 1.6 - 0.4)
-    ahead_by = 0.185 + 0.1 * max(gallops, s.leaps) + 0.08 * grips + 0.012 * canters * wave(s.beat + 0.45) + 0.008 * walks * wave(s.beat * 2 + 0.3)
-    up_by = 0.125 - 0.01 * gallops - 0.04 * grips
+    grips = ride_gently(magnitude(lean) * 1.6 - 0.4)
+    ahead_by = 0.150 + 0.13 * stands + 0.08 * grips + 0.012 * canters * wave(s.beat + 0.45) + 0.008 * walks * wave(s.beat * 2 + 0.3)
+    up_by = 0.130 - 0.03 * stands - 0.14 * climbs - 0.04 * grips
     Held{
-        hips: hips, up: norm(add(upwards, bends)), ahead: s.ahead,
-        ankle_left: at_saddle(s, 0.2, -0.42, 0.035 - 0.05 * gallops), ankle_right: at_saddle(s, -0.2, -0.42, 0.035 - 0.05 * gallops),
+        hips: hips, up: up, ahead: s.ahead, seat: some(seat), turns: clamp(0.07 * aside, -0.5, 0.5),
+        ankle_left: at_saddle(s, 0.2, -0.42, 0.035 - 0.03 * gallops), ankle_right: at_saddle(s, -0.2, -0.42, 0.035 - 0.03 * gallops),
         wrist_left: at_saddle(s, 0.05, up_by, ahead_by), wrist_right: at_saddle(s, -0.05, up_by, ahead_by), toes: -0.2, elbows: 0
     }
 

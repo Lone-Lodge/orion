@@ -38,7 +38,7 @@ define main():
 - **`grass(items)`** is tufts that move in the wind: `size.y` is how high one is, `paint` its
   colour. Some tens of thousands around the eye are enough, the ground does the rest.
 - **`Lamp`** shines `reach` metres around. Hundreds of them are fine, since every place asks only
-  those that reach it: what costs is how many reach the same place. The sixteen that matter most
+  those that reach it: what costs is how many reach the same place. The twenty-four that matter most
   to the picture throw shadows, eight on a telephone, and `render.shaded_lamps` may lower that.
   What a lamp sees of things that stand still is kept, so give those with `keep_data`.
 - **`render.beams`** are lamps that do not shine all around: `spot(lamp, ahead, 0.8)` is a cone, and
@@ -283,7 +283,7 @@ How to get the libraries is in [`gpu`](../../gpu/docs/gpu.md).
 
 ## What it does not do
 
-- Shadows from more than sixteen lamps at once: the rest shine through what stands in the way.
+- Shadows from more than twenty-four lamps at once: the rest shine through what stands in the way.
 - Soft shadows that follow how large a panel is: it throws them from its middle.
 - Shadows from lamps that follow leaves in the wind, when nothing else in their list moves.
 - Mirrors of what is outside of the blocks and not in the picture: there the sky takes over.
