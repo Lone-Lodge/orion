@@ -6,6 +6,10 @@ versions follow [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **Trees of what one can learn** - the orb `talents`: experience, levels and points out of a `.talents` file, drawn as a tree, and what each talent does with the numbers
+  of the game. In Darkwood one has a bag (I), what the warden has learnt (K) and a journal (J), and a first quest: Runa by the stairs in the town has lost her son.
+- **Something to gain in Darkwood** - the fallen are searched, herbs are picked, and what one finds is eaten, drunk, rubbed on the blade, made into something better or sold to a
+  trader. Three contracts hang on a board in the square, and what one told Runa leads to one of two more quests. What one gets is told at the edge as it comes, and the game is kept.
 - **Splashes in every game** - who walks, runs or falls into water with `use adventure` throws it up and is heard, with no line of its own.
 - **One ring for everything in the editor** - Space over a thing has what is done with it, and over the ground all there is to take. Write while it is open, and it is a search in its middle: Space, "wall", Enter, and the
   wall is in the hand. F2, Ctrl F and Ctrl K open it too. W, E, R and Q choose between move, turn, size and all of them, Ctrl P plays and pauses, and the right button with W A S D flies. Only the scene, the values and the library stand there at first;
@@ -18,6 +22,29 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **Blows and bites are seen** - `move = "strike"` on an ability in the `.rules` has the one who uses it do that movement out of the folder `moves`, and with a `cast_time`
   it hurts when the blow lands. People with `character` do what `moves` and `PlayMove` say, over how they walk.
   `move("flinch")` in a rule has the one who is hit do something too.
+- **Darkwood** - `games/darkwood` is a world to try the engine on, with as much in the picture as the large games of today: an old wood, deer and wolves, a battle of
+  325 figures and a town in two levels with its fair in low winter sun: a stage, stalls full of goods, shingle roofs with snow and icicles. One rides there as one wants, or sees it as a film of 80 seconds that is the same every time, so that versions can be measured against each other.
+  The kits `wildwood`, `horde` and `wildlife` make it, on `oldwood`, `vale`, `fair`, `villagers`, `stallion` and `saddled`. `own_picture` in a game without a `main` draws a world
+  of its own in place of the scene.
+- **A large game starts sooner the first time** - a look is made for the sort of picture it says it is drawn on (`onto`), and the rest when the game has begun. Darkwood made 316
+  shaders before it was there and drew with 99 of them.
+- **What is far off costs less** - `place_model` in `patchwork` is for a town one walks in: each part of it gets simpler by itself as it is farther off, with no corner finer than a pixel
+  and nothing that stands inside or behind (`in_dots` and `only_seen` in `detail`).
+  Figures of `extras` and `flesh` throw simpler shadows in the wide rings, where a pixel is larger than the difference, and their own close by.
+- **Barrels, crates and baskets are pushed** - the orb `jostle`: what stands loose in a large place is reckoned with only where somebody is, and is pushed by who plays, a horse and the people
+  there. Darkwood's town has 65 of them.
+- **Wolves go round one** - in Darkwood the pack comes back from its hunt and circles who rides or walks slowly, nine metres off, stops now and then and gives way when one rides at it.
+- **People who do things with each other** - the orb `company`: they haggle over a table and hand over the fish and the coin, have it weighed, talk in rings of up to five, sit
+  and drink together, and listen and clap to who plays. Who does what in which order is lines of text (`market.company`), and what each trade does by the hour is another
+  (`town.trades`): a seller calls somebody over, and at night they go home and in by the door. They turn their heads to whom they talk with, their hands reach
+  what they take (`Heed` in `extras`), they look at and greet who comes by, stop at a drawn sword, and seek a roof when it rains. In the towns of `fair` and in Darkwood.
+- **What one walks straight through is told** - a thing with `form` or `model` larger than half a metre that says nothing of `solid` is named once in the console, in a game with `walks = true`.
+  `solid = false` says that it is meant.
+- **Darkwood is heard** - wind and birds in the wood, the fountain and the fires in the town, and steps and hooves after what is trodden on: stone, earth, leaves or grass.
+  `hoof_on` in `thuds`; a game with `own_picture` is heard from where its own picture is seen.
+- **Every place in Darkwood has a sound of its own** - firs that sough, open wind, crows over the snow and a market full of voices go softly over into each other. The horse breathes and its harness creaks,
+  wolves howl and owls answer far off, the battle is heard blow by blow and as a roar, and music of its own follows calm, danger, fight and town.
+  `wild_call` (thirteen sounds of animals and trees, twelve of them recorded), `wild_firs` and `wild_crowd` in `wilds`, `fight_heard` and `din_of` in `horde`, and `wide` in `playing`.
 - **Water answers who is in it** - each step, stroke, jump and rise throws up drops, is heard and leaves rings, and who swims or wades has a wake behind it.
   `splashes_heard` in `adventure`, `Rings` in `sea`, `splash` in `vfx` and `splash_on` in `thuds`; in Bramblewick one meets it on foot (P). It costs the card nothing where nobody is.
 - **Several movements at once** - `moves = "dance + wave on left arm at 0.5"` lays them on each other, for all of the body or a part of it, each as much as one says, and one goes softly
@@ -1196,6 +1223,12 @@ versions follow [Semantic Versioning](https://semver.org/).
   When a graphics card is lost on Windows and the program begins anew, `orbit run` goes on with it, and its port is free.
 
 ### Changed
+- **A battle by day costs the card less** - while the sun is up what has roots stands still for the shadows of fires, though the wind bends it, and one fire has its turn in each picture:
+  a fifth as many triangles. What `flesh` draws and a horse's harness are no longer drawn into the blocks light bounces between, trees have a fourth form far off, and
+  `without_small` in `detail` leaves out what is less than a pixel of a town.
+- **`orbit run --record` says which shader took the time** - each `make a look ready` has the shader's name in it, and `wait for a look` is when the program stood still for one.
+- **A large game begins sooner after it is built** - the first version that `orbit run` shows takes the parts that are built already as fast as can be, and builds in a hurry only the rest.
+  Figures of `extras` are read seven times faster: their pictures are no longer copied for each row.
 - **No Menu button over a game** - nothing of the engine lies over a game in play. Escape opens the menu, or Start on a pad. Whoever plays with
   fingers still has a small button.
 - **120 pictures a second where the screen shows them** - `render` gives up pixels, down to two thirds each way, for as many pictures as the screen shows, `aims` (120) at most.
@@ -1206,6 +1239,8 @@ versions follow [Semantic Versioning](https://semver.org/).
   making anything coarser, and `in_pieces` gives up on what hardly gets coarser, as loose stones, which took seconds.
 - **Pixels given up for nothing come back** - a picture that is late with the fewest pixels tries, now and then, whether finer ones cost anything. Before, one made
   coarse while a land was laid out could stay so.
+- **A game's tests in half the time** - `orbit test` leaves out what a game does not use of the orbs, as `orbit run` does, and is built to be made fast and not to run fast:
+  407 s is 189 s for Bramblewick, with the same tests.
 - **The grass of `terrace` costs less** - its blades are lit as those of a lawn and not as stone, and none lies there twice. It is most of what stands in the 3D template.
 - **Fuller pieces in `detail`** - no group of pieces ends in a nearly empty one, and the last few become one: a vase far away is 1 piece where it was 11.
 - **A fixed size is not dearer than the automatic one** - `fine: 1` or less asks for light in one pixel of four too; `fine: 2` still asks in all. A model in pieces may be a whole pixel off, before 0.6.
@@ -1357,6 +1392,13 @@ versions follow [Semantic Versioning](https://semver.org/).
 ### Fixed
 - **An even pace** - each picture has the same sum of light to reckon, also while one walks or the sun moves, and the sun's shadows of what stands still
   are no longer drawn anew every third second where nothing has changed.
+- **A value given by name is told by its own name** - `words("x", tone: [accent])` was read as the parameter that stands where `tone` was written, in a program where some name is
+  both a choice and a function.
+- **The button in the corner is gone while a page has the whole screen**, and a sign over a thing hangs right in a game with a picture of its own.
+- **A wood no longer has all its shadows drawn anew while one moves** - a list that `stays` is rooted whatever bends it, as wind and where one treads.
+  In Darkwood the sun's shadows were drawn in all four rings in every picture on horseback.
+- **A new key goes at once, everywhere** - an action that a game has in two modes, as to mount and to get off, changed in one of them only, so the menu showed the old key and
+  two actions had the same. Now it changes in all of them, and the settings menu says who got the old key, which key does two things, and why nothing was changed.
 - **Autumn trees and hilltops** - a red tree in the sun is red and no longer burnt out to white, a tree far away stands on its trunk, its leaves there
   are half as large for one who draws few trees leaf by leaf, and grass along the top of a hill is lit as the grass below it and not black.
 - **The editor goes on where it stopped** - a hand that moved and let go in the same picture, as where a picture takes long, or Escape in the middle of a pull stopped
@@ -1364,6 +1406,8 @@ versions follow [Semantic Versioning](https://semver.org/).
 - **What is changed can be taken back, whatever it is** - in Changes: a component that is new is one change and not one for each of its parts, and what a game has of
   its own is changed where the scene says it, as `spins` or `own.spins`, and not beside it, where nobody read it.
 - **The keys in the texts are the game's** - the free flight in the editor and in photo mode told of its own, and `[jump]` was left as it is written.
+- **A list of constants never stops a program** - `f([3])` could end in "the program reached for memory that is not its own" in a program made with `-O1`, as `orbit run` makes a
+  large game. Only a list on the heap is asked what it holds.
 - **Winter holds together** - a bare wood far off has trunks and twigs and not loose triangles, the sky is as grey as the snowfall under it, the sea freezes after
   the lakes and no waves go under ice, flowers lie under the snow, and feet leave prints in snow on stones.
 - **No dark bands before one who runs** - where the light from round about was not worked out yet the ground was nearly black, in bands and patches with steps.

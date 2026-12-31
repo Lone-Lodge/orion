@@ -53,7 +53,7 @@ def hoof(P, coronet, ahead, wide):
     x, y, z = (P - coronet).T
     y = P[:, 1]
     down = np.clip(1 - y / .105, 0, 1.05)
-    front, rear = .036 + .050 * down, -.052 - .008 * down
+    front, rear = .040 + .052 * down, -.058 - .010 * down
     c, r = (front + rear) / 2 + ahead, (front - rear) / 2
     w = wide * (.84 + .22 * down)
     zz = (z - c) / r
@@ -74,7 +74,7 @@ def far(P, horse, head):
     for n in ("hoof_l", "hoof_r", "hhoof_l", "hhoof_r"):
         c = horse.rest[horse.index[n]]
         k = near & (np.abs(P[:, 2] - c[2]) < .2) & (np.abs(P[:, 0] - c[0]) < .12)
-        e = hoof(P[k], c, .004, .062 if n[1] == "o" else .057)
+        e = hoof(P[k], c, .004, .071 if n[1] == "o" else .065)
         d[k] = np.maximum(np.minimum(d[k], e), -P[k, 1])
     k = (P[:, 2] > .98) & (P[:, 1] > 1.25)
     if head is not None:
@@ -163,8 +163,8 @@ def grid(horse, head, step=STEP):
     h = np.maximum(.02 - np.abs(d - e), 0) / .02
     d = np.minimum(d, e) - h ** 3 * .02 / 6
     # Fat and skin lie over it all: thick on the trunk, thin on the legs and the head.
-    thick = ndimage.gaussian_filter(d, .0085 / step)
-    thin = ndimage.gaussian_filter(d, .0035 / step)
+    thick = ndimage.gaussian_filter(d, .0135 / step)
+    thin = ndimage.gaussian_filter(d, .0045 / step)
     share = mix(0, 1, (y - .62) / .3) * mix(1, 0, (z + .55 * (y - 1.9) - 1.0) / .12)
     return low, thin * (1 - share) + thick * share
 
