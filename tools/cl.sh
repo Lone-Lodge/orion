@@ -112,11 +112,12 @@ undo() {
 }
 
 # news Add: the lines of what was added, the newest first, from the commits since the one that last wrote the changelog.
+# That dev was mended is news to nobody who uses it.
 news() {
     git log --format='%x01%s%n%b' "$(git log -1 --format=%H -- CHANGELOG.md)..HEAD" | awk -v kind="!$1" '
         function out() { if (title != "") print "- **" title "**" (said != "" ? " - " said : "") " (" number ")"; title = said = "" }
-        /^\001/ { out(); sub(/^\001/, ""); if ($1 == kind && $2 ~ /^CL-[0-9]+$/) { number = $2; title = $0; sub(/^[^ ]+ [^ ]+ /, "", title) }; next }
-        /^- / && title != "" { said = said (said != "" ? ". " : "") substr($0, 3) }
+        /^\001/ { out(); sub(/^\001/, ""); if ($1 == kind && $2 ~ /^CL-[0-9]+$/ && $3 " " $4 !~ /^Mend dev/) { number = $2; title = $0; sub(/^[^ ]+ [^ ]+ /, "", title) }; next }
+        /^- / && title != "" { sub(/\.$/, ""); said = said (said != "" ? ". " : "") substr($0, 3) }
         END { out() }'
 }
 

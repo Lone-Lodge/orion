@@ -53,7 +53,7 @@ git reset -q --hard
 
 # What is in since the changelog was last written is told by the commits.
 in_it() { git commit -q --allow-empty -m "$1"; }
-in_it $'!Add CL-8 Climbing ivy\n\n- It climbs\n- Walls & roofs hold it\n\n#Build'; in_it $'!Del CL-9 Old examples'; in_it "Take dev in"
+in_it $'!Add CL-8 Climbing ivy\n\n- It climbs.\n- Walls & roofs hold it\n\n#Build'; in_it $'!Del CL-9 Old examples'; in_it '!Update CL-11 Mend dev: ask less'; in_it "Take dev in"
 is "patch" "0.1.0 -> 0.1.1" "$(bash tools/cl.sh version patch | cut -d. -f1-5)"; git checkout -q Orbit.toml CHANGELOG.md
 is "major" "0.1.0 -> 1.0.0" "$(bash tools/cl.sh version major | cut -d. -f1-5)"; git checkout -q Orbit.toml CHANGELOG.md
 is "minor" "0.1.0 -> 0.2.0" "$(bash tools/cl.sh version minor | cut -d. -f1-5)"
