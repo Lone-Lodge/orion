@@ -165,6 +165,25 @@ case "$(uname -s)" in
         fi ;;
 esac
 
+# ----- A program that runs holds its file, so `run` ends it. One of the same name in another folder is left alone -----
+for folder in here there; do
+    mkdir -p "$work/$folder/src"
+    printf '[package]\nname = "twin"\n' > "$work/$folder/Orbit.toml"
+    printf 'define main() -> number:\n    print_line("up")\n    loop i in 0 until 600:\n        if file_read("stays") is not "": sleep_ms(100)\n    0\n' > "$work/$folder/src/main.or"
+    does "$folder" "up" run
+done
+echo yes > "$work/there/stays"
+(cd "$work/there" && exec ./build/twin_cli.exe > /dev/null) &
+twin=$!
+sleep 1
+does here "up" run
+kill -0 "$twin" 2>/dev/null || { echo "  FAIL orbit run: ended a program in another folder"; bad=1; }
+# Its own is ended: what goes on now is the new one, and that is let out when the file goes.
+(cd "$work/there" && exec "$ORBIT" run > /dev/null 2>&1 < /dev/null) &
+mine=$!
+wait "$twin"; [ $? -ne 0 ] || { echo "  FAIL orbit run: its own program went on to its end"; bad=1; }
+rm -f "$work/there/stays"; wait "$mine"
+
 # ----- The release readiness list, from the orb `release` (no project needed) -----
 does bare "Release readiness" check --release
 does bare "Crash reports are kept" check --release

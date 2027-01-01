@@ -516,6 +516,79 @@ long long file_turn_over(long long turn) {
     return 0;
 }
 
+/* End the programs that were started from the file at `path`, and no other of the same name:
+ * the same game in another folder may be somebody's, who plays it. How many they were. */
+#ifdef _WIN32
+#include <tlhelp32.h>
+long long end_programs_at(const char *path) {
+    char full[4096], at[4096];
+    long long ended = 0;
+    DWORD n = GetFullPathNameA(path, sizeof(full), full, NULL);
+    if (n == 0 || n >= sizeof(full)) return 0;
+    HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (all == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32 one;
+    one.dwSize = sizeof(one);
+    const char *name = strrchr(full, '\\');
+    name = name ? name + 1 : full;
+    for (BOOL more = Process32First(all, &one); more; more = Process32Next(all, &one)) {
+        if (_stricmp(one.szExeFile, name) != 0 || one.th32ProcessID == GetCurrentProcessId()) continue;
+        HANDLE p = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, one.th32ProcessID);
+        if (!p) continue;
+        DWORD size = sizeof(at);
+        if (QueryFullProcessImageNameA(p, 0, at, &size) && _stricmp(at, full) == 0 && TerminateProcess(p, 1)) {
+            /* The file is free first when the program has gone. */
+            WaitForSingleObject(p, 3000);
+            ended++;
+        }
+        CloseHandle(p);
+    }
+    CloseHandle(all);
+    return ended;
+}
+#else
+#include <signal.h>
+#include <limits.h>
+#ifdef __APPLE__
+#include <libproc.h>
+#else
+#include <dirent.h>
+#endif
+static int runs_from(long pid, const char *full) {
+    char at[4096];
+#ifdef __APPLE__
+    int n = proc_pidpath((int)pid, at, sizeof(at));
+#else
+    char link[64];
+    snprintf(link, sizeof(link), "/proc/%ld/exe", pid);
+    long n = (long)readlink(link, at, sizeof(at) - 1);
+#endif
+    if (n <= 0) return 0;
+    at[n] = 0;
+    return strcmp(at, full) == 0;
+}
+long long end_programs_at(const char *path) {
+    char full[PATH_MAX];
+    long long ended = 0;
+    if (!realpath(path, full)) return 0;
+#ifdef __APPLE__
+    static int pids[16384];
+    int count = proc_listallpids(pids, sizeof(pids));
+    for (int i = 0; i < count; i++)
+        if (pids[i] != getpid() && runs_from(pids[i], full) && kill(pids[i], SIGTERM) == 0) ended++;
+#else
+    DIR *all = opendir("/proc");
+    if (!all) return 0;
+    for (struct dirent *e; (e = readdir(all)) != NULL;) {
+        long pid = strtol(e->d_name, NULL, 10);
+        if (pid > 0 && pid != (long)getpid() && runs_from(pid, full) && kill((pid_t)pid, SIGTERM) == 0) ended++;
+    }
+    closedir(all);
+#endif
+    return ended;
+}
+#endif
+
 /* Byte-for-byte file copy (binary-safe). 0 on success. */
 long long fs_copy_file(const char *from, const char *to) {
     FILE *in = fopen(from, "rb");
