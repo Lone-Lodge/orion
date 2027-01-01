@@ -784,40 +784,54 @@ define crags_stood() -> list of Crag:
         out = append(out, Crag{at: p, size: size, turn: dice(n, 12, 6) * 6.28})
     out
 
-# Thin beds that stick out by turns, and where a piece has come off.
-define chipped(on: Vec3, kind: number) -> f32:
-    thin = on.y * 17 + on.x * 4 + 2.5 * noise(vec3(on.x * 3 + kind, 7, on.z * 3))
-    n = floor(thin)
-    block = noise(vec3(on.x * 7 + n * 3.7, n * 5.3, on.z * 7 + kind * 3))
-    0.02 * (dice(to_whole(n) + 40, kind, 24) - 0.5) + 0.045 * eased(0.44, 0.54, block) * eased(0, 0.25, thin - n)
+# How far out along `way` a block of a rock reaches. It lies in the beds and joints that the whole rock splits along, and holds its middle.
+define out_of_block(along: f32, up: f32, across: f32, k: number, kind: number) -> f32:
+    # One in the middle that is broad, and the others long one way and short the two others.
+    long = k % 3
+    x = (if long is 0 then 0.78 else 0.42) + 0.3 * dice(k, kind, 31)
+    z = (if long is 1 then 0.78 else 0.4) + 0.3 * dice(k, kind, 32)
+    y = (if long is 2 then 0.72 else 0.3) + 0.24 * dice(k, kind, 33)
+    min(x * (0.75 + 0.5 * dice(k, kind, if along > 0 then 34 else 35)) / max(abs(along), 0.001), min(y / max(abs(up), 0.001), z * (0.75 + 0.5 * dice(k, kind, if across > 0 then 36 else 37)) / max(abs(across), 0.001)))
 
-# One a metre high, with flat sides and edges as where frost has split it, and steeper on one side than on the other.
+# How far a piece of it has come off, or sits out: each piece as a whole, so that there is an edge where it ends.
+define chipped(along: f32, up: f32, across: f32, kind: number) -> f32:
+    large = dice(to_whole(floor(along * 2.9 + 0.3 * up)) + 20, to_whole(floor(up * 4.3)) * 31 + to_whole(floor(across * 2.9 - 0.2 * up)) + 200, 41 + kind)
+    small = dice(to_whole(floor(along * 6.7 + 0.5 * up)) + 40, to_whole(floor(up * 11 + 0.8 * along)) * 53 + to_whole(floor(across * 6.7)) + 900, 51 + kind)
+    0.16 * (large - 0.5) + 0.07 * (small - 0.5)
+
+# One a metre high. It is blocks along beds that lean and the joints across them, with sharp edges and steps as where frost has split it,
+# and a few slanting breaks through them all.
 define crag_mesh(kind: number) -> Mesh:
     round = 128
     up = 60
-    # The planes it is cut along: which way each looks, and how far out it lies.
-    cuts = loop n in 0 until 30:
-        a = (n * 0.618034 + 0.05 * dice(n, kind, 21)) * 6.2831853
-        y = -0.15 + 1.1 * dice(n, kind, 22)
+    # The ways it splits: the beds lean, and the joints stand across them.
+    bed = norm(vec3(0.34 - 0.5 * dice(kind, 3, 27), 1, 0.3 * (dice(kind, 4, 27) - 0.2)))
+    along = norm(sub(vec3(1, 0, 0.35), scale(bed, bed.x + 0.35 * bed.z)))
+    across = cross(along, bed)
+    # The planes that it is broken along: which way each looks, and how far out it lies.
+    cuts = loop n in 0 until 9:
+        a = (n * 0.618034 + 0.1 * dice(n, kind, 21)) * 6.2831853
+        y = 0.1 + 0.75 * dice(n, kind, 22)
         flat = sqrt(max(1 - y * y, 0))
-        collect vec4(cos(a) * flat, y, sin(a) * flat, 0.66 + 0.4 * dice(n, kind, 23))
+        collect vec4(cos(a) * flat, y, sin(a) * flat, 0.74 + 0.3 * dice(n, kind, 23))
     edit m = new_mesh()
     loop j in 0 to up:
         loop i in 0 until round:
             a = i / round * 6.2831853
             lift = -0.45 + 2.0 * j / up
             way = vec3(cos(a) * cos(lift), sin(lift), sin(a) * cos(lift))
-            edit far: f32 = 1.15
+            wa = dot(way, along)
+            wu = dot(way, bed)
+            wc = dot(way, across)
+            edit far: f32 = 0
+            loop k in 0 until 7: far = max(far, out_of_block(wa, wu, wc, k, kind))
+            far = min(far, 1.15)
             loop c in cuts:
                 toward = way.x * c.x + way.y * c.y + way.z * c.z
                 if toward > 0.05: far = min(far, c.w / toward)
-            on = vec3(way.x * far * 0.92, way.y * far * 1.12, way.z * far * (if way.z > 0 then 0.98 else 0.74))
-            # Beds that stick out, and notches in them.
-            # They lean and run out into each other: level ones all the way round would look like plates in a pile.
-            shelf = on.y * 3.7 + on.x * 1.9 + on.z * 0.8 + noise(vec3(on.x * 1.6 + kind * 9, on.y * 1.3, on.z * 1.6)) * 3.2
-            juts = 0.15 * eased(0.3, 0.62, noise(vec3(on.x * 2.1 + kind * 7, on.y * 1.7 + 5, on.z * 2.1)))
-            by = 1 + juts * eased(0, 0.35, shelf - floor(shelf)) * eased(1, 0.86, shelf - floor(shelf)) - 0.22 * eased(0.56, 0.7, noise(vec3(on.x * 3.3 + kind * 5, on.y * 2.2, on.z * 3.3))) + chipped(on, kind)
-            m.corners = append(m.corners, Corner{at: vec3(on.x * by, on.y, on.z * by), facing: vec3(0, 1, 0), on: vec2(0.5, 1)})
+            on = scale(way, far)
+            by = far * (1 + chipped(wa * far, wu * far, wc * far, kind) + 0.05 * (noise(vec3(on.x * 2.3 + kind * 7, on.y * 2.3, on.z * 2.3)) - 0.5))
+            m.corners = append(m.corners, Corner{at: vec3(way.x * by * 0.98, way.y * by * 1.12, way.z * by * (if way.z > 0 then 0.98 else 0.8)), facing: vec3(0, 1, 0), on: vec2(0.5, 1)})
     loop j in 0 until up:
         loop i in 0 until round:
             a = j * round + i
@@ -826,6 +840,18 @@ define crag_mesh(kind: number) -> Mesh:
     sums = sides_of(m)
     m.corners = loop i, c in m.corners: collect Corner{..c, facing: norm(sums[i])}
     m
+
+# What one walks into is a round pillar as wide as 0.82 of its size: the rock that one sees is no wider and no narrower than that by much.
+define test_crags_are_as_wide_as_what_one_walks_into():
+    loop kind in 0 until crag_kinds:
+        edit sum: f32 = 0
+        edit many = 0
+        loop c in crag_mesh(kind).corners where c.at.y > 0 and c.at.y < 0.4:
+            wide = sqrt(c.at.x * c.at.x + c.at.z * c.at.z)
+            require wide < 1.3
+            sum += wide
+            many += 1
+        require abs(sum / many - 0.82) < 0.14
 
 # Where low bushes stand on the slopes, for `bushes_afar` of `oldwood` to draw where the real plants end.
 public define shrub_places() -> list of Copy:
