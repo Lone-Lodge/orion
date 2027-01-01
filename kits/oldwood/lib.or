@@ -402,6 +402,29 @@ define in_its_colour(light: Vec3, colour: Vec3, much: f32) -> Vec3:
     most = max(max(colour.x, colour.y), max(colour.z, 0.0001))
     times(light, scale(mix(even, scale(colour, 1 / most), much), 1 - 0.6 * much))
 
+# The air in a wood takes what is far off and gives blue for it, so that row stands behind row, and cream where one looks towards
+# the sun. It lies low, and never hides all of a tree.
+define in_wood_air(light: Vec3, place: Vec3, air: Air) -> Vec4:
+    way = sub(place, air.eye)
+    away = magnitude(way)
+    toward = pow(max(dot(way, air.sun), 0) / max(away, 0.1), 6)
+    blue = add(times(air.above, vec3(0.5, 0.92, 0.98)), scale(air.sunlight, 0.01 + 0.09 * toward))
+    finished(mix(light, blue, air_gone(way, away)), place, air)
+
+define air_gone(way: Vec3, away: f32) -> f32: air_takes / (1 + max(way.y, 0) / 45) * (1 - exp(0 - max(away - 14, 0) / air_deep))
+
+# The most of a tree the air takes, and how many metres it takes to get there.
+air_takes = 0.66
+air_deep = 120.0
+
+# What a leaf's wax throws back: the sun where it stands right for it, and a little of the sky where the leaf is seen from the
+# side. How much light gets to the leaf is read out of what it already has, so it is dull in the shade.
+define off_its_wax(facing: Vec3, back: Vec3, light: Vec3, colour: Vec3, air: Air) -> Vec3:
+    gets = vec3(light.x / max(colour.x, 0.01), light.y / max(colour.y, 0.01), light.z / max(colour.z, 0.01))
+    half = max(dot(facing, norm(add(back, air.sun))), 0)
+    edge = pow(1 - clamp(dot(facing, back), 0, 1), 4)
+    times(mix(even, scale(colour, 1 / max(colour.y, 0.01)), 0.45), scale(gets, 0.035 * pow(half, 14) + 0.007 * edge))
+
 # A sheet of moss at a place in the world, from above and from the sides, each as much as the thing faces that way.
 define mossy(place: Vec3, facing: Vec3, sheets: Layers) -> Vec4:
     parts = vec3(pow(abs(facing.x), 4), pow(abs(facing.y), 4), pow(abs(facing.z), 4))
@@ -472,10 +495,10 @@ define paint_wood(s: Surface, air: Air, blown: Blown, tints: Layers, bumps: Laye
     if sheet is moss_sheet:
         skin = cushion_skin(s, air, blown.snow, tints, bumps)
         # It is as dull as cloth: the white light that other skins throw back would make it grey.
-        return finished(in_its_colour(lit(skin, s, air, lamps, near_shade, far_shade, lamp_shade, open), skin.colour, 0.35), s.place, air)
+        return in_wood_air(in_its_colour(lit(skin, s, air, lamps, near_shade, far_shade, lamp_shade, open), skin.colour, 0.35), s.place, air)
     if sheet is mat_sheet:
         skin = mat_skin(s, air)
-        return finished(in_its_colour(lit_leaf(skin, s, through_leaf(s.place, skin.colour, air), air, lamps, near_shade, far_shade, lamp_shade, open), skin.colour, 0.5), s.place, air)
+        return in_wood_air(in_its_colour(lit_leaf(skin, s, through_leaf(s.place, skin.colour, air), air, lamps, near_shade, far_shade, lamp_shade, open), skin.colour, 0.5), s.place, air)
     needle = s.on.y >= 4
     leaf = s.on.y >= 2
     on = vec2(s.on.x - floor(s.on.x), s.on.y - (if needle then 4 else if leaf then 2 else 0))
@@ -501,7 +524,10 @@ define paint_wood(s: Surface, air: Air, blown: Blown, tints: Layers, bumps: Laye
             ly = b.y * 2 - 1
             facing = norm(add(facing, add(scale(norm(along), lx * 1.2), scale(norm(up), 0 - ly * 1.2))))
     # All the leaves of a low plant are lit much as one soft cushion: each by itself they would be a spray of light and dark dots.
-    if leaf and not needle: facing = norm(add(scale(facing, 0.5), norm(vec3(s.own.x * 0.9, 1, s.own.z * 0.9))))
+    # Close by one sees them one by one, and there each has more of its own light.
+    by_itself = facing
+    close = soft(26, 7, distance(s.place, air.eye))
+    if leaf and not needle: facing = norm(add(scale(facing, 0.5 + 0.6 * close), norm(vec3(s.own.x * 0.9, 1, s.own.z * 0.9))))
     # The colour of a copy is for its leaves. Bark and stone only get lighter or darker.
     edit colour = if leaf then times(vec3(tint.x, tint.y, tint.z), s.paint) else scale(vec3(tint.x, tint.y, tint.z), 0.7 + 0.6 * s.paint.y)
     # Not all leaves of a bush turn at the same time.
@@ -549,7 +575,9 @@ define paint_wood(s: Surface, air: Air, blown: Blown, tints: Layers, bumps: Laye
     k = Skin{colour: colour, facing: facing, rough: rough, metal: 0, glow: 0}
     through = if leaf then scale(through_leaf(s.place, colour, air), if needle then 0.22 else 0.56) else vec3(0, 0, 0)
     light = lit_leaf(k, s, through, air, lamps, near_shade, far_shade, lamp_shade, open)
-    finished(if leaf then in_its_colour(light, colour, if needle then 0.8 else 0.72) else light, s.place, air)
+    if not leaf: return in_wood_air(light, s.place, air)
+    own = in_its_colour(light, colour, if needle then 0.8 else 0.72)
+    in_wood_air(if close > 0 then add(own, scale(off_its_wax(by_itself, back, light, colour, air), close * (if needle then 0.4 else 1))) else own, s.place, air)
 
 # The floor of the wood: photographed needles and moss, earth where people go, and old snow that lies in drifts with a height of its own.
 # `on.x` of a corner is how trodden it is there, and `on.y` how much of a roof is over it.
@@ -635,7 +663,7 @@ define paint_ground(s: Surface, air: Air, blown: Blown, tints: Layers, bumps: La
             facing = norm(mix(facing, sub(sides, add(scale(down_hill, 0.95 + 2.3 * thin), add(scale(vec3(b.x, 0, b.z), 0.12), add(scale(vec3(c.x, 0, c.z), 0.26), scale(vec3(grains.x, 0, grains.z), 0.17 * grainy))))), lies))
             rough = rough + (0.72 - rough) * lies
     k = Skin{colour: colour, facing: facing, rough: rough, metal: 0, glow: 0}
-    finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), p, air)
+    in_wood_air(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), p, air)
 
 # --- What there is ---
 
@@ -1125,7 +1153,7 @@ define paint_far_fir(s: Surface, air: Air, lamps: list of Lamp, near_shade: Pict
     # The air over a valley is blue, and thickest low down: a wood far off is dark blue before it is pale.
     away = distance(s.place, air.eye)
     blue = add(times(air.above, vec3(0.5, 0.86, 0.96)), scale(air.sunlight, 0.007))
-    finished(mix(blue, if bark then light else in_its_colour(light, green, 0.7), exp(0 - max(away - 80, 0) / 850)), s.place, air)
+    in_wood_air(mix(blue, if bark then light else in_its_colour(light, green, 0.7), exp(0 - max(away - 80, 0) / 850)), s.place, air)
 
 # Firs that stand at `places`, 17 metres high where the size is 1. The colour of a copy makes it lighter or darker.
 # no example: needs a graphics card - proven by games/darkwood
@@ -1357,7 +1385,7 @@ define paint_crag(s: Surface, air: Air, blown: Blown, tints: Layers, bumps: Laye
     # And how little of the sky gets there: only what comes in at the mouths, and none of it from above.
     let_in = 1 - inside * (1 - (0.4 + 0.6 * pow(abs(s.on.x * 2 - 1), 3)) * (1 - 0.65 * clamp(facing.y + 0.2, 0, 1)))
     light = scale(lit(Skin{colour: colour, facing: facing, rough: rough, metal: 0, glow: 0}, s, air, lamps, near_shade, far_shade, lamp_shade, open), let_in)
-    finished(add(light, scale(times(colour, air.horizon), thrown_in)), p, air)
+    in_wood_air(add(light, scale(times(colour, air.horizon), thrown_in)), p, air)
 
 # Hewn stone that has stood in the wood for hundreds of years: grey, dark where rain runs down, with lichen, moss on what faces up and in its
 # corners, and snow where it is open to the sky. `on.x` of its corners says how open it is there, from 0 to 1.
@@ -1398,7 +1426,7 @@ define paint_ice(s: Surface, air: Air, blown: Blown, lamps: list of Lamp, near_s
         facing = norm(mix(facing, sub(sides, slope), lies))
         rough = rough + (0.72 - rough) * lies
     k = Skin{colour: colour, facing: facing, rough: rough, metal: 0, glow: 0}
-    finished(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), p, air)
+    in_wood_air(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), p, air)
 
 define paint_hewn(s: Surface, air: Air, blown: Blown, tints: Layers, bumps: Layers, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
     p = s.place
@@ -1441,7 +1469,7 @@ define paint_hewn(s: Surface, air: Air, blown: Blown, tints: Layers, bumps: Laye
         rough = rough + (0.8 - rough) * lies
     # In its corners and folds little of the sky gets in.
     light = lit(Skin{colour: colour, facing: facing, rough: rough, metal: 0, glow: 0}, s, air, lamps, near_shade, far_shade, lamp_shade, open)
-    finished(scale(light, 0.35 + 0.65 * soft(0.05, 0.75, free)), p, air)
+    in_wood_air(scale(light, 0.35 + 0.65 * soft(0.05, 0.75, free)), p, air)
 
 even = Vec3{x: 1, y: 1, z: 1}
 
@@ -1475,6 +1503,15 @@ define test_crowns_far_off_are_coarser_and_as_dense():
         now = pieces_for(loose, vec3(away, 2, 0), 0.0012)
         if away > 50: require length(now) < length(before) * 0.75
         require spread(loose, now) > spread(d, before) * 0.87
+
+# Row behind row: a dark tree has more air before it the farther off it stands, and never all gone.
+define test_the_air_makes_a_row_behind_bluer_than_the_one_before():
+    edit before: f32 = 0
+    loop away in [20.0, 50.0, 100.0, 200.0]:
+        gone = air_gone(vec3(0, 0, away), away)
+        require gone > before and gone < 0.7
+        before = gone
+    require air_gone(vec3(0, 0, 8), 8) is 0
 
 # Where a tree or a plant gets its coarse form it is the same leaves as before, at every level, or one sees it leap.
 define test_nobody_sees_when_the_coarse_form_comes():
