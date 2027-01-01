@@ -10,6 +10,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export ROOT WORK="$ROOT/dist/.whole_test${SLICE:+_${SLICE%/*}}"
 rm -rf "$WORK"; mkdir -p "$WORK"
+# A test that leads somebody through a whole game takes 12 s by itself, and over a minute where much else is tested beside it.
+export ORION_TEST_QUIET="${ORION_TEST_QUIET:-240}"
 games="tests/whole/yard tests/whole/hill tests/whole/course tests/whole/wood tests/whole/room examples/ten_coins examples/greenhouse examples/showcase templates/3d tests/whole/given"
 
 try() {
