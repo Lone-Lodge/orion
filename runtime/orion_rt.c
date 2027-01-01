@@ -1060,7 +1060,8 @@ long long text_is_number(const char *s) {
 
 static void not_a_number(const char *s, const char *what, const char *where) {
     trap_enter();
-    STOP_SAY(stdout, "orion: \"%s\" is not %s%s%s\n", s, what, *where ? " at " : "", where);
+    STOP_SAY(stdout, "orion: \"%s\" is not %s%s%s%s\n", s, what, *where ? " at " : "", where,
+             strcmp(what, "a number") ? "" : "\n  ask `is_number(..)` first, when the text may be something else");
     orion_trail_note_trap();
     exit(70);
 }
@@ -1303,6 +1304,25 @@ __attribute__((weak)) const char *orion_file_read(const char *path) {
     buf[got] = 0;
     if ((long long)got != size) ((long long *)buf)[-1] = (long long)got;
     return buf;
+}
+/* Why `orion_file_read` gives "": "" itself when the file is there and has nothing in it. */
+const char *file_why(const char *path) {
+    const char *why = "there is no file `%s`";
+    FILE *fp = file_to_read(path);
+#if !defined(__wasm__)
+    struct stat is;
+    if (stat(path, &is) == 0) why = (is.st_mode & S_IFMT) == S_IFDIR ? "`%s` is a folder, and not a file" : fp ? NULL : "`%s` is there, and may not be read";
+    else if (fp) why = NULL;
+#else
+    if (fp) why = NULL;
+#endif
+    if (fp) fclose(fp);
+    if (!why) return orion_text_empty();
+    size_t most = strlen(why) + (size_t)orion_tlen_c(path) + 1;
+    char *said = orion_text_alloc((long long)most);
+    int got = snprintf(said, most, why, path);
+    ((long long *)said)[-1] = got < 0 ? 0 : got;
+    return said;
 }
 /* `host_lines_from` for file after file, all read to the same place. */
 const char *host_lines_of(const char *path, const char *heads) {

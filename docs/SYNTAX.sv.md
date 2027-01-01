@@ -281,8 +281,17 @@ Fel är data. Inga exceptions, inget try/catch, inga dolda hopp.
 - Ett namn eller en parameter som aldrig läses. Heter det `_något` är det meningen.
 - En rad som bara är ett värde: `x is 5` där `x = 5` var tänkt.
 
+- En fil som inte går att läsa. `read_file(p)` svarar `ok(texten)` eller `error(varför)`, och
+  `read_file(p) or ""` säger att det inte spelar någon roll. `write_file(p, s)` svarar 1 när allt skrevs och 0 annars.
+
 Ett stopp när programmet kör (index utanför, nyckel som saknas, delat med noll, tal som inte
-ryms) säger fil, rad och kolumn.
+ryms) säger fil, rad och kolumn. Det gäller `/`, `//` och `%` på varje `number`. Bara `f32` delar som grafikkortet
+gör, så att `1 / 0` är oändligt där. `sqrt` av ett tal under noll och `ln(0)` vägras när talet går att se vid bygget;
+räknas det fram ger de `nan` och `-inf`, för en avrundning strax under noll ska inte stoppa ett spel. `clamp(x, lo, hi)`
+kräver `lo <= hi`.
+
+`part(xs, from, to)` är förlåtande med flit: det som ligger utanför är inte med, så att `part(xs, 1, length(xs))` går bra
+på en tom lista. Gränser som är utskrivna och bakvända vägras.
 
 **Är stoppet säkert vägras programmet redan när det byggs.** Kompilatorn följer det som koden
 själv säger, i en lista som står utskriven, ett `if`, en loops gränser och ett `require`:
@@ -491,7 +500,7 @@ Orben `data` läser också en typ åt andra hållet: `fields_of(monster)` ger na
 `change_at(edit game, "monsters[3].hp", "40")` ändrar ett av dem. Kompilatorn skriver vägen in i de typer som någon
 frågar om, och inget för de andra.
 
-`text as result T` läser också JSON: `choose file_read("save.json") as result Save:`, och `write_json(värde)` skriver
+`text as result T` läser också JSON: `choose (read_file("save.json") or "") as result Save:`, och `write_json(värde)` skriver
 vilket värde som helst så. Ett objekt får säga mer än typen frågar efter, `null` är `none` och `"red"` är valet `red`.
 
 `text as result T` läser både text och det som `pack(värde)` ger. En fil kan ha mallar och saker

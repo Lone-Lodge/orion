@@ -63,7 +63,7 @@ os = "*"
 EOF
 cat > "$SOLO/proj/src/main.or" <<'EOF'
 define main():
-    print(if length(read_file("Orbit.toml")) > 0 then "stdlib-reached" else "no")
+    print(if length(read_file("Orbit.toml") or "") > 0 then "stdlib-reached" else "no")
 EOF
 
 out="$( cd "$SOLO/proj" && "$ORBIT" run src/main.or 2>&1 )" || true

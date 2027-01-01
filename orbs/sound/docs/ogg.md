@@ -4,7 +4,7 @@ The sound in the bytes of an `.ogg` file (Vorbis), which takes a tenth of what a
 It is unpacked a little at a time, so a song never has to lie unpacked in memory.
 
 ```orion
-choose read_ogg(file_read("song.ogg")):
+choose read_ogg(read_file("song.ogg") or ""):
     error(why) then ...
     ok(song) then:
         edit u = unpacking(song)

@@ -34,7 +34,7 @@ cat > src/main.or <<'END'
 define begin(_s: Screen) -> number: 0
 define frame(it: number, _s: Screen) -> number: it + 1
 define main():
-    if has(arguments, "say"): print_line(read_file("levels/deep/one.txt"))
+    if has(arguments, "say"): print_line(read_file("levels/deep/one.txt") or "")
     else: show("Boat", 320, 200, begin, frame)
 END
 # The web needs wasm-ld and a clang that knows wasm32, as wasm_conformance does.
