@@ -939,6 +939,8 @@ define block_to_ir(fn_value: IRFn, scope: Scope, node: table, room: text) -> Con
                 # Nothing but the name says what a bare `function` answers.
                 if er.id >= 0 and got_ir is "i64" and is_ptr_ir_type(ann_ir) and current_fn.instructions[er.id].op is "closure_call":
                     current_fn = retype_slot(current_fn, er.id, ann_ir)
+                if dtcn is "i64" and is_real_ir(got_ir):
+                    compile_error("orion: ERROR at {otir_where(dfv_line(stmt), dfv_col(stmt))} - `{name}` is a whole number, `i64`, and this one may have a fraction; round it, or read a text as one, `t as i64`")
                 if not is_signed_fn(ann_ir) and not is_signed_fn(got_ir) and value_clashes(current_fn, er.id, ann_ir, not slot_has(otir_k1("gen", current_fn.name))):
                     compile_error("orion: ERROR at {otir_where(dfv_line(stmt), dfv_col(stmt))} - `{name}` is declared `{friendly_beside(ann_ir, got_ir)}` but is given `{friendly_beside(got_ir, ann_ir)}`{made_into(got_ir, ann_ir, get_map(stmt, "value"))}")
                 if has(dtchk, "asks"):
@@ -1364,6 +1366,49 @@ define strip_edge_to_ir(fn_value: IRFn, scope: Scope, name: text) -> PushResult:
     PushResult{function: edge.function, id: edge.id}
 
 # `for var in low until high:` - emit alloca + classic header/body/end blocks.
+# ---- A loop whose turns are not whole, `0 until 1 by 0.25` ----
+#
+# The turns are counted, so that no error grows along the way. What is less than a ten-thousandth of a step from a
+# turn is that turn: 0.3 / 0.1 is a little less than 3.
+
+define fraction_count(from: table, by: table, upto: table, is_until: truth, at: table) -> table:
+    line = dfv_line(at)
+    col = dfv_col(at)
+    near = {"kind": "Float", "value": "0.0001", "line": line, "col": col}
+    one = {"kind": "Int", "value": "1", "line": line, "col": col}
+    way = {"kind": "Binary", "op": "-", "left": upto, "right": from, "line": line, "col": col}
+    steps = {"kind": "Binary", "op": "/", "left": way, "right": by, "line": line, "col": col}
+    off = {"kind": "Binary", "op": if is_until then "-" else "+", "left": steps, "right": near, "line": line, "col": col}
+    whole = {"kind": "Call", "callee": if is_until then "ceil" else "floor", "args": [off], "line": line, "col": col}
+    if is_until then whole else {"kind": "Binary", "op": "+", "left": whole, "right": one, "line": line, "col": col}
+
+# How many turns there are when `counted`, which `by` has made, goes by fractions; empty when all is whole.
+define fraction_steps(fn_value: IRFn, scope: Scope, counted: table) -> table:
+    nothing: table = {}
+    divided = get_map(counted, "left")
+    way = get_map(divided, "left")
+    is_until = get(get_map(way, "left"), "kind") is "Binary"
+    from_to = if is_until then get_map(way, "left") else way
+    edit any_real = false
+    loop part_node in [get_map(from_to, "right"), get_map(from_to, "left"), get_map(divided, "right")]:
+        if is_real_ir(get_value_type(fn_value, scope_lookup(scope, get(part_node, "name")))): any_real = true
+    if any_real then fraction_count(get_map(from_to, "right"), get_map(divided, "right"), get_map(from_to, "left"), is_until, counted) else nothing
+
+# `loop x in 0.25 until 2`: a step of one, from a number with a fraction.
+define fraction_loop_to_ir(from_r: ConvResult, node: table) -> ConvResult:
+    line = dfv_line(node)
+    col = dfv_col(node)
+    from = {"kind": "Ident", "name": "__from_{from_r.id}", "line": line, "col": col}
+    turn = {"kind": "Ident", "name": "__turn_{from_r.id}", "line": line, "col": col}
+    one = {"kind": "Int", "value": "1", "line": line, "col": col}
+    is_until = not (has(node, "inclusive") and get_int(node, "inclusive") is 1)
+    here = {"kind": "LetOrAssign", "name": get(node, "var"), "value": {"kind": "Binary", "op": "+", "left": from, "right": turn, "line": line, "col": col}, "line": line, "col": col}
+    body = get_map(node, "body")
+    counted = set(set(set(node, "var", get(turn, "name")), "low", {"kind": "Int", "value": "0", "line": line, "col": col}), "inclusive", 0)
+    whole = set(set(counted, "high", fraction_count(from, one, get_map(node, "high"), is_until, node)), "body", set(body, "stmts", [here] + get_list(body, "stmts")))
+    done = ast_for_range_to_ir(from_r.function, scope_bind(from_r.scope, get(from, "name"), from_r.id), whole)
+    ConvResult{..done, scope: from_r.scope}
+
 define ast_for_range_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     var_name = get(node, "var")
     is_strip = has(node, "strip")
@@ -1377,8 +1422,14 @@ define ast_for_range_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvRes
     step_lbl = "for_{n}_step"
     end_lbl = "for_{n}_end"
 
-    low_r = demote_number_index(ast_expr_to_ir(fn_value, scope, low_node), node)
-    high_r = demote_number_index(ast_expr_to_ir(low_r.function, low_r.scope, high_node), node)
+    from_r = ast_expr_to_ir(fn_value, scope, low_node)
+    if is_real_ir(get_value_type(from_r.function, from_r.id)) and not is_strip: return fraction_loop_to_ir(from_r, node)
+    low_r = demote_number_index(from_r, node)
+    edit upto_node = high_node
+    if has(high_node, "steps"):
+        counted = fraction_steps(low_r.function, low_r.scope, high_node)
+        if length(counted) > 0: upto_node = counted
+    high_r = demote_number_index(ast_expr_to_ir(low_r.function, low_r.scope, upto_node), node)
     pr_alloca = ir_fn_push(high_r.function, ir_alloca("i64"))
     counter_ptr_id = pr_alloca.id
     pr_init_store = ir_fn_push(pr_alloca.function, ir_store(counter_ptr_id, low_r.id))
@@ -1427,7 +1478,7 @@ define ast_int_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     pr = ir_fn_push(fn_value, ir_iconst_typed(parse_int(value_text), if has(node, "truth") then "truth" else "i64"))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
-# True if literal value v fits sized integer type NAME. i64/u64/int and floats always "fit" here.
+# True if literal value v fits sized integer type NAME. i64/int and floats always "fit" here.
 # A literal that does not fit its sized type is a mistake; `as` is the
 # deliberate wrap.
 define refuse_misfit(node: table, t: text):
@@ -2439,7 +2490,7 @@ define packed_width(t: text) -> number:
     if t is "i16": return 0 - 2
     if t is "u32" or t is "f32": return 4
     if t is "i32": return 0 - 4
-    if t is "i64" or t is "u64" or t is "f64" then 8 else 0
+    if t is "i64" or t is "f64" then 8 else 0
 
 # What an item holds, a letter for each number in it, where it holds nothing else: such a list is written as it lies. `r` is an
 # `f32`, and a digit so many bytes of a word. A record has a `:` first. "" for what must be written one by one.
@@ -2972,6 +3023,7 @@ define ast_binop_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # Emit `left` ONCE and bind it to a temp, then branch on the temp -
         # `sc_if(left, left, right)` would DUPLICATE the left AST and blow up
         # exponentially on left-associative `a or b or c…` chains.
+        if get(get_map(node, "left"), "kind") is "Index": return place_or_to_ir(fn_value, scope, node)
         or_left_r = ast_expr_to_ir(fn_value, scope, get(node, "left"))
         or_fn = or_left_r.function
         # A number, a text or a list is always there: nothing to fall back from.
@@ -4537,7 +4589,7 @@ define refuse_builtin_name(name: text, type_text: text, line: number, col: numbe
 # What the runtime puts in order by itself. The compiler that is built first knows nothing of it,
 # and calls `in_order` in `iter` as it stands.
 define is_ordered_plainly(t: text) -> truth:
-    t is "text" or is_real_ir(t) or (is_whole_ir(t) and t is not "u64")
+    t is "text" or is_real_ir(t) or (is_whole_ir(t))
 
 # How many arguments a BUILTIN needs before it starts indexing them. -1 means
 # "not a builtin we check". User functions have their own arity check via the
@@ -4548,7 +4600,7 @@ define is_ordered_plainly(t: text) -> truth:
 # belongs. A fuzzer found it in the second run.
 define builtin_min_args(callee: text) -> number:
     one = callee is "length" or callee is "__own" or callee is "print_line" or callee is "print" or callee is "print_raw" or callee is "to_text" or callee is "to_whole" or callee is "to_real" or callee is "bytes_of" or callee is "text_of" or callee is "bytes_zeros" or callee is "bytes_count" or callee is "map_keys" or callee is "map_values" or callee is "slot_get" or callee is "slot_has" or callee is "slot_get_int" or callee is "slot_get_number" or callee is "slot_get_real" or callee is "sleep_ms" or callee is "text_hash" or callee is "file_read" or callee is "argv" or callee is "resume" or callee is "parse_int" or math_libm_name(callee) is not ""
-    two = callee is "at" or callee is "get" or callee is "get_int" or callee is "get_map" or callee is "get_list" or callee is "get_text_list" or callee is "get_int_list" or callee is "has" or callee is "push" or callee is "append" or callee is "__push_inplace" or callee is "contains" or callee is "map_remove" or callee is "byte_at" or callee is "bytes_concat" or callee is "slot_set" or callee is "file_write" or callee is "call_ptr" or callee is "par_run" or callee is "vec_add" or callee is "vec_sub" or callee is "vec_mul" or callee is "vec_dot" or callee is "vec_addi" or callee is "pow" or callee is "atan2"
+    two = callee is "at" or callee is "get" or callee is "get_int" or callee is "get_map" or callee is "get_list" or callee is "get_text_list" or callee is "get_int_list" or callee is "has" or callee is "push" or callee is "append" or callee is "__push_inplace" or callee is "contains" or callee is "map_remove" or callee is "remove_at" or callee is "byte_at" or callee is "bytes_concat" or callee is "slot_set" or callee is "file_write" or callee is "call_ptr" or callee is "par_run" or callee is "vec_add" or callee is "vec_sub" or callee is "vec_mul" or callee is "vec_dot" or callee is "vec_addi" or callee is "pow" or callee is "atan2"
     three = callee is "par_madd" or callee is "set" or callee is "__set_inplace" or callee is "part" or callee is "get_or" or callee is "bytes_part" or callee is "vec_madd"
     if three:
         3
@@ -5334,12 +5386,19 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             pr = ir_fn_push(result.function, ir_call_at("orion_map_copy", [result.id], own_type, dfv_line(node), dfv_col(node)))
             result = ConvResult{function: pr.function, scope: result.scope, id: pr.id}
     if is_map_remove:
-        # In-place swap-remove keyed by text or int (family picked at
-        # emit from the key's shape). Yields the map back.
+        # In place, keyed by text or number (family picked at emit from the key's shape). Yields the map back.
         m_r = table_to_ir(fn_value, scope, args[0], callee, node)
         k_r = as_key(ast_expr_to_ir(m_r.function, m_r.scope, args[1]), node)
         pr = ir_fn_push(k_r.function, ir_map_remove(m_r.id, k_r.id))
         result = ConvResult{function: pr.function, scope: k_r.scope, id: pr.id}
+    if callee is "remove_at":
+        from = ast_expr_to_ir(fn_value, scope, args[0])
+        at_r = demote_number_index(ast_expr_to_ir(from.function, from.scope, args[1]), node)
+        refuse_operand(at_r.function, from.id, 76, callee, node)
+        refuse_operand(at_r.function, at_r.id, 78, callee, node)
+        place = ir_fn_push(at_r.function, ir_const_str(place_told(otir_place(node))))
+        pr = ir_fn_push(place.function, ir_call("orion_list_without", [from.id, at_r.id, place.id], get_value_type(at_r.function, from.id)))
+        result = ConvResult{function: pr.function, scope: at_r.scope, id: pr.id}
     if is_vec_add:
         a_r = ast_expr_to_ir(fn_value, scope, args[0])
         b_r = ast_expr_to_ir(a_r.function, a_r.scope, args[1])
@@ -5372,10 +5431,12 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         result = ConvResult{function: pr.function, scope: prun_b.scope, id: pr.id}
     if is_par_range:
         # A parallel loop: the closure walks a stretch of the turns, from and until.
-        prange_low = demote_number_index(ast_expr_to_ir(fn_value, scope, args[0]), node)
+        prange_from = ast_expr_to_ir(fn_value, scope, args[0])
+        if is_real_ir(get_value_type(prange_from.function, prange_from.id)): par_refuse(node, "the turns of a parallel loop are whole numbers, and this begins at one that may have a fraction: count from 0, and work out the place in the turn")
+        prange_low = demote_number_index(prange_from, node)
         prange_high = demote_number_index(ast_expr_to_ir(prange_low.function, prange_low.scope, args[1]), node)
         prange_fn = ast_expr_to_ir(prange_high.function, prange_high.scope, args[2])
-        pr = ir_fn_push(prange_fn.function, ir_call("orion_par_range", [prange_fn.id, prange_low.id, prange_high.id], "i64"))
+        pr = ir_fn_push(prange_fn.function, Inst{..ir_call("orion_par_range", [prange_fn.id, prange_low.id, prange_high.id], "i64"), lhs: dfv_line(node), rhs: dfv_col(node)})
         result = ConvResult{function: pr.function, scope: prange_fn.scope, id: pr.id}
     if is_breakpoint:
         # `breakpoint()` - stop here, on purpose (orion_rt.c). The argument is
@@ -5625,7 +5686,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         gl_elem = if is_get_text_list then "list:text" else (if is_get_int_list then "list:i64" else (if is_list_type(gl_declared) then gl_declared else "list:dyn"))
         pr = ir_fn_push(key_r.function, ir_placed(ir_map_get(map_r.id, key_r.id, gl_elem), otir_place(node)))
         result = ConvResult{function: pr.function, scope: key_r.scope, id: pr.id}
-    is_user_fn = (is_print_line is false) and (is_print_raw is false) and (is_to_text is false) and (is_to_float is false) and (is_to_int is false) and (is_resume is false) and (is_call_ptr is false) and (is_at is false) and (is_len is false) and (is_get is false) and (is_has is false) and (is_push is false) and (is_push_inplace is false) and (is_map_remove is false) and (is_set_call is false) and (is_map_keys is false) and (is_map_values is false) and (is_get_or is false) and (is_slice is false) and (is_contains is false) and (is_file_read is false) and (is_file_write is false) and (is_argc is false) and (is_here is false) and (is_argv is false) and (is_b_from_t is false) and (is_b_to_t is false) and (is_b_slice is false) and (is_b_concat is false) and (is_b_zeros is false) and (is_byte_at is false) and (is_b_length is false) and (is_slot_get is false) and (is_slot_set is false) and (is_slot_has is false) and (is_slot_get_int is false) and (is_slot_get_real is false) and (is_text_hash is false) and (is_get_int is false) and (is_get_map is false) and (is_get_list is false) and (is_get_text_list is false) and (is_get_int_list is false) and (is_vec_add is false) and (is_vec_addi is false) and (is_vec_madd is false) and (is_par_madd is false) and (is_par_run is false) and (is_par_range is false) and (is_breakpoint is false) and (is_vec_sub is false) and (is_vec_mul is false) and (is_vec_dot is false) and (is_time_now_ms is false) and (is_monotonic_ms is false) and (is_sleep_ms is false) and (is_fmath1 is false) and (is_fmath2 is false) and (is_own is false)
+    is_user_fn = callee is not "remove_at" and (is_print_line is false) and (is_print_raw is false) and (is_to_text is false) and (is_to_float is false) and (is_to_int is false) and (is_resume is false) and (is_call_ptr is false) and (is_at is false) and (is_len is false) and (is_get is false) and (is_has is false) and (is_push is false) and (is_push_inplace is false) and (is_map_remove is false) and (is_set_call is false) and (is_map_keys is false) and (is_map_values is false) and (is_get_or is false) and (is_slice is false) and (is_contains is false) and (is_file_read is false) and (is_file_write is false) and (is_argc is false) and (is_here is false) and (is_argv is false) and (is_b_from_t is false) and (is_b_to_t is false) and (is_b_slice is false) and (is_b_concat is false) and (is_b_zeros is false) and (is_byte_at is false) and (is_b_length is false) and (is_slot_get is false) and (is_slot_set is false) and (is_slot_has is false) and (is_slot_get_int is false) and (is_slot_get_real is false) and (is_text_hash is false) and (is_get_int is false) and (is_get_map is false) and (is_get_list is false) and (is_get_text_list is false) and (is_get_int_list is false) and (is_vec_add is false) and (is_vec_addi is false) and (is_vec_madd is false) and (is_par_madd is false) and (is_par_run is false) and (is_par_range is false) and (is_breakpoint is false) and (is_vec_sub is false) and (is_vec_mul is false) and (is_vec_dot is false) and (is_time_now_ms is false) and (is_monotonic_ms is false) and (is_sleep_ms is false) and (is_fmath1 is false) and (is_fmath2 is false) and (is_own is false)
     if is_resume:
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `resume` gives a handler's answer: write `resume(value)` on a line of its own inside a `handle` block")
     if is_call_ptr:
@@ -7078,11 +7139,10 @@ define ast_map_lit_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResul
 # i64 for now, so int<->int is a value passthrough); int<->float uses sitofp /
 # fptosi.
 
-# The sub-64 sized integer names. i64/u64 are NOT here: they are the storage
-# itself, nothing to wrap to. (u64 values past 2^63 are not representable in
-# the i64 storage.)
+# The sub-64 sized integer names. `i64` is not here: it is the storage
+# itself, nothing to wrap to.
 define is_sized_int_name(name: text) -> truth:
-    name is "i8" or name is "u8" or name is "i16" or name is "u16" or name is "i32" or name is "u32" or name is "u64"
+    name is "i8" or name is "u8" or name is "i16" or name is "u16" or name is "i32" or name is "u32"
 
 define sized_width(t: text) -> number:
     if t is "i8" or t is "u8":
@@ -7507,6 +7567,7 @@ define plain_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult
             compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - the text may not hold a `{get(tn, "name")}`; write `as result {get(tn, "name")}`, and `choose` what to do with an error")
             return inner
     tname = if get(tn, "kind") is "Named" then get(tn, "name") else "i64"
+    if get(tn, "kind") is "Named" and not (has(["number", "float", "f32", "f64", "text", "truth"], tname) or sized_width(tname) > 0): refuse_unknown_type(tn, tname)
     # `number` is real here because `num_expr_real` already answers so.
     to_float = tname is "f64" or tname is "float" or tname is "f32" or tname is "number"
     src = get_value_type(inner.function, inner.id)
@@ -7531,7 +7592,7 @@ define plain_cast_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult
             if is_real_ir(src):
                 pr = ir_fn_push(inner.function, ir_placed(ir_fptosi(inner.id), otir_place(node)))
                 base = ConvResult{function: pr.function, scope: inner.scope, id: pr.id}
-            if src is "text" and (sized_width(tname) > 0 or (tname is "int" and has(tn, "asks"))):
+            if src is "text" and get(tn, "kind") is "Named" and (sized_width(tname) > 0 or tname is "i64" or (tname is "int" and has(tn, "asks"))):
                 pr = text_as_number(inner.function, inner.id, "i64", node)
                 base = ConvResult{function: pr.function, scope: inner.scope, id: pr.id}
             # Then narrow to a sized target's width (native ints are i64) - the
@@ -9224,7 +9285,7 @@ define ast_type_to_ir(type_node: table) -> text:
                     # A sized integer KEEPS its name as the IR type: storage
                     # stays i64 (llvm_type_of maps any unknown scalar there),
                     # but the width survives so arithmetic can wrap exactly
-                    # (see otir_mask_to). i64/u64 erase - they ARE the storage.
+                    # (see otir_mask_to). `i64` is the storage itself.
                     if is_sized_int_name(name):
                         return name
                     if name is "f32":
@@ -9243,7 +9304,7 @@ define type_names() -> [text]:
 # What a type of another language is called here.
 other_types = {
     "str": "text", "string": "text", "String": "text", "char": "text", "float": "number", "double": "number", "Float": "number", "Double": "number",
-    "Int": "number", "integer": "number", "usize": "number", "isize": "number", "num": "number", "boolean": "truth", "Boolean": "truth",
+    "Int": "number", "integer": "number", "usize": "number", "u64": "i64", "isize": "number", "num": "number", "boolean": "truth", "Boolean": "truth",
     "List": "list of T", "Vec": "list of T", "vector": "list of T", "Array": "list of T", "array": "list of T", "dict": "table of T", "Dict": "table of T",
     "HashMap": "table of T", "Dictionary": "table of T", "map": "table of T", "Optional": "maybe T", "optional": "maybe T"}
 
@@ -10462,7 +10523,7 @@ define is_held_here(node: table, what: HeldWhat) -> truth:
 # `first` are the lines before, `reads` whether what is kept is in it, and `is_calm` whether nothing else can run in it.
 type HeldApart: node: table, first: list of table = [], reads: truth = false, is_calm: truth = true
 
-define held_is_calm_call(callee: text) -> truth: has(["append", "set", "__set_inplace", "__push_inplace", "length", "get", "get_or", "has", "at", "map_remove", "part"], callee)
+define held_is_calm_call(callee: text) -> truth: has(["append", "set", "__set_inplace", "__push_inplace", "length", "get", "get_or", "has", "at", "map_remove", "remove_at", "part"], callee)
 
 # Does nothing in here call a function?
 define held_is_calm(node: table) -> truth:
@@ -12644,7 +12705,7 @@ define part_stmt(s: table) -> [table]:
     [s]
 
 define own_is_writer(callee: text) -> truth:
-    callee is "set" or callee is "map_remove" or callee is "vec_addi" or callee is "vec_madd" or callee is "par_madd"
+    callee is "set" or callee is "map_remove" or callee is "remove_at" or callee is "vec_addi" or callee is "vec_madd" or callee is "par_madd"
 
 define own_is_inplace(callee: text) -> truth:
     callee is "__push_inplace" or callee is "__set_inplace"
@@ -13522,7 +13583,7 @@ define loose_told() -> number: if slot_has("err:last") then length(slot_get("err
 define own_unkept(s: table):
     loop one in num_answers(s):
         callee = if get(one, "kind") is "Call" then get(one, "callee") else ""
-        if (callee is "append" or callee is "push" or callee is "set" or callee is "map_remove") and not slot_has(num_k_note("ownfn", callee, "")):
+        if (callee is "append" or callee is "push" or callee is "set" or callee is "map_remove" or callee is "remove_at") and not slot_has(num_k_note("ownfn", callee, "")):
             into = get_list(one, "args")[0]
             name = if get(into, "kind") is "Ident" then get(into, "name") else "xs"
             compile_error("orion: ERROR at {otir_where(dfv_line(one), dfv_col(one))} - `{callee}` answers with the new value and this one is not kept; write `{name} = {if callee is "push" then "append" else callee}({name}, ...)`")
@@ -13910,6 +13971,8 @@ define num_scan_payload(variant: text, args: [table], fn_name: text):
             num_mark(num_k_vpay(variant, i))
         if slot_has(num_k_known("payheld", variant, "{i}")):
             num_agree(args[i], fn_name, num_k_in(num_k_vpay(variant, i), 1), 0)
+        if slot_has(num_k_known("paytuple", variant, "{i}")):
+            num_join_tuple(args[i], fn_name, num_tuple_at(num_k_vpay(variant, i)), 0)
         if slot_has(num_k_known("payfn", variant, "{i}")):
             num_hold_fn(num_kept_site(num_k_vpay(variant, i)), args[i], fn_name)
 
@@ -13918,7 +13981,7 @@ define num_build_payload(variant: text, args: [table], fn_name: text) -> [table]
         return args
     edit out: [table] = []
     loop i in 0 until length(args):
-        out = append(out, if slot_has(num_k_known("payheld", variant, "{i}")) then num_real_elems(args[i], fn_name, num_k_in(num_k_vpay(variant, i), 1)) else args[i])
+        out = append(out, if slot_has(num_k_known("paytuple", variant, "{i}")) then num_real_tuple(args[i], fn_name, num_tuple_at(num_k_vpay(variant, i))) else if slot_has(num_k_known("payheld", variant, "{i}")) then num_real_elems(args[i], fn_name, num_k_in(num_k_vpay(variant, i), 1)) else args[i])
     out
 
 # A FUNCTION-TYPED parameter's parts: `f: function(number) -> number`. The
@@ -14654,6 +14717,7 @@ define num_tuple_home(node: table, fn_name: text) -> text:
         if slot_has(num_k_note("fnp", fn_name, get(node, "callee"))): return num_tuple_at(num_k_ftret(fn_name, get(node, "callee")))
         if (callee is "get" or callee is "at" or callee is "get_or") and length(get_list(node, "args")) > 0:
             return num_tuple_at(num_elem_site(get_list(node, "args")[0], fn_name))
+        if callee is "slot_get": return num_tuple_at(num_k_slot(num_slot_key(get_list(node, "args")[0], fn_name)))
     ""
 
 # Two homes of one tuple agree place by place, since nothing converts a tuple. A home is
@@ -14663,7 +14727,10 @@ define num_one_tuple(a: text, b: text):
         return
     num_mark(a)
     num_mark(b)
-    loop j in 0 until 8: num_one_answer(["{a}{j}", "{b}{j}"])
+    loop j in 0 until 8:
+        num_one_answer(["{a}{j}", "{b}{j}"])
+        # And those that lie in it, or in a list in it.
+        loop depth in 0 until num_levels(): num_one_tuple("{num_k_in("{a}{j}", depth)}:t:", "{num_k_in("{b}{j}", depth)}:t:")
 
 # The tuples `depth` levels inside `node` are kept at `home`; 0 is `node` itself.
 define num_join_tuple(node: table, fn_name: text, home: text, depth: number):
@@ -14759,6 +14826,8 @@ define num_elem_site(given: table, fn_name: text) -> text:
         callee = num_callee(fn_name, get(node, "callee"))
         if callee is "slot_get" and length(get_list(node, "args")) > 0:
             return num_slot_site(get_list(node, "args")[0], fn_name)
+        # The same things in another list or table.
+        if has(["part", "remove_at", "map_remove", "__own", "__move"], callee) and length(get_list(node, "args")) > 0: return num_elem_site(get_list(node, "args")[0], fn_name)
         if callee is "map_values" and length(get_list(node, "args")) is 1: return num_elem_site(get_list(node, "args")[0], fn_name)
         if num_is_store(callee) and length(get_list(node, "args")) > 1:
             return num_elem_site(get_list(node, "args")[0], fn_name)
@@ -14794,9 +14863,12 @@ define num_answers(node: table) -> [table]:
         loop arm in get_list(node, "arms"):
             all = defer_concat(all, num_answers(get_map(arm, "body")))
         return all
-    if num_is_list_sum(node): return defer_concat(num_answers(get_map(node, "left")), num_answers(get_map(node, "right")))
+    if num_is_list_sum(node) or num_is_place_or(node): return defer_concat(num_answers(get_map(node, "left")), num_answers(get_map(node, "right")))
     edit only: [table] = []
     append(only, num_as_call(node))
+
+# `xs[i] or other` that is not yet `get_or(xs, i, other)`.
+define num_is_place_or(node: table) -> truth: get(node, "kind") is "Binary" and get(node, "op") is "or" and get(get_map(node, "left"), "kind") is "Index"
 
 # Are the values `depth` levels inside this list or table real?
 define num_elem_real(node: table, fn_name: text, depth: number) -> truth:
@@ -15091,6 +15163,7 @@ define num_expr_real(node: table, fn_name: text) -> truth:
             real = true
         if op is not "/" and not num_is_truth_op(op) and not num_is_bit_op(op):
             real = num_expr_real(get(node, "left"), fn_name) or num_expr_real(get(node, "right"), fn_name)
+        if num_is_place_or(node): real = num_expr_real(get_map(node, "left"), fn_name) or num_expr_real(get_map(node, "right"), fn_name)
     if kind is "Unary" and not num_is_truth_op(get(node, "op")):
         real = num_expr_real(get(node, "operand"), fn_name)
     if kind is "Ident":
@@ -15230,6 +15303,8 @@ define num_scan_stmt(stmt: table, fn_name: text):
         num_scan_expr(get(stmt, "low"), fn_name)
         num_scan_expr(get(stmt, "high"), fn_name)
         num_note_kind(fn_name, get(stmt, "var"), false)
+        # From a number with a fraction each turn has one.
+        if not has(stmt, "strip") and num_expr_real(get_map(stmt, "low"), fn_name): num_mark(num_k_var(fn_name, get(stmt, "var")))
         num_scan_block(get(stmt, "body"), fn_name)
     if kind is "Block":
         num_scan_block(stmt, fn_name)
@@ -15292,7 +15367,7 @@ define num_scan_expr(given: table, fn_name: text):
                     if num_expr_real(t_items[tii], fn_name):
                         num_mark(num_k_tvar(callee, t_pname, tii))
                     num_agree(t_items[tii], fn_name, num_k_in(num_k_tvar(callee, t_pname, tii), 1), 0)
-            if slot_has(num_k_tpnum(callee, ai)) and get(arg, "kind") is not "Tuple":
+            if slot_has(num_k_tpnum(callee, ai)):
                 num_join_tuple(arg, fn_name, num_tuple_name(callee, slot_get(num_k_pname(callee, ai))), 0)
             if slot_has(num_k_lpnum(callee, ai)):
                 num_agree(arg, fn_name, num_k_elem(callee, slot_get(num_k_pname(callee, ai))), 0)
@@ -15316,6 +15391,7 @@ define num_scan_expr(given: table, fn_name: text):
             if num_expr_real(args[1], fn_name):
                 num_mark(num_k_slot(num_slot_key(args[0], fn_name)))
             num_agree(args[1], fn_name, num_slot_site(args[0], fn_name), 0)
+            num_join_tuple(args[1], fn_name, num_tuple_at(num_k_slot(num_slot_key(args[0], fn_name))), 0)
         if (callee is "slot_get_number" or callee is "slot_get") and length(args) > 0:
             num_note_slot_key(args[0], fn_name)
             # `slot_get(key, d)` answers with the one or the other.
@@ -15365,6 +15441,7 @@ define num_scan_expr(given: table, fn_name: text):
     if kind is "Binary":
         num_scan_expr(get(node, "left"), fn_name)
         num_scan_expr(get(node, "right"), fn_name)
+        if num_is_place_or(node): num_agree_held(get_map(get_map(node, "left"), "object"), get_map(node, "right"), fn_name)
     if kind is "Unary":
         num_scan_expr(get(node, "operand"), fn_name)
     if kind is "Cast":
@@ -15448,6 +15525,9 @@ define num_bind_payload(variant: text, bi: number, name: text, fn_name: text):
         num_mark(num_k_var(fn_name, name))
     if slot_has(num_k_known("payheld", variant, "{bi}")):
         num_agree({"kind": "Ident", "name": name}, fn_name, num_k_in(num_k_vpay(variant, bi), 1), 0)
+    if slot_has(num_k_known("paytuple", variant, "{bi}")):
+        num_mark(num_k_note("tuple", fn_name, name))
+        num_one_tuple(num_tuple_name(fn_name, name), num_tuple_at(num_k_vpay(variant, bi)))
     if slot_has(num_k_known("payfn", variant, "{bi}")):
         num_mark(num_k_note("fnp", fn_name, name))
         num_one_signature(num_name_site(fn_name, name), num_kept_site(num_k_vpay(variant, bi)))
@@ -15589,6 +15669,9 @@ define num_register(decls: [table]):
                         slot_set(num_k_vpnum(vname, qi), 1)
                     if num_holds_number(pl[qi]):
                         slot_set(num_k_known("payheld", vname, "{qi}"), 1)
+                    if get(pl[qi], "kind") is "TupleType":
+                        slot_set(num_k_known("paytuple", vname, "{qi}"), 1)
+                        slot_set(num_tuple_at(num_k_vpay(vname, qi)), 1)
                     if get(pl[qi], "kind") is "FnType":
                         slot_set(num_k_known("payfn", vname, "{qi}"), 1)
                         num_register_kept({"kind": "List", "elem": pl[qi]}, num_k_vpay(vname, qi))
@@ -15828,6 +15911,7 @@ define num_real_value(node: table, fn_name: text) -> table:
     if num_never(node, fn_name) or num_expr_real(node, fn_name):
         return node
     if get(node, "kind") is "Int":
+        if not is_number(get(node, "value")): compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {get(node, "value")} has more digits than a `number` that may have a fraction keeps, and this is one; say `i64` where it is declared")
         return {"kind": "Float", "value": "{get(node, \"value\")}.0"}
     # Two bindings of one name share a site, so this may be no number at all:
     # `widen` converts a whole number and leaves the rest alone.
@@ -15893,6 +15977,7 @@ define num_real_elems(node: table, fn_name: text, site: text) -> table:
         loop arm in get_list(node, "arms"):
             arms = append(arms, set(arm, "body", num_real_elems(get_map(arm, "body"), fn_name, site)))
         return set(node, "arms", arms)
+    if num_is_place_or(node): return set(node, "right", num_real_elems(get_map(node, "right"), fn_name, site))
     if num_is_list_sum(node):
         return set(set(node, "left", num_real_elems(get_map(node, "left"), fn_name, site)), "right", num_real_elems(get_map(node, "right"), fn_name, site))
     held_args = num_wrapped(node)
@@ -16027,6 +16112,7 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
             if (callee is "slot_set" or callee is "slot_get" or callee is "slot_get_number") and ai is 1:
                 a2 = num_real_elems(a2, fn_name, num_slot_site(args[0], fn_name))
                 if slot_has(num_k_slot(num_slot_key(args[0], fn_name))): a2 = num_real_value(a2, fn_name)
+                if num_keeps_tuples(): a2 = num_real_tuple(a2, fn_name, num_tuple_at(num_k_slot(num_slot_key(args[0], fn_name))))
             if num_is_store(callee) and ai > 0 and ai is length(args) - 1:
                 holder_site = num_elem_site(args[0], fn_name)
                 if num_elem_real(args[0], fn_name, 0):
@@ -16042,6 +16128,7 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
             out = set(out, "callee", "slot_get_real")
     if kind is "Binary":
         out = num_rewrite_held(node, fn_name, ["left", "right"])
+        if num_is_place_or(node): out = set(out, "right", num_real_elems(get_map(out, "right"), fn_name, num_in_site(num_elem_site(get_map(get_map(node, "left"), "object"), fn_name), 1)))
     if kind is "Unary":
         out = num_rewrite_held(node, fn_name, ["operand"])
     if kind is "Cast":
@@ -16525,7 +16612,7 @@ define builtin_answer(callee: text, args: [table], fn_decl: table, depth: number
     adds = callee is "append" or callee is "push"
     if adds and not is_told(first):
         return if is_told(second) and not lacks_held(second) then {"kind": "List", "elem": second} else untold_type()
-    if adds or callee is "set" or callee is "part" or callee is "map_remove" or callee is "__own":
+    if adds or callee is "set" or callee is "part" or callee is "map_remove" or callee is "remove_at" or callee is "__own":
         return first
     if callee is "at" or callee is "get_or":
         return owner_held(first)
@@ -16691,7 +16778,7 @@ define owner_answer(callee: text, given: [table], names: table) -> table:
     if get(decl, "kind") is "Fn":
         if get_or(get_map(decl, "ret"), "name", "") is "__nothing": return untold_type()
         return owner_put(get_map(decl, "ret"), owner_gens(decl), owner_solved(decl, owner_types(get_list(decl, "params")), given))
-    if num_is_store(callee) or callee is "part" or callee is "map_remove" or callee is "__own" or callee is "__move":
+    if num_is_store(callee) or callee is "part" or callee is "map_remove" or callee is "remove_at" or callee is "__own" or callee is "__move":
         first = if length(given) > 0 then given[0] else untold_type()
         if (callee is "append" or callee is "push" or callee is "__push_inplace") and get(first, "kind") is "" and length(given) > 1 and (is_told(given[1]) or is_told_pair(given[1])):
             return {"kind": "List", "elem": given[1]}
@@ -16705,6 +16792,7 @@ define owner_answer(callee: text, given: [table], names: table) -> table:
         return owner_held(given[0])
     if callee is "map_keys": return {"kind": "List", "elem": plain_type("text")}
     if callee is "map_values" and length(given) > 0 and get(owner_held(given[0]), "kind") is not "": return {"kind": "List", "elem": owner_held(given[0])}
+    if has(["length", "byte_at", "bytes_count", "to_whole", "to_real", "pow", "atan2", "time_now_ms", "monotonic_ms"], callee) or math_libm_name(callee) is not "": return plain_type("number")
     if is_builtin_name(callee): return untold_type()
     owner_variant(callee, given)
 
@@ -17024,6 +17112,7 @@ define is_other_than_number(t: table) -> truth:
     if get(t, "kind") is "" or get(t, "kind") is "Unknown" or lacks_held(t): return false
     name = get_or(t, "name", "")
     if get(t, "kind") is "Named" and name is "": return false
+    if name is "truth": return true
     not (num_is_number(t) or num_is_declared_real(name) or name is "int" or name is "f32" or is_whole_ir(name))
 
 define owner_nodes(placed: list of Placed) -> [table]:
@@ -17211,6 +17300,29 @@ define may_be_missing(left: Placed) -> truth:
     kind = get(left.t, "kind")
     get(left.n, "kind") is "Index" and kind is not "" and not (kind is "Named" and (get_or(left.t, "name", "") is "" or get(left.t, "name") is "truth"))
 
+# `xs[i] or other`, where it was not seen earlier what `xs` holds, or `xs` and `i` are more than names.
+define place_or_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
+    place = get_map(node, "left")
+    line = dfv_line(place)
+    col = dfv_col(place)
+    from = ast_expr_to_ir(fn_value, scope, get_map(place, "object"))
+    n = length(from.function.instructions)
+    holder = {"kind": "Ident", "name": "__or_in_{n}", "line": line, "col": col}
+    kind = get_value_type(from.function, from.id)
+    held = if is_list_type(kind) then extract_list_elem(kind) else if is_map_type(kind) then extract_map_val(kind) else ""
+    there = scope_bind(from.scope, "__or_in_{n}", from.id)
+    known = set(place, "object", holder)
+    if held is "" or held is "truth" or held is "dyn":
+        asked = {"kind": "Ident", "name": "__or_at_{n}", "line": line, "col": col}
+        left = ast_expr_to_ir(from.function, there, known)
+        or_type = get_value_type(left.function, left.id)
+        if is_real_ir(or_type) or (or_type is "i64" and is_sure_number(left.function, left.id)) or (is_ptr_ir_type(or_type) and not is_unreliable_ptr(left.function, left.id)):
+            compile_error("orion: ERROR at {otir_where(line, col)} - `or` needs a truth, or something that may be missing, before it, and this is a `{friendly_type(or_type)}`")
+        return ast_if_to_ir(left.function, scope_bind(left.scope, "__or_at_{n}", left.id), sc_if("or", asked, asked, get(node, "right"), node))
+    at = ast_expr_to_ir(from.function, there, get_map(place, "index"))
+    asks = {"kind": "Ident", "name": "__or_at_{n}", "line": line, "col": col}
+    ast_expr_to_ir(at.function, scope_bind(at.scope, "__or_at_{n}", at.id), found_or(set(known, "index", asks), get_map(node, "right"), node, if is_list_type(kind) then {"kind": "List"} else untold_type()))
+
 # What stands after `or` is worked out when it is needed; what only reads is as good before.
 define found_or(place: table, other: table, node: table, held_in: table) -> table:
     line = dfv_line(node)
@@ -17299,7 +17411,7 @@ define owner_in(node: table, names: table) -> Placed:
     if kind is "ListLit" or kind is "Tuple":
         items = owner_all(get_list(node, "items"), names)
         told = owner_told(items)
-        made = if kind is "Tuple" then {"kind": "TupleType", "elems": told} else if length(told) > 0 and get(told[0], "kind") is not "" then {"kind": "List", "elem": told[0]} else untold_type()
+        made = if kind is "Tuple" then {"kind": "TupleType", "elems": told} else if get(owner_same(told), "kind") is not "" then {"kind": "List", "elem": owner_same(told)} else untold_type()
         if kind is "ListLit" and slot_has("either:any"):
             one = owner_same(told)
             if get(one, "kind") is not "": return Placed{n: meant(set(node, "items", owner_nodes(items)), {"kind": "List", "elem": one}), t: {"kind": "List", "elem": one}}
@@ -17772,6 +17884,79 @@ define refuse_hidden_uses(module: IRModule):
                         through = if contains(inst.name, "__nlambda_") then "a function written in it" else "`{friendly_fn_name(inst.name)}`"
                         compile_error("orion: ERROR at {otir_where(dfv_line(decl), dfv_col(decl))} - `{friendly_fn_name(f.name)}` declares `uses {declared}` but reaches `{missing}` through {through}")
 
+# ---- What the turns of a parallel loop change through what they call ----
+#
+# `par_scan` sees what is written in the loop itself. A turn may also call a function that changes a value kept by its
+# file, `hits += 1`, or a slot. Two turns at once lose one of the changes, and a list is spoiled.
+
+# What `name` changes that all see, and by which of its steps: "" for nothing. `seen` are the functions gone through.
+define shared_write(module: IRModule, places: table of number, name: text, edit seen: table of truth) -> text:
+    if has(seen, name) or not has(places, name): return ""
+    seen[name] = true
+    # What stands at the top of a file is worked out once, the same whoever comes first.
+    if contains(name, "__top_"): return ""
+    insts = module.functions[places[name]].instructions
+    loop inst in insts:
+        if inst.op is "slot_set":
+            key = insts[inst.value]
+            # A name that a file keeps, `edit hits = 0`, lies in the slot `held:<orb>:hits:number`.
+            held = if key.op is "const_str" and starts_with(key.name, "held:") then split(key.name, ":") else []
+            return if length(held) > 2 then "changes `{held[2]}`" else "changes the slot{if key.op is "const_str" then " `{key.name}`" else ""}"
+    loop inst in insts:
+        if names_a_function(inst.op):
+            found = shared_write(module, places, inst.name, edit seen)
+            if found is not "":
+                step = friendly_fn_name(inst.name)
+                is_ours = contains(inst.name, "__held_") or contains(inst.name, "__keep_") or contains(inst.name, "__take_")
+                return if is_ours or contains(step, "lambda_") then found else "calls `{step}`, which {found}"
+    ""
+
+# Does `name`, or something it calls, call a function it has been handed?
+define calls_what_it_is_given(module: IRModule, places: table of number, name: text, edit seen: table of truth) -> truth:
+    if has(seen, name) or not has(places, name): return false
+    seen[name] = true
+    insts = module.functions[places[name]].instructions
+    loop inst in insts:
+        if inst.op is "closure_call" or (inst.op is "call" and calls_what_it_is_given(module, places, inst.name, edit seen)): return true
+    false
+
+define refuse_shared_writes(module: IRModule):
+    edit places: table of number = {}
+    # Those that call in the turns what they are handed.
+    edit hands: table of truth = {}
+    loop i, f in module.functions: places[f.name] = i
+    loop f in module.functions:
+        loop inst in f.instructions:
+            if inst.op is not "call" or inst.name is not "orion_par_range": continue
+            turn = f.instructions[inst.args[0]].name
+            # Each turn has slots of its own, which are put together afterwards (`at_once` in the orb `orion_ir`).
+            if any(module.functions[places[turn]].instructions, (one: Inst): one.name is "slots_draft_ends"): continue
+            edit seen: table of truth = {}
+            refuse_shared_write(shared_write(module, places, turn, edit seen), inst)
+            edit looked: table of truth = {}
+            if calls_what_it_is_given(module, places, turn, edit looked): hands[f.name] = true
+    if length(hands) is 0: return
+    # One may hand on to another.
+    loop:
+        before = length(hands)
+        loop f in module.functions:
+            loop inst in f.instructions:
+                if inst.op is "call" and has(hands, inst.name) and any(inst.args, (id: number): f.instructions[id].op is "param" and is_fn_type(f.instructions[id].type_text)): hands[f.name] = true
+        if length(hands) is before: break
+    loop f in module.functions:
+        loop inst in f.instructions:
+            if inst.op is not "call" or not has(hands, inst.name): continue
+            loop id in inst.args:
+                given = f.instructions[id]
+                if given.op is "fn_ref" or given.op is "make_closure":
+                    edit seen: table of truth = {}
+                    refuse_shared_write(shared_write(module, places, given.name, edit seen), inst)
+
+define refuse_shared_write(found: text, at: Inst):
+    if found is "": return
+    what = if at.name is "orion_par_range" then "this one" else "what `{friendly_fn_name(at.name)}` is given here to do in them"
+    compile_error("orion: ERROR at {otir_where(at.lhs, at.rhs)} - the turns of a parallel loop run at the same time, and {what} {found}, which they share: let each turn answer with what it found, and change it after the loop")
+
 # An answer nobody has told the type of would be read as a whole number.
 define refuse_untold_reads(module: IRModule):
     reads = ir_reads()
@@ -18154,6 +18339,7 @@ define looked_through(given: IRModule, scope: Scope, errs_before: number) -> IRM
     edit module = given
     if compile_errors() is errs_before:
         refuse_hidden_uses(module)
+        refuse_shared_writes(module)
         refuse_untold_reads(module)
         refuse_misfits(scope)
     if compile_errors() is errs_before:

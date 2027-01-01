@@ -901,14 +901,14 @@ define after(whole: text, start: text) -> text:
 
 # How a type is written in a program.
 define spoken_type(t: text) -> text:
-    if t is "i64": return "a whole number (an `f32` takes a fraction)"
+    if t is "i64": return "a whole number"
     if t is "f64" or t is "f32": return "a number"
     if t is "truth": return "`true` or `false`"
     if t is "text": return "a text"
     if after(t, "list:") is not "": return "a list, `[...]`"
     if after(t, "map:") is not "": return "a table, `\{\"key\": ...\}`"
     if whole_most(t) > 0: return "a whole number from {whole_least(t)} to {whole_most(t)}"
-    "a `{type_name(t)}`"
+    if is_in_a_row(t) then "some values in a row, `(..)`" else "a `{type_name(t)}`"
 
 define type_name(t: text) -> text:
     named = if after(t, "struct:") is not "" then after(t, "struct:") else if after(t, "enum:") is not "" then after(t, "enum:") else t
@@ -1031,9 +1031,12 @@ define put_value(shape: ConfigShape, s: ConfigSaid, t: text, what: text) -> text
         _ = config_put(if s.word is "true" then 1 else 0, 1)
         return ""
     if s.kind is said_number and (t is "f64" or t is "f32"):
-        value = s.word as number
+        # A whole number with more digits than it keeps is no number; `.0` after it says that it may lose some.
+        keeps_all = is_number(s.word)
+        value = (if keeps_all then s.word else "{s.word}.0") as number
         limit = if t is "f32" then 3.4028234663852886e38 else 1.7976931348623157e308
         if value > limit or value < 0 - limit: return told(s, "`{what}` is too large for `{t}`")
+        if not keeps_all: return told(s, "`{what}` is {s.word}, which has more digits than a `number` with fractions keeps; an `i64` has them all")
         _ = config_put_real(value, width_of(t))
         return ""
     if s.kind is said_number and (t is "i64" or whole_most(t) > 0): return put_whole(s, t, what)
@@ -1064,15 +1067,19 @@ define spoken(s: ConfigSaid) -> text:
     "a block"
 
 define put_whole(s: ConfigSaid, t: text, what: text) -> text:
-    edit digits = 0
     loop i in 0 until bytes_count(s.word):
-        if has([46, 69, 101], byte_at(s.word, i)): return told(s, "`{what}` is {spoken_type(t)}, and this is {s.word}")
-        if is_digit(byte_at(s.word, i)): digits += 1
-    if digits > 18: return told(s, "`{what}` is {s.word}, and a whole number has at most 18 digits here")
+        if has([46, 69, 101], byte_at(s.word, i)): return told(s, if t is "i64" then "`{what}` holds whole numbers in this program, and this is {s.word}; declared `f64` it takes fractions" else "`{what}` is {spoken_type(t)}, and this is {s.word}")
+    is_below = byte_at(s.word, 0) is 45
+    # Counted downwards: the smallest number has no positive twin.
     edit value = 0
     loop i in 0 until bytes_count(s.word):
-        if is_digit(byte_at(s.word, i)): value = value * 10 + byte_at(s.word, i) - 48
-    if byte_at(s.word, 0) is 45: value = 0 - value
+        if is_digit(byte_at(s.word, i)):
+            one = byte_at(s.word, i) - 48
+            if value < (-9223372036854775807 - 1 + one) // 10 + (if (-9223372036854775807 - 1 + one) % 10 is 0 then 0 else 1): return told(s, "`{what}` is {s.word}, and a whole number goes to 9223372036854775807")
+            value = value * 10 - one
+    if not is_below:
+        if value is -9223372036854775807 - 1: return told(s, "`{what}` is {s.word}, and a whole number goes to 9223372036854775807")
+        value = 0 - value
     if whole_most(t) > 0 and (value > whole_most(t) or value < whole_least(t)):
         return told(s, "`{what}` is {spoken_type(t)}, and this is {s.word}")
     _ = config_put(value, width_of(t))
@@ -1121,6 +1128,8 @@ define put_record(shape: ConfigShape, given_said: ConfigSaid, t: text, what: tex
     members = shape.records[t]
     # In JSON a record is written as a table is, and may say more than is asked for.
     in_json = given_said.kind is said_table and given_said.like is "json"
+    # `[1.5, "x"]` is `(1.5, "x")` in JSON, which has no other word for it.
+    if is_in_a_row(t) and given_said.kind is said_list: return put_record(shape, ConfigSaid{..given_said, kind: said_call, word: "", names: loop _one in given_said.items: collect ""}, t, what)
     s = with_own_apart(shape, if in_json then ConfigSaid{..given_said, kind: said_block} else given_said, t)
     called = shape.called[t]
     plain = s.kind is said_call and s.word is ""
@@ -1143,6 +1152,9 @@ define put_record(shape: ConfigShape, given_said: ConfigSaid, t: text, what: tex
         else:
             return told(s, "{if what is "the text" then what else "`{what}`"} has no `{m.name}`, which is {spoken_type(m.types[0])}")
     ""
+
+# A `(number, text)`, whose type has no name.
+define is_in_a_row(t: text) -> truth: starts_with(type_name(t), "__Tup")
 
 define is_maybe(shape: ConfigShape, t: text) -> truth: has(shape.nones, t)
 
@@ -1211,6 +1223,7 @@ public define packed_as_text(packed: text, shape_text: text) -> text: written(pa
 
 # The value as JSON, which `as result` reads too.
 public define write_json given item (value: item) -> text:
+    example write_json((1.5, "x")) is "[1.5, \"x\"]"
     example write_json({"a": [1, 2]}) is "\{\"a\": [1, 2]\}"
     shape = shape_from(__shape(value))
     _ = config_open(__packed(value), __shape(value))
@@ -1236,9 +1249,9 @@ define json_text_of(shape: ConfigShape, t: text) -> text:
         return if held is "" then "[{out}]" else "\{{out}\}"
     if has(shape.records, t):
         loop m in shape.records[t]:
-            out = "{out}{between}\"{m.name}\": {json_text_of(shape, m.types[0])}"
+            out = "{out}{between}{if is_in_a_row(t) then "" else "\"{m.name}\": "}{json_text_of(shape, m.types[0])}"
             between = ", "
-        return "\{{out}\}"
+        return if is_in_a_row(t) then "[{out}]" else "\{{out}\}"
     if not has(shape.choices, t): return value_text(shape, t)
     chosen = shape.choices[t][config_take(4)]
     if is_maybe(shape, t): return if chosen.name is "None" then "null" else json_text_of(shape, chosen.types[0])

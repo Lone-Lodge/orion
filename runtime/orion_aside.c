@@ -376,11 +376,28 @@ static void letter_value(letter *l, letter_values *all, heap_head *cell) {
         letter_add(l, at[2]);
         letter_add(l, at[7]);
         letter_add(l, at[3] != 0);
-        letter_copy(l, table_entries(at), at[2] * 16);
-        letter_copy(l, table_bytes(at), at[2]);
+        if (!at[5]) {
+            letter_copy(l, table_entries(at), at[2] * 16);
+            letter_copy(l, table_bytes(at), at[2]);
+        } else {
+            unsigned char *bytes = (unsigned char *)malloc((size_t)at[2] + 1);
+            if (!bytes) heap_out_of_memory();
+            for (long long i = 0, to = 0; i < table_end(at); i++) {
+                if (is_gap(at, i)) continue;
+                letter_copy(l, table_entries(at) + i * 2, 16);
+                bytes[to++] = table_bytes(at)[i];
+            }
+            letter_copy(l, bytes, at[2]);
+            free(bytes);
+        }
         letter_add(l, 0);
         links = l->count;
-        for (long long i = 0; i < at[2] * 2; i++) if (table_holds(at, i)) link_add(l, all, i, table_entries(at)[i]);
+        for (long long i = 0, to = 0; i < table_end(at); i++) {
+            if (is_gap(at, i)) continue;
+            for (int side = 0; side < 2; side++)
+                if (table_holds(at, i * 2 + side)) link_add(l, all, to * 2 + side, table_entries(at)[i * 2 + side]);
+            to++;
+        }
     } else {
         /* A record, or a function with what it took along. */
         long long n = (long long)(cell_size(cell) - sizeof *cell) / 8;

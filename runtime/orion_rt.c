@@ -456,6 +456,51 @@ long long orion_text_hash(const char *p) {
     return head[-2];
 }
 
+/* Where letter `k` of a long text begins, and how many letters it has. Walking there from the first letter each time
+ * makes a loop over a text of 80 000 letters take half a minute. Each thread remembers a few texts: whether all letters
+ * are one byte, and otherwise where every so many of them begin. A text lies still, and a new one at the same
+ * place has no hash until one is asked for here, so that says if it is the same. */
+#define SPOT_MARKS 256
+typedef struct { const char *text; long long size, hash, letters, every, marks[SPOT_MARKS]; } text_spot;
+
+static int letter_bytes(unsigned char first) { return first >= 240 ? 4 : first >= 224 ? 3 : first >= 192 ? 2 : 1; }
+
+static text_spot *text_spot_of(const char *s) {
+    static ORION_TLS text_spot spots[4];
+    static ORION_TLS unsigned turn;
+    long long size = ((const long long *)s)[-1], hash = ((const long long *)s)[-2], at = 0, k = 0;
+    for (int i = 0; i < 4; i++)
+        if (spots[i].text == s && spots[i].size == size && spots[i].hash == hash) return &spots[i];
+    text_spot *spot = &spots[turn++ & 3];
+    spot->text = s;
+    spot->size = size;
+    spot->hash = orion_text_hash(s);
+    spot->letters = spot->every = 0;
+    for (long long i = 0; i < size; i++) spot->letters += ((unsigned char)s[i] & 0xc0) != 0x80;
+    while (at < size && (unsigned char)s[at] < 192) at++;
+    if (at == size) return spot;
+    spot->every = size / SPOT_MARKS + 1;
+    for (at = 0; at < size; at += letter_bytes((unsigned char)s[at]), k++)
+        if (k % spot->every == 0) spot->marks[k / spot->every] = at;
+    /* Past the last letter there is nowhere to go on from. */
+    for (k = (k + spot->every - 1) / spot->every; k < SPOT_MARKS; k++) spot->marks[k] = size;
+    return spot;
+}
+long long text_letter_at(const char *s, long long k) {
+    long long size = ((const long long *)s)[-1], at = 0;
+    if (k <= 0) return 0;
+    if (k >= 64) {
+        const text_spot *spot = text_spot_of(s);
+        if (!spot->every) return k < size ? k : size;
+        if (k / spot->every >= SPOT_MARKS) return size;
+        at = spot->marks[k / spot->every];
+        k %= spot->every;
+    }
+    for (; k > 0 && at < size; k--) at += letter_bytes((unsigned char)s[at]);
+    return at;
+}
+long long text_letters(const char *s) { return text_spot_of(s)->letters; }
+
 /* The slot store of the program: a single table. */
 extern void *orion_slots;
 
@@ -611,7 +656,7 @@ static void names_within(long long word, void *places, void *found) {
     } else if (cell->kind == KIND_LIST && list_shape(at) == SHAPE_WORD) {
         for (long long i = 0; i < at[1]; i++) names_within(at[2 + i], places, found);
     } else if (cell->kind == KIND_TABLE) {
-        for (long long i = 0; i < at[2]; i++)
+        for (long long i = 0; i < table_end(at); i++)
             if (table_holds(at, i * 2 + 1)) names_within(table_entries(at)[i * 2 + 1], places, found);
     }
 }
@@ -637,7 +682,7 @@ static long long nodes_within(long long word, const char *name, const char *kind
             }
             n++;
         }
-        for (long long i = 0; i < at[2]; i++)
+        for (long long i = 0; i < table_end(at); i++)
             if (table_holds(at, i * 2 + 1)) n = nodes_within(table_entries(at)[i * 2 + 1], name, kind, into, n);
     }
     return n;
@@ -1083,10 +1128,28 @@ static int text_number(const char *s, double *real, long long *whole) {
     return 2;   /* a real, but no whole number holds it */
 }
 
+/* A whole number written with more digits than a number with fractions keeps, noughts at its end aside: "9007199254740993" would become another
+ * one, ..992, and nobody would be told. Written with a point or an `e` it is meant to be near enough. */
+static int loses_digits(const char *s, double real, long long whole, int got) {
+    size_t n = strlen(s);
+    if (n < 16 || strpbrk(s, ".eE")) return 0;
+    const char *first = s + strcspn(s, "123456789"), *last = s + n;
+    while (last > first && (last[-1] < '1' || last[-1] > '9')) last--;
+    if (last - first < 16) return 0;   /* 1000000000000000000000 is meant to be large, and no more than that */
+    if (got == 1) return real >= 9223372036854775808.0 || (long long)real != whole;
+    char said[400];
+    snprintf(said, sizeof said, "%.0f", real);
+    while (*s == ' ' || (*s >= '\t' && *s <= '\r') || *s == '+' || *s == '-' || *s == '0') s++;
+    size_t digits = strspn(s, "0123456789");
+    const char *read = said + (*said == '-');
+    return strlen(read) != digits || memcmp(read, s, digits) != 0;
+}
+
 /* Is `text as number` safe to write? */
 long long text_is_number(const char *s) {
     double real; long long whole;
-    return text_number(s, &real, &whole) != 0;
+    int got = text_number(s, &real, &whole);
+    return got && !loses_digits(s, real, whole, got);
 }
 
 static void not_a_number(const char *s, const char *what, const char *where) {
@@ -1116,7 +1179,15 @@ long long orion_text_to_int_at(const char *s, const char *where) {
 }
 double orion_text_to_f64_at(const char *s, const char *where) {
     double real; long long whole;
-    if (!text_number(s, &real, &whole)) not_a_number(s, "a number", where);
+    int got = text_number(s, &real, &whole);
+    if (!got) not_a_number(s, "a number", where);
+    if (loses_digits(s, real, whole, got)) {
+        trap_enter();
+        STOP_SAY(stdout, "orion: \"%s\" has more digits than a `number` read from a text keeps%s%s\n  %s\n", s, *where ? " at " : "", where,
+                 got == 1 ? "write `as i64` for a whole number, or keep it as a text when it is a name for something" : "keep it as a text");
+        orion_trail_note_trap();
+        exit(70);
+    }
     return real;
 }
 /* What a compiler from before the place was told calls. */
