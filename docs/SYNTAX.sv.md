@@ -248,6 +248,7 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
   Samma två former över en `table`.
 - `loop while hp > 0:` går så länge svaret är ja.
 - `0 to n` till och med, `0 until n` fram till. `0 until n by 3` tar vart tredje, och `n to 0 by -1` går nedåt.
+  Bråk går också: `0 to 1 by 0.1` tar elva varv och slutar på 1.
 - `loop (name, hp) in pairs:` tar isär ett par, `loop i, (name, hp) in pairs:` ger platsen också.
 - `collect` samlar ur en loop, `where` filtrerar. `ys = loop x in xs:` håller listan, och en
   funktion som slutar med en samlande loop svarar med den.
@@ -255,7 +256,8 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
   kärnor. En webbsida har en tråd och kör dem i tur och ordning, med samma svar.
   Vad varven skriver ut kommer i den ordning de hinner. Ett varv skriver bara sin egen plats, `out[i] = ...`,
   och läser bara `out[i]` och `length(out)` ur en lista som loopen skriver; behövs de gamla
-  värdena, skriv `before = out` före loopen. Ett varv kan ha en egen sträcka: `loop i in varv * k until (varv + 1) * k:` skriver `out[i]`. Allt annat som når utanför varvet vägras.
+  värdena, skriv `before = out` före loopen. Ett varv kan ha en egen sträcka: `loop i in varv * k until (varv + 1) * k:` skriver `out[i]`. Allt annat som når utanför varvet vägras,
+  också när det är en funktion som varvet anropar som skriver.
   `continue` hoppar över ett varv, och `break` går inte.
 - `choose x:` med `pattern then body`-armar. `then:` går lika bra. `true` och `false` är mönster som andra.
   `1 | 2 then` och `ball(r) | box(r) then` tar flera, `1 to 9 then` och `1 until 10 then` ett spann, och
@@ -385,7 +387,8 @@ define work() -> text:
 - Samlingar: `length`, `append`, `xs[i]`, `part`, `each`, `keep`, `combine`, `get`/`set`/`has`.
 - Ordning: `sorted(xs)` för tal och texter, `sort_by_key(players, (p): p.hp)` efter något hos var och en, `sort_by(players, (a, b): a.hp < b.hp)` för allt annat,
   `max_by(players, (p): p.hp)` och `min_by`.
-- Ta bort och sätta in: `xs = remove_at(xs, i)`, `xs = insert_at(xs, i, v)`, `t = map_remove(t, k)`.
+- Ta bort och sätta in: `xs = remove_at(xs, i)`, `xs = insert_at(xs, i, v)`, `t = map_remove(t, k)`. Att ta bort sker på plats, utan kopia.
+- En tabell gås igenom i den ordning nycklarna kom. En som tas bort och läggs till igen kommer sist.
 - `read_line()` svarar med nästa rad som någon skriver, `some(rad)`, eller `none` när det är slut. På en sida alltid `none`.
 - `contains(x, y)` - text: delsträng. table: nyckeln. Lista: finns värdet där?
 - `lookup(t, k)` ger `some(värdet)` under nyckeln eller `none`: `lookup(priser, "te") or 0`.
@@ -432,7 +435,8 @@ define work() -> text:
   bestämma helt eller reellt själv. `int` och `float` går inte att skriva - kompilatorn
   väljer maskinen, och `as int` / `as float` / `to_text(x)` säger vad du ska skriva i stället.
 - `"12x" as number` stoppar programmet, för hela texten måste vara ett tal. Fråga `is_number(t)`
-  först när texten kommer utifrån. Samma sak gäller JSON: `json_read(t)` svarar med `result`,
+  först när texten kommer utifrån. Ett helt tal med fler än 15 siffror, som ett id, läses med `as i64`, som har dem alla.
+  Samma sak gäller JSON: `json_read(t)` svarar med `result`,
   och `json_whole(json_in(j, "ålder"), 0)` med talet där, eller 0 när där står något annat.
 - `all_choices(Colour)` svarar med en lista av allt en egen enum kan vara, i ordning:
   `loop c in all_choices(Colour):`. Håller någon av dem ett värde vägras det.
