@@ -87,7 +87,7 @@ $name"*) return 0 ;; esac; done
                     [ "$(echo $SCREENS | wc -w)" -gt 6 ] || slices="${slices/ screen_test/}"; } ;;
             # They look at whole games, so what they see comes from all that draws.
             flaws_test|blinks_test) about "$gate" || draws || continue ;;
-            value_check|count_test|speed_test|play_test|project_test|new_game_test|first_game_test|bridge_test) about "$gate" || continue ;;
+            value_check|count_test|speed_test|places_test|play_test|project_test|new_game_test|first_game_test|bridge_test) about "$gate" || continue ;;
             docs_check|orb_form_test|shared_names_test) ;;
             *) [ -z "$games" ] || about "$gate" || builds_reached "$gate" || continue ;;
         esac
@@ -150,6 +150,7 @@ weight() {
         orb_test) [ -n "$touched" ] && echo 150 || echo 400 ;;
         wasm_conformance:*) [ -n "$touched" ] && echo 100 || echo 250 ;; value_check) echo 180 ;;
         speed_test) [ "$(uname -s)" = Linux ] && echo 250 || echo 230 ;; test) echo 100 ;; fuzz_test) echo 40 ;;
+        places_test) [ "$(uname -s)" = Linux ] && echo 700 || echo 1 ;;
         play_test) [ "$(uname -s)" = Linux ] && echo 420 || echo 1 ;;
         # Linux on GitHub draws all of it, with a graphics card made of software.
         screen_test) [ "$(uname -s)" = Linux ] && echo 300 || echo 60 ;;
