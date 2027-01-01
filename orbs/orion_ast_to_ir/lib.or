@@ -1579,8 +1579,10 @@ define ast_ident_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
 # the whole word it is: taken for an address first, a page would keep half of it.
 define read_as_wanted(fn_value: IRFn, value_id: number, want: text) -> PushResult:
     given = PushResult{function: fn_value, id: value_id}
-    if value_id < 0 or not is_number_ir(want) or is_block_terminated(fn_value) is 1: return given
+    if value_id < 0 or is_block_terminated(fn_value) is 1: return given
     was = fn_value.instructions[value_id]
+    if was.op is "map_get": return PushResult{function: get_told(fn_value, value_id, want), id: value_id}
+    if not is_number_ir(want): return given
     if was.op is "slot_get": return slot_told(fn_value, value_id, want)
     if was.op is not "list_at" or was.type_text is not "dyn": return given
     held = if is_real_ir(want) then "f64" else "i64"
@@ -1588,6 +1590,45 @@ define read_as_wanted(fn_value: IRFn, value_id: number, want: text) -> PushResul
     kept = ir_fn_push(place.function, ir_store(place.id, was.value))
     xs = ir_fn_push(kept.function, ir_load(place.id, "list:{held}"))
     ir_fn_push(xs.function, Inst{..was, type_text: held, value: xs.id})
+
+# Nor does `get` of a table that does not say what it holds. The one who wants it says so, and what
+# lies there is asked when it is read (`orion_table_read`). Past a branch nobody knows: what
+# is a number in one may be a text in the other. In a generic function a number may be anything.
+define get_told(fn_value: IRFn, id: number, want: text) -> IRFn:
+    was = fn_value.instructions[id]
+    if not is_untold_get(fn_value, id) or (want is "i64" and slot_has(otir_k1("gen", fn_value.name))): return fn_value
+    edit told = fn_value
+    if is_number_ir(want):
+        told.instructions[id] = Inst{..was, type_text: if is_real_ir(want) or is_sized_int_name(want) then "i64" else want}
+    else if is_same_line(fn_value, id, length(fn_value.instructions)):
+        # A stored 0 is an empty one of what is wanted.
+        told.instructions[id] = Inst{..was, type_text: if is_list_type(want) then want else if is_map_type(want) then "map" else was.type_text, rhs: told_kind(want)}
+    told
+
+define is_untold_get(fn_value: IRFn, id: number) -> truth:
+    if id < 0: return false
+    was = fn_value.instructions[id]
+    was.op is "map_get" and was.rhs is 0 and (was.type_text is "text" or was.type_text is "dyn") and type_kind(get_value_type(fn_value, was.value)) is not "table"
+
+# Does nothing between the two go another way?
+define is_same_line(fn_value: IRFn, from: number, to: number) -> truth:
+    loop i in from until to:
+        op = fn_value.instructions[i].op
+        if op is "label" or op is "br" or op is "br_if": return false
+    true
+
+# What `get` gave and is used as a text right away is asked to be one.
+define gets_told(fn_value: IRFn) -> IRFn:
+    edit told = fn_value
+    loop i in 0 until length(fn_value.instructions):
+        inst = fn_value.instructions[i]
+        op = inst.op
+        if op is "print_text" or op is "print_raw" or op is "text_len" or op is "text_hash" or op is "text_byte_at" or op is "text_slice" or op is "text_letters" or op is "bytes_from_text":
+            if is_untold_get(told, inst.value) and is_same_line(told, inst.value, i): told.instructions[inst.value].rhs = 3
+        else if op is "text_concat" or op is "text_eq" or op is "text_ne" or op is "text_lt" or op is "text_le" or op is "text_gt" or op is "text_ge":
+            if is_untold_get(told, inst.lhs) and is_same_line(told, inst.lhs, i): told.instructions[inst.lhs].rhs = 3
+            if is_untold_get(told, inst.rhs) and is_same_line(told, inst.rhs, i): told.instructions[inst.rhs].rhs = 3
+    told
 
 # A slot does not say what lies in it, so what it is read as says so: a number or a truth
 # is read as one, not as a text. In a generic function a number may be anything.
@@ -4692,6 +4733,9 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     loop na_i in 0 until length(args):
         if get(args[na_i], "kind") is "NamedArg":
             na_has = 1
+            # A built-in has no names for them: the one that was written was read as a 0, and clang refused the program.
+            if not na_held and not slot_has("otir:arity:" + callee_g) and is_builtin_name(callee):
+                compile_error("orion: ERROR at {otir_where(dfv_line(args[na_i]), dfv_col(args[na_i]))} - `{callee}` is built in and takes its arguments in order, without `{get(args[na_i], "name")}`")
             if na_held: compile_error("orion: ERROR at {otir_where(na_line, na_col)} - `{callee}` is a function held in a name here, and is given its arguments in order, without `{get(args[na_i], "name")}:`")
     na_want = if not na_held and slot_has("otir:arity:" + callee_g) then slot_get_number("otir:arity:" + callee_g) else length(args)
     if na_has is 1 or (not na_held and na_want > length(args) and slot_has(otir_k2("pdefault", callee_g, "{length(args)}"))):
@@ -5186,7 +5230,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         # `[]` says nothing of what it would hold, and the table does.
         says_nothing = is_empty_held(go_fit.function, go_fit.id) and (is_list_type(go_held) or starts_text(go_held, "map:"))
         said = if says_nothing then go_held else get_value_type(go_fit.function, go_fit.id)
-        pr_go = ir_fn_push(go_fit.function, ir_map_get_or(go_map.id, go_key.id, go_fit.id, said))
+        pr_go = ir_fn_push(go_fit.function, ir_placed(ir_map_get_or(go_map.id, go_key.id, go_fit.id, said), otir_place(node)))
         result = ConvResult{function: pr_go.function, scope: go_dflt.scope, id: pr_go.id}
     if is_push:
         list_node = args[0]
@@ -7338,7 +7382,7 @@ define fit_argument(given: IRFn, given_id: number, callee_g: text, spoken: text,
     want = slot_get(want_key)
     # One without a type, or of any type, promises nothing.
     says = slot_get("otir:psrc:" + callee_g + ":{index}", "")
-    is_told = want is not "i64" or says is "number" or says is "i64" or says is "int" or not is_from_slot(given, given_id)
+    is_told = want is not "i64" or says is "number" or says is "i64" or says is "int" or not (is_from_slot(given, given_id) or (is_untold_get(given, given_id) and not follows_its_number(callee_g, index)))
     told = if is_told then read_as_wanted(given, given_id, want) else PushResult{function: given, id: given_id}
     fn_value = told.function
     value_id = told.id
@@ -7468,7 +7512,40 @@ define refuse_wrong_call(fn_value: IRFn, ids: list of number, takes: list of tex
         same_kind = want is not "i64" and contains(want, "i64") and type_kind(got) is type_kind(want)
         if want is not "" and not same_kind and value_clashes(fn_value, ids[i], want, true):
             at = argument_at(node, i)
-            compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - argument {i + 1} to `{spoken}` is a `{friendly_beside(got, want)}` but {if held_name(spoken) is "" then "the parameter" else "it"} is declared `{friendly_beside(want, got)}`{argument_from(at, node)}")
+            compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - argument {i + 1} to {if starts_with(spoken, "__called_") then "the function called here" else "`{spoken}`"} is a `{friendly_beside(got, want)}` but {if held_name(spoken) is "" then "the parameter" else "it"} is declared `{friendly_beside(want, got)}`{argument_from(at, node)}")
+
+# What a function out of a list or a table takes, when one sees here what was put there or the parameter says it;
+# "" for what nothing tells.
+define kept_to_take(fn_value: IRFn, id: number, scope: Scope) -> list of text:
+    insts = fn_value.instructions
+    read = insts[id]
+    if read.op is not "list_at" and read.op is not "map_get": return []
+    edit held = insts[read.value]
+    if held.op is "load" and insts[held.value].op is "alloca":
+        born = first_stored(fn_value, held.value)
+        if born < 0: return []
+        held = insts[born]
+    if held.op is "param" and slot_has(otir_k1("decl", fn_value.name)):
+        decl: table = slot_get(otir_k1("decl", fn_value.name))
+        said = get_map(get_list(decl, "params")[held.value], "type")
+        if get(said, "kind") is "List" and get(get_map(said, "elem"), "kind") is "FnType": return said_to_take(get_map(said, "elem"), scope)
+    edit out: list of text = []
+    loop i, one in held.args where (held.op is "list_lit" or held.op is "map_lit" and i % 2 is 1):
+        known = known_fn(fn_value, one)
+        if known is "": return []
+        takes = known_to_take(known)
+        if length(out) is 0: out = takes
+        if length(takes) is not length(out): return []
+        # Of those that take different things nobody knows which one this is.
+        loop k, t in takes where t is not out[k]: out[k] = ""
+    out
+
+# What the function `known_fn` told of takes.
+define known_to_take(known: text) -> list of text:
+    name = text_after(known, 1)
+    loop i in (if starts_text(known, "1") then 1 else 0) until slot_int_or_zero("otir:arity:" + name):
+        t: text = slot_get("otir:paramtype:{name}:{i}", "")
+        collect if slot_has(otir_k1("gen", name)) or (t is "i64" and not param_type_known(name, i)) then "" else t
 
 # Call through a function value, giving each argument the register its
 # signature says.
@@ -7481,6 +7558,7 @@ define call_fn_value(fn_value: IRFn, scope: Scope, held_id: number, arg_ids: [nu
     sig = bytes_of(fn_registers(held_type))
     signed = is_signed_fn(held_type)
     n = length(arg_ids)
+    refuse_wrong_call(fn_value, arg_ids, kept_to_take(fn_value, held_id, scope), spoken, node)
     if signed and length(sig) - 5 is not n:
         compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{spoken}` expects {length(sig) - 5} argument(s) but got {n}")
         return ConvResult{function: fn_value, scope: scope, id: held_id}
@@ -9381,9 +9459,9 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
             tail_fn = de_rt.function
             tail_id = de_rt.id
         ret_result = ir_fn_push(asked_of(ConvResult{function: tail_fn, scope: scope, id: tail_id}, asks_of(ret_type_node), if get(body, "kind") is "Block" then last_line_of(body, ast_fn) else ast_fn).function, ir_return(tail_id))
-        ret_result.function
+        gets_told(ret_result.function)
     else:
-        body_result.function
+        gets_told(body_result.function)
 
 # ---- `defer` as an AST rewrite ---------------------------------------
 #

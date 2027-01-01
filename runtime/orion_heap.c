@@ -765,14 +765,15 @@ static int field_holds(const void *home, long long at) {
     return (int)(wide_bits(cell, &count)[at / 64] >> (at & 63) & 1);
 }
 
-/* The bits of a table's entries, two for each, lie behind them. */
-static inline unsigned long long *table_bits(const long long *table) {
-    return (unsigned long long *)(uintptr_t)table[0] + table[1] * 2;
+/* Behind a table's entries lies a byte for each: 1 when it holds its key, 2 its value, and above
+ * them what the one who put the value there knew of it, one of TOLD_*. */
+static inline unsigned char *table_bytes(const long long *table) {
+    return (unsigned char *)((long long *)(uintptr_t)table[0] + table[1] * 2);
 }
-static inline int table_holds(const long long *table, long long at) { return (int)(table_bits(table)[at / 64] >> (at & 63) & 1); }
+static inline int table_holds(const long long *table, long long at) { return table_bytes(table)[at / 2] >> (at & 1) & 1; }
 static inline void table_mark(long long *table, long long at, int holds) {
-    unsigned long long bit = 1ULL << (at & 63);
-    if (holds) table_bits(table)[at / 64] |= bit; else table_bits(table)[at / 64] &= ~bit;
+    unsigned char bit = (unsigned char)(1u << (at & 1));
+    if (holds) table_bytes(table)[at / 2] |= bit; else table_bytes(table)[at / 2] &= (unsigned char)~bit;
 }
 
 /* Where a list of words has the address of those it holds apart. */
@@ -1666,8 +1667,7 @@ void orion_item_put(void *list, long long at, long long shape) {
 
 /* ---- Tables: [entries, room, length, index, mask, note, found, counts] ----
  * `entries` are key and value in turn, and `counts` is 1 when the keys are whole
- * numbers. Behind the entries lie two bits for each: does it hold its key, and its
- * value? `index` finds a key's entry by its hash; without one the entries are searched in order. A word in it is the hash
+ * numbers. Behind the entries lies a byte for each, see table_bytes. `index` finds a key's entry by its hash; without one the entries are searched in order. A word in it is the hash
  * above and the entry's place, from 1, below, so that a key is looked at only
  * when its hash is right. `found` is such a word too: the last one looked up,
  * since asking for a key, reading it and writing it come in a row. */
@@ -1677,9 +1677,9 @@ long long orion_text_hash(const char *p);
 static long long *table_entries(const long long *table) { return (long long *)(uintptr_t)table[0]; }
 
 static long long *entries_new(long long room) {
-    size_t bits = (size_t)((room * 2 + 63) / 64) * 8;
-    long long *entries = (long long *)owned_new(room * 16 + (long long)bits, KIND_PLAIN);
-    memset(entries + room * 2, 0, bits);
+    size_t bytes = (size_t)(room + 7) / 8 * 8;
+    long long *entries = (long long *)owned_new(room * 16 + (long long)bytes, KIND_PLAIN);
+    memset(entries + room * 2, 0, bytes);
     return entries;
 }
 
@@ -1746,6 +1746,7 @@ void *orion_table_copy(const void *from) {
     memcpy(table_entries(table), table_entries(old), (size_t)old[2] * 16);
     table[2] = old[2];
     table[7] = old[7];
+    for (long long i = 0; i < old[2]; i++) table_bytes(table)[i] = table_bytes(old)[i] & (unsigned char)~3u;
     if (((const heap_head *)from)[-1].holds)
         for (long long i = 0; i < old[2] * 2; i++)
             if (table_holds(old, i)) table_keep(table, i, table_entries(table)[i], 1);
@@ -2022,26 +2023,32 @@ long long orion_table_find(void *map, const char *key) {
     return -1;
 }
 
+static inline void table_tell(long long *table, long long at, int counted) {
+    table_bytes(table)[at] = (unsigned char)((table_bytes(table)[at] & 3) | (counted & ~3));
+}
+
 static void table_replace(long long *table, long long at, long long word, int counted) {
     long long *slot = table_entries(table) + at * 2 + 1, was = table_holds(table, at * 2 + 1) ? *slot : 0;
-    table_keep(table, at * 2 + 1, word, counted);
+    table_keep(table, at * 2 + 1, word, counted & 1);
+    table_tell(table, at, counted);
     *slot = word;
     if (was) orion_drop(was);
 }
 
-/* `counted`: 1 for the word and 2 for the key. */
+/* `counted`: 1 for the word and 2 for the key, and four times what the word is, see TOLD_*. */
 static void table_add(long long *table, long long key, long long word, int counted) {
     long long n = table[2];
     if (n == table[1]) {
         long long *wider = entries_new(n * 2);
         memcpy(wider, table_entries(table), (size_t)n * 16);
-        memcpy(wider + n * 4, table_bits(table), (size_t)((n * 2 + 63) / 64) * 8);
+        memcpy(wider + n * 4, table_bytes(table), (size_t)n);
         plain_free(table[0]);
         table[0] = (long long)(uintptr_t)wider;
         table[1] = n * 2;
     }
     table_keep(table, n * 2, key, counted & 2);
     table_keep(table, n * 2 + 1, word, counted & 1);
+    table_tell(table, n, counted);
     table_entries(table)[n * 2] = key;
     table_entries(table)[n * 2 + 1] = word;
     table[2] = n + 1;
@@ -2080,7 +2087,7 @@ void orion_table_put(void *map, const char *key, long long word, long long count
     if (table[2] >= 8 && !table[3]) table_index(table);
     long long at = orion_table_find(table, key);
     if (at >= 0) {
-        table_replace(table, at, word, (int)counted & 1);
+        table_replace(table, at, word, (int)counted);
         return;
     }
     table_add(table, (long long)(uintptr_t)key, word, (int)counted | 2);
@@ -2118,20 +2125,50 @@ void orion_table_put_number(void *map, long long key, long long word, long long 
     if (!table[2]) table[7] = 1;
     if (!table[7]) {
         long long there = orion_table_find_number(table, key);
-        if (there >= 0) table_replace(table, there, word, (int)counted & 1);
+        if (there >= 0) table_replace(table, there, word, (int)counted);
         else orion_table_put(map, number_key_text(key), word, counted);
         return;
     }
     if (table[2] >= 8 && !table[3]) table_index(table);
     long long at = orion_table_find_number(table, key);
     if (at >= 0) {
-        table_replace(table, at, word, (int)counted & 1);
+        table_replace(table, at, word, (int)counted);
         return;
     }
     table_add(table, key, word, (int)counted);
     table_index_added(table);
 }
 void orion_table_set_number(void *map, long long key, long long word) { orion_table_put_number(map, key, word, 3); }
+
+/* ---- What a table that does not say what it holds is read as ----
+ * The emitter passes these numbers (`told_kind` in orion_ir): of what it puts there, and of what
+ * is wanted out of it. TOLD_ANY says nothing. */
+enum { TOLD_ANY, TOLD_WHOLE, TOLD_REAL, TOLD_TEXT, TOLD_LIST, TOLD_TABLE, TOLD_OTHER,
+       TOLD_WHOLES = 8, TOLD_REALS, TOLD_TEXTS, TOLD_LISTED };
+static const char *told_said(int told) {
+    static const char *const said[] = {"something else", "a whole number", "a number with a fraction", "a text", "a list", "a table",
+        "a value of a type", "", "a list of whole numbers", "a list of numbers with a fraction", "a list of texts", "a list of other things"};
+    return said[told];
+}
+
+/* Is entry `at` something else than `want`? Then `*is` is what it is. A 0 is read as nothing of any kind:
+ * a null out of a file, and what was left out. */
+__attribute__((noinline)) static int table_told_other(const long long *table, long long at, int want, int *is) {
+    long long word = table_entries(table)[at * 2 + 1];
+    int told = table_bytes(table)[at] >> 2;
+    const heap_head *cell = table_holds(table, at * 2 + 1) ? value_at(word) : NULL;
+    if (!word || !want) return 0;
+    /* What lies there knows better than the one who put it there. */
+    if (cell) {
+        int seen = cell->kind == KIND_TEXT ? TOLD_TEXT : cell->kind == KIND_LIST ? TOLD_LIST : cell->kind == KIND_TABLE ? TOLD_TABLE : TOLD_OTHER;
+        if (seen != TOLD_LIST || told < TOLD_WHOLES) told = seen;
+    }
+    *is = told;
+    if (told == TOLD_ANY || told == want || (told == TOLD_LIST && want >= TOLD_WHOLES) || (told >= TOLD_WHOLES && want == TOLD_LIST)) return 0;
+    /* Two kinds of lists: an empty one is any. */
+    if (told >= TOLD_WHOLES && want >= TOLD_WHOLES) return cell && ((const long long *)(cell + 1))[1] > 0;
+    return 1;
+}
 
 /* The last entry takes the place of the one removed. */
 /* What entry `at` holds, to be changed and put back: orion_item_take for a table. */
@@ -2165,9 +2202,9 @@ static void table_remove_at(long long *table, long long at) {
     long long word = table_holds(table, at * 2 + 1) ? entries[at * 2 + 1] : 0;
     for (int i = 0; i < 2; i++) {
         entries[at * 2 + i] = entries[last * 2 + i];
-        table_mark(table, at * 2 + i, table_holds(table, last * 2 + i));
-        table_mark(table, last * 2 + i, 0);
     }
+    table_bytes(table)[at] = table_bytes(table)[last];
+    table_bytes(table)[last] = 0;
     table[6] = 0;
     if (key) orion_drop(key);
     if (word) orion_drop(word);

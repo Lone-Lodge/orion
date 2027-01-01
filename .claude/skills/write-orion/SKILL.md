@@ -78,8 +78,8 @@ No `main`: components, events and systems (`docs/ENGINE.md`), the world in `scen
 - `ensure` is checked when its block is left, not where it stands. One the
   compiler can prove costs nothing when the program runs; one that is surely broken on a
   way out is refused.
-- What comes out of `slot_get` or an untyped `table` is believed, not checked: the
-  type you use it as is the type it gets.
+- What comes out of `slot_get` or an untyped `table` is read as what you use it as, and
+  the program stops, with the line, when it is something else. Items of a list out of one are believed.
 - For a web page: `orbit web file.or`. A whole number reaches JavaScript as a BigInt.
 - An exit code is a byte: keep the number in a test name under 256.
 - A library orb may not `print_line`; use `log` (gate: `orb_console`).

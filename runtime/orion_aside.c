@@ -377,6 +377,7 @@ static void letter_value(letter *l, letter_values *all, heap_head *cell) {
         letter_add(l, at[7]);
         letter_add(l, at[3] != 0);
         letter_copy(l, table_entries(at), at[2] * 16);
+        letter_copy(l, table_bytes(at), at[2]);
         letter_add(l, 0);
         links = l->count;
         for (long long i = 0; i < at[2] * 2; i++) if (table_holds(at, i)) link_add(l, all, i, table_entries(at)[i]);
@@ -456,7 +457,7 @@ static long long letter_read(const long long *from, letter *kids) {
             if (kind == KIND_LIST || kind == KIND_TABLE) shape = *at++, holds = *at++;
             if (kind == KIND_TEXT) words = (n + 16 + 7) / 8;
             else if (kind == KIND_LIST) words = (n * shape_bytes(shape) + 7) / 8;
-            else words = kind == KIND_TABLE ? n * 2 : n;
+            else words = kind == KIND_TABLE ? n * 2 + (n + 7) / 8 : n;
             if (!links) {
                 if (kind == KIND_TEXT) {
                     value = (long long *)orion_text_alloc(n);
@@ -470,6 +471,7 @@ static long long letter_read(const long long *from, letter *kids) {
                     memcpy(table_entries(value), at, (size_t)n * 16);
                     value[2] = n;
                     value[7] = shape;
+                    for (long long k = 0; k < n; k++) table_bytes(value)[k] = ((const unsigned char *)(at + n * 2))[k] & (unsigned char)~3u;
                 } else if (kind == KIND_ENDS) {
                     value = (long long *)orion_stand_for(at[0], 0);
                 } else {
@@ -504,7 +506,7 @@ static long long letter_read(const long long *from, letter *kids) {
         else if (kind == KIND_LIST) words = (n * shape_bytes(at[0]) + 7) / 8, at += 2;
         else if (kind == KIND_TABLE) {
             if (at[1]) table_index((long long *)(uintptr_t)made[i]);
-            words = n * 2, at += 2;
+            words = n * 2 + (n + 7) / 8, at += 2;
         }
         at += words;
         at += 1 + *at * 2;

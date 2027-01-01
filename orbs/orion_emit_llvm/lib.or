@@ -24,6 +24,24 @@ define table_word(name: text, id: number, value: Inst) -> text:
         return word
     "    {name}.zero = icmp eq ptr {value_ref(id)}, {zero_as("text")}\n    {name}.word = ptrtoint ptr {value_ref(id)} to i64\n    {name} = select i1 {name}.zero, i64 0, i64 {name}.word"
 
+# What the one who puts value `id` in a table knows of it, four times `told_kind`. What was read
+# without being told what it is, and a word that may be anything, say nothing.
+define told_of(fn_value: IRFn, id: number, plan: CountPlan) -> number:
+    inst = fn_value.instructions[id]
+    op = inst.op
+    kind = told_kind(inst.type_text)
+    if kind is 1 and not plan.plain[id]: return 0
+    if kind is 3:
+        if op is "slot_get" or op is "phi" or op is "select" or op is "closure_call" or op is "int_to_ptr": return 0
+        if op is "load" and not starts_with(fn_value.instructions[inst.value].name, "declared"): return 0
+        if (op is "map_get" or op is "map_get_or") and not says_what_it_holds(get_type(fn_value, inst.value)): return 0
+    kind * 4
+
+define get_type(fn_value: IRFn, id: number) -> text: if id < 0 then "" else fn_value.instructions[id].type_text
+
+# Is this the type of a table of one kind of thing?
+define says_what_it_holds(table_type: text) -> truth: starts_with(table_type, "map:") and table_type is not "map:dyn"
+
 # Escape a string for use in LLVM IR `c"..."` constant.
 # Printable ASCII passes through; quote/backslash/non-printable use \NN hex.
 # ASCII code of hex digit `value` (0-15): '0'-'9' then 'A'-'F'.
@@ -1030,7 +1048,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             val_id = inst.args[pi * 2 + 1]
             val_inst = fn_value.instructions[val_id]
             val_ty = llvm_type_of(val_inst.type_text)
-            counted = if plan.plain[val_id] then 0 else 1
+            counted = (if plan.plain[val_id] then 0 else 1) + told_of(fn_value, val_id, plan)
             # Map slots are i64. A pointer is ptrtoint'd, a double stores
             # its BITS - the same deal a list slot makes, and `map_get` bitcasts
             # back. Without it `{"a": 1.5}` handed clang an f64 where the call
@@ -1042,7 +1060,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             else if val_ty is "double":
                 dtmp = "%v{my_id}.d{pi}"
                 text = "{text}\n    {dtmp} = bitcast double {value_ref(val_id)} to i64"
-                text = "{text}\n    call void @{put}(ptr {value_ref(my_id)}, {key}, i64 {dtmp}, i64 0)"
+                text = "{text}\n    call void @{put}(ptr {value_ref(my_id)}, {key}, i64 {dtmp}, i64 8)"
             else:
                 text = "{text}\n    call void @{put}(ptr {value_ref(my_id)}, {key}, i64 {value_ref(val_id)}, i64 {counted})"
         result = text
@@ -1054,7 +1072,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         msv_key = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
         msv_fam = if msv_key is "i64" then "orion_table_put_number" else "orion_table_put"
         # Which of the two may be a value of ours: 1 what is put there, 2 the key.
-        counted = (if plan.plain[inst.rhs] then 0 else 1) + (if plan.plain[inst.lhs] then 0 else 2)
+        counted = (if plan.plain[inst.rhs] then 0 else 1) + (if plan.plain[inst.lhs] then 0 else 2) + told_of(fn_value, inst.rhs, plan)
         msv_kty = if msv_key is "i64" then "i64" else "ptr"
         msv_val_inst = fn_value.instructions[inst.rhs]
         msv_val_ty = llvm_type_of(msv_val_inst.type_text)
@@ -1142,14 +1160,16 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         # (value compare), ptr keys → strcmp. Default's shape decides
         # the result cast.
         mgo_key = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
-        mgo_fam = if mgo_key is "i64" then "orion_map_get_or_ik" else "orion_map_get_or"
+        mgo_bare = not says_what_it_holds(ssa_value_type(inst.value, fn_value, module))
+        mgo_fam = if mgo_bare then (if mgo_key is "i64" then "orion_table_read_or_number" else "orion_table_read_or") else if mgo_key is "i64" then "orion_map_get_or_ik" else "orion_map_get_or"
+        mgo_end = if mgo_bare then ", ptr {emit_place(inst, my_id, fn_value)}, i64 {told_of(fn_value, inst.rhs, plan) // 4})" else ")"
         mgo_kty = if mgo_key is "i64" then "i64" else "ptr"
         mgo_ty = llvm_type_of(inst.type_text)
         if mgo_ty is "ptr":
             dtmp = "%v{my_id}.d"
             rtmp = "%v{my_id}.r"
             l1 = "    {dtmp} = ptrtoint ptr {value_ref(inst.rhs)} to i64"
-            l2 = "    {rtmp} = call i64 @{mgo_fam}(ptr {value_ref(inst.value)}, {mgo_kty} {value_ref(inst.lhs)}, i64 {dtmp})"
+            l2 = "    {rtmp} = call i64 @{mgo_fam}(ptr {value_ref(inst.value)}, {mgo_kty} {value_ref(inst.lhs)}, i64 {dtmp}{mgo_end}"
             # A stored 0 is no pointer, as for `map_get` below.
             if inst.type_text is "map" or starts_with(inst.type_text, "map:"):
                 l3 = "    {value_ref(my_id)} = call ptr @orion_map_table_of(i64 {rtmp})"
@@ -1162,10 +1182,10 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         else if mgo_ty is "double":
             word = "%v{my_id}.d"
             l1 = "    {word} = bitcast double {value_ref(inst.rhs)} to i64"
-            l2 = "    {word}r = call i64 @{mgo_fam}(ptr {value_ref(inst.value)}, {mgo_kty} {value_ref(inst.lhs)}, i64 {word})"
+            l2 = "    {word}r = call i64 @{mgo_fam}(ptr {value_ref(inst.value)}, {mgo_kty} {value_ref(inst.lhs)}, i64 {word}{mgo_end}"
             result = "{l1}\n{l2}\n    {value_ref(my_id)} = bitcast i64 {word}r to double"
         else:
-            result = "    {value_ref(my_id)} = call i64 @{mgo_fam}(ptr {value_ref(inst.value)}, {mgo_kty} {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)})"
+            result = "    {value_ref(my_id)} = call i64 @{mgo_fam}(ptr {value_ref(inst.value)}, {mgo_kty} {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)}{mgo_end}"
 
     if op is "f64_to_text":
         result = "    {value_ref(my_id)} = call ptr @orion_f64_to_text(double {value_ref(inst.value)})"
@@ -1184,12 +1204,16 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         # cast back to ptr (for text/list/map) or keep as i64. Key shape
         # picks the runtime family (i64 → _ik value compare).
         mg_key = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
-        mg_fam = if mg_key is "i64" then "orion_map_at_ik" else "orion_map_at"
+        # `rhs` is what `get` of a table that does not say what it holds is read as.
+        mg_bare = not says_what_it_holds(ssa_value_type(inst.value, fn_value, module))
+        mg_want = if inst.type_text is "text" or inst.type_text is "dyn" then inst.rhs else told_kind(inst.type_text)
+        mg_fam = if mg_bare then (if mg_key is "i64" then "orion_table_read_number" else "orion_table_read") else if mg_key is "i64" then "orion_map_at_ik" else "orion_map_at"
+        mg_place = "ptr {emit_place(inst, my_id, fn_value)}{if mg_bare then ", i64 {mg_want}" else ""}"
         mg_kty = if mg_key is "i64" then "i64" else "ptr"
         ty = llvm_type_of(inst.type_text)
         if inst.type_text is "map":
             # The empty list below is no table: read as one, its header crashed.
-            word = "    {value_ref(my_id)}.i = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
+            word = "    {value_ref(my_id)}.i = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, {mg_place})"
             result = "{word}\n    {value_ref(my_id)} = call ptr @orion_map_table_of(i64 {value_ref(my_id)}.i)"
         else if ty is "ptr":
             # A stored 0 (a JSON null, an AST field left out) is no pointer:
@@ -1200,17 +1224,17 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             int_name = "%v{my_id}.i"
             null_name = "%v{my_id}.isnull"
             raw_name = "%v{my_id}.raw"
-            l1 = "    {int_name} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
+            l1 = "    {int_name} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, {mg_place})"
             l2 = "    {raw_name} = inttoptr i64 {int_name} to ptr"
             l3 = "    {null_name} = icmp eq i64 {int_name}, 0"
             l4 = "    {value_ref(my_id)} = select i1 {null_name}, ptr {zero_as(inst.type_text)}, ptr {raw_name}"
             result = "{l1}\n{l2}\n{l3}\n{l4}"
         else if ty is "double":
             mgd = "%v{my_id}.di"
-            m1 = "    {mgd} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
+            m1 = "    {mgd} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, {mg_place})"
             result = "{m1}\n    {value_ref(my_id)} = bitcast i64 {mgd} to double"
         else:
-            result = "    {value_ref(my_id)} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, ptr {emit_place(inst, my_id, fn_value)})"
+            result = "    {value_ref(my_id)} = call i64 @{mg_fam}(ptr {value_ref(inst.value)}, {mg_kty} {value_ref(inst.lhs)}, {mg_place})"
 
     if op is "map_has":
         mh_key = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
@@ -1573,7 +1597,7 @@ define emit_place(inst: Inst, id: number, fn_value: IRFn) -> text:
 
 define has_place(inst: Inst) -> truth:
     op = inst.op
-    inst.name is not "" and inst.name is not sure_mark() and (op is "list_at" or op is "item_at" or op is "item_set" or op is "text_byte_at" or op is "list_set_val" or op is "map_get" or op is "idiv" or op is "imod" or op is "fptosi" or op is "iadd" or op is "isub" or op is "imul" or op is "shl" or op is "shr")
+    inst.name is not "" and inst.name is not sure_mark() and (op is "list_at" or op is "item_at" or op is "item_set" or op is "text_byte_at" or op is "list_set_val" or op is "map_get" or op is "map_get_or" or op is "idiv" or op is "imod" or op is "fptosi" or op is "iadd" or op is "isub" or op is "imul" or op is "shl" or op is "shr")
 
 define emit_places(fn_value: IRFn) -> text:
     edit lines: list of text = []
@@ -2365,6 +2389,10 @@ define emit_runtime() -> text:
     text = "{text}declare ptr @orion_table_new(i64)\n"
     text = "{text}declare ptr @orion_table_copy(ptr)\n"
     text = "{text}declare void @orion_table_put(ptr, ptr, i64, i64)\n"
+    text = "{text}declare i64 @orion_table_read(ptr, ptr, ptr, i64)\n"
+    text = "{text}declare i64 @orion_table_read_number(ptr, i64, ptr, i64)\n"
+    text = "{text}declare i64 @orion_table_read_or(ptr, ptr, i64, ptr, i64)\n"
+    text = "{text}declare i64 @orion_table_read_or_number(ptr, i64, i64, ptr, i64)\n"
     text = "{text}declare void @orion_table_put_number(ptr, i64, i64, i64)\n"
     text = "{text}declare void @orion_table_remove(ptr, ptr)\n"
     text = "{text}declare void @orion_table_remove_number(ptr, i64)\n"
