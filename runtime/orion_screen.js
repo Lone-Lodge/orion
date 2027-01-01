@@ -1984,36 +1984,67 @@ function didOn(canvas) {
   return all;
 }
 
-// Shows that a program has stopped, in words for who plays it: what happened, what is known of it, and what can be done.
-function orionStopped({ report, card, at_card, sent, again }) {
+// Shows that a program has stopped, in words for who plays it: what happened, and what can be done. What is known of it is
+// folded below. The colours and sizes are those of `tool_theme` in the orb `ui`, which cannot be asked: its program is gone.
+function orionStopped({ report, card = '', at_card = '', sent = Promise.resolve(false), again = () => location.reload() }) {
   const sv = (navigator.language || '').startsWith('sv');
   const says = sv
-    ? { head: 'Spelet stannade', never: 'Spelet kan inte starta', body: (s) => `Något gick fel efter ${s} sekunder. Det är spelets fel, inte ditt.`, sent: 'Rapporten är sparad hos den som gör spelet.', not: 'Kopiera rapporten och skicka den till den som gör spelet.', again: 'Börja om', copy: 'Kopiera rapport', copied: 'Kopierad', why: 'Vad', where: 'Var', pressed: 'Senast tryckt', card: 'Grafikkort', built: 'Bygge', nothing: 'okänt' }
-    : { head: 'The game stopped', never: 'The game cannot start', body: (s) => `Something went wrong after ${s} seconds. It is the game's fault, not yours.`, sent: 'The report is saved for whoever makes the game.', not: 'Copy the report and send it to whoever makes the game.', again: 'Begin again', copy: 'Copy report', copied: 'Copied', why: 'What', where: 'Where', pressed: 'Last pressed', card: 'Graphics card', built: 'Built', nothing: 'unknown' };
-  const make = (kind, style, text = '') => { const it = document.createElement(kind); it.style.cssText = style; it.textContent = text; return it; };
+    ? { head: 'Spelet stannade', never: 'Spelet kan inte starta', after: (s) => `Det hände efter ${s} sekunder. Det är spelets fel, inte ditt.`, wrong: 'Något gick fel i spelet.', lost: 'Spelet tappade kontakten med grafikkortet.', full: 'Minnet tog slut.', sent: 'Rapporten är sparad hos den som gör spelet.', not: 'Kopiera rapporten och skicka den till den som gör spelet.', again: 'Börja om', copy: 'Kopiera rapport', copied: 'Kopierad', more: 'Teknisk information', why: 'Vad', where: 'Var', pressed: 'Senast tryckt', card: 'Grafikkort', built: 'Bygge' }
+    : { head: 'The game stopped', never: 'The game cannot start', after: (s) => `It happened after ${s} seconds. It is the game's fault, not yours.`, wrong: 'Something went wrong in the game.', lost: 'The game lost touch with the graphics card.', full: 'The memory ran out.', sent: 'The report is saved for whoever makes the game.', not: 'Copy the report and send it to whoever makes the game.', again: 'Begin again', copy: 'Copy report', copied: 'Copied', more: 'Technical details', why: 'What', where: 'Where', pressed: 'Last pressed', card: 'Graphics card', built: 'Built' };
+  const make = (kind, name = '', text = '') => { const it = document.createElement(kind); it.className = name; it.textContent = text; return it; };
   document.getElementById('orion_stopped')?.remove();
   document.documentElement.classList.add('orion_stopped');
-  const over = make('div', 'position:fixed;inset:0;z-index:20;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:#0008;overflow:auto');
+  const over = make('div'), look = make('style'), box = make('section'), all = JSON.stringify({ ...report, card, at_card, browser: navigator.userAgent, screen: [screen.width, screen.height, devicePixelRatio] }, null, 2);
   over.id = 'orion_stopped';
-  const box = make('div', 'box-sizing:border-box;width:100%;max-width:460px;margin:auto;padding:24px;border-radius:12px;background:#16181d;color:#e6e9ef;font:15px/1.5 system-ui,sans-serif;box-shadow:0 12px 48px #000a');
+  // Everything is named from the id, so that a page's own rules for buttons and headings do not reach in.
+  look.textContent = `
+    #orion_stopped { position: fixed; inset: 0; z-index: 20; display: flex; padding: 16px; box-sizing: border-box; overflow: auto; background: #0009; color-scheme: dark; }
+    #orion_stopped * { box-sizing: border-box; margin: 0; padding: 0; font: 400 13px/1.5 Inter, system-ui, sans-serif; letter-spacing: 0; text-align: left; text-transform: none; }
+    #orion_stopped section { width: 100%; max-width: 440px; margin: auto; background: #191919; border: 1px solid #303030; border-radius: 4px; box-shadow: 0 8px 20px #0008; color: #d2d2d2; }
+    #orion_stopped .said { padding: 20px; }
+    #orion_stopped h2 { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 18px; font-weight: 500; color: #f0f0f0; }
+    #orion_stopped h2 svg { flex: none; width: 14px; height: 14px; fill: #ff7a70; }
+    #orion_stopped .quiet { margin-top: 10px; color: #9c9c9c; }
+    #orion_stopped details { border-top: 1px solid #303030; }
+    #orion_stopped summary { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 20px; color: #9c9c9c; cursor: pointer; list-style: none; user-select: none; }
+    #orion_stopped summary::-webkit-details-marker { display: none; }
+    #orion_stopped summary::before { content: ''; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(-45deg); }
+    #orion_stopped details[open] summary::before { transform: rotate(45deg); }
+    #orion_stopped dl { padding: 4px 20px 16px; }
+    #orion_stopped dl div { position: relative; display: grid; grid-template-columns: 96px 1fr; gap: 12px; padding: 3px 0 3px 16px; }
+    #orion_stopped dl div::before { content: ''; position: absolute; left: 0; top: 10px; width: 5px; height: 5px; border-radius: 50%; background: #9c9c9c; }
+    #orion_stopped dl div:first-child::before { background: #ff7a70; }
+    #orion_stopped dl div:not(:last-child)::after { content: ''; position: absolute; left: 2px; top: 18px; bottom: -7px; width: 1px; background: #404040; }
+    #orion_stopped dt { font-size: 12px; line-height: 20px; color: #9c9c9c; }
+    #orion_stopped dd { font: 12px/20px 'JetBrains Mono', ui-monospace, Consolas, monospace; overflow-wrap: anywhere; color: #d2d2d2; user-select: text; }
+    #orion_stopped .deeds { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid #303030; }
+    #orion_stopped button { min-height: 28px; padding: 0 12px; border: 0; border-radius: 4px; background: #303030; color: #f0f0f0; font-weight: 500; text-align: center; cursor: pointer; }
+    #orion_stopped button:hover { background: #404040; }
+    #orion_stopped button.main { background: #f7f7f7; color: #191919; }
+    #orion_stopped button.main:hover { background: #fff; }
+    #orion_stopped :focus-visible { outline: 1px solid #f7f7f7; outline-offset: 2px; }
+    @media (pointer: coarse) {
+      #orion_stopped .said *:not(h2), #orion_stopped summary, #orion_stopped button { font-size: 16px; }
+      #orion_stopped summary { min-height: 44px; }
+      #orion_stopped button { flex: 1; min-height: 44px; }
+      #orion_stopped dl div { grid-template-columns: 1fr; gap: 0; }
+      #orion_stopped dt, #orion_stopped dd { font-size: 14px; }
+    }`;
   box.setAttribute('role', 'alertdialog');
-  const head = make('h2', 'margin:0 0 8px;font-size:20px;font-weight:600', says.head), body = make('p', 'margin:0 0 4px', says.body(Math.round(report.seconds))), where = make('p', 'margin:0 0 16px;color:#a7afbd', says.not);
+  const said = make('div', 'said'), head = make('h2', '', card ? says.head : says.never), sign = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), star = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  // The star of Orion's mark, in the colour of a fault.
+  sign.setAttribute('viewBox', '-5 -5 10 10');
+  star.setAttribute('d', 'M0-4.6Q0.94-0.94 4.6 0Q0.94 0.94 0 4.6Q-0.94 0.94-4.6 0Q-0.94-0.94 0-4.6');
+  sign.append(star);
+  head.prepend(sign);
+  const plain = /graphics card/.test(report.why) ? says.lost : /memory/.test(report.why) ? says.full : says.wrong, where = make('p', 'quiet', says.not);
   // Without a card it never began, and what it says is for who sits there.
-  if (!card) {
-    head.textContent = says.never;
-    body.textContent = report.why;
-    where.textContent = '';
-  }
-  const rows = make('dl', 'display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0 0 20px;font-size:13px');
-  if (card) for (const [name, what] of [[says.why, report.why.split('\n')[0].slice(0, 300)], [says.where, report.where], [says.pressed, report.pressed.slice(-3).map((it) => it.replace(/^pressed /, '').replaceAll('_', ' ')).join(', ')], [says.card, card], [says.built, report.built]]) {
-    if (what) rows.append(make('dt', 'color:#a7afbd', name), make('dd', 'margin:0;overflow-wrap:anywhere', what));
-  }
-  const press = 'flex:1;min-height:44px;padding:0 16px;border:0;border-radius:8px;font:inherit;cursor:pointer;';
-  const row = make('div', 'display:flex;flex-wrap:wrap;gap:8px'), copy = make('button', `${press}background:#2b2f38;color:#e6e9ef`, says.copy), begin = make('button', `${press}background:#e6e9ef;color:#16181d`, says.again);
-  const all = JSON.stringify({ ...report, card, at_card, browser: navigator.userAgent, screen: [screen.width, screen.height, devicePixelRatio] }, null, 2);
+  said.append(head, ...(card ? [make('p', '', plain), make('p', '', says.after(Math.round(report.seconds))), where] : [make('p', '', report.why)]));
+  const deeds = make('div', 'deeds'), copy = make('button', '', says.copy), begin = make('button', 'main', says.again);
   copy.onclick = async () => {
     try { await navigator.clipboard.writeText(all); } catch {
-      const sheet = make('textarea', 'position:fixed;opacity:0');
+      const sheet = make('textarea');
+      sheet.style.cssText = 'position:fixed;opacity:0';
       sheet.value = all;
       box.append(sheet);
       sheet.select();
@@ -2025,16 +2056,28 @@ function orionStopped({ report, card, at_card, sent, again }) {
   begin.onclick = () => {
     over.remove();
     document.documentElement.classList.remove('orion_stopped');
-    const said = document.getElementById('said');
-    if (said) said.textContent = '';
+    const lines = document.getElementById('said');
+    if (lines) lines.textContent = '';
     again();
   };
-  row.append(copy, begin);
-  box.append(head, body, where, rows, row);
-  over.append(box);
+  deeds.append(copy, begin);
+  box.append(said);
+  if (card) {
+    const more = make('details'), rows = make('dl');
+    for (const [name, what] of [[says.why, report.why.split('\n')[0].slice(0, 300)], [says.where, report.where], [says.pressed, (report.pressed || []).slice(-3).map((it) => it.replace(/^pressed /, '').replaceAll('_', ' ')).join(', ')], [says.card, card], [says.built, report.built]]) {
+      if (!what) continue;
+      const row = make('div');
+      row.append(make('dt', '', name), make('dd', '', what));
+      rows.append(row);
+    }
+    more.append(make('summary', '', says.more), rows);
+    box.append(more);
+  }
+  box.append(deeds);
+  over.append(look, box);
   document.body.append(over);
-  begin.focus();
-  sent.then((is) => { if (is && card) where.textContent = says.sent; });
+  begin.focus({ focusVisible: false });
+  sent.then((is) => { if (is) where.textContent = says.sent; });
 }
 
 // What lies over the canvas until the program's first picture: Orion's mark, with its star on its way round. The orb `ui` has

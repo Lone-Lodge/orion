@@ -26,11 +26,11 @@ const orionLive = (() => {
     return files.get(name) || { stamp: 0 };
   };
 
-  // A line over the page for what is wrong with the code. The game goes on under it.
+  // A line over the page for what is wrong with the code, as the editor's own panels look. The game goes on under it.
   const tell = (text) => {
     if (!said) {
       said = document.createElement('pre');
-      said.style.cssText = 'position:fixed;left:0;right:0;top:0;margin:0;padding:10px 14px;max-height:40vh;overflow:auto;white-space:pre-wrap;font:13px/1.45 ui-monospace,monospace;color:#ffd9d2;background:#3a1512ee;z-index:2147483647';
+      said.style.cssText = 'position:fixed;left:0;right:0;top:0;box-sizing:border-box;margin:0;padding:10px 16px;max-height:40vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 "JetBrains Mono",ui-monospace,Consolas,monospace;color:#d2d2d2;background:#191919;border:0;border-bottom:1px solid #303030;box-shadow:inset 2px 0 #ff7a70;z-index:2147483647';
     }
     said.textContent = text;
     if (text) document.body.append(said); else said.remove();
