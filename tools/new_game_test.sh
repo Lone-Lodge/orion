@@ -15,10 +15,11 @@ make() {
     local kind="$1" game="game$1"
     cd "$work" && "$ORBIT" new "$game" $kind && cd "$game" && "$ORBIT" build && "$ORBIT" web --quick && [ -f "$game.wasm" ]
 }
-# All four at once: one after another they take ten minutes on GitHub's Windows.
-for kind in "" 3d 2d adventure; do ( make "$kind" > "$work/said$kind.txt" 2>&1 || touch "$work/fell$kind" ) & done
+# All at once: one after another they take ten minutes on GitHub's Windows, where there is no room for a fourth: whole_test builds that one.
+kinds="3d 2d"; [ "$(uname -s)" != Linux ] || kinds="3d 2d adventure"
+for kind in "" $kinds; do ( make "$kind" > "$work/said$kind.txt" 2>&1 || touch "$work/fell$kind" ) & done
 wait
-for kind in "" 3d 2d adventure; do
+for kind in "" $kinds; do
     [ ! -f "$work/fell$kind" ] || { echo "  FAIL  a new game (${kind:-empty}) is not built"; cat "$work/said$kind.txt"; fail=$((fail + 1)); }
 done
 # The second new game is the first with another name, and begins without being built. Its own code is what counts once there is some.
