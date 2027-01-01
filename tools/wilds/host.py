@@ -232,10 +232,11 @@ def headless(f, word, above):
     b.keeps(~(mine & high)); return f
 
 
-def in_use(much, dark, wet=.08, tint=(1, 1, 1)):
-    """Clothes one has slept in: greyer and darker, with mud from the hem and up, and dust where cloth and leather have been worn smooth."""
+def in_use(much, dark, wet=.08, tint=(1, 1, 1), grain=0.):
+    """Clothes one has slept in: greyer and darker, with mud from the hem and up, and dust where cloth and leather have been worn smooth. `grain`: how much of the small marks of wear are seen close up."""
     def change(P, of, c, rough, metal, glow):
         worn = step(.52, .70, uneven(P, 16, 4))[:, None]; mud = np.clip(step(.70, .05, P[:, 1]) * (.3 + uneven(P, 8)), 0, .85)
+        if grain: fine = uneven(P, 190) + .5 * uneven(P, 430) - .75; c = c * (1 + grain * fine)[:, None]; rough = rough + .35 * grain * fine; worn = np.maximum(worn, step(.66, .78, uneven(P * [1, .35, 1], 70, 3))[:, None] * grain * 1.5)
         c = dulled(c, much, dark, tint); c = c * (1 - .25 * worn) + c.mean(1, keepdims=True) * 1.5 * .25 * worn; return mix(c, np.array([.15, .118, .085]), mud), np.clip(rough + wet, .34, 1), metal, glow
     return change
 
@@ -246,7 +247,7 @@ def hunter(library):
              "arm_l": (.120, .800, -.050), "fore_l": (.155, .650, -.035), "hand_l": (.182, .490, -.010), "grip_l": (.184, .455, .005), "curl_l": (.180, .430, .012),
              "arm_r": (.105, .800, -.050), "fore_r": (.165, .665, -.010), "hand_r": (.172, .790, .072), "grip_r": (.150, .838, .092), "curl_r": (.135, .845, .100),
              "thigh_l": (.068, .50, -.02), "thigh_r": (.048, .50, -.02), "shin_l": (.088, .27, -.045), "shin_r": (.063, .27, -.045), "foot_l": (.100, .06, -.065), "foot_r": (.070, .06, -.065), "toes_l": (.112, .02, .0), "toes_r": (.105, .02, .0)}
-    return headless(of_found(library, "viking", 1.80, where, in_use(.8, 1.1), 26000, without=("01___", "02___"), fine={"08": 2}), "08", 1.80 * .815)
+    return headless(of_found(library, "viking", 1.80, where, in_use(.95, 1.7, tint=(1.10, 1., .88), grain=.45), 26000, without=("01___", "02___"), fine={"08": 2}), "08", 1.80 * .815)
 
 
 def mailed(library):

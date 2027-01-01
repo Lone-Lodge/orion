@@ -5,6 +5,10 @@
 #   fireside_lives(edit f, warden, dt)                  # a step: they look up when somebody comes
 #   draw_scene(edit r, v, scene + fireside_drawn(f, v))
 #
+#   f.guests[0].round = [here, there]                   # and one who walks between places, and stands a while at each
+#   strolls(edit f, ground, dt)                         # before fireside_lives: `ground` says how high it is at a place
+#   f.guests[0].lines = [line_of("Good day.", 0)]        # what it says to whoever comes, with its mouth; `f.heard` is for the speakers
+#
 # See README.md for what a guest can do and where the bodies are from.
 
 use people
@@ -12,6 +16,7 @@ use images
 use math
 use models
 use render
+use sound (Sound, Speech, Talker, a_talker, low_pass, mouth_at, recorded, spoken, still_mouth)
 
 public type Garb:
     hunter
@@ -19,16 +24,32 @@ public type Garb:
     wanderer
 
 # Somebody by a fire. `moves` is a movement: stand, rests, talk, sit, sit_talk, kneel, drink or walk.
-public type Sitter: garb: Garb, at: Vec3, way: f32, look: Extra, face: LivingFace, who: number, moves: text
+public type Sitter: garb: Garb, at: Vec3, way: f32, look: Extra, face: LivingFace, who: number, moves: text, before: text = "", round: list of Vec3 = [], to: number = 0, stays: f32 = 2, idles: text = "rests", lines: list of Line = [], says: number = -1, next: number = 0, said: f32 = 99, rests: f32 = 0
 
-type Garbed: glb: Glb, folk: Folk, head: number, rest: Quat
+# Something to say, as it is heard and as the mouth goes.
+public type Line: speech: Speech, sound: Sound
+
+# What was begun to be said since the list was emptied, and where.
+public type Voiced: sound: Sound, at: Vec3
+
+type Garbed: glb: Glb, folk: Folk, head: number, rest: Quat, feet: list of number
 type Head: form: HeadForm, hair: Hairdo
 
-public type Fireside: guests: list of Sitter, garbs: list of Garbed, heads: list of Head, skin: FaceLook, fire: maybe Vec3, time: f32
+public type Fireside: guests: list of Sitter, garbs: list of Garbed, place: list of number, heads: list of Head, skin: FaceLook, fire: maybe Vec3, time: f32, heard: list of Voiced
 
 # So near they look up at who comes, and so near the fine hairs are drawn.
 minds_within = 6
 fine_within = 2.2
+
+# So near one of them has something to say, and it says nothing more for so many seconds.
+says_within = 2.8
+quiet_for = 14
+
+# How much higher the joint of a heel lies than that of the toes, when the foot is flat on the ground.
+heel_high = 0.073
+
+# So far off they are drawn at all, and from here on without hair of its own for each strand.
+seen_within = 110
 
 # Where the middle of a living head is, as seen from the joint of the body it sits on.
 head_off = Vec3{x: 0, y: 0.088, z: 0.022}
@@ -36,9 +57,16 @@ head_off = Vec3{x: 0, y: 0.088, z: 0.022}
 # What they wear, and the skin and hair of `seeds`, are made here: some tenths of a second for each.
 # no example: needs a graphics card - proven by games/darkwood
 public define fireside(guests: list of Sitter) -> Fireside:
-    garbs = [garbed(model_in(embed "hunter.glb")), garbed(model_in(embed "mailed.glb")), garbed(model_in(embed "wanderer.glb"))]
+    # Only what somebody wears is unpacked.
+    edit garbs: list of Garbed = []
+    edit place = [-1, -1, -1]
+    loop g in guests:
+        n = garb_number(g.garb)
+        if place[n] >= 0: continue
+        place[n] = length(garbs)
+        garbs = append(garbs, garbed(if n is 0 then model_in(embed "hunter.glb") else if n is 1 then model_in(embed "mailed.glb") else model_in(embed "wanderer.glb")))
     heads = loop g in guests: collect head_for(g.who)
-    Fireside{guests: (loop g in guests: collect Sitter{..g, look: Extra{..g.look, does: move_of(garbs[garb_number(g.garb)].folk, g.moves), was: move_of(garbs[garb_number(g.garb)].folk, g.moves)}}), garbs: garbs, heads: heads, skin: face_look(), fire: none, time: 0}
+    Fireside{guests: (loop g in guests: collect Sitter{..g, look: Extra{..g.look, does: move_of(garbs[place[garb_number(g.garb)]].folk, g.moves), was: move_of(garbs[place[garb_number(g.garb)]].folk, g.moves)}}), garbs: garbs, place: place, heads: heads, skin: face_look(), fire: none, time: 0, heard: []}
 
 # One of them, whose face comes from `seed`.
 public define guest(garb: Garb, seed: number, at: Vec3, way: f32, moves: text = "sit") -> Sitter:
@@ -50,7 +78,7 @@ public define weathered_face(seed: number) -> Likeness:
     example weathered_face(3) is weathered_face(3)
     l = made_up(seed)
     man = l.ways[0] < 0
-    Likeness{..l, age: max(l.age, 0.35), ruddy: 0.6, dirt: 0.06 + 0.04 * (seed % 4), wet: 0.05, beard: if man then 1.15 + 0.3 * (seed % 4) else 0, brow_hair: if man then 1.35 else 1.05}
+    Likeness{..l, age: max(l.age, 0.35), ruddy: 0.6, dirt: 0.06 + 0.04 * (seed % 4), wet: 0.05, beard: if man then 1.45 + 0.25 * (seed % 3) else 0, brow_hair: if man then 1.35 else 1.05}
 
 define head_for(seed: number) -> Head:
     l = weathered_face(seed)
@@ -66,7 +94,7 @@ define garb_number(g: Garb) -> number:
 
 define garbed(g: Glb) -> Garbed:
     head = joint_named(g, "head")
-    Garbed{glb: g, folk: folk_of(g, [Outfit{wears: [Garment{part: "body", dye: 2, over: 0}]}], []), head: head, rest: held_at(g, (loop n in g.nodes: collect n.rest), head).turned}
+    Garbed{glb: g, folk: folk_of(g, [Outfit{wears: [Garment{part: "body", dye: 2, over: 0}]}], []), head: head, rest: held_at(g, (loop n in g.nodes: collect n.rest), head).turned, feet: [joint_named(g, "toes_l"), joint_named(g, "toes_r"), joint_named(g, "foot_l"), joint_named(g, "foot_r")]}
 
 define joint_named(g: Glb, name: text) -> number:
     loop i, n in g.nodes: if n.name is name: return i
@@ -84,12 +112,90 @@ define held_at(g: Glb, places: list of NodePlace, joint: number) -> NodePlace:
         n = g.nodes[n].under
     NodePlace{at: at, turned: turned, size: vec3(1, 1, 1)}
 
+# Where some of its joints are in the model now, also on the way from one movement to another.
+define held_now(glb: Glb, g: Sitter, joints: list of number) -> list of NodePlace:
+    now = stance(glb, g.moves, g.look.at_does, false)
+    there = loop j in joints: collect held_at(glb, now.places, j)
+    if g.look.share >= 1 or g.before is "" or g.look.was is g.look.does: return there
+    old = stance(glb, g.before, g.look.at_was, false)
+    share = eased_share(g.look.share)
+    loop k, j in joints:
+        was = held_at(glb, old.places, j)
+        is_now = there[k]
+        # The same turn said the other way round is no turn.
+        side: f32 = if was.turned.x * is_now.turned.x + was.turned.y * is_now.turned.y + was.turned.z * is_now.turned.z + was.turned.w * is_now.turned.w < 0 then -1 else 1
+        between = (a: f32, b: f32) -> f32: a + (b * side - a) * share
+        collect NodePlace{at: mix(was.at, is_now.at, share), turned: quat_norm(Quat{x: between(was.turned.x, is_now.turned.x), y: between(was.turned.y, is_now.turned.y), z: between(was.turned.z, is_now.turned.z), w: between(was.turned.w, is_now.turned.w)}), size: is_now.size}
+
+# It goes over to another movement.
+define goes_over(edit g: Sitter, folk: Folk, moves: text):
+    if g.moves is moves or g.look.share < 1: return
+    g.before = g.moves
+    g.moves = moves
+    g.look = now_does(g.look, move_of(folk, moves))
+
+# What one of them says: at once in a helper's voice. It takes the processor a while, so make it beforehand.
+public define line_of(words: text, seed: number) -> Line:
+    example line_of("", 1).speech.long is 0
+    l = made_up(seed)
+    own = voice_of(l)
+    speech = spoken(words, Talker{..own, pace: 0.92, breath: 0.35, lively: 0.7}, true)
+    Line{speech: speech, sound: low_pass(recorded(speech.take), 3200)}
+
+# A step for those who have a round to go. The body goes where the foot that stands lets it: the foot on the ground stays where it was
+# put, whatever the movement does, so that nobody glides.
+# no example: needs a graphics card - proven by test_a_foot_that_stands_stays_where_it_is
+public define strolls(edit f: Fireside, ground: function(Vec3) -> f32, dt: f32):
+    loop k in 0 until length(f.guests):
+        edit g = f.guests[k]
+        if length(g.round) is 0: continue
+        body = f.garbs[f.place[garb_number(g.garb)]]
+        goal = g.round[g.to % length(g.round)]
+        to = vec3(goal.x - g.look.at.x, 0, goal.z - g.look.at.z)
+        far = magnitude(to)
+        talks = g.says >= 0
+        # It waits while it talks, and goes on after a while.
+        if g.moves is "walk":
+            if talks or far < 0.55:
+                goes_over(edit g, body.folk, g.idles)
+                if g.moves is g.idles:
+                    g.rests = 0
+                    if far < 0.55: g.to = (g.to + 1) % length(g.round)
+        else:
+            g.rests = if talks then 0 else g.rests + dt
+            goes_over(edit g, body.folk, if talks then "talk" else if g.rests > g.stays then "walk" else g.idles)
+        before = held_now(body.glb, g, body.feet)
+        was_way = quat_about(vec3(0, 1, 0), g.look.way)
+        g.look = moved_on(g.look, dt)
+        if g.moves is "walk":
+            off = atan2(to.x, to.z) - g.look.way
+            nearest = off - floor(off / 6.2831853 + 0.5) * 6.2831853
+            g.look.way = g.look.way + clamp(nearest * 2.5, -1.5, 1.5) * dt * eased_share(g.look.share)
+        at = add(g.look.at, steps_by(before, held_now(body.glb, g, body.feet), was_way, quat_about(vec3(0, 1, 0), g.look.way)))
+        g.look.at = vec3(at.x, g.look.at.y + clamp(ground(at) - g.look.at.y, 0 - 1.2 * dt, 1.2 * dt), at.z)
+        f.guests[k] = g
+
+# How far the body goes while its toes and heels go from `before` to `after` in the model: as far as the foot that stands lets it.
+define steps_by(before: list of NodePlace, after: list of NodePlace, was_way: Quat, now_way: Quat) -> Vec3:
+    # The lowest of toes and heels holds the most.
+    edit low: f32 = 9
+    loop j in 0 until 4: low = min(low, height_over(before[j], j))
+    edit sum = vec3(0, 0, 0)
+    edit all: f32 = 0
+    loop j in 0 until 4:
+        holds = pow(clamp(1 - (height_over(before[j], j) - low) / 0.012, 0, 1), 3)
+        sum = add(sum, scale(sub(turn(was_way, before[j].at), turn(now_way, after[j].at)), holds))
+        all += holds
+    vec3(sum.x / all, 0, sum.z / all)
+
+# How high a toe or a heel is, where a heel has its joint higher up.
+define height_over(p: NodePlace, j: number) -> f32: p.at.y - (if j < 2 then 0 else heel_high)
+
 # The middle of the head of guest `k` as the body holds it.
 define head_of(f: Fireside, k: number) -> Copy:
     g = f.guests[k]
-    body = f.garbs[garb_number(g.garb)]
-    now = stance(body.glb, g.moves, g.look.at_does, false)
-    joint = held_at(body.glb, now.places, body.head)
+    body = f.garbs[f.place[garb_number(g.garb)]]
+    joint = held_now(body.glb, g, [body.head])[0]
     way = quat_about(vec3(0, 1, 0), g.look.way)
     # What the bone has turned since it was made is what the head has.
     turned = quat_norm(quat_times(way, quat_times(joint.turned, quat_back(body.rest))))
@@ -122,21 +228,35 @@ public define fireside_lives(edit f: Fireside, comes: Vec3, dt: f32):
                 some(it) then look_to(edit g.face, it)
                 none then look_away(edit g.face)
             feel(edit g.face, Feelings{..calm, sad: 0.24, angry: 0.06 * (k % 3)}, 2)
+        g.said += dt
+        if g.says >= 0:
+            line = g.lines[g.says % length(g.lines)]
+            shape_mouth(edit g.face, mouth_at(line.speech, g.said))
+            if g.said > line.speech.long + 0.3:
+                shape_mouth(edit g.face, still_mouth)
+                g.says = -1
+                g.said = 0
+        else if length(g.lines) > 0 and distance(comes, head.at) < says_within and dot(sub(comes, head.at), vec3(sin(g.look.way), 0, cos(g.look.way))) > 0.5 and g.said > quiet_for:
+            g.says = g.next % length(g.lines)
+            g.next += 1
+            g.said = 0
+            f.heard = append(f.heard, Voiced{sound: g.lines[g.says].sound, at: head.at})
         live(edit g.face, head.at, head.turned, dt)
-        g.look = moved_on(g.look, dt)
+        # Who has a round has been moved on by `strolls`.
+        if length(g.round) is 0: g.look = moved_on(g.look, dt)
         f.guests[k] = g
 
 # no example: needs a graphics card - proven by games/darkwood
 public define fireside_drawn(f: Fireside, v: View) -> list of Copies:
     edit out: list of Copies = []
     loop garb, b in f.garbs:
-        out = out + crowd(b.folk, (loop g in f.guests where garb_number(g.garb) is garb: collect g.look), v.eye.from)
+        out = out + crowd(b.folk, (loop g in f.guests where f.place[garb_number(g.garb)] is garb: collect g.look), v.eye.from, there: (loop g in f.guests where f.place[garb_number(g.garb)] is garb: collect distance(g.look.at, v.eye.from) < seen_within))
     edit last: list of Copies = []
     loop k, g in f.guests:
         body = head_of(f, k)
         head = turned_head(g.face, body.at, body.turned)
         far = distance(head.at, v.eye.from)
-        if far > 40: continue
+        if far > seen_within: continue
         h = f.heads[k]
         out = out + drawn_face(h.form, g.face, head, v, f.skin, strands: far * v.eye.fov < 2.4, foot: some(body.turned))
         out = append(out, drawn_haircut(h.hair, g.face, head, v, f.skin))
@@ -153,6 +273,33 @@ define test_a_head_sits_on_its_shoulders():
             now = stance(g, moves, 0.5, false)
             above = sub(held_at(g, now.places, head).at, held_at(g, now.places, chest).at)
             require above.y > 0.12 and above.y < 0.4
+
+# One who walks a step and a half in an arc: the lowest toe or heel goes nowhere, and the body goes on.
+define test_a_foot_that_stands_stays_where_it_is():
+    g = model_in(embed "hunter.glb")
+    feet = loop n in ["toes_l", "toes_r", "foot_l", "foot_r"]: collect joint_named(g, n)
+    edit one = guest(Garb.hunter, 3, vec3(0, 0, 0), 0, "walk")
+    one.look = extra(vec3(0, 0, 0), 0)
+    edit slid: f32 = 0
+    loop i in 0 until 60:
+        before = held_now(g, one, feet)
+        was = quat_about(vec3(0, 1, 0), one.look.way)
+        was_at = one.look.at
+        one.look = moved_on(one.look, 1 / 30)
+        one.look.way = one.look.way + 0.02
+        now = held_now(g, one, feet)
+        way = quat_about(vec3(0, 1, 0), one.look.way)
+        one.look.at = add(one.look.at, steps_by(before, now, was, way))
+        edit least: f32 = 9
+        edit low: f32 = 9
+        loop j in 0 until 4:
+            over = height_over(before[j], j)
+            if over < low:
+                low = over
+                least = distance(vec3(was_at.x + turn(was, before[j].at).x, 0, was_at.z + turn(was, before[j].at).z), vec3(one.look.at.x + turn(way, now[j].at).x, 0, one.look.at.z + turn(way, now[j].at).z))
+        slid += least
+    require magnitude(one.look.at) > 1.2
+    require slid < 0.12
 
 define test_a_weathered_face_has_a_beard_if_it_is_a_mans():
     loop seed in 1 to 12: require (weathered_face(seed).beard > 1) is (made_up(seed).ways[0] < 0)
