@@ -64,7 +64,7 @@ function deepest(stack, exports) {
 // where there are none, the clock takes the samples.
 function orionSpeakers() {
   const RATE = 48000, touches = ['pointerup', 'touchend', 'keydown'];
-  let audio = null, also = null, end = 0, lead = 0.05, last = performance.now(), begun = false;
+  let audio = null, also = null, end = 0, lead = 0.05, least = 1, since = 0, last = performance.now(), begun = false;
   const wake = () => {
     if (audio.state === 'running') touches.forEach((name) => removeEventListener(name, wake, true));
     else audio.resume().catch(() => {});
@@ -82,7 +82,15 @@ function orionSpeakers() {
       last += gone;
       if (!audio || audio.state !== 'running') return Math.round(Math.min(gone, 100) * RATE / 1000);
       // A page with uneven turns is kept farther ahead, so that it need not crackle.
-      if (end && end < audio.currentTime) lead = Math.min(lead + 0.01, 0.2);
+      const now = audio.currentTime;
+      if (end && end < now) lead = Math.min(lead + 0.01, 0.2);
+      // And nearer again when ten seconds have shown that it was more than was needed.
+      if (end) least = Math.min(least, Math.max(end - now, 0));
+      if (now - since > 10) {
+        if (least < 1 && least > 0.021) lead = Math.max(0.05, lead - (least - 0.021) / 2);
+        since = now;
+        least = 1;
+      }
       return Math.round((audio.currentTime + lead - Math.max(end, audio.currentTime)) * RATE);
     },
     play: (samples) => {

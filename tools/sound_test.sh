@@ -10,6 +10,10 @@ mkdir -p "$work"
 cp tests/sound/play.or "$work"
 fail=0
 
+if [ "$(uname)" = Linux ]; then
+    { clang -O1 tests/sound/ahead.c -o "$work/ahead" -lpthread -ldl -lm && "$work/ahead"; } || { echo "  FAIL what is made ahead"; fail=1; }
+fi
+
 (cd "$work" && "$ROOT/dist/orbit.exe" build play.or -o play) > "$work/build.log" 2>&1 || { cat "$work/build.log"; exit 1; }
 "$work/play" > "$work/native.txt" 2>&1
 (cd "$work" && "$ROOT/dist/orbit.exe" web play.or) > "$work/build.log" 2>&1 || { cat "$work/build.log"; exit 1; }
