@@ -1950,13 +1950,13 @@ const orionSends = {
       fail(e);
     }
   },
-  // What the canvas shows, as a JPEG, or null where nothing is drawn within two seconds or another is being fetched.
+  // What the canvas shows, as a JPEG, or null where nothing is drawn within ten seconds or another is being fetched.
   still(wide) {
     if (this.looks) return null;
     const asked = { wide };
     const url = new Promise((done, fail) => { Object.assign(asked, { done, fail }); });
     this.looks = asked;
-    const late = new Promise((done) => setTimeout(() => { if (this.looks === asked) this.looks = null; done(null); }, 2000));
+    const late = new Promise((done) => setTimeout(() => { if (this.looks === asked) this.looks = null; done(null); }, 10000));
     return Promise.race([url, late]).then((it) => it && new Blob([Uint8Array.from(atob(it.split(',')[1]), (c) => c.charCodeAt(0))], { type: 'image/jpeg' })).catch(() => null);
   },
   // What went wrong, also when nothing was ever drawn: that is when nobody can be asked.
