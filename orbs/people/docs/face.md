@@ -92,7 +92,7 @@ Brows and beard are grown, hair by hair, and go with the muscles.
 A face lives a step in about 30 µs. Its 14,000 corners of skin are bent on the processor when it is drawn, in 1 ms. Where a pixel is more than
 5 mm, 4 to 6 metres away, a head of 3,100 corners is drawn instead, in a tenth of the time.
 Hair is 48,000 strands for a face that fills the screen; `share` in `drawn_haircut` draws fewer, each as much wider, and 12,000 do on a phone. From farther away fewer are drawn by themselves, with fewer bends in each.
-All of somebody in leather with a beard (`fireside`) is, in triangles at 1080 lines: 300,000 at 2 metres, 94,000 at 4, 68,000 at 6, 31,000 at 10 and 13,000 at 80. Its head, hair and beard throw a shadow of about 12,000 from 2 metres on. `strands: false`
+All of somebody in leather with a beard (`fireside`) is, in triangles at 1080 lines: 280,000 at 2 metres, 97,000 at 4, 65,000 at 6, 39,000 at 10 and 12,000 at 80. Its head, hair and beard throw a shadow of about 12,000 from 2 metres on. `strands: false`
 in `drawn_face` leaves out lashes and brows for somebody far away. A close-up wants a small `Daylight.reach`, 0.9 metres, so
 that a nose throws a shadow, and `r.bounce = 0`. A window from one side, a weak lamp from the other and one from behind do more
 for a face than anything else. In a dark room, with one warm lamp and cold light from behind, it looks as in a film.
