@@ -44,7 +44,7 @@ The warden is a man in black plate with his helm shut. His harness is [Knight (F
 **Whom one meets.** Every foe lifts its arm and flares up a quarter of a second before the blow falls: turn it back then, or go aside. Robbers wait at two
 fires by the path and meet light blows with their own blade, a brute gives way for heavy ones only, and wolves go round one, leap, and run when half of
 them have fallen. In a small glade off the path stand those who wear the skulls of beasts: one swings a whole tree and gives way for hardly anything, and three thin
-ones run round one and strike from the side. By the path farther up three travellers rest at a fire ([`resting.or`](resting.or)). In the glade two hosts stand before each other; the battle comes in three waves, the king with the last, and when he falls it is won.
+ones run round one and strike from the side. By the path farther up three travellers rest at a fire ([`resting.or`](resting.or)), and on the square of the town there is one to go close to ([`townsman.or`](townsman.or)). In the glade two hosts stand before each other; the battle comes in three waves, the king with the last, and when he falls it is won.
 In another glade, on the other side of the path, hangs a giant of red threads: it falls when its three knots are cut.
 
 **What there is to do.** Runa stands by the stairs in the square, and her son has not come down from the bell in the wood. Talk to her with F: the journal, the

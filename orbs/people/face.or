@@ -425,6 +425,16 @@ define ribbon_faces(points: number) -> list of Face:
         out = append(out, Face{a: a, b: a + 3, c: a + 2})
     out
 
+# The same with only some of its points.
+define ribbon_over(rows: list of number) -> list of Face:
+    edit out: list of Face = []
+    loop k in 0 until length(rows) - 1:
+        a = rows[k] * 2
+        b = rows[k + 1] * 2
+        out = append(out, Face{a: a, b: a + 1, c: b + 1})
+        out = append(out, Face{a: a, b: b + 1, c: b})
+    out
+
 # The head as the muscles pull it.
 define pulled(corners: list of Corner, pulls: list of f32) -> list of Corner:
     p = people()
@@ -551,7 +561,7 @@ public curly_cut = Haircut{long: 0.06, sides: 0.03, lift: 0.034, part: 0, parted
 
 # Hair that is cut and combed, for `drawn_haircut`. It goes with the head, and its ends swing a little
 # after it. For hair to pull and blow in, grow it from `form.mesh` with the orb `people`.
-public type Hairdo: model: Model, points: Given, strands: Given, many: number, fine: Given, fine_many: number, wide: f32, long: f32, paint: Vec3
+public type Hairdo: forms: list of Model, points: Given, strands: Given, many: number, fine: Given, fine_many: number, wide: f32, long: f32, paint: Vec3
 
 # One hair. It goes along with the guide whose points begin at `first`, `off` beside it, and only
 # `long` of the way. At its end `near` of what it is off is left. A beard goes with the corner `on`.
@@ -560,6 +570,20 @@ type Fibre: first: u32, on: u32, off: Vec3, long: f32, near: f32, wide: f32, cha
 # Hairs to a guide, and pieces that a hair is drawn in.
 in_a_lock = 6
 strand_rows = 15
+
+# Which rows of corners a strand is drawn with, where a pixel is so many metres or less: nobody sees the bends of a hair some metres off.
+type StrandForm: rows: list of number, to: f32
+
+strand_forms = [
+    StrandForm{rows: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], to: 0.0006},
+    StrandForm{rows: [0, 2, 4, 6, 8, 10, 12, 14], to: 0.0016},
+    StrandForm{rows: [0, 2, 5, 8, 11, 14], to: 0.0035},
+    StrandForm{rows: [0, 4, 9, 14], to: 0.01},
+    StrandForm{rows: [0, 7, 14], to: 1000}]
+
+define strand_form(h: Hairdo, pixel: f32) -> Model:
+    loop i, f in strand_forms: if pixel <= f.to: return h.forms[i]
+    h.forms[length(h.forms) - 1]
 
 strand_points = 10
 
@@ -883,7 +907,8 @@ define grown_from(form: HeadForm, from: Mesh, c: Haircut, many: number, where: f
             fine_ones = append(fine_ones, Fibre{first: at_first * strand_points, on: 0, off: vec3(0, 0, 0), long: 1, near: 1, wide: 0.35 + 0.5 * r.long, chance: next_part(edit chance), paint: scale(tint, 1.05)})
             at_first += 1
         fine_ones = spread_out(fine_ones)
-    Hairdo{model: Model{corners: form.skin.corners, faces: keep_data(ribbon_faces(strand_rows)), count: (strand_rows - 1) * 6, reach: 0, cut: none}, points: keep_data(points), strands: keep_data(if length(solid) > 0 then solid else [fibres[0]]), fine: keep_data(fine_ones), fine_many: length(fine_ones), many: length(solid), wide: c.wide * 0.6 * sqrt(48000 / max(many, 1)), long: c.long, paint: mix(tint, white, grey)}
+    forms = loop f in strand_forms: collect Model{corners: form.skin.corners, faces: keep_data(ribbon_over(f.rows)), count: (length(f.rows) - 1) * 6, reach: 0, cut: none}
+    Hairdo{forms: forms, points: keep_data(points), strands: keep_data(if length(solid) > 0 then solid else [fibres[0]]), fine: keep_data(fine_ones), fine_many: length(fine_ones), many: length(solid), wide: c.wide * 0.6 * sqrt(48000 / max(many, 1)), long: c.long, paint: mix(tint, white, grey)}
 
 # The same ones in an order where any first part of them is from all over.
 define spread_out(all: list of Fibre) -> list of Fibre:
@@ -936,26 +961,29 @@ define kept_out(p: Vec3, s: Skull, c: Haircut, t: f32, layer: f32) -> Vec3:
 # How many of `many` strands to draw where a pixel is `pixel` metres: each has to be drawn wider than
 # it is there, so there need not be as many.
 define strands_shown(many: number, wide: f32, pixel: f32, share: f32) -> number:
-    worth_it = clamp(wide * 3 / max(pixel, 0.000001), 0.08, 1)
-    max(to_whole(many * clamp(min(share, worth_it), 0.05, 1)), 1)
+    worth_it = clamp(wide * 3 / max(pixel, 0.000001), 0.03, 1)
+    max(to_whole(many * clamp(min(share, worth_it), 0.03, 1)), 1)
 
 # The hair of a face, for `draw_scene`, on the same `head` as `drawn_face`. `share` below 1 draws fewer
 # strands, each as much wider.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define drawn_haircut(h: Hairdo, f: LivingFace, head: Copy, v: View, look: FaceLook, share: f32 = 1, fine: f32 = 1) -> Copies:
     least = 2 * sin(v.eye.fov / 2) / cos(v.eye.fov / 2) / max(v.height * fine, 1)
-    shown = strands_shown(h.many, h.wide * head.size.x, least * distance(head.at, v.eye.from), share)
+    pixel = least * distance(head.at, v.eye.from)
+    shown = strands_shown(h.many, h.wide * head.size.x, pixel, share)
     tuft = Tuft{at: head.at, big: head.size.x, turned: head.turned, lag: scale(lagging(f.leaning), min(h.long / 0.3, 1)), least: least, eye: v.eye.from, wide: h.wide * sqrt(h.many / shown), paint: h.paint}
-    Copies{..copies(Model{..h.model, reach: 0}, Given{..h.strands, count: shown}, matte), look: some(look.strand), more: {"points": h.points, "tuft": one(tuft)}}
+    Copies{..copies(strand_form(h, pixel), Given{..h.strands, count: shown}, matte), in_shade: some(strand_form(h, max(pixel, 0.006))), look: some(look.strand), more: {"points": h.points, "tuft": one(tuft)}}
 
 # The fine hairs over and round a haircut, that one sees through: the down at the hairline and those that stand
 # out. For somebody near, after `drawn_haircut`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define drawn_down(h: Hairdo, f: LivingFace, head: Copy, v: View, look: FaceLook, share: f32 = 1, fine: f32 = 1) -> Copies:
     least = 2 * sin(v.eye.fov / 2) / cos(v.eye.fov / 2) / max(v.height * fine, 1)
-    shown = to_whole(h.fine_many * clamp(share, 0, 1))
+    pixel = least * distance(head.at, v.eye.from)
+    # Each is as thin as it is, and where a pixel holds several some of them do.
+    shown = to_whole(h.fine_many * clamp(min(share, 0.0003 / max(pixel, 0.000001)), 0.02, 1))
     tuft = Tuft{at: head.at, big: head.size.x, turned: head.turned, lag: scale(lagging(f.leaning), min(h.long / 0.3, 1)), least: least, eye: v.eye.from, wide: 0.0001, paint: h.paint}
-    Copies{..copies(Model{..h.model, reach: 0}, Given{..h.fine, count: shown}, matte), look: some(look.down), more: {"points": h.points, "tuft": one(tuft)}, shade: false}
+    Copies{..copies(strand_form(h, pixel), Given{..h.fine, count: shown}, matte), look: some(look.down), more: {"points": h.points, "tuft": one(tuft)}, shade: false}
 
 # How far the ends of the hair are behind the head, which is never much.
 define lagging(turns: Vec3) -> Vec3:
@@ -1536,7 +1564,7 @@ define drawn_tuft(h: Hairdo, form: HeadForm, corners: Given, head: Copy, v: View
     there = if solid then h.many else h.fine_many
     shown = strands_shown(there, h.wide * big, pixel, 1)
     tuft = Tuft{at: head.at, big: big, turned: head.turned, lag: vec3(0, 0, 0), least: pixel / max(distance(head.at, v.eye.from), 0.001), eye: v.eye.from, wide: h.wide * sqrt(there / shown), paint: h.paint}
-    Copies{..copies(Model{..h.model, corners: corners, reach: 0}, Given{..(if solid then h.strands else h.fine), count: shown}, Material{rough: 0.66, metal: 0, glow: 0, grain: 1, fine: 1}), look: some(how), more: {"points": h.points, "marks": form.marks, "tuft": one(tuft)}, shade: solid}
+    Copies{..copies(Model{..strand_form(h, pixel), corners: corners}, Given{..(if solid then h.strands else h.fine), count: shown}, Material{rough: 0.66, metal: 0, glow: 0, grain: 1, fine: 1}), look: some(how), more: {"points": h.points, "marks": form.marks, "tuft": one(tuft)}, shade: solid}
 
 # Corners in the middle between the lips, and on the lids: the inner corner, two on the upper
 # lid, the outer corner and two on the lower, for the left eye and then the right.
