@@ -37,7 +37,7 @@ What is seen once, where nothing stands, is an event: `send(edit world, PlayEffe
 Things that are alike share a recipe, so a hundred torches cost what the pieces in the air cost and no more. A scene without
 effects makes nothing on the graphics card.
 
-A game that draws by itself does it in this order, once a picture:
+A game that draws by itself does it in this order, once a picture, with these names from [`engine`](../../engine/docs/engine.md):
 
 ```orion
 goes_round(edit e, things, step)
