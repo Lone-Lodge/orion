@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORBIT = os.path.join(ROOT, "dist/orbit.exe")
 WORK = os.path.join(ROOT, "dist/.twin")
-# What is known and not mended yet, so that it does not hide the rest: WITHOUT="spans kept_pairs truth_lambdas"
+# What is known and not mended yet, so that it does not hide the rest: WITHOUT="spans kept_pairs truth_lambdas files fractions kept_or"
 WITHOUT = os.environ.get("WITHOUT", "").split()
 
 # --- What Orion means, said in Python ---
@@ -107,6 +107,7 @@ class Part:
         self.recs, self.cases, self.funs, self.edits, self.kept = {}, {}, [], [], []
         self.count, self.depth = 0, 0
         self.types()
+        self.ours.append("define twice%d given item (x: item, f: function(item) -> item) -> item: f(f(x))" % n)
         for make, n_of in ((self.state, (0, 2)), (self.function, (1, 3)), (self.changer, (0, 2))):
             for _ in range(self.r.randint(*n_of)):
                 self.step += 1; gone = self.step in self.skip; at = len(self.ours), len(self.py), len(self.kept)
@@ -133,7 +134,7 @@ class Part:
             self.ours.append("type %s: %s" % (k, ", ".join(c + ("(%s)" % ", ".join(map(said, ts)) if ts else "") for c, ts in cs.items())))
 
     def type(self, deep=2):
-        flat = ["W", "N", "N", "T", "B"] + [("R", k) for k in self.recs] + [("C", k) for k in self.cases]
+        flat = ["W"] + ["N", "N"] * ("fractions" not in WITHOUT) + ["T", "B"] + [("R", k) for k in self.recs] + [("C", k) for k in self.cases]
         if deep <= 0 or self.chance(0.55): return self.pick(flat)
         k = self.pick("LLLMMOP")
         if k == "P": return ("P", self.type(deep - 1), self.type(deep - 1))
@@ -189,6 +190,7 @@ class Part:
         """An answer of this type from a function, a list, a table or a `maybe`."""
         # `or` after a truth or a `maybe` asks that, and not whether the place is there.
         ways, plain = [], t != "B" and t[0] != "O"
+        if "kept_or" in WITHOUT: scope = [v for v in scope if v[0][:4] != "kept"]
         ways += [("call", f) for f in self.funs if f[2] == t] * 2
         ways += [("at", v) for v in scope if v[1] == ("L", t)] if plain else []
         ways += [("key", v) for v in scope if v[1] == ("M", t)] if plain else []
@@ -216,7 +218,7 @@ class Part:
     def key(self): return self.pick(["a", "b", "å c", "", "k1"])
 
     def expr(self, t, scope, d=2):
-        if t == "W": return self.whole(scope, d)
+        if t == "W" or t == "N" and "fractions" in WITHOUT: return self.whole(scope, d)
         vs = [(v[0], v[3]) for v in self.have(t, scope)] + self.reach(t, scope)
         if vs and self.chance(0.5 if d > 0 else 0.8): return self.pick(vs)
         if d > 0 and self.chance(0.15): return self.either(t, scope, d)
@@ -283,14 +285,19 @@ class Part:
             ls = [v for v in scope if v[1][0] == "L"]
             if d > 0 and ls and self.chance(0.5):
                 v, x = self.pick(ls), self.name("x"); inner = [(x, v[1][1], False, x)] + scope
-                how = self.pick(["each", "keep", "part", "plus", "collect"])
-                if how in ("each", "collect"):
+                how = self.pick(["each", "keep", "part", "plus", "order", "order", "turned", "generic"])
+                if how == "each":
                     b = self.expr(t[1], inner, d - 1)
-                    if inner_uses(b[0], x) and how == "each": return "each(%s, (%s): %s)" % (v[0], x, b[0]), "[%s for %s in %s]" % (b[1], x, v[3])
+                    if inner_uses(b[0], x): return "each(%s, (%s): %s)" % (v[0], x, b[0]), "[%s for %s in %s]" % (b[1], x, v[3])
                 if v[1] == t:
                     if how == "keep":
                         c = self.expr("B", inner, d)
                         if inner_uses(c[0], x): return "keep(%s, (%s): %s)" % (v[0], x, c[0]), "[%s for %s in %s if %s]" % (x, x, v[3], c[1])
+                    if how == "order":
+                        u = self.pick("WT" if "fractions" in WITHOUT else "WNT"); c = self.expr(u, inner, d)
+                        if inner_uses(c[0], x): return "sort_by_key(%s, (%s): %s)" % (v[0], x, c[0]), "by_key(%s, lambda %s: %s)" % (v[3], x, c[1])
+                    if how == "turned": return "reversed(%s)" % v[0], "%s[::-1]" % v[3]
+                    if how == "generic": return "twice%d(%s, (%s): part(%s, 0, 3))" % (self.n, v[0], x, x), "%s[0:3]" % v[3]
                     if how == "part": return "part(%s, 0, length(%s) // 2)" % (v[0], v[0]), "%s[0:len(%s) // 2]" % (v[3], v[3])
                     if how == "plus":
                         b = self.expr(t, scope, 0); return "part(%s + %s, 0, 6)" % (v[0], b[0]), "(%s + %s)[0:6]" % (v[3], b[1])
@@ -369,7 +376,7 @@ class Part:
     def statement(self, out, scope, loop=False):
         deep = self.depth < 4
         k = self.pick(["let", "let", "set", "set", "set", "grow", "if", "range", "list", "table", "choose", "change", "collect",
-                       "parallel", "fun", "swap", "apart", "while", "state"] + (["leave"] if loop else []))
+                       "parallel", "fun", "swap", "apart", "while", "state", "file", "number", "taken", "iflet", "inside"] + (["leave"] if loop else []))
         edits = [v for v in scope if v[2] and v[1][0] != "F"]
         if k == "state" and self.kept:
             edits = [v for v in scope if v[0] in [q[0] for q in self.kept]]; k = "set"
@@ -448,7 +455,7 @@ class Part:
                 scope.append((n, ("L", f[2]), True, n)); return
         if k == "fun":
             n, x = self.name("g"), self.name("x"); a, t = self.type(1), self.type(1)
-            if t == "B" and "truth_lambdas" in WITHOUT: t = "N"
+            if t == "B" and "truth_lambdas" in WITHOUT: t = "W"
             e = self.tame(t, self.expr(t, scope + [(x, a, False, x)], 2))
             if inner_uses(e[0], x):
                 caught = [v for v in scope if inner_uses(e[1], v[3])]
@@ -468,6 +475,49 @@ class Part:
                 v, a, b = self.pick(vs), self.name(), self.name(); ed = self.chance(0.5)
                 self.line(out, "%s%s, %s = %s" % ("edit " if ed else "", a, b, v[0]), "%s, %s = cp(%s)" % (a, b, v[3]))
                 scope += [(a, v[1][1], ed, a), (b, v[1][2], ed, b)]; return
+        if k == "file" and "files" not in WITHOUT:
+            vs = [v for v in scope if v[1][0] == "R"]
+            if vs:
+                v, n = self.pick(vs), self.name(); w = self.pick(["write_json", "pack"])
+                self.line(out, "edit %s = (%s(%s) as result %s) or %s" % (n, w, v[0], said(v[1]), self.expr(v[1], [], 2)[0]), "%s = cp(%s)" % (n, v[3]))
+                scope.append((n, v[1], True, n)); return
+        if k == "number" and deep:
+            e = self.expr("W", scope, 2); n = self.name("c"); a, b = self.r.randint(0, 3), self.r.randint(4, 8); x = self.name("p")
+            self.line(out, "choose (%s) %% 20:" % e[0], "%s = (%s) %% 20" % (n, e[1]))
+            arms = [("%d to %d" % (a, b), "%d <= %s <= %d" % (a, n, b)), ("%d | 11" % (b + 1), "%s in (%d, 11)" % (n, b + 1)), ("%s if %s > 15" % (x, x), "%s > 15" % n), ("_", "True")]
+            for i, (ours, py) in enumerate(arms):
+                # Python has one step less here too.
+                hold = ([], []); self.depth += 2; self.block(hold, scope, 1, loop); self.depth -= 2
+                out[0].append("    " * (self.depth + 1) + ours + " then:"); out[0].extend(hold[0])
+                out[1].append("    " * self.depth + "%s %s:" % ("elif" if i else "if", py)); out[1].extend(l[4:] for l in hold[1])
+            return
+        if k == "taken" and deep:
+            vs = [v for v in scope if v[1][0] == "L"]
+            if vs:
+                v, a, b = self.pick(vs), self.name("p"), self.name("p"); n = self.name("c"); two = self.chance(0.5)
+                self.line(out, "choose %s:" % v[0], "%s = cp(%s)" % (n, v[3]))
+                new = [(a, v[1][1], False, a), (b, v[1][1] if two else v[1], False, b)]
+                hold = ([], []); self.depth += 2
+                self.line(hold, None, ["%s = %s[0]" % (a, n), "%s = %s" % (b, n + "[1]" if two else n + "[1:]")]); self.tell(hold, scope, only=new)
+                self.block(hold, scope + new, self.r.randint(1, 2), loop); self.depth -= 2
+                out[0].append("    " * (self.depth + 1) + ("[%s, %s] then:" if two else "[%s, ..%s] then:") % (a, b)); out[0].extend(hold[0])
+                out[0].append("    " * (self.depth + 1) + '_ then print_line("none")')
+                out[1].append("    " * self.depth + ("if len(%s) == 2:" if two else "if %s:") % n); out[1].extend(l[4:] for l in hold[1])
+                out[1].append("    " * self.depth + "else: print('none')"); return
+        if k == "iflet" and deep:
+            vs = [v for v in scope if v[1][0] == "O"]
+            if vs:
+                v, a, n = self.pick(vs), self.name("p"), self.name("c"); new = [(a, v[1][1], False, a)]
+                self.line(out, "if let some(%s) = %s:" % (a, v[0]), ["%s = cp(%s)" % (n, v[3]), "if %s.name == 'some':" % n]); self.depth += 1
+                self.line(out, None, "%s = %s.v[0]" % (a, n)); self.tell(out, scope, only=new); self.block(out, scope + new, self.r.randint(1, 2), loop); self.depth -= 1; return
+        if k == "inside" and self.edits and edits:
+            # `edit` handed a place inside a value.
+            f, v = self.pick(self.edits), self.pick(edits); name, t, py, guard = self.place(v, scope)
+            if t == f[3] and guard and v[0] not in [q[0] for q in self.kept]:
+                args = [self.expr(a, scope, 1) for a in f[1]]
+                self.line(out, "if %s:" % " and ".join(g[0] for g in guard), "if %s:" % " and ".join(g[1] for g in guard)); self.depth += 1
+                self.line(out, "_ = %s(edit %s%s)" % (f[0], name, "".join(", " + a[0] for a in args)), ["_r, _v = %s(cp(%s)%s)" % (f[0], py, "".join(", " + a[1] for a in args)), "%s = _v" % py])
+                self.depth -= 1; return
         if k == "change" and self.edits:
             f = self.pick(self.edits); vs = [v for v in edits if v[1] == f[3]]
             if vs:
@@ -601,7 +651,7 @@ def shorter(seed, k, n):
     made = lambda skip: whole_of([Part(throw, n, skip)])
     def still(skip, name):
         try: return kind_of(judge(*made(skip), name)) == want
-        except (NameError, KeyError, subprocess.TimeoutExpired): return False
+        except (NameError, KeyError, SyntaxError, subprocess.TimeoutExpired): return False
     want, skip, steps = kind_of(judge(*made(()), tag)), set(), Part(throw, n).step
     size = max(1, steps // 4)
     with ThreadPoolExecutor(os.cpu_count()) as pool:
