@@ -2400,7 +2400,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       const n = (x) => x.toFixed(2);
       return answer([0, 0, 0, 0, 0, 0, 0, clock.whole, 0, 0].map(n).join('\n') + '\n'
         + [...clock.parts].map(([name, took]) => `part ${n(took)} ${name}\n`).join('')
-        + (clock.splitting ? [...clock.looks].map(([name, it]) => `look ${n(it.took)} ${n(it.times)} ${Math.round(it.triangles)} 0 ${name}\n`).join('') : ''), at, room);
+        + (clock.splitting ? [...clock.looks].map(([name, it]) => `look ${n(it.took)} ${n(it.times)} ${Math.round(it.triangles)} 0 0 ${name}\n`).join('') : ''), at, room);
     },
     // How long the card worked on the last picture that was measured, one in eight, in thousandths of a millisecond.
     card_took: () => {

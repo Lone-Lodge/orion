@@ -514,7 +514,7 @@ MADE = {
     "robber": (met("robber"), 13000, 2048, .0060, {"stand": "Sword_Idle", "rests": "Idle_FoldArms_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "chop": "Sword_Attack", "sweep": "Sword_Heavy_Combo", "lunge": "Sword_Dash", "block": "Sword_Block", "hit": "Hit_Chest", "hit_head": "Hit_Head", "broken": "Idle_Shield_Break", "thrown": "Hit_Knockback", "die": "Death01"}, {}),
     "brute": (met("brute"), 14000, 2048, .0064, {"stand": "Sword_Idle", "rests": "Idle_FoldArms_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "chop": "Sword_Attack", "sweep": "Sword_Heavy_Combo", "lunge": "Sword_Dash", "block": "Sword_Block", "hit": "Hit_Chest", "hit_head": "Hit_Head", "broken": "Idle_Shield_Break", "thrown": "Hit_Knockback", "die": "Death01"}, {}),
     # Those who have a living face, and so no head of their own: see `fireside`.
-    **{name: (met(name), many, 4096 if name == "hunter" else 2048, .0060, {"stand": "Idle_Loop", "rests": "Idle_FoldArms_Loop", "talk": "Idle_Talking_Loop", "sit": "Sitting_Idle_Loop", "sit_talk": "Sitting_Talking_Loop", "kneel": "Fixing_Kneeling", "drink": "Consume", "walk": "Walk_Loop"}, {}) for name, many in (("hunter", 20000), ("mailed", 24000), ("wanderer", 20000))},
+    **{name: (met(name), many, 4096 if name == "hunter" else 2048, .0060, {"stand": "Idle_Loop", "rests": "Idle_FoldArms_Loop", "talk": "Idle_Talking_Loop", "sit": "Sitting_Idle_Loop", "sit_talk": "Sitting_Talking_Loop", "kneel": "Fixing_Kneeling", "drink": "Consume", "walk": "Walk_Loop", "turn_l": ("Idle_FoldArms_Loop", 76), "turn_r": ("Idle_FoldArms_Loop", -76)}, {}) for name, many in (("hunter", 20000), ("mailed", 24000), ("wanderer", 20000))},
     "warden": (warden, 16000, 4096, .0030, {"stand": "Sword_Idle", "rests": "Idle_Loop", "walk": "Walk_Loop", "run": "Jog_Fwd_Loop", "sprint": "Sprint_Loop", "cut_a": "Sword_Regular_A", "cut_b": "Sword_Regular_B", "cut_c": "Sword_Regular_C", "back_a": "Sword_Regular_A_Rec", "back_b": "Sword_Regular_B_Rec", "chop": "Sword_Attack",
         "sweeps": "Sword_Heavy_Combo", "lunge": "Sword_Dash", "guard": "Sword_Block", "roll": "Roll", "aim": "Spell_Simple_Enter", "cast": "Spell_Simple_Shoot", "throw": "OverhandThrow", "hit": "Hit_Chest", "hit_head": "Hit_Head", "broken": "Idle_Shield_Break", "thrown": "Hit_Knockback", "rise": "LayToIdle", "die": "Death01",
         "drinks": "Consume", "picks": "PickUp_Table", "opens": "Chest_Open", "climbs": "ClimbUp_1m", "uses": "Interact", "kneels": "Fixing_Kneeling"}, {}),
@@ -656,6 +656,48 @@ def _all(P, first, line, out, wt):
     return d, a
 
 
+def turning(f, libraries, name, degrees, bent, long=1.07):
+    """To turn on the spot, as often as it is played: the body goes round all the time, and one foot at a time is lifted and put down ahead of it.
+    The body is where it is and the foot that stands goes the other way under it: the game turns the body so that this foot stays."""
+    _, hips, local = moved(f, libraries, name, bent)
+    many = max(int(round(long * RATE)), 1); at = np.arange(many + 1) / many * long
+    hips, local = np.repeat(hips[:1], many + 1, 0), np.repeat(local[:1], many + 1, 0)
+    whole = np.radians(degrees); up = np.array([0, 1., 0]); u = at / long
+    # A little lower where it stands on one leg with the other on its way.
+    hips[:, 1] -= .012 * np.sin(2 * np.pi * u) ** 2
+    def chain():
+        D, P = np.zeros_like(local), np.zeros((many + 1, len(NAMES), 3))
+        for i, a in enumerate(UP):
+            D[:, i] = local[:, i] if a < 0 else D[:, a] @ local[:, i]
+            P[:, i] = hips if a < 0 else P[:, a] + np.einsum("nij,j->ni", D[:, a], f.rest[i] - f.rest[a])
+        return D, P
+    def frame(a, b):
+        a = a / np.linalg.norm(a); b = b - a * (a @ b); b = b / np.linalg.norm(b); return np.stack([a, b, np.cross(a, b)], 1)
+    D, P = chain(); middle = (P[0, INDEX["foot_l"]] + P[0, INDEX["foot_r"]]) / 2 * [1, 0, 1]
+    for s, begins in (("l", 0.), ("r", .5)):
+        thigh, shin, foot = (INDEX[f"{n}_{s}"] for n in ("thigh", "shin", "foot"))
+        for k in range(many + 1):
+            t = (u[k] - begins) % 1.
+            goes = np.clip(t / .44, 0, 1); eased = goes * goes * (3 - 2 * goes)
+            angle = whole * (eased - t - .28); turn = about(up, angle)
+            h, knee, ankle = P[k, thigh], P[k, shin], P[k, foot]
+            to = middle + turn @ (ankle - middle) + up * .055 * np.sin(np.pi * goes) ** 2
+            l1, l2 = np.linalg.norm(knee - h), np.linalg.norm(ankle - knee)
+            far = min(np.linalg.norm(to - h), (l1 + l2) * .9995); ahead = (to - h) / np.linalg.norm(to - h); to = h + ahead * far
+            # The knee goes half as far round as the foot.
+            side = about(up, angle * .6) @ (knee - h); side = side - ahead * (ahead @ side)
+            if np.linalg.norm(side) < .02: side = about(up, angle * .6) @ np.array([0, 0, 1.]); side = side - ahead * (ahead @ side)
+            side /= np.linalg.norm(side); c = (l1 * l1 + far * far - l2 * l2) / (2 * l1 * far)
+            new = h + ahead * l1 * c + side * l1 * np.sqrt(max(1 - c * c, 0))
+            front, now = np.array([0, 0, 1.]), about(up, angle * .6) @ np.array([0, 0, 1.])
+            D2 = frame(new - h, now) @ frame(knee - h, front).T @ D[k, thigh]
+            D3 = frame(to - new, now) @ frame(ankle - knee, front).T @ D[k, shin]
+            local[k, thigh] = D[k, 0].T @ D2; local[k, shin] = D2.T @ D3; local[k, foot] = D3.T @ turn @ D[k, foot]
+    # The head and the chest look where it is going.
+    for n, much in (("belly", .10), ("neck", .14)): local[:, INDEX[n]] = about(up, whole * much) @ local[:, INDEX[n]]
+    return at, hips, local
+
+
 def moved(f, libraries, name, bent):
     lib = next(l for l in libraries if name in l.moves)
     R, P, at = lib.move(name)
@@ -753,7 +795,7 @@ def make(name, libraries, folder):
     key = np.concatenate([t[:, None], np.round(uv * 16384).astype(int), np.round(n * 40).astype(int), dyed[:, None]], 1)
     _, pick, back = np.unique(key, axis=0, return_index=True, return_inverse=True)
     uv = uv + np.where(dyed, 0, 3)[:, None] * [1, 0]
-    moves = {k: moved(f, libraries, m, bent) for k, m in does.items()}
+    moves = {k: moved(f, libraries, m, bent) if isinstance(m, str) else turning(f, libraries, *m, bent) for k, m in does.items()}
     # glTF has the first row of a picture at 0, as the picture was painted here.
     write(f"{folder}/{name}.glb", v[t[pick]], n[pick], uv[pick], back.reshape(-1, 3), bones[t[pick]], much[t[pick]], f, moves, pictures)
     print("written", len(pick), "corners", round(time.time() - began), "s")

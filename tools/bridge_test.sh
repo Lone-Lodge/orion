@@ -205,7 +205,7 @@ wait "$game" || wrong "the tide did not end well"
 cd ..; mkdir -p space/game space/ours/orbs/tune_words space/theirs/orbs; touch space/.orbit
 printf 'public define last_words() -> text: "one"\n' > space/ours/orbs/tune_words/lib.or
 printf 'name = "game"\n[orbs]\ntune_words = "*"\n' > space/game/Orbit.toml
-sed 's/answer(edit live, question, ok("version 2"))/answer(edit live, question, ok(last_words()))/; 1i use tune_words' code/tide.or > space/game/tide.or
+{ echo 'use tune_words'; sed 's/answer(edit live, question, ok("version 2"))/answer(edit live, question, ok(last_words()))/' code/tide.or; } > space/game/tide.or
 cp code/tide.scene space/game; cd space/game || exit 1
 "$ORBIT" run tide.or > ../../space.txt 2>&1 & game=$!
 until_said "going" state || wrong "the game in a workspace does not answer"

@@ -2590,10 +2590,27 @@ define move_all(edit bodies: list of Body, edit space: Space, live: list of Link
         if p.land is not nobody_here:
             beside_some[p.a] = true
             beside_some[p.b] = true
+    # One who went as far has its own way, and is not where it stands now all that time.
+    edit stood: list of u32 = loop slot, turn in turns: collect if went_far[slot] then 0 else turn
+    edit ways: list of FarWay = []
     loop slot in far:
-        if beside_some[slot] or not is_in_room(space, bodies[slot].at, slot):
-            moved = done[all.job_of[slot]].paces[all.number_of[slot] - 1].moved
-            bodies[slot] = stopped_in_time(bodies, space, turns, slot, sub(bodies[slot].at, moved))
+        moved = done[all.job_of[slot]].paces[all.number_of[slot] - 1].moved
+        edit way = FarWay{slot: slot, from: sub(bodies[slot].at, moved), moved: moved, share: 1, aside: zero}
+        if beside_some[slot] or not is_in_room(space, bodies[slot].at, slot): way = stopped_by(bodies, space, turns, stood, way)
+        ways = append(ways, way)
+    if length(far) > 1: stop_each_other(edit ways, bodies, space, turns)
+    stood = loop _slot in 0 until length(bodies): collect 0
+    edit some_stopped = false
+    loop w in ways:
+        if w.share < 1:
+            bodies[w.slot] = Body{..bodies[w.slot], at: got_to(w)}
+            stood[w.slot] = turns[w.slot]
+            some_stopped = true
+    if not some_stopped or length(far) is 1: return
+    # And who went past where one of them was stopped.
+    loop w in ways:
+        again = stopped_by(bodies, space, turns, stood, FarWay{..w, moved: sub(bodies[w.slot].at, w.from), share: 1, aside: zero})
+        if again.share < 1: bodies[w.slot] = Body{..bodies[w.slot], at: got_to(again)}
 
 # Is it, all in one piece, still in the room it was given when its neighbours were looked for?
 define is_in_room(space: Space, at: Vec3, slot: number) -> truth:
@@ -3626,17 +3643,65 @@ define keep_pulls(edit space: Space, all: Jobs, done: list of Done, awake: list 
 
 # --- What is that way ---
 
+# How one that is fast went in this step: `share` of it until it first met somebody, and `aside` is out from there.
+type FarWay: slot: u32, from: Vec3, moved: Vec3, share: f32, aside: Vec3
+
+define got_to(w: FarWay) -> Vec3: add(add(w.from, scale(w.moved, w.share)), w.aside)
+
 # A fast body might have gone through somebody: it goes back to where its middle part
-# first met them, and the next step does the rest.
-define stopped_in_time(bodies: list of Body, space: Space, turns: list of u32, slot: number, from: Vec3) -> Body:
+# first met them, and the next step does the rest. Only those who have their turn in `stood` are asked.
+define stopped_by(bodies: list of Body, space: Space, turns: list of u32, stood: list of u32, w: FarWay) -> FarWay:
+    slot = to_whole(w.slot)
     b = bodies[slot]
-    way = sub(b.at, from)
-    far = magnitude(way)
-    hit = first_that_way(bodies, space, turns, turns, from, scale(way, 1 / far), far, b.shape.inner * 0.7, slot, 0 - 1, b.group, b.meets)
-    if hit.slot < 0: return b
+    far = magnitude(w.moved)
+    if far < 0.000001: return w
+    hit = first_that_way(bodies, space, turns, stood, w.from, scale(w.moved, 1 / far), far, b.shape.inner * 0.7, slot, 0 - 1, b.group, b.meets)
+    if hit.slot < 0: return w
     # Out from there until its outside is by them, not in them. Back along the way would be
     # far when it only grazes them.
-    Body{..b, at: add(add(from, scale(way, hit.far / far)), scale(hit.normal, 0.3 * b.shape.inner))}
+    FarWay{..w, share: hit.far / far, aside: scale(hit.normal, 0.3 * b.shape.inner)}
+
+# Two that are fast may have changed places. The one is followed as the other sees it: from where it was beside
+# the other, as far as they moved against each other. Both are stopped where they first met.
+define stop_each_other(edit ways: list of FarWay, bodies: list of Body, space: Space, turns: list of u32):
+    edit number_of: list of u32 = loop _slot in 0 until length(bodies): collect 0
+    loop i, w in ways: number_of[w.slot] = i + 1
+    lengths: list of f32 = loop w in ways: collect magnitude(w.moved)
+    edit firsts: list of FarMeeting = loop _w in ways: collect FarMeeting{other: 0, share: 2, aside: zero}
+    loop i in 0 until length(ways): firsts[i] = first_met(ways, i, number_of, lengths, bodies, space, turns)
+    loop i, m in firsts:
+        if m.share < ways[i].share and m.share < ways[m.other].share:
+            ways[i] = FarWay{..ways[i], share: m.share, aside: m.aside}
+            ways[m.other] = FarWay{..ways[m.other], share: m.share, aside: zero}
+
+# Whom of the others that are fast number `i` met first, by their number in `ways`, and how far on the way. 2 is nobody.
+type FarMeeting: other: u32, share: f32, aside: Vec3
+
+define first_met(ways: list of FarWay, i: number, number_of: list of u32, lengths: list of f32, bodies: list of Body, space: Space, turns: list of u32) -> FarMeeting:
+    edit best = FarMeeting{other: 0, share: 2, aside: zero}
+    one = ways[i]
+    slot = to_whole(one.slot)
+    a = bodies[slot]
+    if turns[slot] is not space.seen[slot].turn: return best
+    to = add(one.from, one.moved)
+    # Each two are asked about by the one that went furthest, so the other was no further off than that.
+    reach = lengths[i] + a.shape.inner
+    room = vec3(reach, reach, reach)
+    edit found: list of u32 = []
+    edit todo = no_nodes()
+    found_in(space.tree, BodyCover{low: sub(least(one.from, to), room), high: add(most(one.from, to), room)}, 0, edit found, edit todo)
+    loop place in found:
+        leaf = space.leaves[space.tree.slots[place]]
+        other = to_whole(leaf.slot)
+        j = if other < length(number_of) then to_whole(number_of[other]) - 1 else 0 - 1
+        if j >= 0 and (lengths[j] < lengths[i] or (lengths[j] is lengths[i] and j > i)):
+            against = sub(one.moved, ways[j].moved)
+            far = magnitude(against)
+            # Side by side on the same way, as most of what flies out of a blast, they cannot pass each other.
+            if far > 0.5 * (a.shape.inner + bodies[other].shape.inner) and turns[other] is space.seen[other].turn and may_meet(a, bodies[other]) and not are_tied(space, slot, other):
+                hit = way_into([solid_of(bodies, other, leaf.part, space.forms)], space.forms, add(one.from, ways[j].moved), scale(against, 1 / far), far, a.shape.inner * 0.7)
+                if hit.far >= 0 and hit.far / far < best.share: best = FarMeeting{other: j, share: hit.far / far, aside: scale(out(hit), 0.3 * a.shape.inner)}
+    best
 
 type Hit: slot: number, far: f32, normal: Vec3, part: number
 
@@ -3943,6 +4008,25 @@ define test_a_wall_lets_a_layer_through():
     require is_none(ray(s.bodies, s.space, s.who, at, vec3(1, 0, 0), 20, group: 16))
     require is_none(ray(s.bodies, s.space, s.who, at, vec3(1, 0, 0), 20, meets: all_but(things_layer)))
     require is_none(ray(s.bodies, s.space, s.who, at, vec3(1, 0, 0), 20, past: some(wall)))
+
+define test_two_fast_ones_do_not_change_places():
+    loop speed in [20, 60, 100, 200, 300, 600]:
+        loop off in [0, 0.3, 1.1]:
+            edit s = bare(zero)
+            a = added(edit s, Body{..body(ball(0.5), vec3(off - 5, 0, 0)), speed: vec3(speed, 0, 0)})
+            b = added(edit s, Body{..body(ball(0.5), vec3(5, 0, 0)), speed: vec3(0 - speed, 0, 0)})
+            # And one that stands still is pushed along, not passed.
+            c = added(edit s, Body{..body(ball(0.5), vec3(off - 5, 20, 0)), speed: vec3(speed, 0, 0)})
+            d = added(edit s, body(ball(0.5), vec3(5, 20, 0)))
+            run_for(edit s, 30)
+            require now_is(s, a).at.x < now_is(s, b).at.x
+            require now_is(s, c).at.x < now_is(s, d).at.x
+    # Those on ways of their own are left alone.
+    edit s = bare(zero)
+    past = added(edit s, Body{..body(ball(0.5), vec3(-5, 0, 0)), speed: vec3(300, 0, 0)})
+    _ = added(edit s, Body{..body(ball(0.5), vec3(5, 1.5, 0)), speed: vec3(-300, 0, 0)})
+    run_for(edit s, 2)
+    require close_to(now_is(s, past).at.x, 5, 0.05)
 
 define test_a_ghost_notices_and_does_not_push():
     edit s = scene()

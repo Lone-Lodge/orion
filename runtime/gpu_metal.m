@@ -624,6 +624,11 @@ static void run(i64 work, i64 turns, i64 counted) {
 }
 
 i64 gpu_run(i64 work, i64 turns) { run(work, turns, 0); return 0; }
+/* Not built here: what is drawn goes the usual way. */
+i64 gpu_draws_again(void) { return 0; }
+i64 gpu_draw_again(i64 look, i64 corners, i64 items, i64 again) { (void)again; return gpu_draw(look, corners, items); }
+i64 gpu_draw_counted_again(i64 look, i64 counted, i64 again) { (void)again; return gpu_draw_counted(look, counted); }
+
 i64 gpu_run_counted(i64 work, i64 counted) { run(work, -1, counted); return 0; }
 
 /* The commands hold on to what they use, so it can be let go at once. */

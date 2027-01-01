@@ -38,7 +38,7 @@ git init -q --bare "$work/hub" && git init -q -b dev "$work/here" && cd "$work/h
 git config user.name a; git config user.email a@b; git config core.autocrlf false
 mkdir -p tools .github/actions/packages; echo true > .github/actions/packages/install.sh; cp "$ROOT"/tools/{prove,cl,dev_is_green}.sh tools/
 echo 'mkdir -p dist' > tools/bootstrap.sh
-echo 'echo "asked $1, $(ls | tr "\n" " ")"; [ ! -e broken ]' > tools/gates.sh
+echo 'echo "asked $1, $(LC_ALL=C ls | tr "\n" " ")"; [ ! -e broken ]' > tools/gates.sh
 printf 'dist/\n' > .gitignore; printf 'version = "0.1.0"\n' > Orbit.toml; echo > CHANGELOG.md
 keep() { git add -A && git commit -qm "$1"; }
 keep one; git remote add origin "$work/hub"; git push -q origin dev
