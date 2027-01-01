@@ -241,7 +241,8 @@ define ball_at(t: text, at: number) -> Ball:
 
 people_file = embed "people.head"
 skin_file = embed "skin.png"
-pores_file = embed "pores.png"
+tone_file = embed "tone.jpg"
+relief_file = embed "relief.jpg"
 
 # The pictures of skin, on the card once for all faces.
 define skin_picture(name: text, file: text) -> Given:
@@ -251,6 +252,62 @@ define skin_picture(name: text, file: text) -> Given:
             error(e) then _ = stop_with(e)
     slot_get(name)
 
+# What colours the skin and how high it stands, in one picture with its smaller versions: see make/tone.py. The work of it can be done
+# aside: what is left for the first picture is to lay it in place.
+tone_wide = 2048
+tone_levels = 12
+
+define tone_made():
+    if slot_has("face:tone") or slot_has("face:tone 0"): return
+    both = jpg_of(tone_file)
+    high = jpg_of(relief_file)
+    edit wide = tone_wide
+    edit pixels: list of u32 = []
+    loop i, c in both.pixels: pixels = append(pixels, (c & 16777215) | ((high.pixels[i] & 255) << 24))
+    loop level in 0 until tone_levels:
+        slot_set("face:tone {level}", keep_data(in_rows(pixels, wide)))
+        if wide > 1: pixels = halved(pixels, wide)
+        wide = wide // 2
+
+define tone_picture() -> Given:
+    if slot_has("face:tone"): return slot_get("face:tone")
+    tone_made()
+    out = new_layers("plain", tone_wide, tone_wide, 1)
+    loop level in 0 until tone_levels:
+        fill_layer(out, 0, level, slot_get("face:tone {level}"))
+        slot_set("face:tone {level}", keep_data([0]))
+    slot_set("face:tone", out)
+    out
+
+define jpg_of(file: text) -> Image:
+    choose read_jpg(file):
+        ok(i) then i
+        error(e) then stop_with(e)
+
+# Rows as the card wants them: each begins at a multiple of 64 pixels.
+define in_rows(pixels: list of u32, wide: number) -> list of u32:
+    long = (wide + 63) // 64 * 64
+    if long is wide: return pixels
+    edit out: list of u32 = []
+    loop i in 0 until long * wide: out = append(out, if i % long < wide then pixels[i // long * wide + i % long] else 0)
+    out
+
+# The mean of every four pixels.
+define halved(pixels: list of u32, wide: number) -> list of u32:
+    half = wide // 2
+    edit out: list of u32 = []
+    loop i in 0 until half * half:
+        at = i // half * 2 * wide + i % half * 2
+        a = pixels[at]
+        b = pixels[at + 1]
+        c = pixels[at + wide]
+        d = pixels[at + wide + 1]
+        # Two of the four numbers at a time, with room between them for the sum.
+        low = ((a & 16711935) + (b & 16711935) + (c & 16711935) + (d & 16711935) + 131074) >> 2
+        high = (((a >> 8) & 16711935) + ((b >> 8) & 16711935) + ((c >> 8) & 16711935) + ((d >> 8) & 16711935) + 131074) >> 2
+        out = append(out, (low & 16711935) | ((high & 16711935) << 8))
+    out
+
 define people() -> People:
     if not slot_has("face:people"): slot_set("face:people", read_people(people_file))
     slot_get("face:people")
@@ -259,7 +316,7 @@ define people() -> People:
 
 # A head made for a likeness: its corners at rest, its eyes, and what the card needs of it.
 # `mesh` is its skin at rest, for `hair_roots`.
-public type HeadForm: likeness: Likeness, corners: list of Corner, balls: list of Ball, mesh: Mesh, skin: Model, inner: Model, marks: Given, ball: Model, lash: Model, lashes: Given, lash_many: number, brow: Model, brows: Given, brow_many: number, beard: maybe Hairdo, rough: RoughHead
+public type HeadForm: likeness: Likeness, corners: list of Corner, balls: list of Ball, mesh: Mesh, skin: Model, inner: Model, marks: Given, ball: Model, lash: Model, lashes: Given, lash_many: number, beard: maybe Hairdo, grown_brow: maybe Hairdo, rough: RoughHead, medium: Model, medium_inner: Model, shade: Model, small_ball: Model
 
 # A hair of a brow or a lash: where its points begin, how wide it is, and what sets it apart.
 type Line: first: u32, points: u32, wide: f32, chance: f32, paint: Vec3, long: f32
@@ -315,8 +372,9 @@ public define new_head(l: Likeness, fine: f32 = 1, neck: f32 = 1, tucked: truth 
     there = loop i in lesser.picked: collect g.corners[i]
     few_marks = loop i in lesser.picked: collect marks[i]
     few_faces = loop f in lesser.faces: if there[f.a].at.y > 0 - neck: collect f
-    rough = RoughHead{corners: there, marks: keep_data(few_marks), skin: model(Mesh{corners: there, faces: few_faces})}
+    rough = RoughHead{corners: there, marks: keep_data(few_marks), skin: model(Mesh{corners: there, faces: few_faces}), shade: model(Mesh{corners: there, faces: joined_by_cells(there, few_faces, (_i: number) -> f32: shade_cell, (_i: number) -> text: "")})}
     form = (faces: list of Face) -> Model: Model{corners: given, faces: keep_data(faces), count: length(faces) * 3, reach: 0.4, cut: none}
+    above = (faces: list of Face) -> list of Face: loop f in faces: if g.corners[f.a].at.y > 0 - neck: collect f
     edit c = seed_of(31)
     dark = scale(l.hair, 0.55)
     edit lashes: list of Line = []
@@ -324,17 +382,11 @@ public define new_head(l: Likeness, fine: f32 = 1, neck: f32 = 1, tucked: truth 
         at = p.lash_first + (i // 2 + i % 2 * (p.lash_many // 2)) * p.lash_points
         # The lower ones are thinner and paler.
         lower = g.corners[at + p.lash_points - 1].at.y < g.corners[at].at.y - 0.001
-        lashes = append(lashes, Line{first: at, points: p.lash_points, wide: if lower then 0.00012 else 0.0003, chance: next_part(edit c), paint: vec3(0.05 + dark.x * 0.15, 0.04 + dark.y * 0.12, 0.035 + dark.z * 0.1), long: if lower then l.lashes * 0.75 else l.lashes})
-    first = p.lash_first + p.lash_many * p.lash_points
-    half = p.brow_many // 2
-    edit brows: list of Line = []
-    loop i in 0 until p.brow_many:
-        # One from each side by turns, the middle ones first.
-        k = i // 2 + i % 2 * half
-        brows = append(brows, Line{first: first + k * p.brow_points, points: p.brow_points, wide: 0.00017, chance: next_part(edit c), paint: scale(l.hair, 0.6), long: 1})
-    bare = HeadForm{likeness: l, corners: g.corners, balls: g.balls, mesh: mesh, skin: form(kept), inner: form(p.faces[1]), marks: keep_data(marks), ball: model(eye_mesh()), lash: Model{..form(ribbon_faces(p.lash_points)), reach: 0}, lashes: keep_data(lashes), lash_many: to_whole(p.lash_many * clamp(fine, 0.3, 1)), brow: Model{..form(ribbon_faces(p.brow_points)), reach: 0}, brows: keep_data(brows), brow_many: to_whole(p.brow_many * clamp(0.95 * l.brow_hair, 0.25, 1) * clamp(fine, 0.4, 1)), beard: none, rough: rough}
+        lashes = append(lashes, Line{first: at, points: p.lash_points, wide: if lower then 0.00014 else 0.00036, chance: next_part(edit c), paint: vec3(0.05 + dark.x * 0.15, 0.04 + dark.y * 0.12, 0.035 + dark.z * 0.1), long: if lower then l.lashes * 0.75 else l.lashes})
+    edit bare = HeadForm{likeness: l, corners: g.corners, balls: g.balls, mesh: mesh, skin: form(kept), inner: form(p.faces[1]), marks: keep_data(marks), ball: model(eye_mesh()), lash: Model{..form(ribbon_faces(p.lash_points)), reach: 0}, lashes: keep_data(lashes), lash_many: to_whole(p.lash_many * clamp(fine, 0.3, 1)), beard: none, grown_brow: none, rough: rough, medium: form(above(fewer_faces(0, 0.5))), medium_inner: form(fewer_faces(1, 0.5)), shade: form(above(joined_by_cells(g.corners, p.faces[0], (_i: number) -> f32: shade_cell, (_i: number) -> text: ""))), small_ball: model(eye_mesh(12, 14))}
     # Above 1 it has grown, and 2 is two centimetres.
-    if l.beard > 1.05 then HeadForm{..bare, beard: some(grown_beard(bare, (l.beard - 1) * 0.02 * 0.8, to_whole(26000 * clamp(fine, 0.3, 1))))} else bare
+    bare.grown_brow = some(grown_brows(bare, to_whole(5200 * clamp(fine, 0.3, 1))))
+    if l.beard > 1.05 then HeadForm{..bare, beard: some(grown_beard(bare, (l.beard - 1) * 0.022, to_whole(26000 * clamp(fine, 0.3, 1))))} else bare
 
 # The shoulders drawn down and in under a jersey, and the throat left as it is.
 define under_cloth(at: Vec3) -> Vec3:
@@ -367,6 +419,16 @@ define ribbon_faces(points: number) -> list of Face:
         out = append(out, Face{a: a, b: a + 3, c: a + 2})
     out
 
+# The same with only some of its points.
+define ribbon_over(rows: list of number) -> list of Face:
+    edit out: list of Face = []
+    loop k in 0 until length(rows) - 1:
+        a = rows[k] * 2
+        b = rows[k + 1] * 2
+        out = append(out, Face{a: a, b: a + 1, c: b + 1})
+        out = append(out, Face{a: a, b: b + 1, c: b})
+    out
+
 # The head as the muscles pull it.
 define pulled(corners: list of Corner, pulls: list of f32) -> list of Corner:
     p = people()
@@ -386,7 +448,7 @@ define face_bent_by(corners: list of Corner, pulls: list of f32, bends: list of 
 # The same head of a tenth as many corners, for somebody some metres away: `picked` are those that are kept.
 # First come `lid_corners` and then `mouth_middle`.
 type RoughPeople: picked: list of number, faces: list of Face, bends: list of Bend, from: list of number
-type RoughHead: corners: list of Corner, marks: Given, skin: Model
+type RoughHead: corners: list of Corner, marks: Given, skin: Model, shade: Model
 
 define rough_people() -> RoughPeople:
     if slot_has("face_rough"): return slot_get("face_rough")
@@ -400,7 +462,7 @@ define rough_people() -> RoughPeople:
         if became[i] >= 0: continue
         m = p.marks[i]
         at = p.corners[i].at
-        size = if m.inside > 0.6 then 0.012 else if m.rim > 0.05 or m.lips > 0.05 or m.inside > 0.05 then 0.0025 else if m.around > 0.5 then 0.0035 else if m.around > 0.1 or m.brows > 0.1 or at.z > 0.095 then 0.006 else 0.014
+        size = cell_at(m, at)
         key = "{to_whole(floor(at.x / size))} {to_whole(floor(at.y / size))} {to_whole(floor(at.z / size))} {m.lips > 0.5} {m.rim > 0.5} {m.inside > 0.5}"
         if not has(cells, key):
             cells[key] = length(picked)
@@ -427,10 +489,43 @@ define rough_people() -> RoughPeople:
     slot_set("face_rough", out)
     out
 
+# How large the cells are of the head that throws the shadow.
+shade_cell = 0.014
+
+# The skin, or what is inside the mouth, with fewer triangles between the corners there are, `by` times as large a cell as for the
+# rough head. They bend with the whole head, and nothing more has to be reckoned out.
+define fewer_faces(which: number, by: f32) -> list of Face:
+    name = "face_fewer {which} {by}"
+    if slot_has(name): return slot_get(name)
+    p = people()
+    out = joined_by_cells(p.corners, p.faces[which], (i: number) -> f32: by * (if i >= p.skins then 0.011 else cell_at(p.marks[i], p.corners[i].at)), (i: number) -> text: if i >= p.skins then "" else "{p.marks[i].lips > 0.5} {p.marks[i].rim > 0.5} {p.marks[i].inside > 0.5}")
+    slot_set(name, out)
+    out
+
+define joined_by_cells(corners: list of Corner, faces: list of Face, size: function(number) -> f32, apart: function(number) -> text) -> list of Face:
+    edit cells: table of number = {}
+    edit became = loop _i in 0 until length(corners): collect -1
+    edit out: list of Face = []
+    loop f in faces:
+        loop i in [f.a, f.b, f.c]:
+            if became[i] >= 0: continue
+            at = corners[i].at
+            wide = size(i)
+            key = "{to_whole(floor(at.x / wide))} {to_whole(floor(at.y / wide))} {to_whole(floor(at.z / wide))} {apart(i)}"
+            if not has(cells, key): cells[key] = i
+            became[i] = cells[key]
+        a = became[f.a]
+        b = became[f.b]
+        c = became[f.c]
+        if a is not b and b is not c and c is not a: out = append(out, Face{a: a, b: b, c: c})
+    out
+
+# How large a cell of the rough head is at a place.
+define cell_at(m: Mark, at: Vec3) -> f32:
+    if m.inside > 0.6 then 0.012 else if m.rim > 0.05 or m.lips > 0.05 or m.inside > 0.05 then 0.0025 else if m.around > 0.5 then 0.0035 else if m.around > 0.1 or m.brows > 0.1 or at.z > 0.095 then 0.006 else 0.014
+
 # A ball 1 to each side that looks along z, with the bulge before the iris.
-define eye_mesh() -> Mesh:
-    rings = 30
-    sides = 36
+define eye_mesh(rings: number = 30, sides: number = 36) -> Mesh:
     edit out = new_mesh()
     loop i in 0 to rings:
         # Closer together where the iris is.
@@ -486,13 +581,14 @@ public type Haircut: long: f32, sides: f32, lift: f32, part: f32, parted: f32, b
 public short_cut = Haircut{long: 0.036, sides: 0.009, lift: 0.02, part: 0.02, parted: 0.3, back: 0.6, falls: 0, curl: 0.0008, loose: 0.55, wide: 0.0003}
 public side_cut = Haircut{long: 0.085, sides: 0.013, lift: 0.012, part: 0.034, parted: 0.65, back: 1, falls: 0.1, curl: 0, loose: 0.35, wide: 0.0003}
 public back_cut = Haircut{long: 0.12, sides: 0.03, lift: 0.02, part: 0, parted: 0.12, back: 1.4, falls: 0.1, curl: 0, loose: 0.3, wide: 0.0003}
-public bob_cut = Haircut{long: 0.235, sides: 0.17, lift: 0.014, part: 0.022, parted: 1, back: 0.45, falls: 1, curl: 0.0015, loose: 0.25, wide: 0.00034}
+public bob_cut = Haircut{long: 0.235, sides: 0.17, lift: 0.018, part: 0.022, parted: 1, back: 0.5, falls: 1, curl: 0.0035, loose: 0.5, wide: 0.00034}
 public long_cut = Haircut{long: 0.36, sides: 0.3, lift: 0.014, part: 0.012, parted: 1, back: 0.55, falls: 1, curl: 0.004, loose: 0.4, wide: 0.00036}
+public worn_cut = Haircut{long: 0.115, sides: 0.05, lift: 0.015, part: 0.024, parted: 0.5, back: 1.05, falls: 0.3, curl: 0.0032, loose: 0.7, wide: 0.0003}
 public curly_cut = Haircut{long: 0.06, sides: 0.03, lift: 0.034, part: 0, parted: 0.2, back: 0.1, falls: 0, curl: 0.006, loose: 0.8, wide: 0.00045}
 
 # Hair that is cut and combed, for `drawn_haircut`. It goes with the head, and its ends swing a little
 # after it. For hair to pull and blow in, grow it from `form.mesh` with the orb `people`.
-public type Hairdo: model: Model, points: Given, strands: Given, many: number, fine: Given, fine_many: number, wide: f32, long: f32, paint: Vec3
+public type Hairdo: forms: list of Model, points: Given, strands: Given, many: number, fine: Given, fine_many: number, wide: f32, long: f32, paint: Vec3
 
 # One hair. It goes along with the guide whose points begin at `first`, `off` beside it, and only
 # `long` of the way. At its end `near` of what it is off is left. A beard goes with the corner `on`.
@@ -501,6 +597,24 @@ type Fibre: first: u32, on: u32, off: Vec3, long: f32, near: f32, wide: f32, cha
 # Hairs to a guide, and pieces that a hair is drawn in.
 in_a_lock = 6
 strand_rows = 15
+
+# Which rows of corners a strand is drawn with, where a pixel is so many metres or less: nobody sees the bends of a hair some metres off.
+type StrandForm: rows: list of number, to: f32
+
+strand_forms = [
+    StrandForm{rows: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], to: 0.0006},
+    StrandForm{rows: [0, 2, 4, 6, 8, 10, 12, 14], to: 0.0016},
+    StrandForm{rows: [0, 2, 5, 8, 11, 14], to: 0.0026},
+    StrandForm{rows: [0, 4, 9, 14], to: 0.0055},
+    StrandForm{rows: [0, 7, 14], to: 1000},
+    # What the sun's shadow is drawn from: from over the root to the tip.
+    StrandForm{rows: [4, 14], to: 1000000}]
+
+define strand_form(h: Hairdo, pixel: f32) -> Model:
+    loop i, f in strand_forms: if pixel <= f.to: return h.forms[i]
+    h.forms[length(h.forms) - 1]
+
+define shade_form(h: Hairdo, pixel: f32) -> Model: if pixel < 0.0016 then strand_form(h, 0.006) else h.forms[length(h.forms) - 1]
 
 strand_points = 10
 
@@ -582,7 +696,9 @@ define combed(c: Haircut, p: Vec3, root: Vec3) -> Vec3:
     ahead = scale(out, max(0.35 - c.back * 0.5, 0.12) * (0.15 + 0.85 * high))
     # At the temples it lies back, and not in over the face.
     temple = face_eased(0.0, 0.03, root.z) * face_eased(0.095, 0.07, root.y)
-    add(add(add(away, behind), scale(ahead, 1 - temple)), vec3(0, -0.75 * (1 - high) - 0.5 * temple, -0.9 * temple))
+    # What grows along the forehead goes up and back from it first, or the hairline is a wall with an edge.
+    front = face_eased(0.062, 0.088, p.z) * high * min(c.back * 1.6, 1)
+    add(add(add(scale(away, 1 - front * 0.75), behind), scale(ahead, (1 - temple) * (1 - front * 0.6))), vec3(0, -0.75 * (1 - high) - 0.5 * temple + 0.5 * front, -0.9 * temple - 0.5 * front))
 
 # `many` hairs: 48,000 for a face that fills the screen, and 12,000 for a phone.
 # no example: needs a graphics card - proven by tools/screen_test.sh
@@ -609,11 +725,61 @@ define as_mean_head(m: Mesh) -> function(Vec3) -> Vec3:
     this = size_of_head(m.corners, length(m.corners))
     (p: Vec3) -> Vec3: vec3(p.x * mean.wide / this.wide, p.y * mean.high / this.high, if p.z > 0 then p.z * mean.ahead / this.ahead else p.z * mean.behind / this.behind)
 
+# How much of the moustache there is at a place on the mean head: over the lip and down beside the mouth.
+define moustache_at(p: Vec3) -> f32:
+    side = abs(p.x)
+    middle = 0 - 0.0175 - max(side - 0.014, 0) * 0.75
+    if p.z < 0.07 then 0 else face_eased(0.0085, 0.004, abs(p.y - middle)) * face_eased(0.036, 0.022, side)
+
+# In front of the ear, where the hair of the head goes over into the beard.
+define burn_at(p: Vec3) -> f32:
+    side = abs(p.x)
+    if side < 0.05 or side > 0.0757 then 0 else face_eased(0.006, 0.014, p.z) * face_eased(0.054, 0.042, p.z + max(p.y, 0) * 0.15) * face_eased(-0.045, -0.035, p.y) * face_eased(0.066, 0.056, p.y)
+
+# The brows: hairs that stand up at the nose and lie out along the brow farther on.
+define grown_brows(form: HeadForm, many: number) -> Hairdo:
+    in_mean = as_mean_head(form.mesh)
+    there = loop f in form.mesh.faces: if within_brow(in_mean(form.mesh.corners[f.a].at)) > 0 or within_brow(in_mean(form.mesh.corners[f.b].at)) > 0 or within_brow(in_mean(form.mesh.corners[f.c].at)) > 0: collect f
+    full = clamp(form.likeness.brow_hair, 0.3, 1.6)
+    c = Haircut{long: 0.0075 + 0.0025 * full, sides: 0.008, lift: 0, part: 0, parted: brow_parted, back: 0, falls: 0, curl: 0, loose: 0.3, wide: 0.00013}
+    grown_from(form, Mesh{corners: form.mesh.corners, faces: there}, c, to_whole(many * full), (q: Vec3) -> f32: within_brow(in_mean(q)))
+
+# What `parted` is for hairs that are no haircut.
+beard_parted = -1
+brow_parted = -2
+
+# The middle of a brow on the mean head, from the nose and out: how far up it is there, and half its height.
+define brow_line(t: f32) -> Vec2:
+    vec2(0.0522 + 0.0128 * t - 0.0098 * pow(t, 2.6) + 0.0012 * sin(t * 3.14159), 0.0052 - 0.0044 * pow(t, 1.7))
+
+define along_brow(p: Vec3) -> f32: (abs(p.x) - 0.0105) / 0.0435
+
+# How close the hairs of a brow are at a place on the mean head, 0 outside it.
+define within_brow(p: Vec3) -> f32:
+    t = along_brow(p)
+    if p.z < 0.04 or t < -0.08 or t > 1.05: return 0
+    line = brow_line(clamp(t, 0, 1))
+    off = abs(p.y - line.x) / line.y
+    face_eased(1.25, 0.45, off) * face_eased(0 - 0.08, 0.14, t) * face_eased(1.05, 0.85, t) * (0.75 + 0.25 * noise(scale(p, 400)))
+
+define along_skin(way: Vec3, out: Vec3) -> Vec3: sub(way, scale(out, dot(way, out)))
+
+# Which way a hair of a brow lies: up at the nose, then out, those above down and those below up.
+define brow_way(p: Vec3) -> Vec3:
+    side = if p.x < 0 then 0 - 1.0 else 1.0
+    t = clamp(along_brow(p), 0, 1)
+    line = brow_line(t)
+    rises = (brow_line(min(t + 0.05, 1)).x - brow_line(max(t - 0.05, 0)).x) / (0.0435 * (min(t + 0.05, 1) - max(t - 0.05, 0)))
+    steep = atan2(rises, 1) + 1.25 * exp(0 - t * 6) + 0.16 - clamp((p.y - line.x) / line.y, -1, 1) * (0.2 + 0.4 * min(t * 3, 1))
+    turned = round_at(steep / 6.2831853)
+    vec3(turned.x * side, turned.y, 0)
+
 # A beard of `long` metres where one grows.
 define grown_beard(form: HeadForm, long: f32, many: number) -> Hairdo:
     p = people()
-    there = loop f in p.faces[0]: if p.marks[f.a].beard > 0.12 and p.marks[f.b].beard > 0.12 and p.marks[f.c].beard > 0.12 and p.marks[f.a].inside < 0.1: collect f
-    c = Haircut{long: long, sides: long, lift: 0, part: 0, parted: -1, back: 0, falls: 1, curl: min(long * 0.03, 0.0008), loose: 0.34, wide: 0.00017}
+    bears = (i: number) -> truth: p.marks[i].inside < 0.1 and p.marks[i].lips < 0.3 and (p.marks[i].beard > 0.12 or moustache_at(p.corners[i].at) > 0.2 or burn_at(p.corners[i].at) > 0.1)
+    there = loop f in p.faces[0]: if bears(f.a) and bears(f.b) and bears(f.c): collect f
+    c = Haircut{long: long, sides: long, lift: 0, part: 0, parted: beard_parted, back: 0, falls: 1, curl: min(long * 0.05, 0.0012), loose: 0.5, wide: 0.00016}
     grown_from(form, Mesh{corners: form.mesh.corners, faces: there}, c, many, (q: Vec3) -> f32: 0.5 + noise(scale(q, 130)) * 0.5)
 
 # Which of the corners in some of the faces is nearest.
@@ -629,6 +795,7 @@ define nearest_of(some_corners: list of number, corners: list of Corner, p: Vec3
 
 # The points of a hair from `r`, as it is cut and combed. Last in each is how much light gets there: less under the others.
 define one_guide(skull: Skull, c: Haircut, r: HairRoot, chance_of_it: f32, many: number) -> list of Vec4:
+    browed = c.parted is brow_parted
     bearded = c.parted < 0
     edit chance = to_whole(chance_of_it * 65535) as u32
     edit points: list of Vec4 = []
@@ -637,11 +804,13 @@ define one_guide(skull: Skull, c: Haircut, r: HairRoot, chance_of_it: f32, many:
     stray = vec3(noise(scale(lock, 0.73)) - 0.5, noise(add(scale(lock, 0.73), vec3(19, 5, 2))) - 0.5, noise(add(scale(lock, 0.73), vec3(3, 41, 7))) - 0.5)
     own = vec3(next_part(edit chance) - 0.5, next_part(edit chance) - 0.5, next_part(edit chance) - 0.5)
     top = face_eased(0.045, 0.105, r.at.y)
-    long = (c.sides + (c.long - c.sides) * top) * ((if bearded then 0.1 else 0.35) + (if bearded then 0.9 else 0.65) * r.long) * (0.8 + 0.25 * next_part(edit chance) + stray.x * 0.25) * (if c.falls > 0.5 then 1 else 0.22 + 0.78 * face_eased(0.02, 0.1, r.at.y))
-    layer = 0.2 + 0.8 * next_part(edit chance)
+    long = (c.sides + (c.long - c.sides) * top) * ((if browed then 0.65 else if bearded then 0.1 else 0.35) + (if browed then 0.35 else if bearded then 0.9 else 0.65) * r.long) * (0.72 + 0.33 * next_part(edit chance) + stray.x * 0.4) * (if c.falls > 0.5 then 1 else 0.22 + 0.78 * face_eased(0.02, 0.1, r.at.y))
+    # Whole locks lie over or under each other, with the dark between them, or hair is one smooth cap.
+    lies_over = clamp((noise(add(scale(r.at, 62), vec3(7, 3, 11))) - 0.5) * 2.6 + 0.5, 0, 1)
+    layer = 0.15 + 0.85 * (if bearded then next_part(edit chance) else 0.6 * lies_over + 0.4 * next_part(edit chance))
     # At the hairline they keep to the way they are combed.
     held = if bearded then 1 else 0.15 + 0.85 * face_eased(0.2, 0.9, r.long)
-    seg = long / (many - 1)
+    seg = long * (if bearded and not browed and r.at.y > -0.031 and r.at.z > 0.08 then 0.62 else 1) / (many - 1)
     turns = r.chance * 0.35 + stray.y * 3
     # What is short lies close: it has no length to rise with.
     rises = min(layer * (0.25 + 0.75 * top) * r.long, long * 0.16 / max(c.lift, 0.001))
@@ -654,7 +823,7 @@ define one_guide(skull: Skull, c: Haircut, r: HairRoot, chance_of_it: f32, many:
         # Whole locks sway to and fro on their way down.
         sway = sin(t * long * 19 + stray.x * 14) * c.curl * 2.6 * held * face_eased(0.15, 0.7, t) * c.falls
         points = append(points, vec4(p.x + wound.x + sway * (0.4 + stray.z), p.y + wound.y, p.z + wound.z + sway, if bearded then 0.55 + 0.45 * t else 0.3 + 0.7 * layer * face_eased(0, 0.4, t)))
-        goes = if bearded then add(scale(r.out, 0.42 - t * 0.34), vec3(0 - r.at.x * 4 * t, -0.75 - 0.6 * t, 0.12)) else combed(c, p, r.at)
+        goes = if browed then add(along_skin(brow_way(r.at), r.out), scale(r.out, 0.45 - t * 0.85)) else if bearded then add(scale(r.out, 0.42 - t * 0.34), if r.at.y > -0.031 and r.at.z > 0.08 then vec3(r.at.x * 45 * (1 - t * 0.5), -0.55 - 0.7 * t, 0) else vec3(0 - r.at.x * 4 * t, -0.75 - 0.6 * t, 0.12)) else combed(c, p, r.at)
         want = add(goes, scale(add(stray, scale(own, if bearded then 1 else 0.35)), c.loose * 1.6 * held))
         hang = if bearded then 0 else c.falls * face_eased(0.07, 0.0, p.y)
         way = norm(add(scale(norm(want), 1 - hang * 0.93), vec3(0, 0 - hang * 1.1, 0)))
@@ -704,9 +873,10 @@ define grown_from(form: HeadForm, from: Mesh, c: Haircut, many: number, where: f
     bearded = c.parted < 0
     # One of the corners for every three faces is close enough for a hair to go with.
     edit near_by: list of number = [0]
-    if bearded: near_by = loop i, f in from.faces: if i % 3 is 0: collect f.a
+    browed = c.parted is brow_parted
+    if bearded: near_by = loop i, f in from.faces: if i % 3 is 0 or browed: collect f.a
     skull = skull_of(form.mesh)
-    tint = if bearded then scale(form.likeness.hair, 1.25) else form.likeness.hair
+    tint = if browed then scale(form.likeness.hair, 0.72) else if bearded then scale(form.likeness.hair, 1.1) else form.likeness.hair
     all = hair_roots(from, many // in_a_lock, where, (_p: Vec3) -> Vec3: tint)
     edit chance = seed_of(9)
     # Thinner towards the edge of where it grows.
@@ -716,9 +886,12 @@ define grown_from(form: HeadForm, from: Mesh, c: Haircut, many: number, where: f
         if bearded:
             on = nearest_of(near_by, form.corners, r.at)
             # It thins out upwards on the cheek, more in some places than in others.
-            full = face_eased(0.16, 0.95, people().marks[on].beard + (noise(scale(r.at, 150)) - 0.5) * 0.45)
+            full = if browed then r.long else face_eased(0.24, 0.95, max(max(people().marks[on].beard, burn_at(people().corners[on].at) * 1.1), moustache_at(people().corners[on].at) * (1 - min(people().marks[on].lips * 3, 1))) + (noise(scale(r.at, 150)) - 0.5) * 0.45)
             if next_part(edit chance) < 0.03 + full * 0.97:
-                roots = append(roots, HairRoot{..r, long: r.long * (0.2 + 0.8 * full * full)})
+                # Longest at the chin and kept short up along the jaw, as somebody who has scissors wears it.
+                mean = people().corners[on].at
+                jaw = if browed then 1 else 1 - 0.45 * face_eased(0.012, 0.065, abs(mean.x))
+                roots = append(roots, HairRoot{..r, long: r.long * (0.2 + 0.8 * full * full) * jaw})
                 goes_with = append(goes_with, on)
         else if next_part(edit chance) < 0.08 + r.long * 1.1: roots = append(roots, r)
     count = length(roots)
@@ -732,9 +905,11 @@ define grown_from(form: HeadForm, from: Mesh, c: Haircut, many: number, where: f
         r = roots[i * step_on % count]
         loop q in one_guide(skull, c, r, next_part(edit chance), strand_points): points = append(points, q)
     edit fibres: list of Fibre = []
+    # Where hairs stand close they are solid, and at the edge, where skin is seen between them, one sees through them all.
+    edit solid: list of Fibre = []
     grey = face_eased(0.78, 1.2, form.likeness.age) * 0.45
     white = mix(form.likeness.hair, vec3(0.66, 0.65, 0.63), 0.5)
-    apart = sqrt((if bearded then 0.05 else 0.075) / max(count, 1)) * 0.75
+    apart = sqrt((if browed then 0.0016 else if bearded then 0.05 else 0.075) / max(count, 1)) * 0.75
     loop kid in 0 until in_a_lock:
         loop i in 0 until count:
             r = roots[i * step_on % count]
@@ -748,9 +923,11 @@ define grown_from(form: HeadForm, from: Mesh, c: Haircut, many: number, where: f
             # Whole locks are a little lighter or darker, more than one hair beside another.
             c2 = clamp(noise(scale(r.at, 85)) * 1.8 - 0.4, 0, 1) * 0.7 + next_part(edit chance) * 0.3
             paint = if next_part(edit chance) < grey then white else vec3(tint.x * (0.86 + 0.3 * c2), tint.y * (0.87 + 0.26 * c2), tint.z * (0.9 + 0.2 * c2))
-            fibres = append(fibres, Fibre{first: i * strand_points, on: if bearded then goes_with[i * step_on % count] else 0, off: add(scale(side, turned.x * far), scale(up, turned.y * far)), long: (0.55 + 0.45 * sqrt(next_part(edit chance))) * (0.7 + 0.3 * edge) * (if bearded then 1 else 0.9), near: if bearded then 0.8 + 0.5 * next_part(edit chance) else if wild then 2.6 else 0.15 + 0.5 * next_part(edit chance), wide: (0.55 + 0.45 * edge) * (if wild then 0.7 else 1), chance: next_part(edit chance), paint: paint})
+            one_more = Fibre{first: i * strand_points, on: if bearded then goes_with[i * step_on % count] else 0, off: add(scale(side, turned.x * far), scale(up, turned.y * far)), long: (0.55 + 0.45 * sqrt(next_part(edit chance))) * (0.7 + 0.3 * edge) * (if bearded then 1 else 0.9), near: if browed then 0.9 + 0.4 * next_part(edit chance) else if bearded then 0.3 + 0.6 * next_part(edit chance) else if wild then 2.6 else 0.15 + 0.5 * next_part(edit chance), wide: (if bearded then 0.8 else 0.55 + 0.45 * edge) * (if wild then 0.7 else 1), chance: next_part(edit chance), paint: paint}
+            fibres = append(fibres, one_more)
+            if not browed and (not bearded or c.long > 0.011) and next_part(edit chance) < (if bearded then face_eased(0.35, 0.8, r.long) else face_eased(0.2, 0.75, r.long)): solid = append(solid, one_more)
     # The fine ones: as many over the whole of it, thinner and longer, and the down along the hairline and before it.
-    edit fine_ones: list of Fibre = []
+    edit fine_ones = if bearded then fibres else []
     if not bearded:
         loop i in 0 until count * 8:
             r = roots[i * step_on % count]
@@ -771,7 +948,8 @@ define grown_from(form: HeadForm, from: Mesh, c: Haircut, many: number, where: f
             fine_ones = append(fine_ones, Fibre{first: at_first * strand_points, on: 0, off: vec3(0, 0, 0), long: 1, near: 1, wide: 0.35 + 0.5 * r.long, chance: next_part(edit chance), paint: scale(tint, 1.05)})
             at_first += 1
         fine_ones = spread_out(fine_ones)
-    Hairdo{model: Model{corners: form.skin.corners, faces: keep_data(ribbon_faces(strand_rows)), count: (strand_rows - 1) * 6, reach: 0, cut: none}, points: keep_data(points), strands: keep_data(fibres), fine: if length(fine_ones) > 0 then keep_data(fine_ones) else keep_data([fibres[0]]), fine_many: length(fine_ones), many: count * in_a_lock, wide: c.wide * 0.6 * sqrt(48000 / max(many, 1)), long: c.long, paint: mix(tint, white, grey)}
+    forms = loop f in strand_forms: collect Model{corners: form.skin.corners, faces: keep_data(ribbon_over(f.rows)), count: (length(f.rows) - 1) * 6, reach: 0, cut: none}
+    Hairdo{forms: forms, points: keep_data(points), strands: keep_data(if length(solid) > 0 then solid else [fibres[0]]), fine: keep_data(fine_ones), fine_many: length(fine_ones), many: length(solid), wide: c.wide * 0.6 * sqrt(48000 / max(many, 1)), long: c.long, paint: mix(tint, white, grey)}
 
 # The same ones in an order where any first part of them is from all over.
 define spread_out(all: list of Fibre) -> list of Fibre:
@@ -824,26 +1002,29 @@ define kept_out(p: Vec3, s: Skull, c: Haircut, t: f32, layer: f32) -> Vec3:
 # How many of `many` strands to draw where a pixel is `pixel` metres: each has to be drawn wider than
 # it is there, so there need not be as many.
 define strands_shown(many: number, wide: f32, pixel: f32, share: f32) -> number:
-    worth_it = clamp(wide * 3 / max(pixel, 0.000001), 0.08, 1)
-    max(to_whole(many * clamp(min(share, worth_it), 0.05, 1)), 1)
+    worth_it = clamp(wide * 3 / max(pixel, 0.000001), 0.03, 1)
+    max(to_whole(many * clamp(min(share, worth_it), 0.03, 1)), 1)
 
 # The hair of a face, for `draw_scene`, on the same `head` as `drawn_face`. `share` below 1 draws fewer
 # strands, each as much wider.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define drawn_haircut(h: Hairdo, f: LivingFace, head: Copy, v: View, look: FaceLook, share: f32 = 1, fine: f32 = 1) -> Copies:
     least = 2 * sin(v.eye.fov / 2) / cos(v.eye.fov / 2) / max(v.height * fine, 1)
-    shown = strands_shown(h.many, h.wide * head.size.x, least * distance(head.at, v.eye.from), share)
+    pixel = least * distance(head.at, v.eye.from)
+    shown = strands_shown(h.many, h.wide * head.size.x, pixel, share)
     tuft = Tuft{at: head.at, big: head.size.x, turned: head.turned, lag: scale(lagging(f.leaning), min(h.long / 0.3, 1)), least: least, eye: v.eye.from, wide: h.wide * sqrt(h.many / shown), paint: h.paint}
-    Copies{..copies(Model{..h.model, reach: 0}, Given{..h.strands, count: shown}, matte), look: some(look.strand), more: {"points": h.points, "tuft": one(tuft)}}
+    Copies{..copies(strand_form(h, pixel), Given{..h.strands, count: shown}, matte), in_shade: some(shade_form(h, pixel)), look: some(look.strand), more: {"points": h.points, "tuft": one(tuft)}}
 
 # The fine hairs over and round a haircut, that one sees through: the down at the hairline and those that stand
 # out. For somebody near, after `drawn_haircut`.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define drawn_down(h: Hairdo, f: LivingFace, head: Copy, v: View, look: FaceLook, share: f32 = 1, fine: f32 = 1) -> Copies:
     least = 2 * sin(v.eye.fov / 2) / cos(v.eye.fov / 2) / max(v.height * fine, 1)
-    shown = to_whole(h.fine_many * clamp(share, 0, 1))
+    pixel = least * distance(head.at, v.eye.from)
+    # Each is as thin as it is, and where a pixel holds several some of them do.
+    shown = to_whole(h.fine_many * clamp(min(share, 0.0003 / max(pixel, 0.000001)), 0.02, 1))
     tuft = Tuft{at: head.at, big: head.size.x, turned: head.turned, lag: scale(lagging(f.leaning), min(h.long / 0.3, 1)), least: least, eye: v.eye.from, wide: 0.0001, paint: h.paint}
-    Copies{..copies(Model{..h.model, reach: 0}, Given{..h.fine, count: shown}, matte), look: some(look.down), more: {"points": h.points, "tuft": one(tuft)}, shade: false}
+    Copies{..copies(strand_form(h, pixel), Given{..h.fine, count: shown}, matte), look: some(look.down), more: {"points": h.points, "tuft": one(tuft)}, shade: false}
 
 # How far the ends of the hair are behind the head, which is never much.
 define lagging(turns: Vec3) -> Vec3:
@@ -873,7 +1054,11 @@ define hair_place(points: list of Vec4, it: Fibre, t: f32) -> Vec4:
     p = along_guide(points, first, t * it.long * 9)
     # Together towards the end, and never quite straight.
     beside = scale(it.off, 1 + (it.near - 1) * t)
-    bends = scale(vec3(sin(t * 7 + it.chance * 40), sin(t * 9 + it.chance * 71), sin(t * 8 + it.chance * 23)), 0.0007 * t)
+    # What is short is stiff.
+    root = points[first]
+    tip = points[first + 9]
+    limp = min(distance(vec3(tip.x, tip.y, tip.z), vec3(root.x, root.y, root.z)) * 14, 1)
+    bends = scale(vec3(sin(t * 7 + it.chance * 40), sin(t * 9 + it.chance * 71), sin(t * 8 + it.chance * 23)), 0.0007 * t * limp * limp)
     vec4(p.x + beside.x + bends.x, p.y + beside.y + bends.y, p.z + beside.z + bends.z, p.w)
 
 define stand_groomed(corner: number, item: number, faces: list of Face, items: list of Fibre, air: Air, points: list of Vec4, tuft: Tuft) -> Surface:
@@ -881,8 +1066,10 @@ define stand_groomed(corner: number, item: number, faces: list of Face, items: l
 
 # How much of what is behind it a hair hides goes with it in `turned`: across it, and by how thin it is.
 define stand_down(corner: number, item: number, faces: list of Face, items: list of Fibre, air: Air, points: list of Vec4, tuft: Tuft) -> Surface:
-    it = items[item]
-    s = stood_hair(corner, it, faces, points, tuft, vec3(0, 0, 0), air)
+    thin_hair(corner, items[item], faces, points, tuft, vec3(0, 0, 0), air)
+
+define thin_hair(corner: number, it: Fibre, faces: list of Face, points: list of Vec4, tuft: Tuft, moved: Vec3, air: Air) -> Surface:
+    s = stood_hair(corner, it, faces, points, tuft, moved, air)
     face = faces[corner // 3]
     which = corner % 3
     id = to_whole(if which is 0 then face.a else if which is 1 then face.b else face.c)
@@ -900,6 +1087,10 @@ define paint_down(s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture
 define stand_beard(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Fibre, air: Air, points: list of Vec4, marks: list of Mark, tuft: Tuft) -> Surface:
     on = to_whole(items[item].on)
     stood_hair(corner, items[item], faces, points, tuft, sub(unpacked_corner(corners[on]).at, marks[on].rest), air)
+
+define stand_stubble(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Fibre, air: Air, points: list of Vec4, marks: list of Mark, tuft: Tuft) -> Surface:
+    on = to_whole(items[item].on)
+    thin_hair(corner, items[item], faces, points, tuft, sub(unpacked_corner(corners[on]).at, marks[on].rest), air)
 
 define stood_hair(corner: number, it: Fibre, faces: list of Face, points: list of Vec4, tuft: Tuft, moved: Vec3, air: Air) -> Surface:
     face = faces[corner // 3]
@@ -1330,11 +1521,12 @@ public define felt_voice(t: Talker, f: Feelings) -> Talker:
 # --- Drawn ---
 
 # How faces are drawn. Make it once.
-public type FaceLook: photos: Given, pores: Given, skin: Look, inside: Look, eye: Look, line: Look, strand: Look, down: Look, beard: Look
+public type FaceLook: photos: Given, skin: Look, inside: Look, eye: Look, line: Look, strand: Look, down: Look, beard: Look, stubble: Look
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define face_look() -> FaceLook:
-    FaceLook{photos: skin_picture("face:photos", skin_file), pores: skin_picture("face:pores", pores_file), skin: own_form(shader_of(stand_skin), shader_of(paint_face), moves: ["corners", "items", "bearing"], solid: shader_of(stand_deep)), inside: own_form(shader_of(stand_inner), shader_of(paint_inside), clear: true), eye: own_look(shader_of(paint_eye)), line: own_form(shader_of(stand_line), shader_of(paint_line)), strand: own_form(shader_of(stand_groomed), shader_of(paint_strand)), down: own_form(shader_of(stand_down), shader_of(paint_down), clear: true), beard: own_form(shader_of(stand_beard), shader_of(paint_strand))}
+    tone_made()
+    FaceLook{photos: skin_picture("face:photos", skin_file), skin: own_form(shader_of(stand_skin), shader_of(paint_face), moves: ["corners", "items", "bearing"], solid: shader_of(stand_deep)), inside: own_form(shader_of(stand_inner), shader_of(paint_inside), clear: true), eye: own_look(shader_of(paint_eye)), line: own_form(shader_of(stand_line), shader_of(paint_line)), strand: own_form(shader_of(stand_groomed), shader_of(paint_strand)), down: own_form(shader_of(stand_down), shader_of(paint_down), clear: true), beard: own_form(shader_of(stand_beard), shader_of(paint_strand)), stubble: own_form(shader_of(stand_stubble), shader_of(paint_down), clear: true)}
 
 # What the card is told of a face for one picture. `neck` turns what is at the foot of the neck
 # back to where the body is.
@@ -1359,6 +1551,8 @@ public define drawn_face(form: HeadForm, f: LivingFace, head: Copy, v: View, loo
     least = 2 * sin(v.eye.fov / 2) / cos(v.eye.fov / 2) / max(v.height * fine, 1)
     # Where a pixel is some millimetres, a head of fewer corners looks the same.
     small = least * away > 0.005 * big
+    # And from two metres fewer triangles between the same corners.
+    medium = least * away > 0.0018 * big
     # How much of what is thin there is to be painted on the skin, since a pixel is wider than it.
     blurred: f32 = if small or not strands then 1 else face_eased(0.00015, 0.0011, least * away / big)
     lesser = rough_people()
@@ -1371,9 +1565,9 @@ public define drawn_face(form: HeadForm, f: LivingFace, head: Copy, v: View, loo
     bearing = one(Bearing{at: head.at, big: big, turned: head.turned, neck: turned_back, skin: as_seen(l.skin), age: l.age, lips: as_seen(l.lips), freckles: l.freckles, hair: as_seen(l.hair), beard: l.beard, dirt: l.dirt, wet: l.wet, flush: f.feels.angry * 0.5 + f.feels.glad * 0.2, pale: f.feels.afraid * 0.4, ruddy: l.ruddy, raised: both(brow_out_left) * 0.6 + both(brow_in_left) * 0.5, knit: both(brow_down_left) + both(brow_in_left) * 0.3, smile: both(smile_left), squint: both(cheek_left) + both(squint_left) * 0.5, teeth_from: people().skins + 2977, brow_hair: clamp(l.brow_hair, 0, 1.5), open: p[jaw], mouth: now[if small then length(lid_corners) else mouth_middle].at, least: least, small: if small or not strands then 1 else 0, blurred: blurred, man: face_eased(0.5, 0 - 0.5, l.ways[0])})
     skin = Material{rough: 0.66, metal: 0, glow: 0, grain: 1, fine: 1}
     edit out: list of Copies = []
-    out = append(out, Copies{..copies(Model{..if small then form.rough.skin else form.skin, corners: corners, reach: 0.4 * big}, here, skin), look: some(look.skin), more: {"marks": if small then form.rough.marks else form.marks, "bearing": bearing, "photos": look.photos, "pores": look.pores}})
+    out = append(out, Copies{..copies(Model{..if small then form.rough.skin else if medium then form.medium else form.skin, corners: corners, reach: 0.4 * big}, here, skin), in_shade: if small or medium then some(Model{..if small then form.rough.shade else form.shade, corners: corners, reach: 0.4 * big}) else none, look: some(look.skin), more: {"marks": if small then form.rough.marks else form.marks, "bearing": bearing, "photos": look.photos, "pores": tone_picture()}})
     if not small and (p[jaw] > 0.01 or p[funnel] > 0.1 or both(lower_down_left) + both(upper_up_left) + both(smile_left) + both(sneer_left) > 0.08):
-        out = append(out, Copies{..copies(Model{..form.inner, corners: corners, reach: 0.4 * big}, here, skin), look: some(look.inside), more: {"bearing": bearing}, shade: false})
+        out = append(out, Copies{..copies(Model{..if medium then form.medium_inner else form.inner, corners: corners, reach: 0.4 * big}, here, skin), look: some(look.inside), more: {"bearing": bearing}, shade: false})
     # The eyes meet at what they look at, no nearer than a hand away.
     edit meets: f32 = 0.02
     choose f.sees:
@@ -1389,20 +1583,31 @@ public define drawn_face(form: HeadForm, f: LivingFace, head: Copy, v: View, loo
         seen_at = (k: number) -> Vec2: vec2((lid(side * 6 + k).x - ball.at.x) / ball.wide * way, (lid(side * 6 + k).y - ball.at.y) / ball.wide)
         mean = (a: Vec2, b: Vec2) -> Vec2: vec2((a.x + b.x) * 0.5, (a.y + b.y) * 0.5)
         gaze = Gaze{iris: as_seen(l.eyes), pupil: f.pupil, at: middle, wide: size, turned: head.turned, inner: seen_at(0), upper: mean(seen_at(1), seen_at(2)), outer: seen_at(3), lower: mean(seen_at(4), seen_at(5))}
-        out = append(out, Copies{..copies(form.ball, data([eye]), Material{rough: 0.12, metal: 0, glow: 0, grain: way, fine: 1}), look: some(look.eye), more: {"gaze": one(gaze)}, shade: false})
+        out = append(out, Copies{..copies(if medium then form.small_ball else form.ball, data([eye]), Material{rough: 0.12, metal: 0, glow: 0, grain: way, fine: 1}), look: some(look.eye), more: {"gaze": one(gaze)}, shade: false})
     if strands and not small:
         # With few pixels, where none is thinner than one, there are fewer.
         worth_it = clamp(0.00016 / max(least * away, 0.000001), 0.3, 1)
         drawn_lines = (m: Model, items: Given, many: number, shade: truth) -> Copies: Copies{..copies(Model{..m, corners: corners}, Given{..items, count: max(to_whole(many * worth_it), 1)}, skin), look: some(look.line), more: {"bearing": bearing}, shade: shade}
         out = append(out, drawn_lines(form.lash, form.lashes, form.lash_many, false))
-        out = append(out, drawn_lines(form.brow, form.brows, form.brow_many, false))
+    beard_corners = if small then form.skin.corners else corners
     choose form.beard:
         some(h) then:
-            shown = strands_shown(h.many, h.wide * big, least * away, 1)
-            tuft = Tuft{at: head.at, big: big, turned: head.turned, lag: vec3(0, 0, 0), least: least, eye: v.eye.from, wide: h.wide * sqrt(h.many / shown), paint: h.paint}
-            out = append(out, Copies{..copies(Model{..h.model, corners: if small then form.skin.corners else corners, reach: 0}, Given{..h.strands, count: shown}, skin), look: some(look.beard), more: {"points": h.points, "marks": form.marks, "tuft": one(tuft)}})
+            if h.many > 0: out = append(out, drawn_tuft(h, form, beard_corners, head, v, least * away, look.beard, true))
+            if not medium: out = append(out, drawn_tuft(h, form, beard_corners, head, v, least * away, look.stubble, false))
         none then out = out
+    if strands and not small:
+        choose form.grown_brow:
+            some(h) then out = append(out, drawn_tuft(h, form, corners, head, v, least * away, look.stubble, false))
+            none then out = out
     out
+
+# Hair that goes with the skin it grows from: a beard, or brows.
+define drawn_tuft(h: Hairdo, form: HeadForm, corners: Given, head: Copy, v: View, pixel: f32, how: Look, solid: truth) -> Copies:
+    big = head.size.x
+    there = if solid then h.many else h.fine_many
+    shown = strands_shown(there, h.wide * big, pixel, 1)
+    tuft = Tuft{at: head.at, big: big, turned: head.turned, lag: vec3(0, 0, 0), least: pixel / max(distance(head.at, v.eye.from), 0.001), eye: v.eye.from, wide: h.wide * sqrt(there / shown), paint: h.paint}
+    Copies{..copies(Model{..strand_form(h, pixel), corners: corners}, Given{..(if solid then h.strands else h.fine), count: shown}, Material{rough: 0.66, metal: 0, glow: 0, grain: 1, fine: 1}), look: some(how), more: {"points": h.points, "marks": form.marks, "tuft": one(tuft)}, shade: solid and pixel < 0.0018}
 
 # Corners in the middle between the lips, and on the lids: the inner corner, two on the upper
 # lid, the outer corner and two on the lower, for the left eye and then the right.
@@ -1459,7 +1664,9 @@ define lines_at(p: Vec3, b: Bearing) -> Vec3:
     way = if p.x < 0 then 0 - 1.0 else 1.0
     above = face_eased(0.066, 0.074, p.y) * face_eased(0.1, 0.09, p.y) * face_eased(0.055, 0.03, side) * face_eased(0.05, 0.07, p.z)
     bent = p.y + side * side * 1.4 + noise(scale(p, 60)) * 0.002
-    up = sin(bent * 800) * above * (b.raised * (0.15 + 0.5 * b.age) + b.age * b.age * 0.08)
+    # Some go all the way and some only a part of it, and none is as deep as the next.
+    broken = clamp(noise(vec3(p.x * 42, bent * 230, 3)) * 2.4 - 0.7, 0, 1)
+    up = sin(bent * 800 + noise(vec3(p.x * 30, bent * 90, 8)) * 5) * above * broken * (b.raised * (0.1 + 0.4 * b.age) + b.age * b.age * 0.08)
     between = face_eased(0.045, 0.052, p.y) * face_eased(0.074, 0.062, p.y) * face_eased(0.08, 0.09, p.z)
     d = (side - 0.0066 - (p.y - 0.055) * 0.08) / 0.0016
     knit = d * exp(0 - d * d) * between * b.knit * 0.5
@@ -1473,13 +1680,17 @@ define lines_at(p: Vec3, b: Bearing) -> Vec3:
 define face_skin_of(photos: Picture, on: Vec2, x: f32, y: f32) -> Vec4:
     colour_at(photos, (clamp(on.x, 0.002, 0.998) + x) * 0.5, (clamp(on.y, 0.002, 0.998) + y) * 0.5)
 
+define stands_at(pores: Layers, x: f32, y: f32, right: Vec2, down: Vec2) -> f32: layer_at(pores, 0, x, y, right.x, right.y, down.x, down.y).w
+
+define mix_number(a: f32, b: f32, part: f32) -> f32: a + (b - a) * part
+
 define blended(a: Vec4, b: Vec4, part: f32) -> Vec4: vec4(a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part, a.z + (b.z - a.z) * part, a.w + (b.w - a.w) * part)
 
 define old_skin(photos: Picture, x: f32, y: f32, man: f32) -> f32:
     on = vec2(x, y)
     face_skin_of(photos, on, 0, 1).w * man + face_skin_of(photos, on, 1, 1).w * (1 - man)
 
-define paint_face(s: Spot, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, bearing: Bearing, photos: Picture, pores: Picture) -> Vec4:
+define paint_face(s: Spot, air: Air, material: Material, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, bearing: Bearing, photos: Picture, pores: Layers) -> Vec4:
     p = s.rest
     lip = s.skin.x
     around = s.eyes.x
@@ -1507,53 +1718,57 @@ define paint_face(s: Spot, air: Air, material: Material, lamps: list of Lamp, ne
     u = scale(straightened(vec3(creases.x, creases.y, creases.z)), 0.04 * smooth * middling * (0.7 + bearing.age * 0.8))
     g = scale(vec3(grooves.x, grooves.y, grooves.z), 0.085 * lip * middling * (0.4 + noise(scale(p, 420))))
     made = scale(add(t, add(u, g)), 1 - s.photo)
-    # What was seen on skin: the pores and small lines, and the folds that come with the years.
+    # What lies on the skin: pores, small lines, and the folds that come with the years.
     # They count where they lie in the picture, and lean along the face there.
     x = s.on.x
     y = s.on.y
-    step = max(1 / 1536, near * 0.0022)
+    right = vec2(clamp(change_across(x), 0 - 0.02, 0.02), clamp(change_across(y), 0 - 0.02, 0.02))
+    down = vec2(clamp(change_down(x), 0 - 0.02, 0.02), clamp(change_down(y), 0 - 0.02, 0.02))
+    step = max(1 / 2048, 0.5 * max(magnitude(vec3(right.x, right.y, 0)), magnitude(vec3(down.x, down.y, 0))))
     wide = max(0.0019, near * 0.003)
-    along = colour_at(pores, x + step, y).x - colour_at(pores, x - step, y).x
-    upward = colour_at(pores, x, y - step).x - colour_at(pores, x, y + step).x
+    lies_on = layer_at(pores, 0, x, y, right.x, right.y, down.x, down.y)
+    steeper = 1 / 2048 / step
+    along = (stands_at(pores, x + step, y, right, down) - stands_at(pores, x - step, y, right, down)) * steeper
+    upward = (stands_at(pores, x, y - step, right, down) - stands_at(pores, x, y + step, right, down)) * steeper
     # Less light in a pit, and less grease on what stands up between them.
-    pit = clamp(colour_at(pores, x, y).x - 0.5, 0 - 0.5, 0.5) * s.photo * middling
+    pit = clamp(lies_on.w - 0.5, 0 - 0.5, 0.5) * s.photo
     folds = clamp(0.04 + bearing.age * bearing.age * 1.1 + (bearing.smile * bearing.squint * 0.5 + bearing.knit * 0.3) * (0.35 + bearing.age), 0, 1.4)
     fold_along = old_skin(photos, x + wide, y, bearing.man) - old_skin(photos, x - wide, y, bearing.man)
     fold_up = old_skin(photos, x, y - wide, bearing.man) - old_skin(photos, x, y + wide, bearing.man)
     lies = turn(quat_back(bearing.turned), norm(s.facing))
     level = norm(cross(vec3(0, 1, 0), lies))
     steep = cross(lies, level)
-    deep_pores = s.photo * middling * 0.5
+    deep_pores = s.photo * (0.75 + bearing.age * 0.5)
     seen_x = along * deep_pores + fold_along * folds * s.photo * 0.9
     seen_y = upward * deep_pores + fold_up * folds * s.photo * 0.9
     leans = add(add(made, add(scale(level, seen_x), scale(steep, seen_y))), lines_at(p, bearing))
     facing = uneven(norm(s.facing), turn(bearing.turned, leans), 1)
-    # Its colour: blood shows more in some places, and it is nowhere quite even.
+    # Its colour is what blood and brown take away of the light: more in some places, and nowhere quite even.
     uneven_red = noise(scale(p, 120)) * 0.55 + noise(scale(p, 420)) * 0.45 - 0.5
     sallow = noise(add(scale(p, 75), vec3(3, 9, 1))) - 0.5
-    blood = clamp(s.skin.y * (0.35 + bearing.ruddy * 0.5 + bearing.flush * 0.8) + uneven_red * 0.5 + bearing.flush * 0.08 - bearing.pale * 0.2, 0 - 0.3, 1)
-    red = vec3(1 - blood * 0.04, 1 - blood * 0.34, 1 - blood * 0.33)
-    computed = vec3(red.x * (1 + uneven_red * 0.1), red.y * (1 + sallow * 0.08), red.z * (1 - sallow * 0.14))
-    young = blended(face_skin_of(photos, s.on, 1, 0), face_skin_of(photos, s.on, 0, 0), bearing.man)
-    old = blended(face_skin_of(photos, s.on, 1, 1), face_skin_of(photos, s.on, 0, 1), bearing.man)
-    photo = blended(young, old, face_eased(0.15, 1, bearing.age))
-    seen_paint = vec3(pow(photo.x * 1.992, 2.2), pow(photo.y * 1.992, 2.2), pow(photo.z * 1.992, 2.2))
-    tone = times(scale(bearing.skin, 1 + pit * 0.45), mix(computed, times(seen_paint, mix(vec3(1, 1, 1), computed, 0.6)), s.photo))
+    blood = mix_number(s.skin.y * 0.8 - 0.22 + uneven_red * 0.35, (lies_on.x - 0.502) * 2.32, s.photo) * (0.55 + bearing.ruddy * 0.9) + s.skin.y * bearing.flush * 0.6 + bearing.flush * 0.08 - bearing.pale * 0.2
+    brown = mix_number(sallow * 0.16, (lies_on.y - 0.502) * 1.34, s.photo) + around * bearing.age * 0.12
+    pored = max(0.502 - lies_on.z, 0) * 1.1 * s.photo
+    tone = times(bearing.skin, vec3(exp(0 - blood * 0.14 - brown * 0.8 - pored * 0.6), exp(0 - blood * 0.58 - brown * 1.3 - pored), exp(0 - blood * 0.5 - brown * 1.8 - pored * 1.1)))
     # Thin and darker about the eyes, more so with the years.
-    shaded = mix(tone, times(tone, vec3(0.84, 0.72, 0.74)), around * (0.2 + bearing.age * 0.45))
+    shaded = mix(tone, times(tone, vec3(0.84, 0.74, 0.76)), around * (0.05 + bearing.age * 0.45))
     dots = max(spot_in(p, 300, 0.2), max(spot_in(add(p, vec3(0.31, 0.17, 0.05)), 430, 0.24), spot_in(add(p, vec3(0.11, 0.37, 0.23)), 230, 0.12) * 0.8))
     freckled = mix(shaded, times(shaded, vec3(0.62, 0.42, 0.32)), dots * min(bearing.freckles, 1) * 0.75 * face_eased(0.03, 0.09, p.z) * clamp(1.25 - abs(p.y - 0.015) * 11, 0.15, 1))
     stubble = noise(scale(p, 2300))
-    shaven = mix(freckled, times(freckled, vec3(0.55, 0.56, 0.6)), s.skin.w * min(bearing.beard, 1) * (0.35 + stubble * 0.5))
+    # Nobody's beard ends in a line: it thins out, hair by hair and in patches.
+    bearded = clamp(s.skin.w * 1.5 - 0.42 + uneven_red * 1.1 + (stubble - 0.5) * 0.5, 0, 1)
+    shaven = mix(freckled, times(freckled, vec3(0.58, 0.58, 0.61)), bearded * min(bearing.beard, 1) * (0.3 + stubble * 0.2 * (1 - s.photo) + clamp(lies_on.z - 0.49, 0, 0.5) * 1.6))
     # A beard that has grown lies over skin in its own shade.
-    grown = mix(shaven, scale(bearing.hair, 0.5), clamp(bearing.beard * 4 - 4, 0, 1) * clamp(s.skin.w * 1.5 - 0.25, 0, 1) * 0.85)
+    grown = mix(shaven, scale(bearing.hair, 0.5), clamp(bearing.beard * 2.5 - 2.5, 0, 0.85) * bearded * bearded)
     browed = mix(grown, mix(shaven, scale(bearing.hair, 1 - 0.45 * bearing.blurred), 0.68 + 0.17 * bearing.blurred), clamp(s.brows * (1.1 + 0.2 * bearing.blurred), 0, 1) * clamp(bearing.brow_hair, 0.7, 1))
     haired = mix(browed, scale(bearing.hair, 0.26), clamp(s.skin.z * 1.5 - 0.15 + uneven_red * s.skin.z * 0.3, 0, 1) * 0.9)
     # Those of men are nearer the skin.
     lips = mix(scale(bearing.lips, 0.92 + uneven_red * 0.35), tone, bearing.man * 0.4)
     lipped = mix(haired, lips, lip * 0.85)
+    # Where the lashes of the upper lid stand close it is dark between them.
+    upper_lid = face_eased(0.035, 0.0375, p.y)
     # From far away, or without strands, the lashes are only a dark line along the rim.
-    wet_rim = mix(lipped, times(bearing.skin, mix(vec3(0.95, 0.55, 0.52), vec3(0.04, 0.035, 0.035), max(bearing.blurred, 0.45))), clamp(rim * (0.7 + 1.3 * bearing.blurred), 0, 1))
+    wet_rim = mix(lipped, times(bearing.skin, mix(vec3(0.95, 0.55, 0.52), vec3(0.04, 0.035, 0.035), max(bearing.blurred, 0.35 + 0.5 * upper_lid))), clamp(rim * (0.7 + 1.3 * bearing.blurred), 0, 1))
     in_mouth = mix(wet_rim, vec3(0.16, 0.03, 0.028), clamp(inside * (1.6 + 1.6 * bearing.small), 0, 1))
     # Soot and earth lie in patches, most in the creases, on the brow, along the jaw and down the neck, and least on what is wiped.
     patches = face_eased(0.30, 0.86, noise(scale(q, 38)) * 0.55 + noise(scale(q, 130)) * 0.3 + noise(scale(q, 520)) * 0.15 + clamp(0.05 - pit * 0.3, 0, 0.2) + face_eased(0 - 0.05, 0 - 0.11, p.y) * 0.14 + face_eased(0.06, 0.1, p.y) * 0.08)
@@ -1564,14 +1779,14 @@ define paint_face(s: Spot, air: Air, material: Material, lamps: list of Lamp, ne
     oily = blob_at(p, vec3(0, 0.008, 0.125), 0.022) * 0.1 + blob_at(p, vec3(0, 0.08, 0.1), 0.035) * 0.06
     # Where the fat of the skin lies thin and thick, also when the pores are too small to be seen.
     greased = (noise(scale(q, 900)) - 0.5) * 0.22 * smooth
-    rough = clamp(material.rough + 0.12 + greased - oily * 0.7 - lip * 0.02 - rim * 0.2 + pits * 0.12 * smooth + around * 0.05 + s.skin.z * 0.35 - pit * 0.35 + dirt * 0.2 - beads * 0.42, 0.16, 1)
+    rough = clamp(material.rough - 0.03 + greased - oily * 0.7 - lip * 0.02 - rim * 0.2 + pits * 0.12 * smooth + around * 0.05 + s.skin.z * 0.35 - pit * 0.35 + dirt * 0.2 - beads * 0.42, 0.16, 1)
     k = Skin{colour: soiled, facing: facing, rough: rough, metal: 0, glow: 0}
     whole = Surface{at: s.at, place: s.place, facing: s.facing, paint: soiled, on: vec2(0, 0), own: p, deep: s.deep, across: s.across, turned: bearing.turned}
     lets = mix(vec3(0.0085, 0.0028, 0.0014), vec3(0.004, 0.0016, 0.0009), bearing.beard * 0.2)
     light = lit_skin(k, whole, lets, air, lamps, near_shade, far_shade, lamp_shade, open)
     # In the creases less light gets in, and what comes out has gone through skin and is red.
     seen = clamp(free * 1.08, 0.02, 1)
-    closed = vec3(pow(seen, 0.62), pow(seen, 0.76), pow(seen, 0.82))
+    closed = vec3(pow(seen, 0.85), pow(seen, 1.08), pow(seen, 1.16))
     deep = 1 - clamp(inside * 1.6, 0, 1) * 0.6
     finished(scale(times(light, closed), deep), s.place, air)
 
@@ -1614,7 +1829,9 @@ define paint_inside(s: Surface, air: Air, near_shade: Picture, far_shade: Pictur
     # Farther in, less light has found its way.
     far = bearing.mouth.z - 0.013 - s.own.z
     lit_there = (0.26 + 0.6 * clamp(bearing.open * 3, 0, 1)) * exp(0 - max(far, 0) * 48)
-    finished(scale(light, clamp(lit_there, 0.02, 1)), s.place, air)
+    # And what has is red, off the cheeks and the tongue.
+    warm = mix(vec3(1, 1, 1), vec3(0.9, 0.56, 0.48), 1 - 0.55 * tooth)
+    finished(scale(times(light, warm), clamp(lit_there, 0.02, 1)), s.place, air)
 
 # A hair as a ribbon that faces the eye, never thinner than a pixel.
 define stand_line(corner: number, item: number, corners: list of PackedCorner, faces: list of Face, items: list of Line, air: Air, bearing: Bearing) -> Surface:
@@ -1676,27 +1893,27 @@ define paint_eye(s: Surface, air: Air, material: Material, lamps: list of Lamp, 
     y = ball.y + into.y * deep
     far = sqrt(x * x + y * y)
     part = far / 0.415
-    iris = face_eased(1.04, 0.94, part) * (if own.z > 0 then 1 else 0)
+    iris = face_eased(1.1, 0.88, part) * (if own.z > 0 then 1 else 0)
     # Threads from the pupil and out.
     rx = x / max(far, 0.001)
     ry = y / max(far, 0.001)
     threads = noise(vec3(rx * 11 + 7, ry * 11, far * 6)) * 0.45 + noise(vec3(rx * 27, ry * 27 + 3, far * 9)) * 0.35 + noise(vec3(rx * 60, ry * 60 + 3, far * 14)) * 0.2
-    hole = 0.24 + gaze.pupil * 0.24
+    hole = 0.3 + gaze.pupil * 0.24
     collar = face_eased(hole + 0.3, hole + 0.08, part)
     paint = mix(gaze.iris, scale(vec3(gaze.iris.x * 1.5 + 0.05, gaze.iris.y * 1.05 + 0.02, gaze.iris.z * 0.55), 1), collar * 0.5)
-    lined = scale(paint, (0.35 + threads * 1.5) * (1 - 0.72 * face_eased(0.7, 1, part)))
+    lined = scale(paint, (0.35 + threads * 1.5) * (1 - 0.72 * face_eased(0.66, 1, part)) * 1.25)
     ringed = mix(lined, vec3(0.004, 0.004, 0.004), face_eased(hole + 0.05, hole - 0.03, part))
     # The white is not white: greyer and redder towards the corners, with a few thin veins.
     seen = scale(turn(quat_back(gaze.turned), sub(s.place, gaze.at)), 1 / gaze.wide)
     lx = seen.x * material.grain
     aside = face_eased(0.3, 0.75, abs(lx))
     veins = face_eased(0.62, 0.8, noise(vec3(own.x * 9, own.y * 26, own.z * 9)) * 0.6 + noise(vec3(own.x * 21, own.y * 50, own.z * 21)) * 0.5)
-    white = mix(vec3(0.62, 0.58, 0.56), vec3(0.56, 0.38, 0.34), clamp(aside * 0.5 + veins * (0.1 + aside * 0.35), 0, 0.8))
+    white = mix(vec3(0.56, 0.525, 0.5), vec3(0.56, 0.38, 0.34), clamp(aside * 0.5 + veins * (0.1 + aside * 0.35), 0, 0.8))
     colour = mix(white, ringed, iris)
     # The lids shade it, the upper one with its lashes the most.
     top = lid_at(lx, gaze.inner, gaze.upper, gaze.outer)
     low = lid_at(lx, gaze.inner, gaze.lower, gaze.outer)
-    under = (0.22 + 0.78 * face_eased(0 - 0.02, 0.42, top - seen.y)) * (0.55 + 0.45 * face_eased(0 - 0.02, 0.12, seen.y - low))
+    under = (0.1 + 0.9 * face_eased(0 - 0.02, 0.5, top - seen.y)) * (0.55 + 0.45 * face_eased(0 - 0.02, 0.12, seen.y - low))
     corner_dark = 0.55 + 0.45 * face_eased(0, 0.2, min(lx - gaze.inner.x, gaze.outer.x - lx))
     shade = under * corner_dark
     k = Skin{colour: colour, facing: turn(s.turned, mix(own, vec3(0, 0, 1), iris * 0.6)), rough: 0.9, metal: 0, glow: 0}
@@ -1709,11 +1926,15 @@ define paint_eye(s: Surface, air: Air, material: Material, lamps: list of Lamp, 
     shines = Skin{colour: vec3(0, 0, 0), facing: facing, rough: 0.09, metal: 0, glow: 0}
     thrown_to = sub(scale(facing, 2 * dot(facing, back)), back)
     edge = pow(clamp(1 - dot(facing, back), 0, 1), 5)
-    around = scale(sky(thrown_to, Air{..air, sunlight: vec3(0, 0, 0)}), 0.025 + 0.6 * edge)
+    # What stands round about is dark where the eye meets the land, so the sky is a bright shape in it and not a haze over it all.
+    over_land = 0.12 + 0.88 * face_eased(0.1, 0.42, thrown_to.y)
+    around = scale(sky(thrown_to, Air{..air, sunlight: vec3(0, 0, 0)}), (0.06 + 0.6 * edge) * over_land)
     got = sun_into(s.place, air, vec3(0.002, 0.002, 0.002), near_shade, far_shade)
-    glint = pow(max(dot(thrown_to, air.sun), 0), 260) * 1.8 * got.x
+    # The sun itself, and the brighter sky round it, which is seen in the eye also in the shade.
+    to_sun = max(dot(thrown_to, air.sun), 0)
+    glint = pow(to_sun, 1400) * 14 * got.x + pow(to_sun, 260) * 0.5 * got.x + pow(to_sun, 40) * 0.06
     # And the line of tears along the lower lid.
-    tears = exp(0 - pow((seen.y - low - 0.012) / 0.016, 2)) * 0.3
+    tears = exp(0 - pow((seen.y - low) / 0.03, 2)) * 0.12
     wet = add(scale(add(around, scale(air.sunlight, glint)), 0.35 + 0.65 * under), scale(air.above, tears * 0.35))
     lit_lamps = lamp_glints(shines, s, back, lamps)
     finished(add(scale(light, shade * gathers), add(wet, scale(lit_lamps, under))), s.place, air)
@@ -1919,7 +2140,7 @@ define test_one_who_acts_moves_as_the_recording():
 define test_strands_are_fewer_farther_away():
     require strands_shown(12000, 0.0002, 0.0002, 1) is 12000
     require strands_shown(12000, 0.0002, 0.002, 1) < 4000
-    require strands_shown(12000, 0.0002, 0.05, 1) is 960
+    require strands_shown(12000, 0.0002, 0.05, 1) is 360
     require strands_shown(12000, 0.0002, 0.0002, 0.5) is 6000
 
 define test_all_deeds_have_muscles():
