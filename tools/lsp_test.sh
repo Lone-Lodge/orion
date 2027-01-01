@@ -277,8 +277,8 @@ check "completion: a keyword"           '"label":"loop","kind":14'
 # Type-aware: after `p.` where p is a Point, the FIELDS of Point and the
 # functions whose first parameter is a Point - `x.f()` is `f(x)`, so both are
 # things you can actually write there.
-check "after a dot: the type's field"   '"label":"x","kind":5,"detail":"field: int"'
-check "after a dot: a fn taking it"     '"label":"area","kind":2,"detail":"Point.area() -> int"'
+check "after a dot: the type's field"   '"label":"x","kind":5,"detail":"field: number"'
+check "after a dot: a fn taking it"     '"label":"area","kind":2,"detail":"Point.area() -> number"'
 check "format key announced"            '"documentFormattingProvider":true'
 check "formatting fixes the dirty doc"  '"newText":"define main() -> number:\n    x = 1\n\n    x\n"'
 check "a text id comes back as one"     '"id":"ten","result":[]'
