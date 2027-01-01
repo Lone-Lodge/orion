@@ -414,7 +414,8 @@ define for_sun(c: Copies) -> Copies: if has(c.more, "only_sun") then Copies{..c,
 
 # As an eye has it: without them, whatever they are lists of.
 define for_eyes(all: list of Copies) -> list of Copies:
-    loop c in all: collect if has(c.more, "only_sun") then nothing_of(c) else c
+    empty = an_empty_one(all)
+    loop c in all: collect if has(c.more, "only_sun") then empty else c
 
 # An eye `far` from `at`: `turned` around it, and `tilt` up from the ground, as angles.
 public define eye_round(at: Vec3, turned: f32, tilt: f32, far: f32) -> Eye:
@@ -5092,7 +5093,8 @@ define first_level(r: Render, v: View, most: number) -> number:
     loop i in 0 until length(levels):
         fine = fine_at(i, v, may_gather(r))
         if v.width * v.height * fine * fine < most: found = i
-    found
+    # On a computer nothing is drawn finer than it is seen: what is left of the time goes to more pictures, and none is late for it.
+    if r.dense then found else min(found, whole_level)
 
 # A window that is made larger begins with as many pixels as it had, and gets finer from there where the card keeps up.
 define fit_window(edit r: Render, v: View):
@@ -5610,9 +5612,16 @@ define air_of(v: View, alone: truth = false) -> Air:
 
 define give_by_name(l: Look, there: table of Given) -> list of Given:
     loop input in l.inputs:
-        if not has(there, input.name):
-            _ = stop_with("a look reads `{input.name}`, which is not in its `more` and is none of what is there for all")
-        collect there[input.name]
+        collect if has(there, input.name) then there[input.name] else not_there(input.name)
+
+define not_there(name: text) -> Given:
+    _ = stop_with("a look reads `{name}`, which is not in its `more` and is none of what is there for all")
+    nothing_given()
+
+define sheet_of(c: Copies, there: table of Given) -> Given:
+    choose c.sheet:
+        some(p) then p
+        none then there["white"]
 
 # Fewer than this are drawn as they are: to find out which are seen would take longer. But what tells where each of its
 # pieces lies, with `balls`, has large ones.
@@ -5984,9 +5993,12 @@ define pieces_in(c: Copies) -> Given:
 
 # Without the lists that are nowhere in `sight`, as their `within` says.
 define in_sight(all: list of Copies, sight: Sight) -> list of Copies:
-    loop c in all:
-        ball = c.within
-        collect if ball.w <= 0 or is_ball_in(vec3(ball.x, ball.y, ball.z), ball.w, sight_for(c, sight)) then c else nothing_of(c)
+    empty = an_empty_one(all)
+    loop c in all: collect if is_list_in(c, sight) then c else empty
+
+define is_list_in(c: Copies, sight: Sight) -> truth:
+    ball = c.within
+    ball.w <= 0 or is_ball_in(vec3(ball.x, ball.y, ball.z), ball.w, if sight.bent > 0 then sight_for(c, sight) else sight)
 
 # None of them, in their place among the others.
 # The lists for a picture whose pixels are as large as those of the eye are `away` metres off: of
@@ -6002,6 +6014,11 @@ define as_shadow(c: Copies) -> Copies:
 # How many metres off one pixel of the eye covers so much.
 define seen_as_large(r: Render, air: Air, size: f32) -> f32:
     size * r.height / (2 * air.lens.y)
+
+# One list with nothing in it, to stand in the place of every list that is left out: to make one for each of them takes longer than
+# to ask whether they are to be there.
+define an_empty_one(all: list of Copies) -> Copies:
+    if length(all) is 0 then copies(Model{corners: nothing_given(), faces: nothing_given(), count: 0, reach: 0, cut: none}, nothing_given(), matte) else nothing_of(all[0])
 
 define nothing_of(c: Copies) -> Copies: Copies{..c, items: Given{..c.items, count: 0}}
 
@@ -6140,19 +6157,21 @@ define look_for(r: Render, c: Copies, whole: Look, kind: text) -> Look:
 
 # `late` is what came last of what the eye sees.
 define put(l: Look, c: Copies, room: Sorted, there: table of Given, late: truth = false):
-    edit mine = there
-    mine["corners"] = c.model.corners
-    mine["faces"] = c.model.faces
     sorted = is_sorted(c)
     shown = if late then room.late_shown else room.shown
-    if is_cut(c): mine["parts"] = shown
-    mine["items"] = if sorted and not is_cut(c) then Given{..shown, count: c.items.count} else c.items
-    mine["material"] = one(c.material)
-    mine["sheet"] = choose c.sheet:
-        some(p) then p
-        none then there["white"]
-    loop name, g in c.more: mine[name] = g
-    given = give_by_name(l, mine)
+    items = if sorted and not is_cut(c) then Given{..shown, count: c.items.count} else c.items
+    # Each is looked up where it lies: to gather them all in one table first, for every list and every pass, took longer than to draw.
+    given = loop input in l.inputs:
+        name = input.name
+        collect if has(c.more, name) then c.more[name]
+            else if has(there, name) then there[name]
+            else if name is "corners" then c.model.corners
+            else if name is "faces" then c.model.faces
+            else if name is "items" then items
+            else if name is "parts" and is_cut(c) then shown
+            else if name is "material" then one(c.material)
+            else if name is "sheet" then sheet_of(c, there)
+            else not_there(name)
     edit again: maybe Given = none
     if let some(a) = c.model.again:
         if a.each is 0 and fits_again(a, c.model): again = some(a.places)
@@ -6480,8 +6499,10 @@ define with_looks(edit r: Render, all: list of Copies, v: View) -> list of Copie
     can_cut = choose r.cutting:
         some(k) then is_work_made(k.mark) and is_work_made(k.gather)
         none then false
-    loop c in all:
-        ready = c.items.count is 0 or (can_cut or not is_cut(c)) and all_made(edit r, c, edit made)
+    loop i, c in all:
+        # What is shown stays, so its looks are asked after now and then: to do it for all in every picture took longer than most passes.
+        stays = has(r.has_shown, shown_as(c)) and (r.drawn_so_far + i) % 8 is not 0
+        ready = stays or c.items.count is 0 or (can_cut or not is_cut(c)) and all_made(edit r, c, edit made)
         collect if is_shown(edit r, c, ready) then c else nothing_of(c)
 
 # Whether it is there: when it is `ready`, and from then on.
@@ -6995,10 +7016,11 @@ define draw_shades(edit r: Render, edit air: Air, v: View, all: list of Copies):
     kept = Rings{..g, near: air.near_wide}
     # What sways in the wind stands still, but its shadow close by does not. Farther off a pixel of the shadow is wider
     # than it sways, and a wood drawn anew for every gust costs more than the rest of the picture.
-    still_near = loop i, c in all: collect if c.shade and stands_still(r, i) and not sways(c) then c else nothing_of(c)
-    still_far = loop i, c in all: collect if c.shade and is_rooted(r, i) then c else nothing_of(c)
-    moves_near = loop i, c in all: collect if c.shade and (sways(c) or not stands_still(r, i)) then c else nothing_of(c)
-    moves_far = loop i, c in all: collect if c.shade and not is_rooted(r, i) then c else nothing_of(c)
+    empty = an_empty_one(all)
+    still_near = loop i, c in all: collect if c.shade and stands_still(r, i) and not sways(c) then c else empty
+    still_far = loop i, c in all: collect if c.shade and is_rooted(r, i) then c else empty
+    moves_near = loop i, c in all: collect if c.shade and (sways(c) or not stands_still(r, i)) then c else empty
+    moves_far = loop i, c in all: collect if c.shade and not is_rooted(r, i) then c else empty
     looks = along_the_rings(v.eye.at, air)
     # The step the sun has taken is there in all rings: what was drawn for it is what is kept now.
     steps = r.next_sun.done >= g.count
@@ -7551,8 +7573,9 @@ define test_a_fire_far_off_in_the_sun_draws_its_shadows_seldom():
 define draw_lamp_shades(edit r: Render, v: View, air: Air, all: list of Copies):
     by_day = is_by_day(v.light)
     stays = loop i in 0 until length(all): collect if by_day then is_rooted(r, i) else stands_still(r, i)
-    still = loop i, c in all: collect if c.shade and stays[i] then c else nothing_of(c)
-    moving = loop i, c in all: collect if c.shade and not stays[i] then c else nothing_of(c)
+    empty = an_empty_one(all)
+    still = loop i, c in all: collect if c.shade and stays[i] then c else empty
+    moving = loop i, c in all: collect if c.shade and not stays[i] then c else empty
     moves = any(moving, (c: Copies) -> truth: c.items.count > 0)
     edit standing = 0
     loop i, k in r.lit_by.kept:
@@ -7589,11 +7612,12 @@ define draw_lamp_shades(edit r: Render, v: View, air: Air, all: list of Copies):
     edit worths: list of f32 = []
     edit busy: list of number = []
     loop k, s in r.lit_by.slots:
-        now = if s.lamp >= 0 and s.drawn and moves then faces_with(moving, s, v.eye.from, sight) else 0
         old = s.old + v.step
+        waits = by_day and rests_by_day(distance(s.at, v.eye.from), old)
+        # Of one that waits nothing is asked.
+        now = if s.lamp >= 0 and s.drawn and moves and not waits then faces_with(moving, s, v.eye.from, sight) else 0
         r.lit_by.slots[k] = Slot{..s, old: old}
         busy = append(busy, now)
-        waits = by_day and rests_by_day(distance(s.at, v.eye.from), old)
         worths = append(worths, if (now | s.busy | s.due) is 0 or s.lamp < 0 or waits or has(follow, k) then 0 else follows_close(r.lit_by.all[s.lamp], v.eye.from) * old)
     # A computer has time for four, also when it is late: they are small pictures of few things. With one of them in a picture
     # the shadows in a street came up to eight pictures after those who threw them.
@@ -7631,7 +7655,7 @@ define faces_with(all: list of Copies, s: Slot, eye: Vec3, sight: Sight) -> numb
     edit out = 0
     loop f in 0 until 6:
         seen = sight_of(seen_by_lamp(s.at, s.reach, f), eye, 0, 0, 0, 0)
-        if lights_in(s, f, sight) and any(in_sight(all, seen), (c: Copies) -> truth: c.items.count > 0): out += 1 << f
+        if lights_in(s, f, sight) and any(all, (c: Copies) -> truth: c.items.count > 0 and is_list_in(c, seen)): out += 1 << f
     out
 
 # Whether what a lamp lights one way can be seen: not when all its corners are on the far side of one edge of the picture.
@@ -9076,14 +9100,14 @@ define test_a_slow_card_gets_fewer_pixels():
     edit r = a_render()
     v = View{..morning(), width: 1280, height: 800, step: 0.016}
     loop _i in 0 until 100: choose_level(edit r, v)
-    require levels[r.level] is 2
+    require levels[r.level] is 1
     loop _i in 0 until 45: choose_level(edit r, View{..v, step: 0.04})
-    require levels[r.level] is 1.5
+    require levels[r.level] is 0.8
     loop _i in 0 until 5: choose_level(edit r, View{..v, step: 0.5})
     require r.level is 0
     # It was only for a while, so it gets back to where it was, and no further.
     loop _i in 0 until 1100: choose_level(edit r, v)
-    require levels[r.level] is 2
+    require levels[r.level] is 1
 
 # Fewer pixels help only where they are what takes the time.
 define test_a_picture_that_gets_no_faster_stays_fine():
@@ -9092,8 +9116,8 @@ define test_a_picture_that_gets_no_faster_stays_fine():
     edit coarse = 0
     loop _i in 0 until 1200:
         choose_level(edit r, v)
-        if levels[r.level] is not 2: coarse += 1
-    require levels[r.level] is 2 and coarse < 130
+        if levels[r.level] is not 1: coarse += 1
+    require levels[r.level] is 1 and coarse < 130
     # Once it does help, it is done.
     loop _i in 0 until 2400: choose_level(edit r, View{..v, step: 0.015 + r.level * 0.004})
     require levels[r.level] is 0.65
@@ -9224,7 +9248,7 @@ define test_a_larger_window_keeps_the_pixels_it_had():
     small = View{..morning(), width: 900, height: 600, step: 1 / 60}
     edit r = a_render()
     _ = paced(edit r, small, 4, 2, 200)
-    require levels[r.level] is 2
+    require levels[r.level] is 1
     choose_level(edit r, View{..small, width: 3440, height: 1440}, 9)
     require levels[r.level] <= 0.8
 
