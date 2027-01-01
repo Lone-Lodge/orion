@@ -21,7 +21,7 @@ public type Part: name: text, ir: text
 type Kind: variable | copied | stated | own | helper
 
 # A thing at the left edge: its lines, and what it names.
-type Item: kind: Kind, name: text, from: number, upto: number, group: text, short: truth
+type Item: kind: Kind, name: text, from: number, upto: number, group: text, short: truth, inlined: truth = false
 
 # Where a line names something: which item, and its place in the line.
 type Named: line: number, item: number, from: number, upto: number
@@ -29,7 +29,10 @@ type Named: line: number, item: number, from: number, upto: number
 # A function with fewer lines than this is shown to the other parts.
 const SHOWN = 12
 # An orb with more lines than this is cut, and smaller ones are put together up to it.
-const FULL = 60000
+const FULL = 30000
+# A function that is written out where it is called, and is longer than this, is written out within its own orb only. The others
+# call it: beside so much work a call costs nothing, and each of them would else hold all of it once more.
+const LONG = 200
 
 define goes_on(b: number) -> truth:
     (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b is '_' or b is '.' or b is '$' or b is '-'
@@ -69,6 +72,8 @@ define group_of(name: text) -> text:
     orb = if at < 2 then "prog" else replace(piece(name, 1, at), "\"", "")
     if orb is not "prog" and contains(name, "$") then orb + "$" else orb
 
+define orb_of(group: text) -> text: if ends_with(group, "$") then piece(group, 0, bytes_count(group) - 1) else group
+
 define item_at(lines: list of text, i: number, loose: truth) -> maybe Item:
     line = lines[i]
     if line is "": return none
@@ -89,8 +94,9 @@ define item_at(lines: list of text, i: number, loose: truth) -> maybe Item:
             if lines[end] is "}": break
             end += 1
         inside = starts_with(line, "define internal ")
-        helps = inside and (starts_with(name, "@orion_") or (contains(line, " alwaysinline") and not loose))
-        return some(Item{kind: if helps then helper else own, name: name, from: i, upto: end + 1, group: if helps then "" else group_of(name), short: end - i < SHOWN})
+        inlined = inside and contains(line, " alwaysinline") and not loose and not starts_with(name, "@orion_")
+        helps = inside and starts_with(name, "@orion_") or inlined and end - i < LONG
+        return some(Item{kind: if helps then helper else own, name: name, from: i, upto: end + 1, group: if helps then "" else group_of(name), short: end - i < SHOWN, inlined: inlined})
     none
 
 # The part a function goes in. The same function goes in the same one next time, also when
@@ -184,12 +190,15 @@ public define split_loosely(ir: text) -> list of Part: in_parts(read_program(ir,
 
 define in_parts(r: Read) -> list of Part:
     names, place = divided(r.items)
+    part_at = loop it in r.items: if it.kind is own then part_of(it, place) else 0
+    edit made: list of text = loop _name in names: collect ""
+    loop parallel p in 0 until length(names): made[p] = one_part(p, r, part_at)
     loop p, name in names:
-        collect Part{name: name, ir: one_part(p, r, place)}
+        collect Part{name: name, ir: made[p]}
 
 # Functions that are to be linked before the parts of a program and run in place of its own: what
 # stands in a program once is in that one.
-public define changed_part(ir: text) -> text: one_part(-1, read_program(ir, true), {})
+public define changed_part(ir: text) -> text: one_part(-1, read_program(ir, true), [])
 
 define read_program(ir: text, loose: truth) -> Read:
     lines = split(ir, "\n")
@@ -208,9 +217,27 @@ define read_program(ir: text, loose: truth) -> Read:
                 if lines[i] is not "": head = append(head, lines[i])
                 i += 1
     # What each item names, in the order it stands; `starts[k]` is where that of item k begins.
+    none_yet: list of Named = []
+    turns = (length(items) + 255) // 256
+    edit found: list of list of Named = loop _t in 0 until turns: collect none_yet
+    edit begins: list of list of number = loop _t in 0 until turns: collect []
+    loop parallel t in 0 until turns:
+        its, from = names_in(part(items, t * 256, min(length(items), (t + 1) * 256)), lines, number_of)
+        found[t] = its
+        begins[t] = from
     edit named: list of Named = []
     edit starts: list of number = []
-    loop k, it in items:
+    loop t in 0 until turns:
+        loop from in begins[t]: starts = append(starts, length(named) + from)
+        named = named + found[t]
+    starts = append(starts, length(named))
+    Read{lines: lines, items: items, head: head, named: named, starts: starts, loose: loose}
+
+# What the `items` name of those in `number_of`, and where that of each of them begins.
+define names_in(items: list of Item, lines: list of text, number_of: table of number) -> (list of Named, list of number):
+    edit named: list of Named = []
+    edit starts: list of number = []
+    loop it in items:
         starts = append(starts, length(named))
         # The bytes of a text are not names.
         if it.kind is copied and contains(piece(lines[it.from], 0, min(bytes_count(lines[it.from]), bytes_count(it.name) + 80)), " c\""): continue
@@ -224,11 +251,10 @@ define read_program(ir: text, loose: truth) -> Read:
                     other = looked(number_of, piece(line, at, end), 0)
                     named = append(named, Named{line: l, item: other, from: at, upto: end})
                 at = next_name(line, end)
-    starts = append(starts, length(named))
-    Read{lines: lines, items: items, head: head, named: named, starts: starts, loose: loose}
+    (named, starts)
 
 # Part `p`, or with -1 all functions and nothing that stands there once.
-define one_part(p: number, r: Read, place: table of number) -> text:
+define one_part(p: number, r: Read, part_at: list of number) -> text:
     lines = r.lines
     items = r.items
     named = r.named
@@ -236,10 +262,12 @@ define one_part(p: number, r: Read, place: table of number) -> text:
     edit asked: list of number = []
     edit new_name: table of number = {}
     edit within: list of truth = loop _k in 0 until length(items): collect false
+    edit orbs: table of truth = {}
     loop k, it in items:
-        if (it.kind is own and (p < 0 or part_of(it, place) is p)) or (it.kind is variable and p is 0):
+        if (it.kind is own and (p < 0 or part_at[k] is p)) or (it.kind is variable and p is 0):
             asked = append(asked, k)
             within[k] = true
+            if it.kind is own: orbs[orb_of(it.group)] = true
     # By name: the compiler has them in the order they were asked for, which another program may do otherwise.
     asked = sort_by_key(asked, (k): items[k].name)
     edit out = r.head
@@ -249,9 +277,9 @@ define one_part(p: number, r: Read, place: table of number) -> text:
         k = asked[at]
         at += 1
         it = items[k]
-        here = p is 0 and it.kind is variable or it.kind is own and (p < 0 or part_of(it, place) is p)
+        here = p is 0 and it.kind is variable or it.kind is own and (p < 0 or part_at[k] is p)
         first = lines[it.from]
-        if not here and (it.kind is variable or it.kind is own and (not it.short or r.loose)):
+        if not here and (it.kind is variable or it.kind is own and (r.loose or not (it.short or it.inlined and has(orbs, orb_of(it.group))))):
             out = append(out, if it.kind is variable then elsewhere(first, it.name) else told(first))
             continue
         edit n = starts[k]
@@ -318,6 +346,15 @@ define test_a_long_function_is_told_of_and_not_shown():
     loop i in 0 until 20: body += "  %x{i} = add i64 1, 1\n"
     parts = split_program(replace(a_program(""), "  %c = load", "{body}  %c = load"))
     require contains(parts[0].ir, "declare hidden i64 @far__says(i64 %a)\n")  # its first line is enough
+
+define test_a_long_one_that_is_written_out_is_so_in_its_own_orb():
+    edit body = ""
+    loop i in 0 until 300: body += "  %x{i} = add i64 1, 1\n"
+    near = "define internal i64 @far__near(i64 %a) \{\n  %c = call i64 @far__says(i64 %a)\n  ret i64 %c\n\}\n"
+    long = replace(replace(a_program("") + near, "  %c = load", "{body}  %c = load"), "@far__says(i64 %a) \{", "@far__says(i64 %a) alwaysinline \{")
+    parts = split_program(long)
+    require contains(parts[0].ir, "declare hidden i64 @far__says(i64 %a)")
+    require contains(parts[1].ir, "define hidden i64 @far__says(i64 %a) alwaysinline \{")
 
 define test_a_function_of_loose_parts_gives_way_to_a_changed_one():
     whole = replace(a_program(""), "@far__says(i64 %a) \{", "@far__says(i64 %a) alwaysinline \{")

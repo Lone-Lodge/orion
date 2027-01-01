@@ -267,6 +267,7 @@ external define orion_persist_text(s: text) -> text
 external define orion_os_private_kb() -> int
 external define monotonic_ms() -> int
 external define host_rss_kb() -> int
+external define host_free_kb() -> int
 external define covers_wanted() -> int
 external define covers_pages() -> int
 
@@ -1869,6 +1870,10 @@ define drv_wants_wasm(p: text) -> truth:
 # (`changed_part` in orbs/orion_split). Its lines are the number and which answer the base was, 0 for the first
 # program. There is none when the others would have to change too.
 #
+# With `--stay-whole=5000` beside it nothing is written of what is changed: each time the program is all there, as a whole
+# compile writes it, and what was made of its parts the last time is still good. That is for `orbit build`. It does not
+# stay when the first program took less than that many milliseconds, or when it would leave too little memory to others.
+#
 # It ends by itself when nobody has written something new in `folder/alive` for a while, or when it says `over`
 # or the folder is gone.
 # When what it was started with does not compile it does not stay, and there is `folder/over`. For `check` it
@@ -1882,8 +1887,19 @@ define drv_note_made_of(files: list of File):
 const STAYS_MS = 20000
 # What was built may be linked for a while before anybody lives to write there.
 const WAITS_MS = 300000
+# What must be free in the machine for one of `orbit build` to stay, and for it to go on: clang and the game need it more.
+const ROOM_KB = 4000000
+const LEAST_KB = 2000000
 
+define drv_lacks_room(kb: number) -> truth: slot_has("drv:stay_whole") and host_free_kb() < kb
+
+# Whoever asks sees by `over` that nobody is there, and does not wait.
 define drv_stay(folder: text, entry_path: text):
+    drv_answer(folder, entry_path)
+    if file_read("{folder}/ready") is not "" or slot_has("drv:stay_whole"): _ = file_write("{folder}/over", "")
+
+define drv_answer(folder: text, entry_path: text):
+    if slot_has("drv:stay_whole") and monotonic_ms() - slot_get_number("drv:began") < slot_get_number("drv:stay_whole") or drv_lacks_room(ROOM_KB): return
     slot_set("emit:keeps", 0)
     begin_touched()
     _ = file_write("{folder}/ready", "{monotonic_ms() - slot_get_number("drv:began")}\n")
@@ -1899,9 +1915,10 @@ define drv_stay(folder: text, entry_path: text):
             said = file_read("{folder}/alive")
             if said is not alive: heard = now
             alive = said
-            if now - heard > (if alive is "" then WAITS_MS else STAYS_MS) or said is "over" or file_read("{folder}/ready") is "": return
+            if now - heard > (if alive is "" then WAITS_MS else STAYS_MS) or said is "over" or file_read("{folder}/ready") is "" or drv_lacks_room(LEAST_KB): return
         out_path = file_read("{folder}/ask.{turn}")
         if not drv_ends(out_path, "\n"): continue
+        _ = file_write("{folder}/heard.{turn}", "")
         # Whoever asked is gone if somebody asked after it.
         if file_read("{folder}/ask.{turn + 1}") is not "":
             turn += 1
@@ -1909,8 +1926,8 @@ define drv_stay(folder: text, entry_path: text):
         answer = drv_again(text_of(bytes_part(bytes_of(out_path), 0, bytes_count(out_path) - 1)), entry_path, folder, turn)
         _ = file_write("{folder}/said.{turn}", answer + "\nend\n")
         if starts_text(answer, "no"): return
-        # `check` has nobody who lives there: it is asked now and then.
-        if out_path is "check\n": heard = monotonic_ms()
+        # `check` and `build` have nobody who lives there: they ask now and then.
+        if out_path is "check\n" or slot_has("drv:stay_whole"): heard = monotonic_ms()
         turn += 1
 
 define drv_again(out_path: text, entry_path: text, folder: text, turn: number) -> text:
@@ -1936,7 +1953,7 @@ define drv_again(out_path: text, entry_path: text, folder: text, turn: number) -
         return "ok\n{version()}\n"
     t2 = monotonic_ms()
     beside = if slot_has("psr:beside") then slot_get("psr:beside") else ""
-    changed = emit_changed(module, touched())
+    changed = if slot_has("drv:stay_whole") then "" else emit_changed(module, touched())
     is_apart = changed is not ""
     if is_apart and file_write("{out_path}.changed.ll", changed + beside) is not 1: return "no\ncannot write {out_path}"
     if is_apart: _ = file_write("{folder}/soon.{turn}", "{version()}\n{slot_get_number("drv:base")}\nend\n")
@@ -1945,7 +1962,7 @@ define drv_again(out_path: text, entry_path: text, folder: text, turn: number) -
     # Whoever asked may see by the number that nothing is new, or somebody asks for a newer one.
     if is_apart and version() is was: sleep_ms(500)
     if is_apart and drv_is_given_up(out_path, folder, turn): return "ok\n{version()}\n"
-    slot_set("emit:keeps", if is_apart then 0 else 1)
+    slot_set("emit:keeps", if is_apart or slot_has("drv:stay_whole") then 0 else 1)
     written = emit_module(drv_prune(module))
     slot_set("emit:keeps", 0)
     if compile_errors() > errors: return drv_wrong()
@@ -1953,7 +1970,7 @@ define drv_again(out_path: text, entry_path: text, folder: text, turn: number) -
     if not is_apart:
         slot_set("drv:base", turn)
         begin_touched()
-    "ok\n{version()}\n{if is_apart then "" else "base"}\n{length(decls)} (read {t1 - t0} | ir {t2 - t1} | changed {t3 - t2} | all {monotonic_ms() - t3}) {why_not_by_parts()}"
+    "ok\n{version()}\n{if is_apart or slot_has("drv:stay_whole") then "" else "base"}\n{length(decls)} (read {t1 - t0} | ir {t2 - t1} | changed {t3 - t2} | all {monotonic_ms() - t3}) {why_not_by_parts()}"
 
 # `x.ll` is given up when there is an `x.stop`.
 define drv_is_given_up(out_path: text, folder: text, turn: number) -> truth:
@@ -2349,7 +2366,10 @@ public define driver_main() -> number:
                 slot_set("drv:web", 1)
             if starts_text(argv(flag_i), "--stay="):
                 slot_set("drv:stays", text_after(argv(flag_i), 7))
-                slot_set("emit:keeps", 1)
+                if not slot_has("drv:stay_whole"): slot_set("emit:keeps", 1)
+            if starts_text(argv(flag_i), "--stay-whole="):
+                slot_set("drv:stay_whole", text_after(argv(flag_i), 13) as number)
+                slot_set("emit:keeps", 0)
         # `refs`-laget: lowering skriver REF plats:namn:upplost for varje
         # anrop - kompilatorbackade referenser (usages/rename-precision).
         if out_path is "refs":
