@@ -18,6 +18,5 @@ built = build([drawn(1, "fence", [vec3(-20, 0, 0), vec3(20, 0, 0)], 1.2, 0.2)], 
 | [`hinges`](docs/hinges.md) | doors that open for who comes |
 | [`dress`](docs/dress.md) | streets, rooms and glades filled with things |
 | [`craft`](docs/craft.md) | draw, pull, snap, undo |
-| [`handwork`](docs/handwork.md) | pens for whatever is made of lines |
 | [`joins`](docs/joins.md) | what is pulled close is joined |
 | [`scaffold`](docs/scaffold.md) | what is built goes up piece by piece |

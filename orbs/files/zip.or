@@ -1,0 +1,131 @@
+# zip - several files as one .zip, and what is in one.
+#
+#   ShipFile  zip_of  names_in_zip  read_zip  leads_out
+#   bytes_low_first  bytes_high_first  number_low_first   numbers as bytes, for files of a kind of one's own
+#
+# Nothing here touches a disk. See README.md.
+
+# A file in a zip. `runs` is for a program: Mac and Linux are told that it may be started.
+public type ShipFile: path: text, body: text, runs: truth
+
+# The files as one .zip. Paths have `/` between their parts.
+public define zip_of(files: list of ShipFile) -> text:
+    example bytes_count(zip_of([])) is 22
+    edit parts: list of text = []
+    edit listed: list of text = []
+    edit at = 0
+    loop f in files:
+        packed = zlib_of(ship_bytes(f.body))
+        size = bytes_count(packed)
+        # Deflated, name in UTF-8, and the first day there is: the same files give the same zip.
+        said = "{bytes_low_first(20, 2)}{bytes_low_first(2048, 2)}{bytes_low_first(8, 2)}{bytes_low_first(0, 2)}{bytes_low_first(33, 2)}{bytes_low_first(crc_of(f.body), 4)}{bytes_low_first(size - 6, 4)}{bytes_low_first(bytes_count(f.body), 4)}{bytes_low_first(bytes_count(f.path), 2)}{bytes_low_first(0, 2)}"
+        parts = append(parts, "PK{bytes_low_first(1027, 2)}{said}{f.path}")
+        # Without what zlib has round it.
+        parts = append(parts, cut(packed, 2, size - 4))
+        rights = (if f.runs then 33261 else 33188) << 16
+        listed = append(listed, "PK{bytes_low_first(513, 2)}{bytes_low_first(788, 2)}{said}{bytes_low_first(0, 6)}{bytes_low_first(rights, 4)}{bytes_low_first(at, 4)}{f.path}")
+        at += 30 + bytes_count(f.path) + size - 6
+    list_of_all = join(listed, "")
+    count = length(files)
+    "{join(parts, "")}{list_of_all}PK{bytes_low_first(1541, 2)}{bytes_low_first(0, 4)}{bytes_low_first(count, 2)}{bytes_low_first(count, 2)}{bytes_low_first(bytes_count(list_of_all), 4)}{bytes_low_first(at, 4)}{bytes_low_first(0, 2)}"
+
+# The files in a .zip, by path, without unpacking them; none when it is no .zip.
+public define names_in_zip(bytes: text) -> list of text:
+    example names_in_zip(zip_of([ShipFile{path: "a/b.txt", body: "hello", runs: false}])) is ["a/b.txt"]
+    example names_in_zip("no zip") is []
+    edit end = bytes_count(bytes) - 22
+    loop while end >= 0 and number_low_first(bytes, end, 4) is not 101010256: end -= 1
+    if end < 0: return []
+    edit out: list of text = []
+    edit at = number_low_first(bytes, end + 16, 4)
+    loop _i in 0 until number_low_first(bytes, end + 10, 2):
+        if at + 46 > end: break
+        long = number_low_first(bytes, at + 28, 2)
+        path = replace(cut(bytes, at + 46, at + 46 + long), "\\", "/")
+        if not ends_with(path, "/"): out = append(out, path)
+        at += 46 + long + number_low_first(bytes, at + 30, 2) + number_low_first(bytes, at + 32, 2)
+    out
+
+# The files in a .zip, by their paths. One that would be larger than `most` bytes when it is
+# opened, that is cut or changed, or with a path that leads out of the folder it is opened
+# in, is refused whole.
+public define read_zip(bytes: text, most: number) -> result table of text:
+    example read_zip(zip_of([ShipFile{path: "a/b.txt", body: "hello", runs: false}]), 100) is ok({"a/b.txt": "hello"})
+    example is_err(read_zip("no zip", 100))
+    # The list of all files stands last, and where it begins stands after that.
+    edit end = bytes_count(bytes) - 22
+    loop:
+        if end < 0 or bytes_count(bytes) - end > 65557: return error("this is no .zip, or the end of it is missing")
+        if number_low_first(bytes, end, 4) is 101010256: break
+        end -= 1
+    edit out: table of text = {}
+    edit left = most
+    edit at = number_low_first(bytes, end + 16, 4)
+    loop _i in 0 until number_low_first(bytes, end + 10, 2):
+        if at + 46 > end or number_low_first(bytes, at, 4) is not 33639248: return error("the list of files in it is broken")
+        size = number_low_first(bytes, at + 20, 4)
+        whole = number_low_first(bytes, at + 24, 4)
+        long = number_low_first(bytes, at + 28, 2)
+        path = replace(cut(bytes, at + 46, at + 46 + long), "\\", "/")
+        kind = number_low_first(bytes, at + 10, 2)
+        from = number_low_first(bytes, at + 42, 4)
+        if leads_out(path): return error("`{path}` leads out of the folder")
+        if number_low_first(bytes, at + 8, 2) & 1 is 1: return error("`{path}` is locked with a password")
+        left -= whole
+        if left < 0: return error("there is more than {most // 1000000} MB in it")
+        if from + 30 > end: return error("`{path}` is broken")
+        begins = from + 30 + number_low_first(bytes, from + 26, 2) + number_low_first(bytes, from + 28, 2)
+        if begins + size > end or (kind is not 0 and kind is not 8): return error("`{path}` is broken, or packed in a way that is not known")
+        if not ends_with(path, "/"):
+            body = if kind is 0 then cut(bytes, begins, begins + size) else text_of(undeflated(ship_bytes(cut(bytes, begins, begins + size)), 0, whole))
+            if bytes_count(body) is not whole or crc_of(body) is not number_low_first(bytes, at + 16, 4): return error("`{path}` is broken")
+            out = set(out, path, body)
+        at += 46 + long + number_low_first(bytes, at + 30, 2) + number_low_first(bytes, at + 32, 2)
+    ok(out)
+
+# Would a file with this path lie somewhere else than in the folder it is meant for?
+public define leads_out(path: text) -> truth:
+    example leads_out("../a") and leads_out("/a") and leads_out("C:/a") and leads_out("a\\..\\..\\b")
+    example not leads_out("sounds/a..b.wav")
+    if path is "" or contains(path, ":"): return true
+    parts = split(replace(path, "\\", "/"), "/")
+    parts[0] is "" or has(parts, "..")
+
+# A number as `count` bytes, the lowest first.
+public define bytes_low_first(n: number, count: number) -> text:
+    example bytes_low_first(258, 3) is text_of([2, 1, 0])
+    edit out: list of u8 = []
+    loop i in 0 until count: out = append(out, if i > 7 then 0 else n >> i * 8 & 255)
+    text_of(out)
+
+define cut(t: text, from: number, to: number) -> text: text_of(bytes_part(t, from, to))
+
+define ship_bytes(t: text) -> list of u8:
+    edit out: list of u8 = []
+    loop i in 0 until bytes_count(t): out = append(out, byte_at(t, i))
+    out
+
+# And as four with the highest first.
+public define bytes_high_first(n: number) -> text:
+    example bytes_high_first(258) is text_of([0, 0, 1, 2])
+    text_of([n >> 24 & 255, n >> 16 & 255, n >> 8 & 255, n & 255])
+
+public define number_low_first(t: text, at: number, count: number) -> number:
+    example number_low_first(bytes_low_first(70000, 4), 0, 4) is 70000
+    edit out = 0
+    loop i in 0 until count: out = out | to_whole(byte_at(t, at + i) as number) << i * 8
+    out
+
+# --- Tests ---
+
+define test_a_broken_zip_is_refused():
+    good = zip_of([ShipFile{path: "a.txt", body: "one one one one one one", runs: false}, ShipFile{path: "in/b.txt", body: "", runs: false}])
+    require read_zip(good, 23) is ok({"a.txt": "one one one one one one", "in/b.txt": ""}) and is_err(read_zip(good, 22))
+    require is_err(read_zip(zip_of([ShipFile{path: "../a", body: "", runs: false}]), 9))
+    # Whatever byte is wrong, what comes out is what was put in, or nothing.
+    loop i in 0 until bytes_count(good):
+        choose read_zip("{cut(good, 0, i)}{text_of([byte_at(good, i) ^ 85])}{cut(good, i + 1, bytes_count(good))}", 1000):
+            ok(files) then
+                loop path in files: require files[path] is "" or files[path] is "one one one one one one"
+            error(_why) then _ = i
+        require is_err(read_zip(cut(good, 0, i), 1000))

@@ -10,7 +10,7 @@ thing cart:
     goes = (over: 6, how: back_and_forth, ahead: true, stops: [(when: 0, at: (0, 0, 0)), (when: 6, at: (9, 0, 0))])
 ```
 
-A game on [`engine`](../../engine/docs/engine.md) lets them go with one line in its step, and what stands on them goes along:
+A game on [`engine`](engine.md) lets them go with one line in its step, and what stands on them goes along:
 
 ```orion
 things_go(edit g.things, t.step)

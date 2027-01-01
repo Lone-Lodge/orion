@@ -54,4 +54,4 @@ same line with other chance in it, and `Style`, with the colours that `samples` 
 - `stand_masonry` with a number at the end builds no more lines than that: call it again until it has nothing to tell.
 - **Order is height**: of two houses in the same place the later one in the file stands on the other. The tool sees to it.
 - The ground may be shaped by lines too: say `build_on` instead, as [`acre`](acre.md) does for hills and rivers.
-- It is drawn and pressed. To have it solid to walk into, use [`firm`](../../physics/docs/firm.md).
+- It is drawn and pressed. In a game on the engine it is solid by itself; elsewhere [`firm`](../../physics/docs/firm.md) makes solid pieces of it.

@@ -61,7 +61,6 @@ On Ubuntu: `apt install clang lld gcc-mingw-w64-x86-64`.
 
 | | |
 |---|---|
-| zip | `zip_of` `names_in_zip` `read_zip`, which refuses one that is broken, too large or leads out of its folder; `leads_out(path)` |
 | Windows | `windows_resource` `windows_facts` |
 | Mac | `mac_icon` `mac_facts` |
 | Android | `android_facts` `android_icons` `apk_of` `apk_to_sign` `apk_signed` |

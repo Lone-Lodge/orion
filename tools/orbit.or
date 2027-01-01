@@ -6,7 +6,7 @@ use files (size_of)
 use orion_reach
 use save (saves_folder)
 use files
-use release (Gives, release_rules)
+use release
 use net (accept_within, close_socket, connect_within, listen, readable_within, recv, send_raw, set_timeout, timed_out)
 use images
 use net
@@ -750,14 +750,17 @@ define cmd_orbs():
         loop dir in with_kits([from + "/orbs"]) where is_dir(dir):
             loop name in list_dirs(dir) where is_an_orb("{dir}/{name}") and not starts_with(name, "orion_") and not list_contains(ours, name): ours = append(ours, name)
     edit by: table of text = {}
-    loop name in ours: by[name] = if is_plain then name else "{orb_group(name)} {name}"
+    # What is made with the orbs stands after them.
+    loop name in ours:
+        group = orb_group(name)
+        by[name] = "{if group is "Kits" or group is "Packs" then "~" else ""}{group} {name}"
     listed = sort_by(ours, (a: text, b: text) -> truth: by[a] < by[b])
     edit under = ""
     loop name in theirs + listed:
         is_theirs = list_contains(theirs, name)
         says = if is_theirs then "somebody else's, from its address in Orbit.toml" else orb_says(name)
         is_used = list_contains(used, name)
-        if is_plain: print_line("{name}\t{if is_used then 1 else 0}\t{if is_theirs or orb_below(root, name) is not "" then 1 else 0}\t{says}")
+        if is_plain: print_line("{name}\t{if is_used then 1 else 0}\t{if is_theirs or orb_below(root, name) is not "" then 1 else 0}\t{says}\t{if is_theirs then "From others" else orb_group(name)}")
         else if all(words, (w: text) -> truth: contains(lower("{name} {says}"), w)):
             group = if is_theirs then "From others" else orb_group(name)
             if group is not under: print_line("{if under is "" then "" else "\n"}{c_bold(group)}")
@@ -1054,6 +1057,55 @@ define cmd_ask():
     choose ask_bridge(port, if words is "" then "help" else words):
         ok(said) then print_line(said)
         error(why) then die(why)
+
+# `orbit watch film.mp4 [from] [to]`, and `orbit watch [seconds]` for the game that runs here: what leaps, jerks and stands still in how it moves, as some
+# lines and two small pictures, for who cannot look at a film. The judging is `film` in orbs/images. ffmpeg opens the files.
+define cmd_watch():
+    said = args_after(2)
+    film = first_param()
+    if film is "" or is_number(film):
+        if length(said) > 1: die("orbit watch: say how many seconds to film the game that runs, or a file with a film, and from and to in it")
+        choose watch_waited((words: text) -> result text: ask_bridge(usual_port(), words), film):
+            ok(says) then print_line(says)
+            error(why) then die("orbit watch: {why}")
+        return
+    if not is_file(film): die("orbit watch: there is no file `{film}`. `orbit watch film.mp4 2 7` takes the seconds 2 to 7 of it, and `orbit watch 5` the game that runs here")
+    if length(said) > 3 or any(part(said, 1, length(said)), (w: text) -> truth: not is_number(w)): die("orbit watch: after the file comes from and to, in seconds")
+    about = split(split(trim(capture_stdout("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate", "-of", "csv=p=0", film])), "\n")[0], ",")
+    if length(about) < 3 or not is_number(about[0]) or not is_number(about[1]): die("orbit watch: `{film}` could not be read. It takes ffmpeg and its ffprobe, from ffmpeg.org, and a file with a film in it")
+    # How many pictures a second, as 30000/1001.
+    rates = split(trim(about[2]), "/")
+    had: f64 = if length(rates) is 2 and is_number(rates[0]) and is_number(rates[1]) and rates[1] as number > 0 then (rates[0] as number) / (rates[1] as number) else 30
+    rate = clamp(round(had * 100) / 100, 1, 120)
+    wide = to_whole(clamp(about[0] as number, 320, 640))
+    high = to_whole(round((about[1] as number) * wide / (about[0] as number)))
+    edit seen = new_film(wide, high)
+    from: f64 = if length(said) > 1 then said[1] as number else 0
+    to: f64 = if length(said) > 2 then said[2] as number else 1000000
+    _ = mkdir_all("build/watch")
+    raw = "build/watch/pictures.raw"
+    edit at = from
+    # Some seconds at a time: unpacked a film is a hundred times as large.
+    each = 240 / rate
+    size = wide * high * 4
+    loop while at < to:
+        if run_command_quiet("ffmpeg", ["-v", "error", "-y", "-ss", "{at:.4}", "-t", "{min(each, to - at):.4}", "-i", film, "-r", "{rate:.2}", "-vf", "scale={wide}:{high}", "-an", "-f", "rawvideo", "-pix_fmt", "rgba", raw]) is not 0: break
+        file = open_read(raw)
+        edit n = 0
+        loop:
+            bytes = read_chunk(file, size)
+            if bytes_count(bytes) < size: break
+            film_turn(edit seen, film_pixels(bytes), at + n / rate)
+            n += 1
+        _ = close(file)
+        # One more or less is how ffmpeg rounds, and fewer is the end of the film.
+        if n < 230: break
+        at += each
+    _ = remove_file(raw)
+    if seen.pictures < 5: die("orbit watch: too few pictures between {from:.1} and {to:.1} s to say anything")
+    pieces = split(replace(film, "\\", "/"), "/")
+    name = split(pieces[length(pieces) - 1], ".")[0]
+    print_line(film_kept(seen, "build/watch/{name}"))
 
 # `orbit mcp`: the same for an AI tool that speaks the Model Context Protocol, and starts this
 # program to do it (orbs/live_link).
@@ -5306,6 +5358,8 @@ public define main():
             cmd_ask()
         else if command is "mcp":
             cmd_mcp()
+        else if command is "watch":
+            cmd_watch()
         else if command is "map":
             cmd_map()
         else if command is "measured":

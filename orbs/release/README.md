@@ -19,3 +19,7 @@ Sony's TRC is behind a developer agreement and cannot be read without it, so onl
 ## The list
 
 `release_rules()` is the whole list, in [`lib.or`](lib.or). `release_page()` turns it into the Markdown of the docs page, so the page and the check never drift. Add a rule by adding one `ReleaseRule` to the list; it shows up in the check and the page at once.
+
+## The files
+
+[`ship`](docs/ship.md) makes the packages a finished program is handed over in, for Windows, Mac, Linux, Android and the web. `orbit package` puts them together.
