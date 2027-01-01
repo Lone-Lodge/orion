@@ -37,11 +37,17 @@ They talk through files in the folder, where N is 1, 2, 3...:
 
 | file | who writes it | what it says |
 |---|---|---|
-| `ready` or `over` | the compiler | the first program is written, or it had errors |
+| `ready` or `over` | the compiler | the first program is written, or it had errors or has ended |
 | `ask.N` | `orbit` | compile again, to the path in the file |
 | `soon.N` | the compiler | `<path>.changed.ll` has only the functions that are other than in the program with this number |
 | `said.N` | the compiler | `ok`, `wrong` with what is wrong, or `no` with why; the last line is `end` |
 | `alive` | `orbit` | must change every 20 seconds, or the compiler ends |
+| `heard.N` | the compiler | it is at work with `ask.N`; without it in five seconds nobody is there |
+
+`orbit build` has one of its own in a project, with `--stay-whole=5000`: each time all of the program is written, as a
+whole compile writes it, so that what clang made of the parts is still good. It stays for five minutes when the first
+compile took more than five seconds, and not when less than 4 GB of memory would be left (2 GB while it waits), nor
+where `CI` is set. `ORION_STAY_FROM` is another number of milliseconds than 5000.
 
 After `no` it ends, and the whole is compiled: a type was changed, a new orb is used, a function
 takes numbers with fractions that it did not take before. A pass that keeps something about a

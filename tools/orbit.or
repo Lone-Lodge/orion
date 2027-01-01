@@ -15,6 +15,7 @@ external define orion_console_color() -> int
 external define host_self_exe() -> text
 external define host_subdirs(dir: text) -> text
 external define sha256_hex(t: text) -> text
+external define quick_hash(t: text) -> text
 
 # A full disk or a locked file is told here, not by what is missing later.
 define write_or_stop(path: text, body: text):
@@ -152,7 +153,7 @@ define nb_made_from(runtime: text, ll: text, link_args: [text], extra_link: text
     if extra_link is not "" or slot_has("orbit:res"):
         return ""
     line = join(link_args, "\n")
-    sha256_hex("{nb_rt_newest(runtime)}\n{line}\n{read_file(ll)}")
+    quick_hash("{nb_rt_newest(runtime)}\n{line}\n{read_file(ll)}")
 
 # The note also holds the exe's time and size: one that something else wrote
 # since is not ours to keep.
@@ -250,7 +251,8 @@ define names_if_said():
 
 # Does the program use the graphics card? `@gpu_open` is one of C's, and `@gpu__fields_in` is what the orb `gpu` has of its
 # own, as when only the words a shader is written with are read.
-define has_card(source: text) -> truth: any(split("_" + source, "@gpu_"), (after: text): not starts_with(after, "_"))
+# A large program is gone through as far as to the first of them, and not cut in pieces.
+define has_card(source: text) -> truth: contains(source, "@gpu_") and any(split("a b c d e f g h i j k l m n o p q r s t u v w x y z", " "), (letter: text): contains(source, "@gpu_{letter}"))
 
 define test_what_the_orb_has_is_not_the_card():
     require has_card("declare void @gpu_open(i64)") and has_card("@gpu__fields_in @gpu_open")
@@ -785,7 +787,13 @@ define cmd_build():
     times_if_said()
     names_if_said()
     path = resolve_path()
+    # In a project the compiler of a large program stays for five minutes, so the next build goes through only what was changed.
+    if file_exists("Orbit.toml") and env("CI") is "" and not is_live() and not is_timed():
+        slot_set("orbit:stays_whole", "build/{cli_name(path)}_built")
+        mkdir_all(slot_get("orbit:stays_whole"))
+    turn = if slot_has("orbit:stays_whole") then file_turn("{slot_get("orbit:stays_whole")}/turn") else 0
     exe = cli_build(path)
+    if slot_has("orbit:stays_whole"): _ = file_turn_over(turn)
     if exe is "":
         exit_with(1)
     else:
@@ -886,7 +894,9 @@ define web_places() -> WebPlaces:
 # The files that a program wants beside it (`embed beside "bark.jpg"`), put in `folder` where it
 # asks for them. The compiler wrote which they are last in `ll`.
 define lay_beside(ll: text, folder: text):
-    told = split(read_file(ll), "\n; beside ")
+    source = read_file(ll)
+    if not contains(source, "\n; beside "): return
+    told = split(source, "\n; beside ")
     loop i in 1 until length(told):
         line = split(told[i], "\n")[0]
         name = split(line, " ")[0]
@@ -1307,13 +1317,15 @@ define compiled(compiler: text, args: list of text) -> truth:
         if is_file(kept): return copy_file(kept, args[1]) is 0
         return run_command(compiler, args) is 0 and copy_file(args[1], kept) is 0
     if slot_has("orbit:tests"): return compiled_quietly(compiler, args)
-    if not slot_has("orbit:stays"): return run_command(compiler, args) is 0
-    folder: text = slot_get("orbit:stays")
+    is_whole = slot_has("orbit:stays_whole")
+    if not is_whole and not slot_has("orbit:stays"): return run_command(compiler, args) is 0
+    folder: text = slot_get(if is_whole then "orbit:stays_whole" else "orbit:stays")
     made_by = sha256_hex(join([compiler, "{size_of(compiler)} {modified_at(compiler)}", args[0]] + part(args, 2, length(args)), "\n"))
     room = stay_room(folder)
     if room is not "" and read_file("{folder}/now") is "{room}\n{made_by}":
         said = asked(room, args[1])
         if starts_with(said, "ok\n"):
+            if is_whole: return true
             slot_set("orbit:version", "{room} {split(said, "\n")[1]}")
             if split(said, "\n")[2] is "base": slot_set("orbit:base", "{room}/{slot_get("orbit:asked")}.base")
             return true
@@ -1321,6 +1333,7 @@ define compiled(compiler: text, args: list of text) -> truth:
             print_line(replace(part(said, 6, length(said)), "\nend\n", ""))
             return false
     stay_over(folder)
+    if is_whole and room is not "": _ = remove_tree(room)
     edit n = 1
     loop:
         if not is_dir("{folder}/{n}"): break
@@ -1329,15 +1342,18 @@ define compiled(compiler: text, args: list of text) -> truth:
     # Started from where nothing may be written, as `/`: the program runs all the same.
     if write_file("{folder}/now", "{folder}/{n}\n{made_by}") is 0: return run_command(compiler, args) is 0
     # Whoever reads what `orbit check` says waits until all that write there have ended, and this one stays.
-    said_in = if args[1] is "check" then "{folder}/{n}/said" else ""
-    job = if said_in is "" then start_command(compiler, args + ["--stay={folder}/{n}"]) else start_command_to_file(compiler, args + ["--stay={folder}/{n}"], said_in)
+    said_in = if args[1] is "check" or is_whole then "{folder}/{n}/said" else ""
+    stays = args + ["--stay={folder}/{n}"] + (if is_whole then ["--stay-whole={if env("ORION_STAY_FROM") is "" then "5000" else env("ORION_STAY_FROM")}"] else [])
+    job = if said_in is "" then start_command(compiler, stays) else start_command_to_file(compiler, stays, said_in)
     loop:
         if finished_within(job, 10):
             say_what_is_in(said_in)
+            if is_whole: _ = remove_tree("{folder}/{n}")
             return command_result(job) is 0
         if file_exists("{folder}/{n}/ready"):
             say_what_is_in(said_in)
             if file_exists("{folder}/{n}/wrong"): return false
+            if is_whole: return true
             slot_set("orbit:version", "{folder}/{n} 0")
             slot_set("orbit:base", "{folder}/{n}/0.base")
             return true
@@ -1363,6 +1379,8 @@ define asked(room: text, ll: text) -> text:
     slot_set("orbit:asked", "{n}")
     write_or_stop("{room}/ask.{n}", ll + "\n")
     from = monotonic_ms()
+    # One that was stopped from without has not said that it is over. In `orbit run` it may be at work with another.
+    may_be_gone = ll is "check" or slot_has("orbit:stays_whole")
     edit is_told = false
     loop:
         soon = if is_told then "" else read_file("{room}/soon.{n}")
@@ -1371,7 +1389,8 @@ define asked(room: text, ll: text) -> text:
             link_changed(room, "{ll}.changed.ll", split(soon, "\n"))
         said = read_file("{room}/said.{n}")
         if ends_with(said, "\nend\n"): return said
-        if monotonic_ms() - from > most: return ""
+        took = monotonic_ms() - from
+        if took > most or (may_be_gone and took > 5000 and not file_exists("{room}/heard.{n}")) or file_exists("{room}/over"): return ""
         sleep_ms(5)
     ""
 
@@ -1511,12 +1530,12 @@ define in_parts(clang: text, args: list of text, at_once: truth = false) -> list
     edit going: list of Making = []
     slot_set("orbit:part failed", 0)
     loop i, one in (if slot_has("orbit:loose") then split_loosely(read_file(program)) else split_program(read_file(program))):
-        made_well = "{kept}/{sha256_hex(fast + one.ir)}.o"
+        made_well = "{kept}/{quick_hash(fast + one.ir)}.o"
         if at_once and file_exists(made_well):
             objects = append(objects, made_well)
             continue
         ir = if at_once then replace(one.ir, " alwaysinline", "") else one.ir
-        object = "{kept}/{sha256_hex(if is_debugged() then "{how}{cwd()}{types_of(ir, told)}{ir}" else how + ir)}.o"
+        object = "{kept}/{quick_hash(if is_debugged() then "{how}{cwd()}{types_of(ir, told)}{ir}" else how + ir)}.o"
         objects = append(objects, object)
         if file_exists(object): continue
         # Another build may make the same one meanwhile, so each writes its own and puts it in place whole.
@@ -1607,7 +1626,7 @@ define two_versions(ll: text, link_args: list of text) -> text:
     stem
 
 # What a version is known by: the compiler that stays gives it a number.
-define made_as(ll: text) -> text: if slot_has("orbit:version") then slot_get("orbit:version") else sha256_hex(read_file(ll))
+define made_as(ll: text) -> text: if slot_has("orbit:version") then slot_get("orbit:version") else quick_hash(read_file(ll))
 
 # Nearly all the time of a first start is clang making the program fast. So it starts as the
 # quick one, `__finish` makes the other meanwhile, and that one is kept for the next time.
@@ -4544,14 +4563,17 @@ define retarget(ll: text):
     if os_kind() is 0 and not for_android(): return
     mangle = ["w", "e", "o", "e"][target_os()]
     triple = ["x86_64-w64-windows-gnu", "x86_64-unknown-linux-gnu", "arm64-apple-macosx", "{android_cpu()}-unknown-linux-android29"][target_os()]
-    edit txt = read_file(ll)
+    whole = read_file(ll)
+    # It stands first.
+    head = text_of(bytes_part(bytes_of(whole), 0, min(bytes_count(whole), 4000)))
+    edit txt = head
     # Anchor to the header context so we never rewrite a same-looking
     # substring inside a program string constant (that would desync the
     # constant's LLVM [N x i8] length prefix - e.g. this file itself
     # carries the Windows-triple literal to do exactly this retarget).
     txt = replace(txt, "datalayout = \"e-m:w", "datalayout = \"e-m:" + mangle)
     txt = replace(txt, "triple = \"x86_64-pc-windows-msvc19.44.35209\"", "triple = \"" + triple + "\"")
-    write_or_stop(ll, txt)
+    if txt is not head: write_or_stop(ll, txt + text_of(bytes_part(bytes_of(whole), bytes_count(head), bytes_count(whole))))
 
 # All that a build of this project reads, by when each file was written and how large it is: its folder, the orbs, the
 # compiler and the runtime. "" when it takes in files from outside, which are not looked at.

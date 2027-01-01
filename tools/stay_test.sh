@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The compiler that stays (`--stay`, used by `orbit run`) gives after each change the program that a
+# The compiler that stays (`--stay`, used by `orbit run`, `orbit check` and `orbit build`) gives after each change the program that a
 # whole compile gives, and says what is wrong without ending.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -131,6 +131,32 @@ put '/unread = 3/d' a.or "p = Place"
 "$ROOT/dist/orbit.exe" check a.or > two.txt 2>&1 || { wrong "check after a wrong first program says no"; cat two.txt; }
 [ "$(cat build/*_check/1/said.2 2>/dev/null | head -1)" = ok ] || wrong "check did not stay after a wrong first program: $(ls build/*_check/*)"
 for f in build/*_check/*/; do echo over > "$f/alive"; done
+cd ..
+
+# `orbit build` asks one that stayed too. It is the same program, its parts included, as one that is built without.
+mkdir built; cp a.or helpers.or said.txt Orbit.toml built; cd built || exit 1
+builds() { env -u CI ORION_STAY_FROM=0 "$ROOT/dist/orbit.exe" build a.or > built.txt 2>&1; }
+runs() { "$(ls build/a*_cli.exe a.exe a 2>/dev/null | head -1)" | tr -d '\r'; }
+builds || { wrong "build says no"; cat built.txt; }
+if [ -f "$(echo build/*_built/1)/ready" ]; then
+    put 's|print_line("{embed|print_line("anew {embed|' a.or 'anew {'
+    builds || { wrong "build after a change says no"; cat built.txt; }
+    [ "$(cat build/*_built/1/said.1 2>/dev/null | head -1)" = ok ] || wrong "build did not ask the one that stayed: $(ls build/*_built/*)"
+    runs | grep -q '^anew ' || wrong "build gives the program as it was: $(runs)"
+    put 's|anew {|{nowhere} {|' a.or '{nowhere}'
+    builds && wrong "build of a wrong program says yes"
+    grep -q 'ERROR.*a.or' built.txt || wrong "build does not say what is wrong: $(cat built.txt)"
+    put 's|{nowhere} {|mended {|' a.or 'mended {'
+    builds && runs | grep -q '^mended ' || wrong "build after a mistake: $(cat built.txt) $(runs)"
+    # One that was stopped from without is not waited for.
+    for f in build/*_built/*/; do rm -f "$f/ready"; done; sleep 1
+    for f in build/*_built/*/; do echo 1 > "$f/ready"; rm -f "$f/over"; done
+    put 's|mended {|alone {|' a.or 'alone {'
+    builds && runs | grep -q '^alone ' || wrong "build when the one that stayed is gone: $(cat built.txt) $(runs)"
+else
+    echo "  SKIP build: too little memory is free here for a compiler to stay"
+fi
+for f in build/*_built/*/; do rm -f "$f/ready"; done
 cd ..
 
 put 's|type Place: x: number|type Place: z: number, x: number|' a.or "z: number"; ask

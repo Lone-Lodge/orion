@@ -1987,6 +1987,12 @@ long long __orion_monotonic_ms(void) {
     return (long long)(c.QuadPart * 1000 / freq.QuadPart);
 }
 /* Resident memory in KB - the number Task Manager shows. */
+/* What programs may still take of the machine's memory. */
+long long host_free_kb(void) {
+    MEMORYSTATUSEX all;
+    all.dwLength = sizeof(all);
+    return GlobalMemoryStatusEx(&all) ? (long long)(all.ullAvailPhys / 1024u) : 0;
+}
 long long host_rss_kb(void) {
     orion_pmc pmc;
     pmc.cb = sizeof(pmc);
@@ -2014,6 +2020,9 @@ void __orion_sleep_ms(long long ms) {
 }
 #elif !defined(__wasm__)
 #include <time.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 long long __orion_time_now_ms(void) {
     struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
@@ -2021,6 +2030,23 @@ long long __orion_time_now_ms(void) {
 long long __orion_monotonic_ms(void) {
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+/* What programs may still take of the machine's memory, 0 when it is not known. */
+long long host_free_kb(void) {
+#ifdef __APPLE__
+    vm_statistics64_data_t all;
+    mach_msg_type_number_t n = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&all, &n) != KERN_SUCCESS) return 0;
+    return ((long long)all.free_count + all.inactive_count) * (sysconf(_SC_PAGESIZE) / 1024);
+#else
+    char line[128];
+    long long kb = 0;
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) if (sscanf(line, "MemAvailable: %lld", &kb) == 1) break;
+    fclose(f);
+    return kb;
+#endif
 }
 /* POSIX twin of host_rss_kb - 0 on macOS, which has no /proc. */
 long long host_rss_kb(void) {
