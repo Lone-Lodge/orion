@@ -115,6 +115,7 @@ define main():
   `use_effort` changes it while the game goes on. What is switched off is neither made nor given room on the card.
 - **How much there is of a thing goes by the level.** `quality("crowd", low: 0.3, medium: 0.6, epic: 1.5)` is 1 at "high", and the menu of
   `engine` has a row for each name that has been asked for. `set_quality` chooses the level, and another for a name alone.
+  What is made once and kept is told with `follows_quality` when its level changes: so the materials get coarser in the same picture.
 - **`use_edges` says how steps are taken off the edges**: "off", "fxaa", "msaa" or "taa". Left alone it is "taa" on a computer and "msaa" on a telephone.
 - **On an HDR screen sun, fire and lamps are stronger than white**, up to three times, and the rest is as on any other.
   It is `dazzles` in the effort: on in `full`, and it costs nothing where the screen cannot. In a page only, so far.
@@ -203,7 +204,7 @@ A corner function of your own gets the corners packed, 16 bytes each: `corners: 
 
 | | |
 |---|---|
-| for a program | `new_render` `simple` `middle` `full` `by_device` `effort_named` `use_effort` `quality` `Quality` `qualities_asked` `quality_level` `quality_names` `set_quality` `use_edges` `drawn_as` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `near_and_far` `in_steps` `leafy` `steadied` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
+| for a program | `new_render` `simple` `middle` `full` `by_device` `effort_named` `use_effort` `quality` `Quality` `qualities_asked` `quality_level` `quality_names` `set_quality` `follows_quality` `no_longer_follows` `use_edges` `drawn_as` `draw_scene` `view` `model` `fine_model` `copy` `copies` `ball_round` `coarser` `near_and_far` `in_steps` `leafy` `steadied` `only_shadow` `seen_bent` `bent_away` `matte` `grass` |
 | eye and light | `eye_at` `eye_round` `look_through` and `eye_in_use` for a tool that sees with an eye of its own, `sharpen_at` for what is sharp in it, `at_hour`, `hour_seen` for its hour, `way_to` `day` `stands_still` |
 | a world whose middle moves | `move_picture` |
 | the picture as a whole | `picture_of` for one by itself beside the game's, `tone_with` for the colours of a tool's own, `picture_drawn` to paint with what was just drawn, `new_pupil` `see_anew` `new_mood` `mood_at` `mix_moods` |
