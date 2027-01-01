@@ -2151,6 +2151,11 @@ static const char *told_said(int told) {
     return said[told];
 }
 
+/* What the heap knows a value to be. */
+static int told_of(const heap_head *cell) {
+    return cell->kind == KIND_TEXT ? TOLD_TEXT : cell->kind == KIND_LIST ? TOLD_LIST : cell->kind == KIND_TABLE ? TOLD_TABLE : TOLD_OTHER;
+}
+
 /* Is entry `at` something else than `want`? Then `*is` is what it is. A 0 is read as nothing of any kind:
  * a null out of a file, and what was left out. */
 __attribute__((noinline)) static int table_told_other(const long long *table, long long at, int want, int *is) {
@@ -2160,7 +2165,7 @@ __attribute__((noinline)) static int table_told_other(const long long *table, lo
     if (!word || !want) return 0;
     /* What lies there knows better than the one who put it there. */
     if (cell) {
-        int seen = cell->kind == KIND_TEXT ? TOLD_TEXT : cell->kind == KIND_LIST ? TOLD_LIST : cell->kind == KIND_TABLE ? TOLD_TABLE : TOLD_OTHER;
+        int seen = told_of(cell);
         if (seen != TOLD_LIST || told < TOLD_WHOLES) told = seen;
     }
     *is = told;
