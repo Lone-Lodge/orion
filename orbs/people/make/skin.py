@@ -1,4 +1,4 @@
-# Makes orbs/people/skin.png and pores.png, the pictures of skin, laid out as the flat form of ICT-FaceKit.
+# Makes orbs/people/skin.png and make/pores.png, which make/tone.py reads: the pictures of skin, laid out as the flat form of ICT-FaceKit.
 # Run it again only to change what is taken from there.
 #
 #   pip install numpy scipy pillow
@@ -144,4 +144,4 @@ high -= gaussian_filter(high, 9)
 high = np.tanh(high / (np.percentile(abs(high), 90) * 3))
 for p in mirrored(brow):
     high *= 1 - 0.8 * np.clip(gaussian_filter(inside(p, PORES), 12), 0, 1)
-Image.fromarray(np.clip(128 + high * 127, 0, 255).astype(np.uint8)).save(os.path.join(here, 'pores.png'), optimize=True)
+Image.fromarray(np.clip(128 + high * 127, 0, 255).astype(np.uint8)).save(os.path.join(here, 'make', 'pores.png'), optimize=True)
