@@ -1192,7 +1192,7 @@ define is_pressed_at_all(s: Screen) -> truth: any(s.events, (e: Event) -> truth:
 define end_first given wish (edit m: Machine<wish>):
     if m.opening.is_new and m.path is not "" and m.now.opening is not none:
         m.mine = changed_by(m.mine, opening_seen, a_text_of("yes"))
-        _ = save_game(m.path, m.mine)
+        keep_settings(m.path, m.mine)
     m.opening.is_new = false
     show_page(edit m, if opening_said(m.now).waits is some(true) then title_page else front_page)
 
@@ -1204,7 +1204,7 @@ define hear_first given wish (edit m: Machine<wish>, did: Did<MenuWish>, i: numb
     row = setting_after(m.rows[i], Did{what: as_usual, name: did.name, value: did.value, on: did.on, pick: did.pick, written: did.written, carried: [], place: did.place})
     m.mine = changed_by(m.mine, row.name, row.held)
     put_to_use(edit m, made, actions)
-    _ = save_game(m.path, m.mine)
+    keep_settings(m.path, m.mine)
 
 # Only what `asks` names, in its order.
 define first_rows(says: MenuWords, s: Settings) -> list of Setting:
@@ -1364,7 +1364,16 @@ define keep_in_slot given game, parts, art, wish (edit m: Machine<wish>, e: Engi
     _ = save_soon("{shelf_of(m.slot)}/last", LastPlayed{name: m.slot})
     m.since = 0
 
-# What is saved is written after the picture is shown, so one that did not come to the disk is told of the next time.
+# What somebody chose in the menu is lost the next time if it is not kept, and the log says why.
+define keep_settings(path: text, mine: Settings):
+    choose save_game(path, mine):
+        ok(_yes) then _ = 0
+        error(why) then log_warn(why)
+
+# What is saved is written after the picture is shown, so the disk is asked about it in the pictures that follow.
+define ask_if_kept given wish (edit m: Machine<wish>):
+    if m.slot is not "" and not m.is_kept_badly and not is_ok(saved_soon(m.slot)): note_kept(edit m, saved_soon(m.slot))
+
 define note_kept given wish (edit m: Machine<wish>, how: result truth):
     choose how:
         ok(_yes) then m.is_kept_badly = false
@@ -2039,7 +2048,7 @@ define page_view given wish (title_of: text, says: MenuWords, m: Machine<wish>, 
             # Only while the game is worked on: whoever plays it has no editor.
             if is_worked_on: all = append(all, entry(says.editor, to_editor, is_small: true))
             # A page is left as any other. What is not kept is not lost by a slip of the hand.
-            if not in_page(): all = append(all, entry(says.quit, quit_now, is_small: true, held: if m.slot is "" then 0.8 else 0))
+            if not in_page(): all = append(all, entry(says.quit, quit_now, is_small: true, held: if m.slot is "" or m.is_kept_badly then 0.8 else 0))
             as_page(title_of, if m.is_kept_badly then in_words(says, "The game could not be saved. The disk may be full.") else stopped_words(says, m.fell), all, go_on, [])
         new_page then as_page(says.begins, if m.slot is "" then "" else says.saved, (loop i, name in begins: collect entry(name, begin_one(i))) + back, to_page(front_page), [])
         open_page then as_page(says.opens, "", (loop i, name in m.kept: collect entry(name_shown(name), open_one(i))) + back, to_page(front_page), [])
@@ -2124,7 +2133,7 @@ define settle_choice given game, parts, art, wish (edit m: Machine<wish>, was_mi
         (wide, high) = size_said(m.now, window_scale())
         window_resizes(wide, high)
     # What is only tried is not kept, so that a game begun anew has what was there before.
-    if m.tries is 0: _ = save_game(path, m.mine)
+    if m.tries is 0: keep_settings(path, m.mine)
 
 # As it was before what was tried.
 define give_back given wish (edit m: Machine<wish>, made: Settings, actions: list of Action):
@@ -2254,7 +2263,7 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
     actions = all_actions(e.actions, e.modes)
     # While a setting waits for its key, what is pressed is that and nothing else.
     waits = m.hears is not "" and m.open and m.page is settings_page
-    if waits and hear_key(edit m, was.left, says, e.settings, actions): _ = save_game(path, m.mine)
+    if waits and hear_key(edit m, was.left, says, e.settings, actions): keep_settings(path, m.mine)
     heard = if waits then Screen{..was.left, events: [], down: []} else was.left
     if m.open and m.page is settings_page:
         m.rows = all_settings(says, with_waiting(m.now, m.waits), brings(g) + key_settings(says, m.steering, m.hears, m.traded))
@@ -2358,7 +2367,7 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
             asked_enough then end_first(edit m)
             keep_tried then:
                 m.tries = 0
-                _ = save_game(path, m.mine)
+                keep_settings(path, m.mine)
             drop_tried then give_back(edit m, e.settings, actions)
     leave_title(edit m, was.left)
     if m.tries > 0:
@@ -2408,6 +2417,7 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
         if event.what is "blur" or event.what is "focus": m.is_away = event.what is "blur"
         # Whoever goes elsewhere may not come back, and whoever closes the window does not.
         if event.what is "blur" or event.what is "close": keep_now = true
+    ask_if_kept(edit m)
     # Nobody has played yet while the first menu is there.
     # Another scene that is tried in the editor is not the game that somebody plays.
     if e.keeps is not "" and not in_another_scene() and not m.is_front and (keep_now or m.since > 20 or m.since > 0.7 and has_new(e, edit m, g)): keep_in_slot(edit m, e, g)
@@ -5149,6 +5159,28 @@ define test_a_game_says_what_of_it_is_kept():
     keep_in_slot(edit m, e, 90)
     require first_game(e, []) is 1 and has_saved_game("{keeps} (not opened)")
     loop name in saved_games("OrionKeepingTest"): remove_saved_game(name)
+
+define test_a_game_that_did_not_come_to_the_disk_is_told_of():
+    blocked = "{saves_folder()}/OrionBlockedTest"
+    _ = remove_tree(blocked)
+    _ = write_file(blocked, "x")
+    scene: Scene<truth> = Scene{things: []}
+    e: Engine<number, truth, truth, EngineTestWish> = Engine{title: "", settings: no_settings(), scene: scene, file: "", actions: [], keeps: "OrionBlockedTest/first", theme: tool_theme(), says: english(), fresh: () -> number: 1, stand: (g: number, _s: Scene<truth>) -> number: g, prepare: (_s: Screen) -> truth: true, systems: []}
+    edit m = new_machine(e, no_settings(), orion_loading())
+    m.slot = e.keeps
+    keep_in_slot(edit m, e, 50)
+    # Waits for the disk, as some pictures would.
+    _ = has_saved_game("OrionBesideTest/none")
+    ask_if_kept(edit m)
+    require m.is_kept_badly
+    _ = delete_file(blocked)
+    keep_in_slot(edit m, e, 51)
+    _ = has_saved_game("OrionBesideTest/none")
+    keep_in_slot(edit m, e, 52)
+    ask_if_kept(edit m)
+    require not m.is_kept_badly
+    _ = has_saved_game("OrionBesideTest/none")
+    _ = remove_tree(blocked)
 
 define test_whoever_plays_hears_that_nothing_is_kept():
     scene: Scene<truth> = Scene{things: []}

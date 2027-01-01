@@ -679,6 +679,37 @@ const char *sha256_hex(const char *msg) {
     return orion_text_from_c(out);
 }
 
+/* A name of 32 letters for what is in a text, many times quicker to make than sha256_hex: two sums of 64 bits that
+ * are stirred together (MurmurHash3 x64_128, which is anybody's). For what is kept on this machine, not for
+ * what somebody may want to forge. */
+static unsigned long long stirred(unsigned long long x) {
+    x ^= x >> 33; x *= 0xff51afd7ed558ccdull;
+    x ^= x >> 33; x *= 0xc4ceb9fe1a85ec53ull;
+    return x ^ (x >> 33);
+}
+#define TURNED(x, r) (((x) << (r)) | ((x) >> (64 - (r))))
+const char *quick_hash(const char *msg) {
+    const unsigned long long A = 0x87c37b91114253d5ull, B = 0x4cf5ad432745937full;
+    unsigned long long a = 0, b = 0, two[2];
+    size_t len = (size_t)orion_tlen_c(msg);
+    for (size_t at = 0; at < len; at += 16) {
+        int is_whole = len - at >= 16;
+        if (!is_whole) two[0] = two[1] = 0;
+        memcpy(two, msg + at, is_whole ? 16 : len - at);
+        a ^= TURNED(two[0] * A, 31) * B;
+        if (is_whole) { a = TURNED(a, 27) + b; a = a * 5 + 0x52dce729; }
+        b ^= TURNED(two[1] * B, 33) * A;
+        if (is_whole) { b = TURNED(b, 31) + a; b = b * 5 + 0x38495ab5; }
+    }
+    a ^= len; b ^= len;
+    a += b; b += a;
+    a = stirred(a); b = stirred(b);
+    a += b; b += a;
+    char out[33];
+    snprintf(out, sizeof out, "%016llx%016llx", a, b);
+    return orion_text_from_c(out);
+}
+
 /* Every knob on the window whose TITLE contains `needle`: keep it above every
  * other window, how solid it is, whether a frame is drawn around it, where it
  * sits, and the three buttons a frameless window has to answer for itself.
