@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 work=$(mktemp -d)
 cd "$work" || exit 1
 cat > ball.or << 'END'
-use bridge
+use live_link
 type Parts: at: maybe f32
 type Ball: y: f32, up: f32
 type Game: guard: Guard<Ball>

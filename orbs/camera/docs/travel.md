@@ -43,7 +43,7 @@ game stands still. Whatever else goes in the scene has a line of its own below, 
 | the tool | `travel_tool` `TravelGround` `Traveller`, `travel_seen` for the way in the picture |
 | the time | `travel_clock` `TravelClock` `travel_told` |
 
-In the plane a game with [`flat`](../../flat/docs/flat.md) has all of this by itself. The way goes through the middle of the picture, the last number of each `at` is 0,
+In the plane a game with [`2d`](../../2d/docs/2d.md) has all of this by itself. The way goes through the middle of the picture, the last number of each `at` is 0,
 and nothing is turned until one asks for `ahead`, which turns its right side to where it goes.
 
 ## Watch out for

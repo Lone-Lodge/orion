@@ -46,7 +46,7 @@ above="$(awk '
     { sub(/\r$/, "") }
     FILENAME ~ /Orb.toml$/ { if (/^layer = /) layer[orb] = $3; next }
     /^with (engine|no main)/ { engine = 1; next }
-    /^(public )?use [a-z]/ {
+    /^(public )?use [a-z0-9]/ {
         used = $1 == "public" ? $3 : $2; sub(/[^a-z0-9_].*/, "", used)
         most = engine && layer[orb] < 4 ? 4 : layer[orb]
         if (used in layer && layer[used] > most) print orb, used

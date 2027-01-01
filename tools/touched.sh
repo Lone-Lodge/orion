@@ -4,7 +4,7 @@
 #   bash tools/touched.sh        # one line for each: file, orb, compiler, reached
 #
 #   file tools/orbit.or          it was changed (also what is not committed yet)
-#   orb flat                     an orb or kit whose files were changed
+#   orb 2d                       an orb or kit whose files were changed
 #   compiler                     the compiler or its runtime was, or an orb every program has
 #   base                         or something that has no part in drawing or playing, so that
 #                                the language, the tools or any program may lean on it

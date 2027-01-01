@@ -17,7 +17,7 @@ goes round trees by itself, leaps trunks and fences when it is in haste, and fol
 **Beside the town lies another**, of logs on high walls along a river, still in its winter: ride round the lake from the gate.
 
 **X gets off the horse and on again**, from either side, standing or in a run: who gets off in a trot runs on. Far from it X whistles, and it comes. On foot one is the warden, with a sword and five spells. How he fights is [`warden.style`](warden.style), read by
-[`swordplay`](../../orbs/gameplay), and what his spells look like is `warden.effects`. Ward is a shield of fire (`firewall.or`): it burns low, and flares up where it is struck.
+[`swordplay`](../../orbs/combat), and what his spells look like is `warden.effects`. Ward is a shield of fire (`firewall.or`): it burns low, and flares up where it is struck.
 
 **One fights from the saddle too**, with the same keys: a blow goes to the side somebody is on, stays lifted until the horse has come up to them, and does the more the
 faster it goes. Who stands before a gallop is ridden down. The horse is frightened by blows and rears in the end, and who is struck hard, or while it rears, is

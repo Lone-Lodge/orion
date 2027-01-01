@@ -2,7 +2,7 @@
 # Every `define test_` and every `example` in every orb and kit holds.
 #
 #   bash tools/orb_test.sh
-#   ONLY="flat ui" bash tools/orb_test.sh    # these orbs
+#   ONLY="2d ui" bash tools/orb_test.sh    # these orbs
 #   SLICE=2/3 bash tools/orb_test.sh         # the second third of them
 #
 # `orbit test` does it for the orbs that a project owns, so each has a project of its own for a while, all at once.
