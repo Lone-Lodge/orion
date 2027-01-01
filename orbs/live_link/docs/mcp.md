@@ -24,6 +24,7 @@ The Claude app and others that have a file of settings:
 | `picture` | what it shows, also from above, from the side, or at a thing |
 | `watch` | films it for some seconds, and says what leaps, jerks and stands still: [`film`](../../images/docs/film.md) |
 | `change` `add` `remove` `undo` | the scene's file, and so the game |
+| `files` `read` `write` | the texts beside the scene: what is on the screen, quests, talks, goods, minds and rules, and how each sort is written |
 | `time` | stop, go on, some steps forward or back |
 | `dials` | what can be turned |
 | `ask` | all the rest of what [`orbit ask`](live_link.md) knows, and what the game itself answers |

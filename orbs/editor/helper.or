@@ -18,15 +18,15 @@ type HelperStage: rests, waits, works
 type WishDone: wish: text, says: text
 
 # `before` is the scene's text when the wish was made, and `after` what it was when all was done, if that is one change to
-# undo. `begun` are the commands that wait for an answer, in the order they came: the bridge knows them by their number here.
-type HelperNow: line: OpenLine, has_asked: truth, stage: HelperStage, written: text, wish: text, says: text, why: text, did: list of text, begun: list of HelperCommand, before: text, after: text, past: list of WishDone, chosen: text
+# undo. `since` is when that was. `begun` are the commands that wait for an answer, in the order they came: the bridge knows them by their number here.
+type HelperNow: line: OpenLine, has_asked: truth, stage: HelperStage, written: text, wish: text, says: text, why: text, did: list of text, begun: list of HelperCommand, before: text, after: text, past: list of WishDone, chosen: text, since: number = 0
 
 type HelperCommand: id: text, text: text
 
 nothing_wished = HelperNow{line: no_line(), has_asked: false, stage: rests, written: "", wish: "", says: "", why: "", did: [], begun: [], before: "", after: "", past: [], chosen: ""}
 
 # What it may say to the bridge. Not what is agreed to or thrown away for good, or how time goes: that is for the one who wishes.
-may_say = ["things", "see", "change", "add", "remove", "undo", "state", "dials", "dial"]
+may_say = ["things", "see", "change", "add", "remove", "undo", "state", "dials", "dial", "files", "read", "write"]
 
 # So much of the scene is sent with a wish. The rest it can ask for.
 most_scene = 12000
@@ -39,9 +39,18 @@ define helper_now() -> HelperNow:
     now: HelperNow = slot_get("helper:now")
     now
 
+# The wish goes along to the next version of the program: what is asked for may be code. In a page Claude is on a line that does not.
+define helper_left() -> text: if helper_now() is nothing_wished or outside_in_page() then "" else pack(HelperNow{..helper_now(), line: no_line()})
+
+define helper_again(left: text):
+    if left is "": return
+    choose left as result HelperNow:
+        ok(was) then slot_set("helper:now", was)
+        error(_another_helper) then _ = 0
+
 # --- What it is told ---
 
-how_it_goes = "You build in a running game together with the person who plays it. The game's scene is a text, and you change it with commands through the tool `run`; the person watches each thing appear. Do what is wished for with taste, as someone who makes a small beautiful place by hand: look at what stands there first, keep to its ground, scale and colours, and place things so that they make sense together. Work in small steps, one thing for each command, the largest first. If a command is refused, read why and mend it. When you are done, say in one or two short sentences what you did, in the language of the wish, in plain text. If the wish is a question, only answer it.\n\nCOMMANDS\nthings [path]\nsee <path>\nchange <path> <field> <value>, as in `change house.lamp light.reach 9`, where <value> is written as in the scene\nadd <path or .> <lines>, as in `add . thing stone:` and then its fields on lines of their own, four spaces in\nremove <path>\nundo\ndials, dial <name> <value>\n\nUp is y, one unit is a metre, and `at` is from the thing it stands under. Do not change what the wish does not ask about."
+how_it_goes = "You build in a running game together with the person who plays it. The game's scene is a text, and you change it with commands through the tool `run`; the person watches each thing appear. Do what is wished for with taste, as someone who makes a small beautiful place by hand: look at what stands there first, keep to its ground, scale and colours, and place things so that they make sense together. Work in small steps, one thing for each command, the largest first. If a command is refused, read why and mend it. When you are done, say in one or two short sentences what you did, in the language of the wish, in plain text. If the wish is a question, only answer it.\n\nCOMMANDS\nthings [path]\nsee <path>\nchange <path> <field> <value>, as in `change house.lamp light.reach 9`, where <value> is written as in the scene\nadd <path or .> <lines>, as in `add . thing stone:` and then its fields on lines of their own, four spaces in\nremove <path>\nundo\ndials, dial <name> <value>\n\nThe game has other files of text than the scene: what is on the screen, and its quests, talks, goods, minds and rules, as far as it uses them. What figures say, what there is to do and what stands on the screen goes there.\nfiles, which there are and how each sort is written: ask it before you write one\nread <file>\nwrite <file> <lines>, all that is to stand in the file, or a new file. Nothing is written that the game cannot read, and a file in `ui` may take some seconds\n\nUp is y, one unit is a metre, and `at` is from the thing it stands under. Do not change what the wish does not ask about."
 
 define told_all(now: HelperNow, scene: text, about: text) -> text:
     short = if length(scene) > most_scene then "{part(scene, 0, most_scene)}\n(there is more: ask with `things` and `see`)" else scene
@@ -120,7 +129,7 @@ define helper_is_over given game, parts (edit now: HelperNow, edit live: Bridge<
     now.stage = rests
     now.says = says
     now.why = why
-    now.after = if as_one_change(edit live, now.before, now.wish) then bridge_text(live) else ""
+    now.after = if as_one_change(edit live, now.before, now.wish, now.since) then bridge_text(live) else ""
     if says is not "": now.past = part(append(now.past, WishDone{wish: now.wish, says: says}), max(0, length(now.past) + 1 - most_past), length(now.past) + 1)
 
 define cut_at(all: text, sign: text) -> list of text:
@@ -139,6 +148,7 @@ define step_told(command: text) -> text:
         "change" then if length(all) > 2 then "{all[1]}: {all[2]}" else ""
         "add" then "+ {replace(replace(all[length(all) - 1], ":", ""), "\"", "")}"
         "remove" then "- {all[1]}"
+        "write" then all[1]
         "undo" then "undone"
         "dial" then part(command, 5, length(command))
         _ then ""
@@ -218,7 +228,7 @@ define wished given game, parts (w: Worked<game, parts>) -> Worked<game, parts>:
     now = helper_now()
     wish = trim(now.written)
     if wish is "" or now.stage is not rests: return w
-    slot_set("helper:now", HelperNow{..now, stage: waits, written: "", wish: wish, says: "", why: "", did: [], begun: [], before: bridge_text(w.live), after: "", chosen: join(all_chosen(w.desk.inside), "`, `")})
+    slot_set("helper:now", HelperNow{..now, stage: waits, written: "", wish: wish, says: "", why: "", did: [], begun: [], before: bridge_text(w.live), after: "", since: to_whole(monotonic_ms()), chosen: join(all_chosen(w.desk.inside), "`, `")})
     w
 
 define helper_shown(now: HelperNow, scene: text, chosen: text, wide: f32) -> list of Part<HelperWish>:
@@ -290,6 +300,18 @@ define test_a_wish_is_carried_out():
     helper_test_turn(edit w)
     require bridge_text(w.live) is was and helper_now().did is []
 
+define test_a_wish_goes_along_to_the_next_version():
+    edit w = helper_test_begun()
+    require w.live.is_on
+    w = helper_did(w, helper_test_did(HelperWish.writes, "a quest"))
+    w = helper_did(w, helper_test_did(sends))
+    left = helper_left()
+    slot_set("helper:now", nothing_wished)
+    helper_again(left)
+    require helper_now().wish is "a quest" and helper_now().stage is waits
+    helper_again("")
+    require helper_now().wish is "a quest"
+
 define test_it_may_not_do_everything():
     edit w = helper_test_begun()
     require w.live.is_on
@@ -309,7 +331,7 @@ define test_nothing_is_done_after_stop():
 
 define test_what_comes_is_cut_and_told_in_plain_words():
     require cut_at("run 3 see house", " ") is ["run", "3 see house"] and cut_at("stop", " ") is ["stop", ""]
-    require step_told("change house at (1, 0, 2)") is "house: at" and step_told("see house") is ""
+    require step_told("change house at (1, 0, 2)") is "house: at" and step_told("see house") is "" and step_told("read a.quests") is "" and step_told("write a.quests quest a:\n    says = 1") is "a.quests"
     require step_told("add . thing barn:\n    at = 4") is "+ barn"
     require helper_in_words("not_granted") is "You did not let this page ask Claude"
 

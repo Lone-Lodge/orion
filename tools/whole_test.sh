@@ -22,7 +22,11 @@ try() {
     # All that the ring of the editor can bring into a game, in one game, so that no two of them are in each other's way.
     if [ "$name" = given ]; then
         cp -R "$ROOT/templates/3d/." .
-        for starter in $("$ROOT/dist/orbit.exe" __give start.or | tr -d '\r'); do "$ROOT/dist/orbit.exe" __give start.or "$starter" || return 1; done
+        # Asked anew each time: one may bring what another has, as a quest brings somebody to talk to.
+        local last="" starter; while starter="$("$ROOT/dist/orbit.exe" __give start.or | tr -d '\r' | head -1)"; [ -n "$starter" ]; do
+            [ "$starter" != "$last" ] || { echo "  given: $starter is offered though it was given"; return 1; }
+            last="$starter"; "$ROOT/dist/orbit.exe" __give start.or "$starter" || return 1
+        done
         cat more.scene >> scenes/start.scene
     fi
     # A template is called `start`, and what is asked of it is not in the game that people get.
