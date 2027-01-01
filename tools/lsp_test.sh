@@ -29,15 +29,15 @@ rm -rf "$TMP"; mkdir -p "$TMP"
 DOC="$TMP/sample.or"
 # A file with ONE deliberate error on line 6: `oops` is not defined.
 cat > "$DOC" <<'ORION'
-type Point: x: int, y: int
+type Point: x: number, y: number
 
-define area(p: Point) -> int:
+define area(p: Point) -> number:
     p.x * p.y
 
-define broken() -> int:
+define broken() -> number:
     oops
 
-define main() -> int:
+define main() -> number:
     area(Point{x: 2, y: 3})
 ORION
 # The URI must carry the path the OS understands, not the shell's view of it: an
@@ -145,7 +145,7 @@ REQ_FILE="$TMP/requests"
     # Formatting: a second doc with a tab, trailing spaces and a double blank
     # line - the format key must answer one whole-document edit that fixes all
     # three. The clean doc above must answer no edits.
-    msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file:///fmt-sample.or\",\"text\":\"define main() -> int:\\n\\tx = 1  \\n\\n\\n    x\\n\"}}}"
+    msg "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{\"textDocument\":{\"uri\":\"file:///fmt-sample.or\",\"text\":\"define main() -> number:\\n\\tx = 1  \\n\\n\\n    x\\n\"}}}"
     msg "{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"textDocument/formatting\",\"params\":{\"textDocument\":{\"uri\":\"file:///fmt-sample.or\"}}}"
     msg "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"textDocument/formatting\",\"params\":{\"textDocument\":{\"uri\":\"$URI\"}}}"
     # An answer that holds more bytes than characters.
@@ -267,7 +267,7 @@ told "a file in a folder not there yet"   '`not_there` is not declared here' 0
 check "outline: the type"               '"name":"Point","kind":23'
 check "outline: a function"             '"name":"area","kind":12'
 check "go-to-definition answers"        '"id":3,"result":{"uri"'
-check "hover shows the declaration"     'define area(p: Point) -> int:'
+check "hover shows the declaration"     'define area(p: Point) -> number:'
 check "shutdown answered"               '"id":5,"result":null'
 # Completion is declaration-based: names from this file, from the orbs, and the
 # keywords. It does NOT claim to know which would type-check at the cursor.
@@ -280,7 +280,7 @@ check "completion: a keyword"           '"label":"loop","kind":14'
 check "after a dot: the type's field"   '"label":"x","kind":5,"detail":"field: int"'
 check "after a dot: a fn taking it"     '"label":"area","kind":2,"detail":"Point.area() -> int"'
 check "format key announced"            '"documentFormattingProvider":true'
-check "formatting fixes the dirty doc"  '"newText":"define main() -> int:\n    x = 1\n\n    x\n"'
+check "formatting fixes the dirty doc"  '"newText":"define main() -> number:\n    x = 1\n\n    x\n"'
 check "a text id comes back as one"     '"id":"ten","result":[]'
 check "formatting no-ops the clean doc" '"id":9,"result":[]'
 

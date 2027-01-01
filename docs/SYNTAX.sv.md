@@ -155,17 +155,21 @@ Dictionary-passing syns i koden, ingen dold resolution.
 
 ## En stavning per sak
 
-Där två stavningar fanns är den vänstra den enda som skrivs. Parsern gör samma nod av båda,
-så migrationen var ren omstavning - identisk IR.
+Den vänstra är den enda som finns. Den högra vägras, och felet säger vad man skriver i stället.
 
 | skrivs | inte |
 |---|---|
 | `is` / `is not` | `==` / `!=` |
 | `xs[i]` | `at(xs, i)` |
-| `0 until n` | `0..<n` |
+| `0 until n` / `1 to n` | `0..<n` / `1..=n` |
 | `loop` | `for` |
 | `edit` | `mut` |
 | `define` | `fn` |
+| `function(number) -> text` (typen) / `(n): n + 1` | `fn(number)` / `function(n): n + 1` |
+| `SPEED = 3` | `const SPEED = 3` |
+| `table of T` / `list of T` | `table<T>` / `list<T>` |
+| `type Door: open, shut` | `type Door: open \| shut` |
+| `arguments` | `arguments()` |
 | `public` | `pub` |
 | `choose` … `then` | `match` … `->` |
 | `some` / `none` / `ok` / `error` | `Some` / `None` / `Ok` / `Err` |
@@ -185,7 +189,7 @@ så migrationen var ren omstavning - identisk IR.
 - Returtyp inferreras för privata, valfri på publika som kontrakt.
 - Named arguments och default-värden: `spawn(at: origin, health: 50)`, `health = 100`.
   Utan utskriven typ är parametern vad dess värde är: `loud = 1.0` tar tal med decimaler, `who = ""` text.
-- Anonym funktion utan keyword: `(n): n + k`. `each(xs, (n): n * 2)`. Behöver den flera rader står de
+- Anonym funktion utan ord framför: `(n): n + k`. `each(xs, (n): n * 2)`. Behöver den flera rader står de
   indragna under `(n):`, och parentesen stängs på den sista raden eller på raden efter.
 - `x.f()` betyder `f(x)`.
 - `uses` säger vad en publik funktion rör: `public define save(w: world) uses files:`.
@@ -219,7 +223,8 @@ bump(edit hits)                         # hits är nu [1, 7]
   ändrade kvar i `p`. Så också `xs = append(xs, f(edit xs))`, `xs[0] = f(edit xs)` och `n += f(edit n)`.
 - `n = f(edit n)` går inte, för svaret skriver över ändringen, och inte `g(n, f(edit n))`, där
   det inte syns vilket `n` som menas. Ta svaret i ett eget namn först.
-- En funktion med `edit` kan inte lämnas vidare som värde, och `defer` kan inte ta `edit`.
+- En funktion med `edit` är ett värde som andra, `system: function(edit World)`, och anropas `system(edit w)`.
+  `defer` kan inte ta `edit`.
 
 Argument till ett anrop räknas från vänster till höger. Hela argumenten räknas ut innan
 funktionen körs:
@@ -231,7 +236,7 @@ define say(word: text) -> text:
 
 define pair(first: text, second: text) -> text: "{first}{second}"
 
-pair(say("först"), say("sedan"))  # skriver först, sedan, och svarar "förstsedan"
+print_line(pair(say("först"), say("sedan")))  # skriver först, sedan och förstsedan
 ```
 
 Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
@@ -474,7 +479,7 @@ type Lamp: at: Vec3, model: text, reach: f32
 
 lamp = embed "lamp.config" as Lamp                  # läses, prövas och packas när programmet byggs
 choose config_from("lamp.config") as result Lamp:   # läses när programmet kör
-    ok(lamp) then use(lamp)
+    ok(lamp) then hang(lamp)
     error(why) then print_line(why)                 # `lamp.config:3:8 - ...`
 ```
 

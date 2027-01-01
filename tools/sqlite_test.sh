@@ -47,12 +47,12 @@ define main() -> number:
     inserted = ok1 and ok2 and ok3 and ok4 and db_changes(db) is 1
 
     rows = db_rows(db, "SELECT name, points FROM scores ORDER BY points DESC")
-    top = columns(at(rows, 0))
-    order_ok = length(rows) is 3 and at(top, 0) is "mio" and at(top, 1) is "30"
+    top = columns(rows[0])
+    order_ok = length(rows) is 3 and top[0] is "mio" and top[1] is "30"
 
     kept = db_one(db, "SELECT count(*) FROM scores") is "3"
     injected = db_rows_with(db, "SELECT points FROM scores WHERE name = ?", [nasty])
-    bound_ok = length(injected) is 1 and at(injected, 0) is "7"
+    bound_ok = length(injected) is 1 and injected[0] is "7"
 
     upd = db_run_with(db, "UPDATE scores SET points = ? WHERE name = ?", ["50", "alva"])
     sum_ok = db_one(db, "SELECT sum(points) FROM scores") is "87"
@@ -62,7 +62,7 @@ define main() -> number:
     err_ok = none_ok and not bad and contains(db_error(db), "saknas")
 
     closed = db_close(db) is 0
-    print_line("rows={length(rows)} top={at(top, 0)} err={db_error(db)}")
+    print_line("rows={length(rows)} top={top[0]} err={db_error(db)}")
     p1 = if inserted then 8 else 0
     p2 = if order_ok then 8 else 0
     p3 = if kept and bound_ok then 10 else 0
@@ -72,6 +72,6 @@ define main() -> number:
 EOF
 
 cd "$WORK"
-"$ORBIT" run src/main.or main; code=$?
+"$ORBIT" run src/main.or; code=$?
 [ "$code" = "42" ] || fail "expected 42, got $code"
 echo "  sqlite: create/insert/bind/query/count/update/error all hold (42)"

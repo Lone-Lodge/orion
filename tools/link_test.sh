@@ -30,6 +30,6 @@ define main() -> number:
 EOF
 
 cd "$WORK"
-"$ORBIT" run src/main.or main; code=$?
+"$ORBIT" run src/main.or; code=$?
 [ "$code" = "42" ] || fail "expected the vendored C to answer 42, got $code"
 echo "  link seam: a vendored C file links and answers (42)"

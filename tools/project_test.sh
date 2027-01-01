@@ -17,7 +17,7 @@ for dir in "$ROOT"/tests/*/; do
     name=$(basename "$dir")
     # suite is the smoke runner; tools/test.sh drives that one.
     [ "$name" = "suite" ] && continue
-    if ( cd "$dir" && "$ORBIT" run src/main.or main ); then
+    if ( cd "$dir" && "$ORBIT" run src/main.or ); then
         :
     else
         echo "  FAIL  $name"
