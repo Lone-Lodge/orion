@@ -28,7 +28,7 @@ thrown off. `warden_fights_mounted` in [`warden.or`](warden.or) has it, and the 
 | Left button | X | strike. Four follow on each other, and whoever asks for the next just as the one before is done strikes harder each time |
 | Left button, held | X held, Y | a heavy one, held back as long as the button is down; no guard stands against it |
 | Right button | LB | guard; raised just as a blow comes it turns it back, and the next strike is an answer |
-| Space | A | leap aside, or up where nobody is near; a strike on the way up out of it is a sharp one |
+| Space | A | roll the way one goes, a step aside where one stands still or keeps an eye on one (twice is a roll), or up where nobody is near; a strike on the way up out of it is a sharp one |
 | X | left | up on the horse, or whistle for it; a step of one's own, or X again, and he lets it be |
 | H | down | draw the sword, or put it away in the scabbard; it comes out by itself when somebody is near |
 | Q, held | LT | the ring of spells: rime, ember, thunder, tremor and ward. Time nearly stands, and letting go chooses |
@@ -43,7 +43,9 @@ The warden is a man in black plate with his helm shut. His harness is [Knight (F
 
 **Whom one meets.** Every foe lifts its arm and flares up a quarter of a second before the blow falls: turn it back then, or go aside. Robbers wait at two
 fires by the path and meet light blows with their own blade, a brute gives way for heavy ones only, and wolves go round one, leap, and run when half of
-them have fallen. In the glade two hosts stand before each other; the battle comes in three waves, the king with the last, and when he falls it is won.
+them have fallen. In a small glade off the path stand those who wear the skulls of beasts: one swings a whole tree and gives way for hardly anything, and three thin
+ones run round one and strike from the side. By the path farther up three travellers rest at a fire ([`resting.or`](resting.or)). In the glade two hosts stand before each other; the battle comes in three waves, the king with the last, and when he falls it is won.
+In another glade, on the other side of the path, hangs a giant of red threads: it falls when its three knots are cut.
 
 **What there is to do.** Runa stands by the stairs in the square, and her son has not come down from the bell in the wood. Talk to her with F: the journal, the
 corner and the map tell where to go. It is written in [`darkwood.quests`](darkwood.quests) and [`darkwood.talks`](darkwood.talks), and ends in two ways. What the warden can learn
