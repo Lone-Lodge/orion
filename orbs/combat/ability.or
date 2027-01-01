@@ -725,7 +725,16 @@ public define shots_flying(fx: AbilityEffects) -> list of AbilityShot:
     example length(shots_flying(new_effects())) is 0
     fx.shots
 
-# Shot number `i` hits something here and now, as a wall that only the game knows of.
+# Whether any ability of a book is a shot, so that somebody has to know what is firm.
+public define has_shots(book: Book) -> truth:
+    example has_shots(no_book()) is false
+    any(book.skills, (s: Skill) -> truth: s.flies > 0)
+
+# What is firm on a bit of the way a shot goes: how much of it is free, from 0 to 1, and who it is, or `none` for a wall.
+public type ShotStop: free: f32, who: maybe Id
+define nothing_stops(_from: Vec3, _to: Vec3) -> ShotStop: ShotStop{free: 1, who: none}
+
+# Shot number `i` hits something here and now. For walls there is `stops` in `run_effects`.
 # no example: needs a shot - proven by test_a_shot_flies_and_hits_who_is_in_the_way
 public define land_shot(edit fx: AbilityEffects, i: number, at: Vec3):
     fx.shots[i] = AbilityShot{..fx.shots[i], at: at, to: at, them: nobody}
@@ -1043,7 +1052,7 @@ define in_order(xs: list of u32) -> list of u32:
 
 # Time goes on by `dt` seconds for everybody. `at` is where they are.
 # no example: changes what it is given - proven by test_fire_burns_spreads_and_goes_out
-public define run_effects(edit fx: AbilityEffects, book: Book, world: World, at: Column<Vec3>, dt: f32):
+public define run_effects(edit fx: AbilityEffects, book: Book, world: World, at: Column<Vec3>, dt: f32, stops: function(Vec3, Vec3) -> ShotStop = nothing_stops):
     # Written for another book: `change_book` is the way from one to another.
     require length(fx.turns) is 0 or (fx.numbers is length(book.counts) and fx.skills is length(book.skills))
     fx.new_from = fx.seen
@@ -1054,7 +1063,7 @@ public define run_effects(edit fx: AbilityEffects, book: Book, world: World, at:
         if turn is not 0 and not exists(world, Id{slot: slot, turn: turn}): forget(edit fx, slot)
     grow(edit fx, book, dt)
     if length(fx.casting) > 0: cast_on(edit fx, book, world, at, dt)
-    fly(edit fx, book, world, at, edit grid, dt)
+    fly(edit fx, book, world, at, edit grid, dt, stops)
     age(edit fx, book, dt)
     # Those that came by themselves are all done, and so many more.
     most = length(fx.due) + most_set_off
@@ -1095,7 +1104,7 @@ define grow(edit fx: AbilityEffects, book: Book, dt: f32):
                     was = fx.amounts[i]
                     fx.amounts[i] = if c.grows > 0 then max(was, min(was + c.grows * dt, top_of(fx, book, slot, n))) else max(was + c.grows * dt, c.least)
 
-define fly(edit fx: AbilityEffects, book: Book, world: World, at: Column<Vec3>, edit grid: Grid, dt: f32):
+define fly(edit fx: AbilityEffects, book: Book, world: World, at: Column<Vec3>, edit grid: Grid, dt: f32, stops: function(Vec3, Vec3) -> ShotStop):
     shots = fx.shots
     fx.shots = []
     loop s in shots:
@@ -1108,9 +1117,19 @@ define fly(edit fx: AbilityEffects, book: Book, world: World, at: Column<Vec3>, 
         edit lands = far <= reach
         edit now = there
         if not lands: now = add(s.at, scale(to, reach / max(far, 0.0001)))
+        edit best: f32 = 2
+        # Whoever is shot at may be firm, as a barrel or a door, and is hit. Another that is firm is a wall.
+        firm = stops(s.at, now)
+        who = unwrap_or(firm.who, nobody)
+        if firm.free < 1 and who is not s.by:
+            best = firm.free
+            lands = true
+            if who is not s.them or s.them is nobody:
+                is_foe = taking_part(fx, world, who) and is_on_side(fx, s.by, who.slot as number, skill.side)
+                them = if is_foe and skill.wide > 0 then who else nobody
+                there = mix(s.at, now, best)
         if skill.wide > 0:
             # The first one it meets on this bit of the way.
-            edit best: f32 = 2
             loop id in around(edit grid, fx, world, at, scale(add(s.at, now), 0.5), skill.wide + distance(s.at, now) * 0.5):
                 if id is not s.by and is_on_side(fx, s.by, id.slot, skill.side):
                     p = spot_of(at, world, id, now)
@@ -1493,6 +1512,22 @@ define test_a_shot_flies_and_hits_who_is_in_the_way():
     land_shot(edit u.fx, 0, vec3(2, 0, 0))
     go(edit u, 0.1)
     require length(u.fx.shots) is 0 and near_to(health(u, 1), 50)
+
+define test_a_wall_stops_a_shot():
+    # How one at 6 is after a shot from 0 past what stands at 3.
+    after = (who: number) -> AbilityTest:
+        edit t = test_line([0, 6, 3])
+        it: maybe Id = if who < 0 then none else some(t.ids[who])
+        stops = (a: Vec3, b: Vec3) -> ShotStop: if a.x <= 3 and b.x > 3 then ShotStop{free: (3 - a.x) / (b.x - a.x), who: it} else ShotStop{free: 1, who: none}
+        t.at.items[t.ids[2].slot] = vec3(3, 0, 0.9)
+        _ = use_ability(edit t.fx, t.book, t.who, t.at, t.ids[0], "fireball", at_one(t.ids[1]))
+        loop _i in 0 until 12: run_effects(edit t.fx, t.book, t.who, t.at, 0.1, stops)
+        require length(t.fx.shots) is 0
+        t
+    require near_to(health(after(-1), 1), 50)
+    # What is firm is a foe itself, and is hit, and who shoots is not stopped by themselves.
+    require health(after(2), 2) < 50 and near_to(health(after(2), 1), 50)
+    require health(after(0), 1) < 50
 
 define test_states_meet():
     # Rain on three that stand together, and lightning in one: it goes from one to the next.

@@ -130,6 +130,18 @@ async function answers() {
   if (memory.buffer.byteLength > before + 1000000) throw new Error('kept every answer');
 }
 
+// A large game goes past 2 GB, and a place there comes to the page as a number below 0.
+async function highUp() {
+  const { orionHost } = require('../runtime/orion_host.js');
+  let said = '';
+  const host = orionHost((text) => { said += text; });
+  const memory = new WebAssembly.Memory({ initial: 33000 }), at = 2 ** 31 + 100;
+  host.start({ exports: { memory } });
+  Buffer.from(memory.buffer, at, 9).write('high up\0\0');
+  host.env.host_write(0, at | 0, 7);
+  if (said !== 'high up') throw new Error(`said ${said}`);
+}
+
 // A scene is built into a page, and a file that the page fetches comes on a later
 // call. One there is none of is told as missing.
 async function filesInPage() {
@@ -354,6 +366,7 @@ const PAGES = {
   'saved games in a page': savesInPage,
   'the bridge in a page': bridgeInPage,
   'a page\'s answers': answers,
+  'places past 2 GB': highUp,
   'too deep recursion': deep,
   'export names': async () => { await clash(); await alone(); },
 };
