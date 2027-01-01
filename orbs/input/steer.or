@@ -3,6 +3,7 @@
 #   new_steering  Steering  Action  action
 #   steered  Steer  wants
 #   thumb_parts, to draw what the fingers press, and thumb_spot, where a button is
+#   HandWay, for how whoever plays wants the mouse and the sticks
 #   Rest  tell_rests, for the time an action has left before it can be done again, on its round button
 #   key_for  give_key  keys_chosen  shares_key, to let the player choose
 #   Mode  mode  Mouse  all_actions  go_to_mode  press_anew, for what is done on foot, in a car, when building
@@ -43,6 +44,12 @@ public type Mode: name: text, mouse: Mouse, actions: list of Action
 #   calls_off   the finger is on the cross, and nothing is done if it is let go of there
 public type Steer: go: Vec2, look: Vec2, fast: truth, down: list of text, pulls: text = "", pull: Vec2 = vec2(0, 0), calls_off: truth = false
 
+# How the hand wants it, beside how fast all of it is. `up` and `stick_up` are how much a turn up or down is of one aside, `side_is_turned`
+# has left for right, `rests` is how far a stick is pushed before it does anything, `is_even` lets half a push turn half as fast, without
+# the slow beginning for aiming, `swapped` goes with the right stick and looks with the left, and `aiming` is how fast the view turns
+# while the action "aim" is done.
+public type HandWay: up: f32 = 1, stick_up: f32 = 1, side_is_turned: truth = false, rests: f32 = 0, is_even: truth = false, swapped: truth = false, aiming: f32 = 1
+
 # A finger that is down: `does` is the stick, the view, or the number of an action from 0.
 type Finger: key: text, does: number, from: Vec2, at: Vec2
 
@@ -51,6 +58,7 @@ type Finger: key: text, does: number, from: Vec2, at: Vec2
 #   mouse_turns  radians for each of the designer's pixels, and `stick_turns` radians a second
 #   up_is_down   the view is tilted the other way about
 #   needs_press  a mouse that is free only turns the view while a button is down. One that is locked always does
+#   hand         how the hand wants it beside that, see `HandWay`
 #   thumbs       a finger on the left goes, and the thumb stick is drawn. False where nobody goes
 #                anywhere: a finger is then for the view, or for the game's own
 #   ways         the keys for "ahead", "back", "left", "right" and "fast"
@@ -61,7 +69,7 @@ type Finger: key: text, does: number, from: Vec2, at: Vec2
 #   hides        nothing of what fingers press is drawn or felt, as while a menu or a talk has the screen
 #   touch        it is played with fingers as well. Else a finger is only a mouse, and no stick and no buttons are drawn
 # and `by` is what was used last: "keys", "pad" or "fingers". It says which hints to show.
-public type Steering: actions: list of Action, ways: list of Action, mouse_turns: f32, stick_turns: f32, up_is_down: truth, needs_press: truth, thumbs: truth, by: text, left: Vec2, right: Vec2, fingers: list of Finger, mouse: Vec2, drags: truth, mode: text = "", waits: list of text = [], stays: truth = false, runs: truth = false, aside: truth = false, touch: truth = true, hides: truth = false, pull: Vec2 = vec2(0, 0), long: list of text = [], goes_on: list of text = [], were: list of text = []
+public type Steering: actions: list of Action, ways: list of Action, mouse_turns: f32, stick_turns: f32, up_is_down: truth, needs_press: truth, thumbs: truth, by: text, left: Vec2, right: Vec2, fingers: list of Finger, mouse: Vec2, drags: truth, mode: text = "", waits: list of text = [], stays: truth = false, runs: truth = false, aside: truth = false, touch: truth = true, hides: truth = false, pull: Vec2 = vec2(0, 0), long: list of text = [], goes_on: list of text = [], were: list of text = [], hand: HandWay = HandWay{}
 
 the_stick = -1
 the_view = -2
@@ -242,6 +250,11 @@ locked_turns = 0.5
 # How much the view turns for each turn of the hand.
 turn_counts = 2.0
 
+# A stick that lies wrong in its middle does nothing there, and has all the rest of its way to go from none to all.
+define after_rest(v: Vec2, rests: f32) -> Vec2:
+    far = magnitude2(v)
+    if rests <= 0 then v else if far <= rests then vec2(0, 0) else scale2(v, (far - rests) / (1 - rests) / far)
+
 define at_most_one(v: Vec2) -> Vec2:
     far = magnitude2(v)
     if far > 1 then scale2(v, 1 / far) else v
@@ -292,8 +305,9 @@ public define steered(edit t: Steering, given: Screen) -> Steer:
     if not t.aside: tell_ui(t)
     loop e in s.events:
         if e.what is "stick":
-            if e.key is "left": t.left = vec2(e.x, e.y)
-            else: t.right = vec2(e.x, e.y)
+            pushed = after_rest(vec2(e.x, e.y), t.hand.rests)
+            if (e.key is "left") is not t.hand.swapped: t.left = pushed
+            else: t.right = pushed
             if abs(e.x) + abs(e.y) > 0.3: t.by = "pad"
         if e.what is "look":
             turns = add2(turns, vec2(e.x * locked_turns, 0 - e.y * locked_turns))
@@ -347,12 +361,14 @@ public define steered(edit t: Steering, given: Screen) -> Steer:
     else: t.drags = false
     t.mouse = mouse
 
-    edit look = scale2(turns, t.mouse_turns / max(s.scale, 0.1))
+    edit look = scale2(vec2(turns.x, turns.y * t.hand.up), t.mouse_turns / max(s.scale, 0.1))
     look = add2(look, aims)
     # A little push is for aiming, and a whole one for turning about.
-    bend = 0.35 + 0.65 * magnitude2(t.right)
-    look = add2(look, scale2(t.right, bend * t.stick_turns * min(s.step, 0.1)))
+    bend = if t.hand.is_even then 1 else 0.35 + 0.65 * magnitude2(t.right)
+    look = add2(look, scale2(vec2(t.right.x, t.right.y * t.hand.stick_up), bend * t.stick_turns * min(s.step, 0.1)))
+    if t.hand.aiming is not 1 and is_aiming(t, s): look = scale2(look, t.hand.aiming)
     if t.up_is_down: look = vec2(look.x, 0 - look.y)
+    if t.hand.side_is_turned: look = vec2(0 - look.x, look.y)
 
     edit go = t.left
     if goes(t, s, "ahead"): go = add2(go, vec2(0, 1))
@@ -402,6 +418,9 @@ define tell_ui(t: Steering):
     out["go"] = [join(loop name in ["ahead", "left", "back", "right"]: collect get_or(out, name, ["", ""])[0], "\n"), "stick"]
     out["sideways"] = [join(loop name in ["left", "right"]: collect get_or(out, name, ["", ""])[0], "\n"), "stick"]
     tell_keys(out)
+
+define is_aiming(t: Steering, s: Screen) -> truth:
+    any(t.actions, (a: Action) -> truth: a.name is "aim" and is_heard(t, a) and (has(t.goes_on, "aim") or any(keys_heard(t, a), (k: text) -> truth: held(s, k))))
 
 # A key that was down for less than a picture counts too. A finger is not the mouse.
 define is_down(s: Screen, quick: list of text, key: text, t: Steering) -> truth:
@@ -729,3 +748,27 @@ define test_what_is_let_go_has_to_be_pressed_again():
     require not wants(still, "jump") and near2(still.go, vec2(0, 1))
     s = told(told(s, "key_up", "space", 0, 0), "key_down", "space", 0, 0)
     require wants(steered(edit t, s), "jump")
+
+define test_the_hand_has_it_as_it_wants():
+    edit t = new_steering([action("aim", ["r"])])
+    still = Screen{width: 1280, height: 720, scale: 1, time: 0, step: 0.1, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    tilt = (key: text, x: f32, y: f32) -> Screen: Screen{..still, events: [Event{what: "stick", key: key, x: x, y: y}]}
+    usual = steered(edit t, tilt("right", 0.5, 0.5)).look
+    t.hand = HandWay{stick_up: 0.5, side_is_turned: true}
+    turned = steered(edit t, tilt("right", 0.5, 0.5)).look
+    require abs(turned.x + usual.x) < 0.0001 and abs(turned.y - usual.y * 0.5) < 0.0001
+    # Half as fast while one aims, and not else.
+    t.hand = HandWay{aiming: 0.5}
+    slow = steered(edit t, Screen{..tilt("right", 0.5, 0.5), down: ["r"]}).look
+    require abs(slow.x - usual.x * 0.5) < 0.0001
+    again = steered(edit t, tilt("right", 0.5, 0.5)).look
+    require abs(again.x - usual.x) < 0.0001
+    # A stick that does not go back to its middle is still, and one that is pushed all the way goes all the way.
+    t.hand = HandWay{rests: 0.2}
+    lies = steered(edit t, tilt("right", 0.15, 0)).look
+    whole = steered(edit t, tilt("left", 1, 0)).go
+    require magnitude2(lies) is 0 and whole.x > 0.999
+    t.hand = HandWay{swapped: true}
+    _ = steered(edit t, tilt("left", 0, 0))
+    both = steered(edit t, tilt("right", 0, 1))
+    require both.go.y > 0.9 and magnitude2(both.look) is 0

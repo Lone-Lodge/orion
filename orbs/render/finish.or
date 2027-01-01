@@ -1,0 +1,109 @@
+# finish - what is done with the whole picture last, when somebody has asked for it: sharper, a little grain, darker
+# corners, colours that part at the edges. What lies over the picture, as words and buttons, is not touched.
+#
+#   PictureFinish  finish_with  finish_now  finish_rests
+
+use gpu
+use math
+
+# All from 0 for none to 1. `corners` is how much darker the corners are, and 1 is as the picture has them without this.
+public type PictureFinish: sharper: f32 = 0, grain: f32 = 0, corners: f32 = 1, parted: f32 = 0
+
+# From now on all pictures are finished so. `PictureFinish{}` leaves them as they are, and costs nothing.
+# no example: changes what every picture is - proven by tests/screen/finish.or
+public define finish_with(wished: PictureFinish): slot_set("render:finish", wished)
+
+public define finish_now() -> PictureFinish:
+    example finish_now().corners is 1
+    slot_get("render:finish", PictureFinish{})
+
+# While a tool has the picture in a part of the window it is left as it is.
+# no example: changes what every picture is - proven by tests/screen/finish.or
+public define finish_rests(rests: truth): slot_set("render:finish rests", rests)
+
+type FinishSpot: at: Vec4, on: Vec2
+type FinishAsked: sharper: f32, grain: f32, corners: f32, parted: f32, time: f32
+
+define finish_corner(corner: number, _item: number) -> FinishSpot:
+    x: f32 = if corner is 1 then 3 else -1
+    y: f32 = if corner is 2 then 3 else -1
+    FinishSpot{at: vec4(x, y, 0.5, 1), on: vec2((x + 1) * 0.5, (1 - y) * 0.5)}
+
+# Where the picture is drawn: on a sheet of its own when it is to be finished, and else in the window. One of several eyes beside
+# each other, or one on a screen that is brighter than white, is not.
+define finish_begins(wide: number, high: number, peak: f32):
+    draw_on_screen()
+    slot_set("render:finishes", false)
+    if finish_now() is PictureFinish{} or slot_get("render:finish rests", false) or peak > 1 or wide < 8 or high < 8: return
+    edit sheets: list of Given = slot_get("render:finish sheet", no_sheets())
+    if length(sheets) is 0 or sheets[0].width is not wide or sheets[0].height is not high:
+        loop old in sheets: forget(old)
+        sheets = [picture(wide, high, [])]
+        slot_set("render:finish sheet", sheets)
+    slot_set("render:finishes", true)
+    draw_on(sheets[0])
+
+define no_sheets() -> list of Given: []
+
+define finish_ends(time: f32):
+    if not slot_get("render:finishes", false): return
+    slot_set("render:finishes", false)
+    sheets: list of Given = slot_get("render:finish sheet", no_sheets())
+    f = finish_now()
+    l = look(shader_of(finish_corner), shader_of(finished_pixel), onto: Onto.usual)
+    wait_for_look(l)
+    draw_on_screen()
+    draw(l, 3, 1, [sheets[0], one(FinishAsked{sharper: f.sharper, grain: f.grain, corners: f.corners, parted: f.parted, time: time - floor(time / 64) * 64})])
+
+define finished_pixel(s: FinishSpot, drawn: Picture, f: FinishAsked) -> Vec4:
+    x = to_whole(floor(s.on.x * drawn.width))
+    y = to_whole(floor(s.on.y * drawn.height))
+    out = vec2(s.on.x - 0.5, s.on.y - 0.5)
+    far = out.x * out.x + out.y * out.y
+    edit c = beside_pixel(drawn, x, y)
+    if f.parted > 0:
+        # As in a lens: nothing in the middle, and more the farther out.
+        by = far * f.parted * 0.016
+        red = colour_at(drawn, s.on.x + out.x * by, s.on.y + out.y * by)
+        blue = colour_at(drawn, s.on.x - out.x * by, s.on.y - out.y * by)
+        c = vec3(red.x, c.y, blue.z)
+    if f.sharper > 0:
+        a = beside_pixel(drawn, x - 1, y)
+        b = beside_pixel(drawn, x + 1, y)
+        d = beside_pixel(drawn, x, y - 1)
+        e = beside_pixel(drawn, x, y + 1)
+        # Never lighter or darker than what is beside it, or there would be white specks between leaves.
+        c = vec3(sharp_between(c.x, a.x, b.x, d.x, e.x, f.sharper), sharp_between(c.y, a.y, b.y, d.y, e.y, f.sharper), sharp_between(c.z, a.z, b.z, d.z, e.z, f.sharper))
+    dim = (1 - far * 0.35 * f.corners) / (1 - far * 0.35)
+    edit more: f32 = 0
+    if f.grain > 0:
+        strong = clamp(c.x * 0.3 + c.y * 0.6 + c.z * 0.1, 0, 1)
+        # Most of it where it is neither black nor white.
+        turn = floor(f.time * 24)
+        more = (finish_chance(x, y, turn) + finish_chance(x, y, turn + 97) - 1) * f.grain * 0.16 * (0.25 + 3 * strong * (1 - strong))
+    vec4(c.x * dim + more, c.y * dim + more, c.z * dim + more, 1)
+
+define beside_pixel(drawn: Picture, x: number, y: number) -> Vec3:
+    c = pixel_at(drawn, max(0, min(drawn.width - 1, x)), max(0, min(drawn.height - 1, y)))
+    vec3(c.x, c.y, c.z)
+
+public define sharp_between(c: f32, a: f32, b: f32, d: f32, e: f32, much: f32) -> f32:
+    example sharp_between(0.5, 0.5, 0.5, 0.5, 0.5, 1) is 0.5
+    clamp(c + (c - (a + b + d + e) * 0.25) * much * 1.5, min(c, min(min(a, b), min(d, e))), max(c, max(max(a, b), max(d, e))))
+
+define finish_chance(x: number, y: number, turn: f32) -> f32:
+    n = sin(x * 12.9898 + y * 78.233 + turn * 3.717) * 43758.547
+    n - floor(n)
+
+# ----- Tests (`orbit test` runs these) -----
+
+define test_sharper_is_never_lighter_than_what_is_beside():
+    # An edge gets more of itself, and a speck that is the lightest there is no lighter.
+    require sharp_between(0.6, 0.2, 0.8, 0.6, 0.6, 1) > 0.6 and sharp_between(0.6, 0.2, 0.8, 0.6, 0.6, 1) <= 0.8
+    require sharp_between(0.9, 0.2, 0.2, 0.2, 0.2, 1) is 0.9 and sharp_between(0.3, 0.2, 0.8, 0.7, 0.3, 0) is 0.3
+
+define test_nobody_asked_for_a_finish():
+    require finish_now() is PictureFinish{}
+    finish_with(PictureFinish{sharper: 0.5})
+    require finish_now().sharper is 0.5
+    finish_with(PictureFinish{})
