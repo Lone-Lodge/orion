@@ -158,7 +158,10 @@ in it: one that is not there comes by being said. `also` shows the same one in a
 steered: a rule that one could cheat with belongs to the game. An orb brings its own in a file that begins `with engine`, as `character` has them for the mouse and the camera.
 
 The engine's own rows are there without a word: the picture, its light one by one, every group that a sound is played in (`play(.., group: "music")`), and less
-shaking and flashes for a game whose camera shakes or whose sky has lightning. What else shakes or flashes asks [`gentle`](../orbs/window/docs/gentle.md) how much is wanted.
+shaking and flashes for a game whose camera shakes or whose sky has lightning. So are sharpening, film grain, vignette, saturation,
+night mode, how much is seen of the HUD and how far in it stands, and pause while another window is used. A game that has `mouse` or `stick` among its settings, as all with a figure from `character` have,
+gets what belongs to them: up and down by itself, the sticks' dead zone and response, which stick does what, and how fast one turns while an action called `aim` is done.
+Depth of field has a row once a picture has had any. What else shakes or flashes asks [`gentle`](../orbs/window/docs/gentle.md) how much is wanted.
 
 **How much there is of something** follows the level that is chosen, Low, Medium, High or Epic, with one line where it is used:
 
@@ -169,7 +172,7 @@ many = to_whole(400 * quality("crowd", low: 0.3, medium: 0.6, epic: 1.5, hint: "
 ```
 
 1 is as it was made and what High has. The row "Crowd" comes in the menu by itself, under Picture and Quality, goes with the level, and can be chosen alone.
-Ask once a picture, and not once for each thing. The engine's own rows are made so too: the sharpness of shadows and reflections, lamps with shadows, detail far off,
+Ask once a picture, and not once for each thing. The engine's own rows are made so too: shadow quality, water reflections, shadows from lamps, view distance, clouds,
 grass, effects and textures, each only in a game that has such a thing. `game.config` says what a game begins with: `level = "medium"` and `parts = {"crowd": "low"}`.
 
 What is in `actions` and `modes` is there too, under Controls, each mode under a heading of its own: one presses the row and then the key.

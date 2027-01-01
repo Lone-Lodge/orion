@@ -18,5 +18,6 @@ draw_scene(edit r, v, [copies(stone, wall, matte)])
 | [`detail`](docs/detail.md) | models with millions of triangles |
 | [`lamps`](docs/lamps.md) | hundreds of lamps with shadows |
 | [`marks`](docs/marks.md) | blood, mud, moss, cracks and bullet holes |
+| [`finish`](docs/finish.md) | sharper, grain, darker corners |
 | [`glass`](docs/glass.md) | glass that bends what is seen through it |
 | [`patchwork`](docs/patchwork.md) | many unlike meshes drawn as one |
