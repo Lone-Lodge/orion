@@ -14,7 +14,9 @@ use render
 # `middle` is the middle of the valley, `sun` the way to the sun, and `open` the way one sees farthest.
 public type Range: middle: Vec3, sun: Vec3, open: Vec3 = Vec3{x: 0, y: 0, z: 1}
 
-public type Peaks: model: Model, look: Look, at: Given
+# They come in `slices` of what one sees round about, so that only those before the eye are drawn: each with the ball it is in.
+public type Peaks: slices: list of Slice, look: Look, at: Given
+type Slice: model: Model, ball: Vec4
 
 # The first of them stands so far from the middle, and the last.
 begins = 1150.0
@@ -146,7 +148,7 @@ define stand_far(corner: number, _item: number, corners: list of PackedCorner, f
     c = unpacked_corner(corners[to_whole(if which is 0 then face.a else if which is 1 then face.b else face.c)])
     way = sub(c.at, air.eye)
     away = max(magnitude(way), 1)
-    place = add(air.eye, scale(way, (drawn_from + (drawn_until - drawn_from) * min(away / 9000, 1)) / away))
+    place = add(air.eye, scale(way, drawn_at(away) / away))
     at = mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1))
     Surface{at: at, place: place, facing: c.facing, paint: vec3(1, 1, 1), on: c.on, own: c.at, deep: dot(sub(place, air.eye), air.ahead) / air.far, across: vec3(at.x, at.y, at.w), turned: quat_none()}
 
@@ -243,11 +245,66 @@ public define peaks(r: Range) -> Peaks:
     aside = cross(vec3(0, 1, 0), r.open)
     loop one in [vec3(3300, 900, 1.5), vec3(2500, -1500, 1.15), vec3(4600, -350, 1.9), vec3(-2300, 700, 1.1)]:
         castle(edit m, r, add(r.middle, add(scale(r.open, one.x), scale(aside, one.y))), one.z)
-    Peaks{model: model(m), look: own_form(shader_of(stand_far), shader_of(paint_far), moves: []), at: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])}
+    Peaks{slices: sliced(m, r.middle), look: own_form(shader_of(stand_far), shader_of(paint_far), moves: []), at: keep_data([copy(vec3(0, 0, 0), vec3(1, 1, 1), vec3(1, 1, 1))])}
 
-# `sky` is the light from above where nothing stands in its way. Asked anew for each picture.
+# How many slices there are round about, and where each row of them ends, from the middle and out.
+slices_round = 16
+slices_out = [2100.0, 3900.0]
+
+define sliced(m: Mesh, middle: Vec3) -> list of Slice:
+    whole = model(m)
+    edit faces: list of list of Face = loop _i in 0 until slices_round * (length(slices_out) + 1): collect []
+    loop f in m.faces:
+        at = m.corners[f.a as number].at
+        far = distance(vec3(at.x, 0, at.z), vec3(middle.x, 0, middle.z))
+        edit row = 0
+        loop out in slices_out where far > out: row += 1
+        i = row * slices_round + min(to_whole((atan2(at.z - middle.z, at.x - middle.x) / (half_turn * 2) + 0.5) * slices_round), slices_round - 1)
+        faces[i] = append(faces[i], f)
+    loop its in faces where length(its) > 0:
+        edit low = m.corners[its[0].a as number].at
+        edit high = low
+        loop f in its:
+            loop k in [f.a, f.b, f.c]:
+                p = m.corners[k as number].at
+                low = vec3(min(low.x, p.x), min(low.y, p.y), min(low.z, p.z))
+                high = vec3(max(high.x, p.x), max(high.y, p.y), max(high.z, p.z))
+        at = scale(add(low, high), 0.5)
+        collect Slice{model: Model{..whole, faces: keep_data(its), count: length(its) * 3}, ball: vec4(at.x, at.y, at.z, distance(low, high) * 0.5)}
+
+# How far from the eye that is drawn which is `away` metres off.
+define drawn_at(away: f32) -> f32:
+    example drawn_at(9000) is 880
+    drawn_from + (drawn_until - drawn_from) * min(away / 9000, 1)
+
+# The ball that a slice is drawn in, as `stand_far` pulls all of it nearer the eye. One who stands in it has it all round.
+define drawn_ball(ball: Vec4, eye: Vec3) -> Vec4:
+    example drawn_ball(vec4(0, 0, 0, 5), vec3(1, 0, 0)).w is 0
+    way = sub(vec3(ball.x, ball.y, ball.z), eye)
+    away = magnitude(way)
+    if away < ball.w * 1.2: return vec4(0, 0, 0, 0)
+    there = drawn_at(away)
+    at = add(eye, scale(way, there / away))
+    vec4(at.x, at.y, at.z, drawn_at(away + ball.w) * ball.w / away + drawn_at(away + ball.w) - drawn_at(away - ball.w))
+
+# `sky` is the light from above where nothing stands in its way. Asked anew for each picture, with where the eye is.
 # no example: needs a graphics card - proven by games/darkwood
-public define peaks_seen(p: Peaks, sky: Vec3) -> Copies: not_in_blocks(Copies{..copies(p.model, p.at, Material{rough: 1, metal: 0, glow: 0, grain: 0, fine: 1}), look: some(p.look), more: {"between": one(Between{sky: vec4(sky.x, sky.y, sky.z, 0)})}, shade: false, stays: true})
+public define peaks_seen(p: Peaks, sky: Vec3, eye: Vec3) -> list of Copies:
+    lit_by = one(Between{sky: vec4(sky.x, sky.y, sky.z, 0)})
+    loop s in p.slices:
+        collect not_in_blocks(Copies{..copies(s.model, p.at, Material{rough: 1, metal: 0, glow: 0, grain: 0, fine: 1}), look: some(p.look), more: {"between": lit_by}, shade: false, stays: true, within: drawn_ball(s.ball, eye)})
+
+define test_a_slice_is_drawn_within_its_ball():
+    eye = vec3(300, 20, -100)
+    ball = vec4(3000, 500, 1000, 900)
+    its = drawn_ball(ball, eye)
+    loop i in 0 until 40:
+        a = i * 0.7
+        b = i * 1.3
+        p = add(vec3(ball.x, ball.y, ball.z), scale(vec3(cos(a) * cos(b), sin(b), sin(a) * cos(b)), ball.w))
+        way = sub(p, eye)
+        at = add(eye, scale(way, drawn_at(magnitude(way)) / magnitude(way)))
+        require distance(at, vec3(its.x, its.y, its.z)) <= its.w
 
 define test_the_valley_is_low_and_the_mountains_high():
     r = Range{middle: vec3(0, 0, 0), sun: norm(vec3(0.5, 0.4, 0.2))}
