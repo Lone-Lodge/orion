@@ -17887,29 +17887,46 @@ define refuse_hidden_uses(module: IRModule):
 # ---- What the turns of a parallel loop change through what they call ----
 #
 # `par_scan` sees what is written in the loop itself. A turn may also call a function that changes a value kept by its
-# file, `hits += 1`, or a slot. Two turns at once lose one of the changes, and a list is spoiled.
+# file, `hits += 1`, or a slot that the turns read too. Two turns at once lose one of the changes, and a list is spoiled.
+# A slot whose name is worked out is the turn's own, and one that no turn reads is only told something.
 
 # What `name` changes that all see, and by which of its steps: "" for nothing. `seen` are the functions gone through.
-define shared_write(module: IRModule, places: table of number, name: text, edit seen: table of truth) -> text:
+define shared_write(module: IRModule, places: table of number, name: text, read: table of truth, edit seen: table of truth) -> text:
     if has(seen, name) or not has(places, name): return ""
     seen[name] = true
     # What stands at the top of a file is worked out once, the same whoever comes first.
     if contains(name, "__top_"): return ""
     insts = module.functions[places[name]].instructions
     loop inst in insts:
-        if inst.op is "slot_set":
+        if inst.op is "slot_set" and insts[inst.value].op is "const_str":
             key = insts[inst.value]
             # A name that a file keeps, `edit hits = 0`, lies in the slot `held:<orb>:hits:number`.
-            held = if key.op is "const_str" and starts_with(key.name, "held:") then split(key.name, ":") else []
-            return if length(held) > 2 then "changes `{held[2]}`" else "changes the slot{if key.op is "const_str" then " `{key.name}`" else ""}"
+            held = if starts_with(key.name, "held:") then split(key.name, ":") else []
+            if length(held) > 2: return "changes `{held[2]}`"
+            if has(read, key.name): return "changes the slot `{key.name}`"
     loop inst in insts:
         if names_a_function(inst.op):
-            found = shared_write(module, places, inst.name, edit seen)
+            found = shared_write(module, places, inst.name, read, edit seen)
             if found is not "":
                 step = friendly_fn_name(inst.name)
                 is_ours = contains(inst.name, "__held_") or contains(inst.name, "__keep_") or contains(inst.name, "__take_")
                 return if is_ours or contains(step, "lambda_") then found else "calls `{step}`, which {found}"
     ""
+
+# The slots that `name` reads, itself or through what it calls.
+define slots_read(module: IRModule, places: table of number, name: text) -> table of truth:
+    edit out: table of truth = {}
+    edit seen: table of truth = {}
+    add_slots_read(module, places, name, edit seen, edit out)
+    out
+
+define add_slots_read(module: IRModule, places: table of number, name: text, edit seen: table of truth, edit out: table of truth):
+    if has(seen, name) or not has(places, name): return
+    seen[name] = true
+    insts = module.functions[places[name]].instructions
+    loop inst in insts:
+        if (starts_with(inst.op, "slot_get") or inst.op is "slot_take") and insts[inst.value].op is "const_str": out[insts[inst.value].name] = true
+        if names_a_function(inst.op): add_slots_read(module, places, inst.name, edit seen, edit out)
 
 # Does `name`, or something it calls, call a function it has been handed?
 define calls_what_it_is_given(module: IRModule, places: table of number, name: text, edit seen: table of truth) -> truth:
@@ -17932,7 +17949,7 @@ define refuse_shared_writes(module: IRModule):
             # Each turn has slots of its own, which are put together afterwards (`at_once` in the orb `orion_ir`).
             if any(module.functions[places[turn]].instructions, (one: Inst): one.name is "slots_draft_ends"): continue
             edit seen: table of truth = {}
-            refuse_shared_write(shared_write(module, places, turn, edit seen), inst)
+            refuse_shared_write(shared_write(module, places, turn, slots_read(module, places, turn), edit seen), inst)
             edit looked: table of truth = {}
             if calls_what_it_is_given(module, places, turn, edit looked): hands[f.name] = true
     if length(hands) is 0: return
@@ -17950,7 +17967,7 @@ define refuse_shared_writes(module: IRModule):
                 given = f.instructions[id]
                 if given.op is "fn_ref" or given.op is "make_closure":
                     edit seen: table of truth = {}
-                    refuse_shared_write(shared_write(module, places, given.name, edit seen), inst)
+                    refuse_shared_write(shared_write(module, places, given.name, slots_read(module, places, given.name), edit seen), inst)
 
 define refuse_shared_write(found: text, at: Inst):
     if found is "": return
