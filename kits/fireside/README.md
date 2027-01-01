@@ -12,8 +12,12 @@ draw_scene(edit r, v, scene + fireside_drawn(f, v))
 
 - **`guest(garb, seed, at, way, moves)`**: `seed` is who it is, and always the same face. `moves` is `sit`, `sit_talk`, `stand`, `rests`, `talk`,
   `kneel`, `drink` or `walk`. Who sits wants something to sit on that is 0.42 metres high.
+- **`strolls(edit f, ground, dt)`** moves those who have a `round`, a list of places: they walk from one to the next, stand there for `stays` seconds and go on. The body goes where
+  the foot that stands lets it, so no foot slides. Call it before `fireside_lives`.
+- **`line_of(words, seed)`** in a guest's `lines` is something to say to whoever comes up to them, with the mouth and a voice. What was begun to be said is in `f.heard`, for the speakers.
 - **`weathered_face(seed)`** is a face of `face` with soot, sweat and years on it, for one's own figures.
-- A head is 14,000 corners bent on the processor and 36,000 hairs: a handful of people, and never a crowd. Beyond 40 metres they have none.
+- A head is 14,000 corners bent on the processor and 36,000 hairs: a handful of people, and never a crowd. From farther off both are coarser, and nobody is drawn beyond 110 metres.
+  A whole person is 375,000 triangles at 2 metres and 29,000 at 20, on 26 bones.
 
 ## Where the bodies are from
 

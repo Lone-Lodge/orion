@@ -81,15 +81,18 @@ look_to(edit f, head_of(other))
 
 ## Its skin
 
-The colour, the pores and the folds are from photographs and a scan, laid on the head: a man's and a woman's, young and old,
-mixed by `age` and the first of `ways`. `Likeness.skin` is still the colour, and the pictures say how it is uneven. The folds get deeper with the years, and when somebody
-smiles or knits the brows. Where the pictures do not reach, behind the ears and on the neck, the skin is worked out as before.
+`Likeness.skin` is the colour it has on the whole. What blood and brown take away of the light is in `tone.jpg`, which `make/tone.py`
+works out for the form of the head: red where it is thin, brown in spots, pores where there are pores, and the roots of a beard. `relief.jpg` has how high it
+stands: pores, the net of fine lines, and the folds of the lips. The folds of age are from photographs, a man's and a woman's, young and old, mixed by `age` and the first
+of `ways`: they get deeper with the years, and when somebody smiles or knits the brows. Where the pictures do not reach, behind the ears and on the neck, the skin is worked out.
+Brows and beard are grown, hair by hair, and go with the muscles.
 
 ## What it takes
 
 A face lives a step in about 30 µs. Its 14,000 corners of skin are bent on the processor when it is drawn, in 1 ms. Where a pixel is more than
 5 mm, 4 to 6 metres away, a head of 3,100 corners is drawn instead, in a tenth of the time.
-Hair is 48,000 strands for a face that fills the screen; `share` in `drawn_haircut` draws fewer, each as much wider, and 12,000 do on a phone. From farther away fewer are drawn by themselves. `strands: false`
+Hair is 48,000 strands for a face that fills the screen; `share` in `drawn_haircut` draws fewer, each as much wider, and 12,000 do on a phone. From farther away fewer are drawn by themselves, with fewer bends in each.
+All of somebody in leather with a beard (`fireside`) is, in triangles at 1080 lines: 375,000 at 2 metres, 145,000 at 4, 80,000 at 6, 29,000 at 20 and 17,000 at 80. `strands: false`
 in `drawn_face` leaves out lashes and brows for somebody far away. A close-up wants a small `Daylight.reach`, 0.9 metres, so
 that a nose throws a shadow, and `r.bounce = 0`. A window from one side, a weak lamp from the other and one from behind do more
 for a face than anything else. In a dark room, with one warm lamp and cold light from behind, it looks as in a film.
@@ -109,5 +112,5 @@ they differ. `make/people.py` packs it as `people.head`:
 python3 orbs/people/make/people.py <folder of ICT-FaceKit>    # needs numpy, trimesh and embreex
 ```
 
-`skin.png` and `pores.png` are made by `make/skin.py`. The colour is from [MakeHuman](http://www.makehuman.org)'s pictures (CC0). The pores are from "Infinite, 3D Head Scan by Lee Perry-Smith" (CC BY 3.0),
+`skin.png` and `make/pores.png` are made by `make/skin.py`, and `tone.jpg` and `relief.jpg` of the head itself and the pores by `make/tone.py`. The colour is from [MakeHuman](http://www.makehuman.org)'s pictures (CC0). The pores are from "Infinite, 3D Head Scan by Lee Perry-Smith" (CC BY 3.0),
 and only they and the small lines are taken, not the form of his face. [LICENSE-skin](LICENSE-skin) has to follow with a game that shows a face.
