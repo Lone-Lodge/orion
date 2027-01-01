@@ -93,6 +93,11 @@ static long long psr_depth_level = 0;
 long long psr_depth_bump(void) { psr_depth_level += 1; return psr_depth_level; }
 long long psr_depth_drop(void) { if (psr_depth_level > 0) psr_depth_level -= 1; return psr_depth_level; }
 
+#if defined(_WIN32)
+/* A `long` has 32 bits there, and a file may be more than 2 GB. */
+#define fseek _fseeki64
+#define ftell _ftelli64
+#endif
 #if defined(_WIN32) && defined(_MSC_VER) && !defined(__clang__)
 #define ORION_TLS __declspec(thread)
 #else
@@ -424,11 +429,8 @@ const char *orion_text_from_c(const char *s) {
 }
 
 
-long long orion_text_hash(const char *p) {
-    long long h = ((const long long *)p)[-2];
-    if (h != 0) return h;
-    long long len = ((const long long *)p)[-1];
-    h = 5381;
+static long long text_hash_of(const char *p, long long len) {
+    long long h = 5381;
     /* Four bytes are one number, below 2^30, and so are the powers of 131 it is weighed by:
      * four such numbers and h go to one remainder. */
 #define OTX_FOUR(b) ((b)[0] * 2248091ULL + (b)[1] * 17161ULL + (b)[2] * 131ULL + (b)[3])
@@ -446,9 +448,12 @@ long long orion_text_hash(const char *p) {
         i += 4;
     }
     for (; i < len; i++) h = (h * 131 + (unsigned char)p[i]) % OTX_MOD;
-    if (h == 0) h = 1;
-    ((long long *)p)[-2] = h;
-    return h;
+    return h ? h : 1;
+}
+long long orion_text_hash(const char *p) {
+    long long *head = (long long *)p;
+    if (!head[-2]) head[-2] = text_hash_of(p, head[-1]);
+    return head[-2];
 }
 
 /* The slot store of the program: a single table. */
@@ -801,6 +806,16 @@ static const char *slot_pointer(const char *key, slot_seen seen) {
     return (const char *)(uintptr_t)seen.word;
 }
 
+/* A text that is written in the program lies outside the heap, which knows nothing of it: its hash is there from
+ * the start, and no list or table has one that fits. */
+static int is_written_text(long long word) {
+    if (!word || word & 7) return 0;
+    const char *text = (const char *)(uintptr_t)word;
+    long long size = ((const long long *)text)[-1];
+    if (size < 0 || size >= 1LL << 31 || memchr(text, 0, (size_t)size + 1) != text + size) return 0;
+    return ((const long long *)text)[-2] == text_hash_of(text, size);
+}
+
 /* Held once for the caller, before another thread can empty the slot. */
 const char *orion_slot_take(const char *key) {
 #if !defined(__wasm__)
@@ -815,6 +830,22 @@ const char *orion_slot_take(const char *key) {
     orion_hold(seen.word);
     slots_leave();
     return slot_pointer(key, seen);
+}
+
+/* The same where the program says what it wants, `want`, one of TOLD_*: a text is no list. */
+const char *orion_slot_take_told(const char *key, long long want) {
+    const char *value = orion_slot_take(key);
+    long long word = (long long)(uintptr_t)value;
+    if (!want || value == orion_text_empty()) return value;
+    const heap_head *cell = value_at(word);
+    int told = cell ? told_of(cell) : want != TOLD_TEXT && is_written_text(word) ? TOLD_TEXT : TOLD_ANY;
+    if (want >= TOLD_WHOLES) want = TOLD_LIST;
+    if (told == TOLD_ANY || told == want) return value;
+    trap_enter();
+    fflush(stdout);
+    STOP_SAY(stderr, "orion: slot \"%s\" holds %s and is read as %s\n", key, told_said(told), told_said((int)want));
+    orion_trail_note_trap();
+    exit(70);
 }
 
 #if !defined(__wasm__)
@@ -5500,7 +5531,7 @@ long long file_open(const char *path, long long mode) {
  * is the difference between a lookup and a scan. 0 on success. */
 long long file_seek(long long h, long long offset) {
     if (h < 0 || h >= ORION_MAX_FILES || !orion_files[h]) return -1;
-    return fseek(orion_files[h], (long)offset, SEEK_SET) == 0 ? 0 : -1;
+    return fseek(orion_files[h], offset, SEEK_SET) == 0 ? 0 : -1;
 }
 
 const char *file_read_chunk(long long h, long long maxlen) {
