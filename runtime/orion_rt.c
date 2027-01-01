@@ -5037,6 +5037,8 @@ long long save_put(const char *name, const char *bytes) {
 }
 /* A page only hands it to the browser, which writes it on its own time. */
 long long save_put_late(const char *name, const char *bytes) { return save_put(name, bytes); }
+/* Nothing waits here, so each save has told of itself. */
+long long save_fell(const char *name) { (void)name; return 0; }
 const char *save_get_old(const char *name) { (void)name; return orion_text_empty(); }
 long long save_has(const char *name) { return host_save_size(name, (int)strlen(name)) >= 0; }
 /* The page holds what it was asked the size of until it is fetched. */
@@ -5158,13 +5160,26 @@ static void file_onto_disk(const char *path) {
 }
 
 /* Saves on their way to the disk while the game goes on: a slow disk takes many pictures to say that it has them.
+ * One that did not come there is remembered by its name until it does, so that no other save hides it or is told of it.
  * They are written one at a time in the order they came, and one that waits is taken over by the next under its name.
  * Whoever asks for anything else of the saves waits until all are there, and so does the end of the program. */
 typedef struct save_late { struct save_late *next; char *bytes; size_t size; char name[]; } save_late;
 static save_late *late_first;
-static int late_busy, late_threads, late_failed;
+static save_late *late_fell;   /* only their names */
+static int late_busy, late_threads;
 static thread_lock late_lock = THREAD_LOCK_NEW;
 static thread_signal late_asked = THREAD_SIGNAL_NEW, late_done = THREAD_SIGNAL_NEW;
+/* Where the one of that name is, or would be. Under the lock, as all that looks at them. */
+static save_late **late_at(save_late **at, const char *name) {
+    while (*at && strcmp((*at)->name, name)) at = &(*at)->next;
+    return at;
+}
+static void late_forget(const char *name) {
+    save_late **fell = late_at(&late_fell, name), *was = *fell;
+    if (!was) return;
+    *fell = was->next;
+    free(was);
+}
 static void late_main(void) {
     lock_take(&late_lock);
     for (;;) {
@@ -5175,9 +5190,14 @@ static void late_main(void) {
         lock_give(&late_lock);
         int is_kept = save_write(one->name, one->bytes, one->size);
         free(one->bytes);
-        free(one);
+        one->bytes = NULL;
         lock_take(&late_lock);
-        late_failed = !is_kept;
+        late_forget(one->name);
+        if (is_kept) free(one);
+        else {
+            one->next = late_fell;
+            late_fell = one;
+        }
         late_busy = 0;
         if (!late_first) signal_send(&late_done);
     }
@@ -5195,9 +5215,21 @@ static void save_settle(void) {
 }
 long long save_put(const char *name, const char *bytes) {
     save_settle();
-    return save_write(name, bytes, (size_t)orion_tlen_c(bytes));
+    if (!save_write(name, bytes, (size_t)orion_tlen_c(bytes))) return 0;
+    lock_take(&late_lock);
+    late_forget(name);
+    lock_give(&late_lock);
+    return 1;
 }
-/* 0 when the one before it did not come to the disk; this one is tried all the same. */
+/* Did the last one of that name not come to the disk? Waits for nothing, so one on its way has not fallen yet. */
+long long save_fell(const char *name) {
+    if (!late_threads) return 0;
+    lock_take(&late_lock);
+    int fell = *late_at(&late_fell, name) != NULL;
+    lock_give(&late_lock);
+    return fell;
+}
+/* 0 when the one before it under that name did not come to the disk; this one is tried all the same. */
 long long save_put_late(const char *name, const char *bytes) {
     size_t size = (size_t)orion_tlen_c(bytes), n = strlen(name) + 1;
     char *copy = (char *)malloc(size + 1);
@@ -5217,10 +5249,8 @@ long long save_put_late(const char *name, const char *bytes) {
     one->bytes = copy;
     one->size = size;
     lock_take(&late_lock);
-    int was_kept = !late_failed;
-    late_failed = 0;
-    save_late **at = &late_first;
-    while (*at && strcmp((*at)->name, name)) at = &(*at)->next;
+    int was_kept = !*late_at(&late_fell, name);
+    save_late **at = late_at(&late_first, name);
     if (*at) {
         free((*at)->bytes);
         (*at)->bytes = copy;
