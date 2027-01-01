@@ -22,6 +22,7 @@ The Claude app and others that have a file of settings:
 | `start` | a game, in a window. One that runs already is left as it is, and it goes on when the AI is gone |
 | `state` `things` `see` | how it is, in words |
 | `picture` | what it shows, also from above, from the side, or at a thing |
+| `watch` | films it for some seconds, and says what leaps, jerks and stands still: [`film`](../../images/docs/film.md) |
 | `change` `add` `remove` `undo` | the scene's file, and so the game |
 | `time` | stop, go on, some steps forward or back |
 | `dials` | what can be turned |

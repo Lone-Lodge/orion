@@ -42,6 +42,7 @@ cd / || exit 1
 holds 1 '"protocolVersion":"2025-06-18"' "the older beginning"
 holds 2 '"supportedVersions":["2026-07-28"' "the newest beginning"
 holds 3 '"name":"picture"' "the list of tools"
+holds 3 '"name":"watch"' "the tool that films"
 holds 4 'no game is running' "without a game"
 holds 5 'the game is running' "start"
 holds 6 'running already' "start again"

@@ -1,0 +1,115 @@
+# watching - films what a running game shows while somebody plays it, and says what was wrong in how it moved.
+#
+#   hear_watch  is_watching  watch_screen    for `play`, which asks each picture
+#
+# `orbit watch 5` beside the game asks for it. What is judged, and how, is `film` in `images`.
+
+use gpu
+use images
+use live_link
+use log
+use math
+use profiling (apart_now, take_apart)
+
+# So wide are the pictures that are fetched from the card. All of a large window would take longer than to draw it.
+watch_wide = 640
+watch_longest = 60
+
+# `films` and `small` have one each when it has begun, `copies` is whether the picture is drawn once more only for this.
+type Watching: long: f32 = 0, films: list of Footage = [], small: list of Given = [], began: f64 = 0, copies: truth = false
+
+define watching_now() -> Watching: slot_get("watching:now", Watching{})
+define watch_goes(w: Watching): slot_set("watching:now", w)
+
+public define is_watching() -> truth:
+    example not is_watching()
+    watching_now().long > 0
+
+# Answers `watch 5` and `watched`, when somebody has asked.
+# no example: needs a caller - proven by tools/mcp_test.sh
+public define hear_watch given game, parts (edit live: Bridge<game, parts>):
+    loop q in asked(live):
+        words = split(trim(q.text), " ")
+        if words[0] is "watch":
+            said = if length(words) > 1 then words[1] else "5"
+            if length(words) > 2 or not is_number(said) or said as number <= 0 or said as number > watch_longest: answer(edit live, q, error("say how many seconds, {watch_longest} at the most, as in `watch 5`"))
+            else if is_watching(): answer(edit live, q, error("it is watched already; ask `watched`"))
+            else:
+                watch_goes(Watching{long: said as number})
+                slot_set("watching:says", "")
+                answer(edit live, q, ok("watched for {said} s; ask `watched` then"))
+        else if words[0] is "watched":
+            says = slot_get("watching:says", "")
+            answer(edit live, q, if is_watching() then ok("not yet") else if says is "" then error("nothing has been watched; say `watch 5` first") else ok(says))
+
+# The picture that has just been drawn is one more of the film. The first ones only make ready.
+# no example: needs a graphics card - proven by tests/screen/watched.or
+public define watch_screen(s: Screen):
+    edit w = watching_now()
+    wide = to_whole(s.width)
+    high = to_whole(s.height)
+    small_wide = min(wide, watch_wide)
+    small_high = high * small_wide // max(wide, 1)
+    if length(w.films) is 0 and not w.copies and drawn_so_far() is none:
+        if has_last_look(): return
+        # From the next picture on all is drawn on one that can be read again.
+        plain = look(shader_of(watch_corner), shader_of(watch_pixel), onto: Onto.usual)
+        wait_for_look(plain)
+        last_look(some((shown: Given) -> truth: watch_drawn(plain, shown, shown.width, shown.height)))
+        w.copies = true
+        watch_goes(w)
+        return
+    choose drawn_so_far():
+        none then _ = 0
+        some(all) then:
+            if small_high < 64:
+                watch_ends("the window is too small to be watched")
+                return
+            if length(w.films) is 0:
+                w.films = [new_film(small_wide, small_high)]
+                w.small = [picture(small_wide, small_high, [])]
+                judges = film_judges(w.films[0])
+                take_apart(judges[0], judges[1])
+                w.began = monotonic_ms()
+                watch_goes(w)
+                return
+            f = w.films[0]
+            if f.wide is not small_wide or f.high is not small_high:
+                watch_ends("the window got another size meanwhile")
+                return
+            at = (monotonic_ms() - w.began) / 1000
+            draw_on(w.small[0])
+            _ = watch_drawn(look(shader_of(watch_corner), shader_of(watch_pixel), onto: Onto.usual), all, small_wide, small_high)
+            draw_on_screen()
+            film_turn(edit w.films[0], read_pixels(w.small[0]), at, apart_now())
+            if at < w.long: watch_goes(w)
+            else: watch_ends(film_kept(w.films[0], "build/watch/now"))
+
+define watch_ends(says: text):
+    slot_set("watching:says", says)
+    take_apart(0, 0)
+    if watching_now().copies: last_look(none)
+    watch_goes(Watching{})
+
+# How large a pixel of what is drawn is, in parts of the picture.
+type WatchPixel: across: f32, down: f32
+type WatchCorner: place: Vec4, on: Vec2
+
+define watch_drawn(l: Look, shown: Given, wide: number, high: number) -> truth:
+    draw(l, 3, 1, [shown, one(WatchPixel{across: 1 / wide, down: 1 / high})])
+    true
+
+define watch_corner(corner: number, _item: number) -> WatchCorner:
+    x: f32 = if corner is 1 then 3 else -1
+    y: f32 = if corner is 2 then 3 else -1
+    WatchCorner{place: vec4(x, y, 0.5, 1), on: vec2((x + 1) * 0.5, (1 - y) * 0.5)}
+
+# The middle of four places, for a picture that is made smaller; where it is as large as before all four are the same pixel.
+define watch_pixel(c: WatchCorner, shown: Picture, size: WatchPixel) -> Vec4:
+    edit sum = vec3(0, 0, 0)
+    loop i in 0 until 4:
+        u = c.on.x + (i % 2 * 0.5 - 0.25) * size.across
+        v = c.on.y + (i // 2 * 0.5 - 0.25) * size.down
+        p = pixel_at(shown, clamp(to_whole(floor(u * shown.width)), 0, shown.width - 1), clamp(to_whole(floor(v * shown.height)), 0, shown.height - 1))
+        sum = add(sum, vec3(p.x, p.y, p.z))
+    vec4(sum.x / 4, sum.y / 4, sum.z / 4, 1)
