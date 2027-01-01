@@ -7,7 +7,7 @@ set -u
 cd "$(dirname "$0")/.."
 . tools/orb_files.sh
 
-now="$(for dir in orbs/*/ kits/*/; do
+now="$(for dir in orbs/*/ kits/*/ packs/*/; do
     dir="${dir%/}"; orb="${dir##*/}"
     case "$orb" in (orion_*) continue ;; esac
     files="$(orb_files "$dir")"

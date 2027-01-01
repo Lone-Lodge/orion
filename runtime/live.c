@@ -1,4 +1,4 @@
-/* live.c - the door into a running program that `orbs/bridge` answers through.
+/* live.c - the door into a running program that `orbs/live_link` answers through.
  *
  * Linked in by `orbit run`, `debug`, `dev`, `test` and `--live`, and by nothing else:
  * orion_rt.c has weak answers of "no" in its place, so a program that is handed to

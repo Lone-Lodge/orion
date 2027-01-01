@@ -1,7 +1,7 @@
-"""Makes the instruments of orbs/instruments out of the recordings in VSCO 2 Community Edition (CC0).
+"""Makes the instruments of packs/instruments out of the recordings in VSCO 2 Community Edition (CC0).
 
     git clone --filter=blob:none --no-checkout https://github.com/sgossner/VSCO-2-CE vsco
-    python3 -I tools/instruments.py vsco orbs/instruments/assets [name...]
+    python3 -I tools/instruments.py vsco packs/instruments/assets [name...]
 
 Each instrument becomes one .ogg with its notes after each other, and a comment `KEYS` that tells where
 each is: pitch:hard:from:upto:again. The pitch is measured, not read from the name, so what was

@@ -7,6 +7,7 @@
 #   sign_or                    the sign of a picture, or another until there is one
 #   open_ring              one that comes by itself round what was pressed, and is in nobody's way
 #   belt_turn              the hand and the keys, before anything else in the game gets them
+#   belt_kind              what the tool under the hand belongs to
 #   belt_shown             what is seen, for a `screen` of `ui`, and `belt_place` where that is
 #   key_hint               what a key does just now, small at the edge
 #
@@ -17,8 +18,8 @@ use ui
 use window (Event, Screen, take_key)
 
 # One tool: its `name` is what `chose` answers, and `sign` its picture, as `icon` in `ui` takes it. `key` is what does the same
-# without the ring, to be seen beside its name.
-public type ToolSign: name: text, sign: text, key: text = ""
+# without the ring, to be seen beside its name. `of` is the kind it came from, when the ring has gathered several small ones in one.
+public type ToolSign: name: text, sign: text, key: text = "", of: text = ""
 
 # A `sign` such as "#a05a3c" is a round of that colour, and one from `picture_sign` is a picture.
 # Tools that belong together, in a colour of their own.
@@ -38,6 +39,12 @@ type Rest: at: Vec2, since: f32
 # How much room each has in the ring, in the designer's pixels, and how far from the middle nothing is pointed at.
 room = 54
 still = 24
+
+# The ring of the kinds is never fuller than this, and no sign less than a finger needs: then the smallest kinds stand together in one.
+most_kinds = 12
+fewest_kinds = 6
+least_room = 46
+gathered_name = "More"
 
 # How far beside a loose ring the hand goes before it shuts, in the designer's pixels.
 leaves = 70
@@ -66,10 +73,58 @@ define finds_no_more(_wanted: text) -> list of BeltFound: []
 # What is written while it is open is looked for among its tools, and in what `finds` answers for it: more that is not in the ring, which comes in `took`.
 # no example: changes what it is given - proven by test_space_opens_it_where_the_mouse_is
 public define belt_turn(edit b: Toolbelt, s: Screen, may_rest: truth = true, finds: function(text) -> list of BeltFound = finds_no_more) -> Screen:
+    b = belt_fits(b, s)
     left = belt_hears(edit b, s, may_rest, finds)
     # While it is open the keys are its own: a letter is written in it, and escape closes it.
     if b.at is not none: take_key(s)
     left
+
+# What the tool under the hand belongs to, also where it stands among others.
+public define belt_kind(b: Toolbelt) -> text:
+    example belt_kind(new_toolbelt([ToolKind{name: "Hand", sign: "", paint: vec3(1, 1, 1), tools: []}])) is "Hand"
+    name = choose b.chose:
+        some(it) then it
+        none then b.over
+    loop t in b.kinds[b.kind].tools where t.name is name and t.of is not "": return t.of
+    b.kinds[b.kind].name
+
+# --- More kinds than there is room for ---
+
+# As many as leave each sign its size in this window.
+define kinds_that_fit(kinds: list of ToolKind, s: Screen) -> number:
+    half = (min(s.width, s.height) / unit_of(s) - 44) * 0.5 / least_room
+    outside = if is_deep(kinds) then 1.9 + rows_in_ring(kinds) * toolbelt_row_high else 0.5
+    clamp(to_whole(floor((half - outside) * 2 * half_turn / 1.12)), fewest_kinds, most_kinds)
+
+define belt_fits(b: Toolbelt, s: Screen) -> Toolbelt:
+    if length(b.kinds) <= fewest_kinds or any(b.kinds, (k: ToolKind) -> truth: k.name is gathered_name): return b
+    most = kinds_that_fit(b.kinds, s)
+    if length(b.kinds) <= most: return b
+    kinds = kinds_gathered(b.kinds, most)
+    was = b.kinds[b.kind].name
+    edit kind = 0
+    loop i, k in kinds where k.name is was or k.name is gathered_name and any(k.tools, (t: ToolSign) -> truth: t.of is was): kind = i
+    Toolbelt{..b, kinds: kinds, kind: kind}
+
+# The first and the last keep their places. Of the others those with the fewest tools go together, and of two alike the later one.
+define kinds_gathered(kinds: list of ToolKind, most: number) -> list of ToolKind:
+    last = length(kinds) - 1
+    edit gone: list of number = []
+    edit names: list of text = []
+    loop many in 1 to max_of(loop k in kinds: collect length(k.tools)):
+        loop back in 1 until last:
+            i = last - back
+            tools = kinds[i].tools
+            # Two of one name in one ring could not be told apart.
+            if i > 0 and length(tools) is many and length(kinds) - length(gone) >= most and not any(tools, (t: ToolSign) -> truth: has(names, t.name)):
+                gone = append(gone, i)
+                names = names + loop t in tools: collect t.name
+    if length(gone) < 2: return kinds
+    edit together: list of ToolSign = []
+    loop i, k in kinds where has(gone, i): together = together + loop t in k.tools: collect ToolSign{..t, of: if t.of is "" then k.name else t.of}
+    edit out: list of ToolKind = loop i, k in kinds where i < last and not has(gone, i): collect k
+    out = append(out, ToolKind{name: gathered_name, sign: "=more", paint: vec3(0.8, 0.8, 0.8), tools: together})
+    append(out, kinds[last])
 
 define belt_hears(edit b: Toolbelt, s: Screen, may_rest: truth, finds: function(text) -> list of BeltFound) -> Screen:
     b.took = none
@@ -185,13 +240,15 @@ define toolbelt_look(edit b: Toolbelt, wanted: text, finds: function(text) -> li
 # Those of the ring and those `more`, the best first and each once.
 define found_in(kinds: list of ToolKind, wanted: text, more: list of BeltFound) -> list of BeltFound:
     edit all: list of BeltFound = []
-    loop k in kinds: all = all + loop t in k.tools: collect BeltFound{name: t.name, kind: if k.name is t.name then "" else k.name, sign: t.sign, key: t.key}
+    loop k in kinds: all = all + loop t in k.tools: collect found_sign(t, if t.of is "" then k.name else t.of)
     all = all + more
     fits = loop f in all: collect how_well(f, lower(wanted))
     edit out: list of BeltFound = []
     loop well in 0 until 5: loop i, f in all where fits[i] is well and length(out) < toolbelt_most_found:
         if not any(out, (o: BeltFound) -> truth: o.name is f.name): out = append(out, f)
     out
+
+define found_sign(t: ToolSign, kind: text) -> BeltFound: BeltFound{name: t.name, kind: if kind is t.name then "" else kind, sign: t.sign, key: t.key}
 
 # 0 is best and 5 is not at all: the whole name, how it begins, how each of its words begins, what is somewhere in it, and what it belongs to.
 define how_well(f: BeltFound, wanted: text) -> number:
@@ -211,8 +268,8 @@ define take_found(edit b: Toolbelt, i: number):
     f = b.found[i]
     b.wanted = ""
     b.found = []
-    loop n, k in b.kinds where f.kind is k.name or f.kind is "" and f.name is k.name:
-        if any(k.tools, (t: ToolSign) -> truth: t.name is f.name):
+    loop n, k in b.kinds:
+        if any(k.tools, (t: ToolSign) -> truth: t.name is f.name and found_sign(t, if t.of is "" then k.name else t.of).kind is f.kind):
             b.kind = n
             toolbelt_take(edit b, f.name)
             return
@@ -391,7 +448,8 @@ define toolbelt_step_of(b: Toolbelt, s: Screen) -> f32:
 
 # Where its middle is in the picture and how far out it goes, in pixels, for one who shows something beside it. None while it is shut.
 # no example: needs one that is open - proven by orbs/editor
-public define belt_place(b: Toolbelt, s: Screen) -> maybe (Vec2, f32):
+public define belt_place(all: Toolbelt, s: Screen) -> maybe (Vec2, f32):
+    b = belt_fits(all, s)
     if b.at is none then none else some((middle_of(b, s), all_by(b.kinds) * toolbelt_step_of(b, s)))
 
 # Round the hand, or as near it as the whole ring is seen.
@@ -424,7 +482,8 @@ define box_at(b: Toolbelt, s: Screen, angle: f32, out: f32) -> Vec4:
 # What is seen of it, for a `screen` of `ui`: nothing while it is shut. It is pressed through `belt_turn`, and
 # says no words of its own. It is a constellation: a star where the hand was, and lines from that to all that comes out of it. Between them the picture is as it was.
 # no example: needs a type for its words - proven by test_what_is_seen_is_where_it_is_pressed
-public define belt_shown given wish (b: Toolbelt, s: Screen) -> list of Part<wish>:
+public define belt_shown given wish (all: Toolbelt, s: Screen) -> list of Part<wish>:
+    b = belt_fits(all, s)
     kinds = b.kinds
     if b.at is none: return []
     if b.wanted is not "": return found_shown(b, s)
@@ -773,3 +832,41 @@ define test_a_hint_is_as_wide_as_its_words():
     require longer.inside[0] is not hint.inside[0]
 
 define is_inside(box: Vec4) -> truth: box.x - box.z / 2 >= 0 and box.x + box.z / 2 <= 800 and box.y - box.w / 2 >= 0 and box.y + box.w / 2 <= 600
+
+define many_kinds(many: number) -> list of ToolKind:
+    loop i in 0 until many: collect ToolKind{name: "Kind {i}", sign: "pull", paint: vec3(0.8, 0.8, 0.7), tools: loop n in 0 until (if i % 3 is 1 then 1 else 3): collect ToolSign{name: "Tool {i} {n}", sign: "pull"}}
+
+# However many orbs say something, the signs keep their size, all are in the picture, and each tool is met where it stands.
+define test_many_kinds_keep_their_size():
+    loop many in [6, 12, 13, 18, 40]:
+        loop high in [1080, 759, 412]:
+            s = Screen{..at_with(600, 200, 1, [did_key("key_down", "space")]), width: 1296, height: high}
+            edit b = new_toolbelt(many_kinds(many), "")
+            _ = belt_turn(edit b, s)
+            require length(b.kinds) <= most_kinds and b.kinds[0].name is "Kind 0" and b.kinds[length(b.kinds) - 1].name is "Kind {many - 1}"
+            require belt_fits(b, s) is b
+            # A ring this full of what no ring was made for still has all of it.
+            if many <= 18: require toolbelt_step_of(b, s) >= (if high > 500 then room else 35)
+            edit met: list of text = []
+            loop i, k in b.kinds:
+                box = kind_box(b, s, b.kinds, i)
+                point(edit b, s, vec2(box.x, box.y), b.kinds)
+                require b.kind is i
+                loop n, t in k.tools:
+                    place = tool_box(b, s, b.kinds, n)
+                    require place.x > 0 and place.y > 0 and place.x < s.width and place.y < s.height
+                    if length(k.tools) > 1: point(edit b, s, vec2(place.x, place.y), b.kinds)
+                    require b.over is t.name
+                    require belt_kind(b) is "Kind {split(t.name, " ")[1]}"
+                    met = append(met, t.name)
+            require length(met) is sum(loop k in many_kinds(many): collect length(k.tools))
+
+# What was gathered is written for and taken as before.
+define test_a_gathered_tool_is_found_by_its_kind():
+    s = at_with(400, 300, 1, [did_key("key_down", "space")])
+    edit b = new_toolbelt(many_kinds(18), "")
+    _ = belt_turn(edit b, s)
+    _ = belt_turn(edit b, Screen{..s, events: [Event{what: "text", key: "Kind 4", x: 0, y: 0}]})
+    require length(b.found) is 1 and b.found[0].kind is "Kind 4"
+    _ = belt_turn(edit b, Screen{..s, events: [did_key("key_down", "enter")]})
+    require b.chose is some("Tool 4 0") and belt_kind(b) is "Kind 4"

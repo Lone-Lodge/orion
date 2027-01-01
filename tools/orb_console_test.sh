@@ -30,7 +30,7 @@ allowed() {
 
 . "$ROOT/tools/orb_files.sh"
 fail=0
-for dir in "$ROOT"/orbs/*/ "$ROOT"/kits/*/; do
+for dir in "$ROOT"/orbs/*/ "$ROOT"/kits/*/ "$ROOT"/packs/*/; do
     orb="$(basename "$dir")"
     is_orb "${dir%/}" || continue
     # Comment lines do not print - `option` and `result` only mention

@@ -19,7 +19,7 @@ bash tools/orb_packages.sh test "$work/packages" >/dev/null || fail "no packages
 # What the compiler says a program reaches is the same from the outlines as from the orbs themselves.
 reaches() { dist/orion.exe "$1" orbs "${@:2}" | tr -d '\r' | grep '^ORB' | sort; }
 for t in 2d 3d empty; do
-    [ "$(reaches "templates/$t/start.or" orbs kits)" = "$(reaches "templates/$t/start.or" "$work/packages/outlines/orbs" "$work/packages/outlines/kits")" ] || fail "the outlines say something else of $t"
+    [ "$(reaches "templates/$t/start.or" orbs kits packs)" = "$(reaches "templates/$t/start.or" "$work/packages/outlines/orbs" "$work/packages/outlines/kits" "$work/packages/outlines/packs")" ] || fail "the outlines say something else of $t"
 done
 
 bash tools/small_install.sh "$work/packages" "$work/in" || fail "no install"

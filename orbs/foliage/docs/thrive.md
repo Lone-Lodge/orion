@@ -30,7 +30,7 @@ define far_off(all: list of Dab) -> f32:
 ```
 
 - **`Nook`** is what a place is like, in four numbers from 0 to 1: `damp`, `shade`, `foot` (in a corner, or at the foot of
-  something) and `flat`. `nook_at` finds the last three itself, by looking towards the sun through a day and round about.
+  something) and `2d`. `nook_at` finds the last three itself, by looking towards the sun through a day and round about.
   How damp it is the game says: `ground_at(land, at).damp` in [`terrain`](../../terrain/docs/terrain.md) knows the rivers and lakes.
 - **`Taste`** is what something likes, in the same words. `thrives(taste, nook)` is how well it does there. There are
   `moss_taste`, `ivy_taste`, `sun_taste` and `stone_taste` to begin from; mushrooms are `Taste{..moss_taste(), flat: 1}`.

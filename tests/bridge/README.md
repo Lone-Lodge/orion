@@ -20,4 +20,4 @@ orbit ask stop
 ```
 
 Or write something in `harbour.scene` and save it: it is in the game at once. Change the code
-in `harbour.or` too, while the boats are out: the new version goes on from where they are. `orbs/bridge` tells how it works.
+in `harbour.or` too, while the boats are out: the new version goes on from where they are. `orbs/live_link` tells how it works.

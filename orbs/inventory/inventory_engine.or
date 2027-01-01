@@ -1,0 +1,128 @@
+# --- Things to pick up, carry, find in a chest, make and buy, for a game of components ---
+# What the things are stands in the `.goods` files beside the program, which are read again when they are saved while the game runs.
+# How many one has is known by name to all the game: `fact(facts, "oil")`, and so to quests and talks. The compiler puts this in a program
+# that uses `inventory` and has no `main`.
+with engine
+use data
+use log
+use math
+use ui (file_followed)
+use world
+
+# Has a bag with so many places. Who has `player` too is the one that rewards go to, and whose goods quests ask for.
+component carries: number
+component bag: Bag only engine
+# Lies there to be taken by who comes within a metre and has room: `pickup = {"oil": 1}`. It is gone when all of it is taken.
+component pickup: table of number
+# A chest, a drawer, a body: `holds = {"coin": 5}`, or what `find beach` in the `.goods` gives with `finds = "beach"`. The key for `grab` opens it.
+component holds_goods: table of number
+component finds: text
+
+# So many are put in the bag, or taken out with a number below 0. `NoRoom` tells of those that had no room.
+event PutGoods: to: Id, name: text, count: number = 1
+event NoRoom: to: Id, name: text, count: number
+# All of it or nothing: made by a `recipe`, or bought from another who `carries`, with coins.
+event Make: to: Id, recipe: text, at: text = ""
+event Buy: to: Id, from: Id, name: text, count: number = 1
+# Worn out of a place in the bag, and taken off again. `Worn` tells of both, with the states of `ability` that it `puts` one in.
+event Wear: to: Id, place: number
+event Undress: to: Id, place: text
+event Worn: to: Id, states_were: list of text, states_are: list of text
+# Something came into the bag of the one who plays, for a sound or a line.
+event Got: to: Id, name: text, count: number
+event OpenChest: to: Id, by: Id
+
+singleton Wares: book: GoodsBook = no_goods(), files: table of text = {}, fault: text = "", is_read: truth = false
+
+define goods_files() -> table of text:
+    edit all: table of text = {}
+    all["EACH_FILE.goods"] = file_followed("FOLLOWED_FROM", "EACH_FILE.goods", embed "EACH_FILE.goods")
+    all
+
+system goods_are_read(edit goods: Wares, now):
+    if goods.is_read and now.step % 6 is not 0: return
+    files = goods_files()
+    if goods.is_read and files is goods.files: return
+    goods.files = files
+    goods.is_read = true
+    choose read_goods(texts_as_one(files)):
+        ok(book) then:
+            goods.book = book
+            goods.fault = ""
+        error(why) then:
+            goods.fault = why
+            log_error("the goods: {why}")
+
+system bags_are_there(carries, maybe bag, me, edit world): if bag is none: add_components(edit world, me, Entity{bag: some(new_bag(carries))})
+
+# Who one plays can always pick something up.
+system player_has_a_bag(_player, maybe carries, me, edit world): if carries is none: add_components(edit world, me, Entity{carries: some(12)})
+
+system goods_are_known(bag, _player, goods: Wares, edit facts: Facts) when bag changes:
+    loop it in goods.book.goods: facts.numbers[it.name] = count_goods(bag, it.name)
+
+system goods_put(it: PutGoods, edit bag, maybe player, me, goods: Wares, edit world):
+    if goods_named(goods.book, it.name) is none:
+        log_warn("there are no goods called `{it.name}` in the `.goods` files")
+        return
+    if it.count < 0: _ = take_goods(edit bag, it.name, 0 - it.count)
+    left = if it.count > 0 then put_goods(edit bag, goods.book, it.name, it.count) else 0
+    if left > 0: send(edit world, NoRoom{to: me, name: it.name, count: left})
+    if player is not none and it.count > left: send(edit world, Got{to: me, name: it.name, count: it.count - left})
+
+system goods_picked_up(at, edit bag, maybe player, me, lying: all(at, pickup), goods: Wares, edit world):
+    loop one in near(lying, at, 1.1):
+        edit rest: table of number = {}
+        loop name, count in one.pickup:
+            left = if goods_named(goods.book, name) is none then 0 else put_goods(edit bag, goods.book, name, count)
+            if left > 0: rest[name] = left
+            if left < count and player is not none: send(edit world, Got{to: me, name: name, count: count - left})
+        if length(rest) is 0: destroy(edit world, one.id)
+        else if rest is not one.pickup: add_components(edit world, one.id, Entity{pickup: some(rest)})
+
+system chests_opened(at, _bag, hands, me, chests: all(at, holds_goods), drawers: all(at, finds), edit world):
+    if not presses(hands, "grab") and not presses(hands, "use"): return
+    loop one in near(chests, at, 2):
+        send(edit world, OpenChest{to: one.id, by: me})
+        return
+    loop one in near(drawers, at, 2):
+        send(edit world, OpenChest{to: one.id, by: me})
+        return
+
+system chest_gives(it: OpenChest, edit holds_goods, edit world):
+    loop name, count in holds_goods: send(edit world, PutGoods{to: it.by, name: name, count: count})
+    holds_goods = {}
+
+# The same place gives the same, in every game that is begun anew.
+system chest_is_searched(it: OpenChest, edit finds, me, goods: Wares, edit world):
+    if finds is "": return
+    loop name, count in found_goods(goods.book, finds, to_whole(me.slot) * 7919 + 1): send(edit world, PutGoods{to: it.by, name: name, count: count})
+    finds = ""
+
+system goods_made(it: Make, edit bag, goods: Wares): _ = make_goods(edit bag, goods.book, it.recipe, it.at)
+
+system goods_bought(it: Buy, edit bag, me, shops: all(bag), goods: Wares, edit world):
+    loop shop in rows_in(shops) where shop.id is it.from:
+        edit theirs = shop.bag
+        if buy_goods(edit bag, edit theirs, goods.book, it.name, it.count):
+            add_components(edit world, it.from, Entity{bag: some(theirs)})
+            send(edit world, Got{to: me, name: it.name, count: it.count})
+
+system goods_worn(it: Wear, edit bag, me, goods: Wares, edit world):
+    were = states_worn(bag, goods.book)
+    if wear_stack(edit bag, goods.book, it.place): send(edit world, Worn{to: me, states_were: were, states_are: states_worn(bag, goods.book)})
+
+system goods_taken_off(it: Undress, edit bag, me, goods: Wares, edit world):
+    were = states_worn(bag, goods.book)
+    if undress(edit bag, goods.book, it.place): send(edit world, Worn{to: me, states_were: were, states_are: states_worn(bag, goods.book)})
+
+# What is goods goes to the one who plays, and the rest is noted.
+system orion_reward(it: Reward, who: all(player, bag), goods: Wares, edit world):
+    loop name, count in it.what:
+        if goods_named(goods.book, name) is none or length(rows_in(who)) is 0: send(edit world, Note{name: name, by: count})
+        else: send(edit world, PutGoods{to: rows_in(who)[0].id, name: name, count: count})
+
+# The goods in the ring of the editor: to be picked up, and to lie in a chest.
+system goods_deeds(wares: Wares) -> list of PlayDeed:
+    there = loop it in wares.book.goods: collect it
+    (loop it in there: collect PlayDeed{name: it.says, kind: "Picked up as", values: {"pickup": "\{\"{it.name}\": 1\}"}, sign: "pull"}) + loop it in there: collect PlayDeed{name: it.says, kind: "Holds", values: {"holds_goods": "\{\"{it.name}\": 1\}"}, sign: "chest"}

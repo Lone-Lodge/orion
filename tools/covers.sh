@@ -20,7 +20,7 @@ set -eu
 # an orb to ask its tests is no part of it.
 cd "$(dirname "$0")/.."
 . tools/orb_files.sh
-named() { sed -E 's#^.*/((orbs|kits)/[^/]*/[^/]*\.or:)#\1#; s#^.*/(tools/orbit\.or:)#\1#' | grep -v '/__tests_'; }
+named() { sed -E 's#^.*/((orbs|kits|packs)/[^/]*/[^/]*\.or:)#\1#; s#^.*/(tools/orbit\.or:)#\1#' | grep -v '/__tests_'; }
 if [ "${1:-}" = --names ]; then named; exit; fi
 
 ROOT="$PWD" HOME_OF="$PWD/dist/.covers" TREE="$PWD/dist/.covers/tree"
@@ -115,7 +115,7 @@ fi
 # Every place once.
 for file in "$HOME_OF"/ran/*; do
     case "$file" in *.marks|*/build) continue ;; esac
-    named < "$file" | grep -E '^(orbs|kits|tools)/' | sort -u > "$file.new" || true
+    named < "$file" | grep -E '^(orbs|kits|packs|tools)/' | sort -u > "$file.new" || true
     mv "$file.new" "$file"
 done
 
@@ -123,9 +123,9 @@ echo "==> every place there is"
 mkdir -p "$HOME_OF/places"; rm -f "$HOME_OF"/places/*
 # An orb alone: what it says of the orbs it uses, they say themselves.
 places() {
-    dist/orion.exe "$1" places orbs kits 2>/dev/null | grep -E '^(IN|AT) ' | awk -v at="$1:" '
+    dist/orion.exe "$1" places orbs kits packs 2>/dev/null | grep -E '^(IN|AT) ' | awk -v at="$1:" '
         /^IN / { mine = index($4, at) == 1 } mine' > "$HOME_OF/places/$(echo "$1" | tr / +)"
 }
 export -f places
-{ for dir in orbs/*/ kits/*/; do orb_files "${dir%/}"; done; echo tools/orbit.or; } | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'places {}'
+{ for dir in orbs/*/ kits/*/ packs/*/; do orb_files "${dir%/}"; done; echo tools/orbit.or; } | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} bash -c 'places {}'
 [ ! -f tools/covers.or ] || dist/orbit.exe run tools/covers.or

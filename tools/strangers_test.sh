@@ -130,7 +130,7 @@ $GO json_kind(n)"
 rm -r orbs_pkg/data
 
 # --- every C function of our own has its word
-names="$( (cd "$ROOT" && cat orbs/*/*.or kits/*/*.or) | tr -d '\r' | sed -nE 's/^(public )?external define ([a-zA-Z0-9_]+).*/\2/p' | sort -u | tr '\n' ' ')"
+names="$( (cd "$ROOT" && cat orbs/*/*.or kits/*/*.or packs/*/*.or) | tr -d '\r' | sed -nE 's/^(public )?external define ([a-zA-Z0-9_]+).*/\2/p' | sort -u | tr '\n' ' ')"
 { echo 'use orion_reach'; echo 'define main() -> number:'
   echo "    loop name in split(trim(\"$names\"), \" \") where reach_said(name) is \"\": print_line(\"nobody has said what {name} reaches: put it in a list in orbs/orion_reach/lib.or\")"
   echo '    7'; } > said.or

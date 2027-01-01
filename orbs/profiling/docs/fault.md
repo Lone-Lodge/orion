@@ -57,10 +57,10 @@ the game was packaged in: the report has only addresses, and `orbit package` kee
   What is typed is kept as `x`, but what the game saved of it is there. Say so when you ask.
 - A game that has another shape since cannot be played again: keep the source of what you gave away.
 - A program that is ended from outside, or a computer that loses its power, leaves nothing.
-- Going back in time with `bridge` breaks the row of steps until the next whole game is written down.
+- Going back in time with `live_link` breaks the row of steps until the next whole game is written down.
 
 ## What there was already
 
 `orbit debug` shows the way to a mistake on the maker's own computer, [`inspect`](../../editor/docs/inspect.md) what stands in
-a running game, [`bridge`](../../bridge/docs/bridge.md) changes it and goes back in time, `orbit run --times` and the meter
+a running game, [`live_link`](../../live_link/docs/live_link.md) changes it and goes back in time, `orbit run --times` and the meter
 tell what is slow. A game made with `orbit package` for Windows writes a log and shows a box.

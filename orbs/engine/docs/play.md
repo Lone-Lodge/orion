@@ -44,9 +44,9 @@ orbit run --page bay.or      # in a web page, at http://127.0.0.1:4180
 - **Change the scene and save.** It is in the game a tenth of a second later.
 - **Ask it, from another terminal:** `orbit ask see red`, `orbit ask change red speed 12`,
   `orbit ask save red`, `orbit ask pause`, `orbit ask back 120`, `orbit ask picture`. What is
-  changed is written in the scene's file. [`bridge`](../../bridge/docs/bridge.md) has all of it.
+  changed is written in the scene's file. [`live_link`](../../live_link/docs/live_link.md) has all of it.
 
-- **Turn and measure it.** F2, or the button `Tools`, finds every [`dial`](../../bridge/docs/dial.md) in the code, what takes time and
+- **Turn and measure it.** F2, or the button `Tools`, finds every [`dial`](../../live_link/docs/dial.md) in the code, what takes time and
   the log, and compares the values of a dial in turns: [`palette`](../../editor/docs/palette.md).
 - **Look inside it.** With `play_open` from [`inspect`](../../editor/docs/inspect.md) in place of `play_game`, F1
   shows its things as a tree, to press, move and change.
