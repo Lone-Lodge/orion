@@ -53,7 +53,7 @@ for list in packs/*/sounds.txt; do
             }
             if (any["round"]) {
                 all = ""
-                for (i = 1; i <= n; i++) if (sort[i] == "round") { family = name[i]; sub(/_.*/, "", family); short = name[i]; sub(/^[a-z]+_/, "", short); all = all (all == "" ? "{" : ",\n     ") "\"" short "\": " name[i] "()"; first = first == "" ? short : first }
+                for (i = 1; i <= n; i++) if (sort[i] == "round") { family = name[i]; sub(/_.*/, "", family); short = name[i]; sub(/^[a-z]+_/, "", short); all = all (all == "" ? "{" : ",\n        ") "\"" short "\": " name[i] "()"; first = first == "" ? short : first }
                 print "\n# All that go round, by the names that a sound place has for its bed.\npublic define " family "_sounds() -> table of Sound:\n    example has(" family "_sounds(), \"" first "\")\n    " all "}"
             }
         }' > "$new"
