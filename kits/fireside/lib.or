@@ -24,7 +24,7 @@ public type Garb:
     wanderer
 
 # Somebody by a fire. `moves` is a movement: stand, rests, talk, sit, sit_talk, kneel, drink or walk.
-public type Sitter: garb: Garb, at: Vec3, way: f32, look: Extra, face: LivingFace, who: number, moves: text, before: text = "", round: list of Vec3 = [], to: number = 0, stays: f32 = 2, idles: text = "rests", lines: list of Saying = [], says: number = -1, next: number = 0, said: f32 = 99, rests: f32 = 0
+public type Sitter: garb: Garb, at: Vec3, way: f32, look: Extra, face: LivingFace, who: number, moves: text, before: text = "", round: list of Vec3 = [], to: number = 0, stays: f32 = 2, idles: text = "rests", lines: list of Saying = [], says: number = -1, next: number = 0, said: f32 = 99, rests: f32 = 0, minds: maybe Vec3 = none
 
 # Something to say, as it is heard and as the mouth goes.
 public type Saying: speech: Speech, sound: Sound
@@ -144,7 +144,7 @@ public define line_of(words: text, seed: number) -> Saying:
     Saying{speech: speech, sound: low_pass(recorded(speech.take), 3200)}
 
 # A step for those who have a round to go. The body goes where the foot that stands lets it: the foot on the ground stays where it was
-# put, whatever the movement does, so that nobody glides.
+# put, whatever the movement does, so that nobody glides. One who stands turns on the spot towards whoever comes, and before it goes back.
 # no example: needs a graphics card - proven by test_a_foot_that_stands_stays_where_it_is
 public define strolls(edit f: Fireside, ground: function(Vec3) -> f32, dt: f32):
     loop k in 0 until length(f.guests):
@@ -164,29 +164,63 @@ public define strolls(edit f: Fireside, ground: function(Vec3) -> f32, dt: f32):
                     if far < 0.55: g.to = (g.to + 1) % length(g.round)
         else:
             g.rests = if talks then 0 else g.rests + dt
-            goes_over(edit g, body.folk, if talks then "talk" else if g.rests > g.stays then "walk" else g.idles)
+            leaves = not talks and g.rests > g.stays
+            faces = if leaves then some(goal) else g.minds
+            off = choose faces:
+                some(it) then way_off(g.look, it)
+                none then 0
+            # Once it has begun it goes all the way round.
+            if g.moves is "turn_l" or g.moves is "turn_r":
+                if abs(off) < 0.3 or (off > 0) is (g.moves is "turn_r"): goes_over(edit g, body.folk, g.idles)
+            else if abs(off) > (if leaves then 1.2 else 0.65) and not talks: goes_over(edit g, body.folk, if off > 0 then "turn_l" else "turn_r")
+            else: goes_over(edit g, body.folk, if talks then "talk" else if leaves then "walk" else g.idles)
         before = held_now(body.glb, g, body.feet)
         was_way = quat_about(vec3(0, 1, 0), g.look.way)
         g.look = moved_on(g.look, dt)
         if g.moves is "walk":
-            off = atan2(to.x, to.z) - g.look.way
-            nearest = off - floor(off / 6.2831853 + 0.5) * 6.2831853
-            g.look.way = g.look.way + clamp(nearest * 2.5, -1.5, 1.5) * dt * eased_share(g.look.share)
-        at = add(g.look.at, steps_by(before, held_now(body.glb, g, body.feet), was_way, quat_about(vec3(0, 1, 0), g.look.way)))
+            g.look.way = g.look.way + clamp(way_off(g.look, goal) * 2.5, -1.5, 1.5) * dt * eased_share(g.look.share)
+        after = held_now(body.glb, g, body.feet)
+        if turns(g): g.look.way = g.look.way + turned_by(before, after)
+        at = add(g.look.at, steps_by(before, after, was_way, quat_about(vec3(0, 1, 0), g.look.way)))
         g.look.at = vec3(at.x, g.look.at.y + clamp(ground(at) - g.look.at.y, 0 - 1.2 * dt, 1.2 * dt), at.z)
         f.guests[k] = g
 
+# How much it has to turn to the left to have `to` before it, and to the right below 0.
+define way_off(e: Extra, to: Vec3) -> f32:
+    off = atan2(to.x - e.at.x, to.z - e.at.z) - e.way
+    off - floor(off / 6.2831853 + 0.5) * 6.2831853
+
+define turns(g: Sitter) -> truth:
+    of_them = (name: text) -> truth: name is "turn_l" or name is "turn_r"
+    of_them(g.moves) or g.look.share < 1 and of_them(g.before)
+
+# How much the body turns while its toes and heels go from `before` to `after` in the model: the foot that stands does not turn.
+define turned_by(before: list of NodePlace, after: list of NodePlace) -> f32:
+    held = held_by(before)
+    edit sum: f32 = 0
+    edit all: f32 = 0
+    loop j in 2 until 4:
+        d = quat_times(before[j].turned, quat_back(after[j].turned))
+        sum += 2 * atan2(d.y, d.w) * held[j]
+        all += held[j]
+    # Half a turn said the other way round is no turn.
+    way = sum / max(all, 0.0001)
+    if abs(way) > 1 then 0 else way
+
+# How much each toe and heel holds the body: the lowest the most.
+define held_by(feet: list of NodePlace) -> list of f32:
+    edit low: f32 = 9
+    loop j in 0 until 4: low = min(low, height_over(feet[j], j))
+    loop j in 0 until 4: collect pow(clamp(1 - (height_over(feet[j], j) - low) / 0.012, 0, 1), 3)
+
 # How far the body goes while its toes and heels go from `before` to `after` in the model: as far as the foot that stands lets it.
 define steps_by(before: list of NodePlace, after: list of NodePlace, was_way: Quat, now_way: Quat) -> Vec3:
-    # The lowest of toes and heels holds the most.
-    edit low: f32 = 9
-    loop j in 0 until 4: low = min(low, height_over(before[j], j))
+    held = held_by(before)
     edit sum = vec3(0, 0, 0)
     edit all: f32 = 0
     loop j in 0 until 4:
-        holds = pow(clamp(1 - (height_over(before[j], j) - low) / 0.012, 0, 1), 3)
-        sum = add(sum, scale(sub(turn(was_way, before[j].at), turn(now_way, after[j].at)), holds))
-        all += holds
+        sum = add(sum, scale(sub(turn(was_way, before[j].at), turn(now_way, after[j].at)), held[j]))
+        all += held[j]
     vec3(sum.x / all, 0, sum.z / all)
 
 # How high a toe or a heel is, where a heel has its joint higher up.
@@ -216,6 +250,7 @@ public define fireside_lives(edit f: Fireside, comes: Vec3, dt: f32):
         head = head_of(f, k)
         turn_of_it = to_whole(floor((f.time + k * 2.3) / (4.5 + k % 3)))
         edit g = f.guests[k]
+        g.minds = if distance(comes, head.at) < minds_within then some(comes) else none
         if distance(comes, head.at) < minds_within:
             look_to(edit g.face, comes)
             feel(edit g.face, Feelings{..calm, amazed: 0.12, glad: 0.1 * (k % 2)}, 1.2)
@@ -304,3 +339,22 @@ define test_a_foot_that_stands_stays_where_it_is():
 
 define test_a_weathered_face_has_a_beard_if_it_is_a_mans():
     loop seed in 1 to 12: require (weathered_face(seed).beard > 1) is (made_up(seed).ways[0] < 0)
+
+# Somebody comes up behind one who stands: it turns round to them on the spot, and no foot that stands slides or turns under it.
+define test_one_who_stands_turns_to_whoever_comes():
+    g = model_in(embed "hunter.glb")
+    feet = loop n in ["toes_l", "toes_r", "foot_l", "foot_r"]: collect joint_named(g, n)
+    loop moves in ["turn_l", "turn_r"]:
+        edit one = guest(Garb.hunter, 3, vec3(0, 0, 0), 0, moves)
+        one.look = extra(vec3(0, 0, 0), 0)
+        edit way: f32 = 0
+        loop i in 0 until 64:
+            before = held_now(g, one, feet)
+            one.look = moved_on(one.look, 1 / 60)
+            after = held_now(g, one, feet)
+            was = way
+            way += turned_by(before, after)
+            one.look.at = add(one.look.at, steps_by(before, after, quat_about(vec3(0, 1, 0), was), quat_about(vec3(0, 1, 0), way)))
+        # Nearly a quarter turn in a second, round its feet and not away from them.
+        require way * (if moves is "turn_l" then 1 else -1) > 1.1 and abs(way) < 1.5
+        require magnitude(one.look.at) < 0.16
