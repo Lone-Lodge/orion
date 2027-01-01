@@ -1441,6 +1441,62 @@ void orion_no_key_ik_at(long long key, const char *where) {
     STOP_SAY(stdout, "orion: no key %lld in the table", key);
     orion_stop_at(where);
 }
+/* `get(t, key)` of a table that does not say what it holds, read as `want`, one of TOLD_*. */
+long long orion_table_read(void *map, const char *key, const char *where, long long want) {
+    long long at = orion_table_find(map, key);
+    if (at < 0) orion_no_key_at(key, where);
+    int told = table_bytes((const long long *)map)[at] >> 2;
+    if (told != want && table_told_other((const long long *)map, at, (int)want, &told)) {
+        trap_enter();
+        STOP_SAY(stdout, "orion: \"%s\" in the table is %s and is read as %s", key, told_said(told), told_said((int)want));
+        orion_stop_at(where);
+    }
+    return table_entries((const long long *)map)[at * 2 + 1];
+}
+/* The same of `get_or`, with what it is when there is none. A whole number is one with a fraction too. */
+static long long table_read_or(const long long *table, long long at, long long other, long long want, int *told) {
+    if (at < 0) return other;
+    long long word = table_entries(table)[at * 2 + 1];
+    *told = table_bytes(table)[at] >> 2;
+    if (*told == want) return word;
+    if (*told == TOLD_WHOLE && want == TOLD_REAL) {
+        double real = (double)word;
+        memcpy(&word, &real, 8);
+        *told = TOLD_REAL;
+    } else if (!table_told_other(table, at, (int)want, told)) *told = (int)want;
+    return word;
+}
+long long orion_table_read_or(void *map, const char *key, long long other, const char *where, long long want) {
+    int told = (int)want;
+    long long word = table_read_or((const long long *)map, orion_table_find(map, key), other, want, &told);
+    if (told != want) {
+        trap_enter();
+        STOP_SAY(stdout, "orion: \"%s\" in the table is %s and is read as %s", key, told_said(told), told_said((int)want));
+        orion_stop_at(where);
+    }
+    return word;
+}
+long long orion_table_read_or_number(void *map, long long key, long long other, const char *where, long long want) {
+    int told = (int)want;
+    long long word = table_read_or((const long long *)map, orion_table_find_number(map, key), other, want, &told);
+    if (told != want) {
+        trap_enter();
+        STOP_SAY(stdout, "orion: %lld in the table is %s and is read as %s", key, told_said(told), told_said((int)want));
+        orion_stop_at(where);
+    }
+    return word;
+}
+long long orion_table_read_number(void *map, long long key, const char *where, long long want) {
+    long long at = orion_table_find_number(map, key);
+    if (at < 0) orion_no_key_ik_at(key, where);
+    int told = table_bytes((const long long *)map)[at] >> 2;
+    if (told != want && table_told_other((const long long *)map, at, (int)want, &told)) {
+        trap_enter();
+        STOP_SAY(stdout, "orion: %lld in the table is %s and is read as %s", key, told_said(told), told_said((int)want));
+        orion_stop_at(where);
+    }
+    return table_entries((const long long *)map)[at * 2 + 1];
+}
 void orion_no_item_at(long long idx, long long len, const char *where) {
     trap_enter();
     STOP_SAY(stdout, "orion: list index %lld out of range (len %lld)", idx, len);
