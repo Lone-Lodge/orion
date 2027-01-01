@@ -1,0 +1,598 @@
+# code_tool - the game's code beside the game, as a tool on the editor's desk: open a file, write in it, see what is wrong on the
+# line it is on, and save. The game that runs goes on with what was saved, as `orbit run` has it.
+#
+#   code_tool       the tool
+#
+# The thing that is chosen in the picture has the line that makes it opened by itself. `engine` has the tool by itself. See docs/code_tool.md.
+
+use data
+use files (delete_file, read_file, write_file)
+use live_link
+use math
+use save
+use ui
+use window
+
+external define file_stamp(path: text) -> int
+external define mkdir_all(path: text) -> int
+external define monotonic_ms() -> float
+
+# One of the files that `orbit run` says that the program is made of. What is not its own is only read.
+type CodeFile: path: text, is_own: truth
+
+# A file as it is written here and as it is on the disk, with ends of lines as `\n`. It `is_apart` when somebody else has written in it since.
+type CodeDoc: written: text, on_disk: text, stamp: number, has_returns: truth, is_apart: truth
+
+# A place in the code that has to do with the chosen thing.
+type CodeHit: says: text, path: text, line: number, is_own: truth
+
+type CodeWrong: path: text, line: number, why: text
+
+# `sources` is what `orbit run` last said of the files. `goes` is another number each time the field is to come to `line`. A check that
+# was `asked` for is waited for while `waits`, and one is `due` when something was written at `wrote_ms`. In `hits` is where each component is made and used,
+# by its name, from the files that are no longer `unread`, and `makes` are those of the thing `chosen`: looked up anew when it `renews`.
+type CodeNow: folder: text, sources: text, files: list of CodeFile, docs: table of CodeDoc, path: text, line: number, goes: number, enters: truth, lists: truth, search: text, looked_ms: f64, wrote_ms: f64, due: truth, asked: number, waits: truth, asked_ms: f64, wrong: list of CodeWrong, says: text, unread: list of CodeFile, hits: table of list of CodeHit, chosen: text, makes: list of CodeHit, renews: truth, could_not: text
+
+no_code = CodeNow{folder: "", sources: "", files: [], docs: {}, path: "", line: 0, goes: 0, enters: false, lists: false, search: "", looked_ms: 0, wrote_ms: 0, due: false, asked: 0, waits: false, asked_ms: 0, wrong: [], says: "", unread: [], hits: {}, chosen: "", makes: [], renews: false, could_not: ""}
+
+type CodeWish: writes_code(text), saves, lists_files, looks_for, opens(text, number), takes_theirs
+
+# How long one rests before the code is looked through, and how often the disk is asked, in milliseconds.
+code_rest = 500
+code_looks = 300
+# So many files are listed, and so many places for a thing.
+most_listed = 16
+most_places_told = 6
+# So long the files are read in each picture, in milliseconds: there may be several hundred.
+reads_for = 4
+# How wide the side is at the least when the code comes there.
+code_wide = 560
+
+define code_now() -> CodeNow:
+    if not slot_has("code:now"): return no_code
+    now: CodeNow = slot_get("code:now")
+    now
+
+define set_code_now(now: CodeNow): slot_set("code:now", now)
+
+# --- Files ---
+
+define code_files(said: text) -> list of CodeFile:
+    example code_files("own a b.or\nelse /orbs/x.or\nend\n") is [CodeFile{path: "a b.or", is_own: true}, CodeFile{path: "/orbs/x.or", is_own: false}]
+    loop line in split(said, "\n") where starts_with(line, "own ") or starts_with(line, "else "):
+        is_own = starts_with(line, "own ")
+        collect CodeFile{path: part(line, if is_own then 4 else 5, length(line)), is_own: is_own}
+
+define code_doc(path: text) -> CodeDoc uses files:
+    stamp = file_stamp(path)
+    said = read_file(path)
+    plain = replace(said, "\r", "")
+    CodeDoc{written: plain, on_disk: plain, stamp: stamp, has_returns: contains(said, "\r\n"), is_apart: false}
+
+define is_unsaved(doc: CodeDoc) -> truth: doc.written is not doc.on_disk
+
+define is_own_code(now: CodeNow, path: text) -> truth: any(now.files, (f: CodeFile) -> truth: f.path is path and f.is_own)
+
+define code_opens(edit now: CodeNow, path: text, line: number, enters: truth) uses files, clock:
+    if not has(now.docs, path):
+        if file_stamp(path) is 0: return
+        now.docs[path] = code_doc(path)
+    now.path = path
+    now.line = line
+    now.goes += 1
+    now.enters = enters
+    now.lists = false
+    now.search = ""
+    now.could_not = ""
+
+define code_saves(edit now: CodeNow) uses files, clock:
+    if not has(now.docs, now.path) or not is_own_code(now, now.path): return
+    edit doc = now.docs[now.path]
+    if write_file(now.path, if doc.has_returns then replace(doc.written, "\n", "\r\n") else doc.written) is 0:
+        now.could_not = "It could not be saved"
+        return
+    doc.on_disk = doc.written
+    doc.stamp = file_stamp(now.path)
+    doc.is_apart = false
+    now.docs[now.path] = doc
+    now.could_not = ""
+    now.due = true
+    path = now.path
+    now.unread = append(keep(now.unread, (f: CodeFile) -> truth: f.path is not path), CodeFile{path: path, is_own: true})
+
+# What others have written in the files that are open, as a tool that puts a thing in the scene.
+define look_at_docs(edit now: CodeNow) uses files, clock:
+    loop path in keys(now.docs):
+        edit doc = now.docs[path]
+        stamp = file_stamp(path)
+        if stamp is doc.stamp or stamp is 0: continue
+        on_disk = code_doc(path)
+        if on_disk.on_disk is doc.on_disk: doc.stamp = stamp
+        else if not is_unsaved(doc) or doc.written is on_disk.on_disk:
+            doc = on_disk
+            now.due = now.due or length(now.wrong) > 0
+        else: doc = CodeDoc{..doc, on_disk: on_disk.on_disk, stamp: stamp, is_apart: true}
+        now.docs[path] = doc
+
+# --- What is wrong ---
+
+define code_wrongs(said: text) -> list of CodeWrong:
+    example code_wrongs("orion: ERROR at ./a.or:3:5 - no `x`") is [CodeWrong{path: "a.or", line: 3, why: "no `x`"}]
+    example code_wrongs("orion: ERROR at C:\\a\\b.or:3:5 - no")[0].path is "C:/a/b.or" and code_wrongs("all is well") is []
+    loop line in split(said, "\n"):
+        at = index_of(line, " ERROR at ")
+        if at < 0: continue
+        after = part(line, at + 10, length(line))
+        ends = index_of(after, " - ")
+        if ends < 0: continue
+        place = split(part(after, 0, ends), ":")
+        n = length(place)
+        if n < 3 or not is_number(place[n - 2]): continue
+        path = replace(join(part(place, 0, n - 2), ":"), "\\", "/")
+        collect CodeWrong{path: if starts_with(path, "./") then part(path, 2, length(path)) else path, line: to_whole(place[n - 2] as number), why: part(after, ends + 3, length(after))}
+
+# Is it the same file? The compiler may say the whole way to it.
+define same_code(a: text, b: text) -> truth:
+    example same_code("a.or", "/home/game/a.or") and not same_code("a.or", "/home/game/ba.or")
+    a is b or ends_with(a, "/{b}") or ends_with(b, "/{a}")
+
+# Lays out what is not saved for `orbit run`, and asks it to look through the program.
+define code_asks(edit now: CodeNow) uses files, clock:
+    edit list = ""
+    edit n = 0
+    loop path in keys(now.docs) where is_unsaved(now.docs[path]):
+        _ = write_file("{now.folder}/open/{n}", now.docs[path].written)
+        list = "{list}{n} {path}\n"
+        n += 1
+    _ = write_file("{now.folder}/open/list", list)
+    now.asked += 1
+    _ = write_file("{now.folder}/check", "{now.asked}\n")
+    now.due = false
+    now.waits = true
+    now.asked_ms = monotonic_ms()
+
+define code_hears(edit now: CodeNow) uses files, clock:
+    said = read_file("{now.folder}/checked")
+    if not starts_with(said, "{now.asked}\n") or not ends_with(said, "\nend\n"):
+        # Whoever was asked may have ended.
+        if monotonic_ms() - now.asked_ms > 90000: now.waits = false
+        return
+    told = trim(part(said, length("{now.asked}\n"), length(said) - 5))
+    now.waits = false
+    now.wrong = code_wrongs(told)
+    now.says = if length(now.wrong) > 0 then "" else split("{told}\n", "\n")[0]
+
+# --- What makes a thing ---
+
+define begins_name(line: text, word: text) -> text:
+    example begins_name("public component life: f32", "component") is "life" and begins_name("system grow(edit life)", "system") is "grow" and begins_name("# component", "component") is ""
+    bare = if starts_with(line, "public ") then part(line, 7, length(line)) else line
+    if not starts_with(bare, "{word} "): return ""
+    rest = trim(part(bare, length(word) + 1, length(bare)))
+    edit to = 0
+    loop while to < length(rest) and is_word_letter(part(rest, to, to + 1)): to += 1
+    part(rest, 0, to)
+
+define is_word_letter(c: text) -> truth: c is "_" or c >= "a" and c <= "z" or c >= "A" and c <= "Z" or c >= "0" and c <= "9"
+
+# The words in what a system asks for: `_star` too is the component `star`.
+define words_asked(line: text) -> list of text:
+    example words_asked("system take(at, _star, edit life, stars: all(at, star)):") is ["at", "star", "edit", "life", "stars", "all"]
+    edit out: list of text = []
+    edit word = ""
+    from = index_of(line, "(")
+    loop c in part(line, from + 1, length(line)) + " ":
+        if is_word_letter(c): word = "{word}{c}"
+        else:
+            bare = if starts_with(word, "_") then part(word, 1, length(word)) else word
+            if bare is not "" and not has(out, bare): out = append(out, bare)
+            word = ""
+    out
+
+define hits_in(file: CodeFile, source: text) -> list of (text, CodeHit):
+    edit out: list of (text, CodeHit) = []
+    if not contains(source, "component ") and not (file.is_own and contains(source, "system ")): return out
+    loop i, line in split(source, "\n"):
+        made = begins_name(line, "component")
+        if made is not "": out = append(out, (made, CodeHit{says: made, path: file.path, line: i + 1, is_own: file.is_own}))
+        # Those of the engine are too many to tell of.
+        does = if file.is_own then begins_name(line, "system") else ""
+        if does is not "": loop word in words_asked(line): out = append(out, (word, CodeHit{says: "system {does}", path: file.path, line: i + 1, is_own: true}))
+    out
+
+# Some files more, a picture.
+define reads_on(edit now: CodeNow) uses files, clock:
+    if length(now.unread) is 0: return
+    begun = monotonic_ms()
+    edit n = 0
+    loop while n < length(now.unread) and monotonic_ms() - begun < reads_for:
+        file = now.unread[n]
+        n += 1
+        if not ends_with(file.path, ".or"): continue
+        loop name in keys(now.hits) where any(now.hits[name], (h: CodeHit) -> truth: h.path is file.path): now.hits[name] = keep(now.hits[name], (h: CodeHit) -> truth: h.path is not file.path)
+        loop (name, hit) in hits_in(file, replace(read_file(file.path), "\r", "")): now.hits[name] = append(get_or(now.hits, name, []), hit)
+    now.unread = part(now.unread, n, length(now.unread))
+    if length(now.unread) is 0: now.renews = true
+
+# What nearly all things have says nothing of this one.
+common_parts = ["at", "turned", "tilted", "size", "lies", "like"]
+
+# What is said right in a thing, as it is written.
+define parts_said(written: text) -> list of text:
+    example parts_said("thing den:\n    at = 1\n    light.reach = 3\n    thing cub:\n        count = 3\n") is ["at", "light"]
+    edit out: list of text = []
+    loop line in split(written, "\n") where starts_with(line, "    ") and not starts_with(line, "     ") and contains(line, " = "):
+        name = split(split(trim(line), " ")[0], ".")[0]
+        if not has(out, name): out = append(out, name)
+    out
+
+# The template that a thing is made from: the line it begins on and how it is written, or 0 and nothing.
+define written_template(source: text, written: text) -> (number, text):
+    example written_template("star a:\n    at = 1\n\ntemplate star:\n    worth = 2\nthing b:\n", "star a:\n") is (4, "template star:\n    worth = 2\n") and written_template("thing a:\n", "thing a:\n") is (0, "")
+    kind = split(trim(written), " ")[0]
+    if kind is "thing": return (0, "")
+    edit from = 0
+    edit out = ""
+    loop i, line in split(source, "\n"):
+        if from is 0 and line is "template {kind}:":
+            from = i + 1
+            out = "{line}\n"
+        else if from > 0:
+            if not starts_with(line, " ") and trim(line) is not "": break
+            if trim(line) is not "": out = "{out}{line}\n"
+    (from, out)
+
+# Where the thing stands in the scene, then the game's own code for what it has, and last the engine's.
+define makes_of(now: CodeNow, scene_path: text, source: text, thing: text) -> list of CodeHit:
+    edit out: list of CodeHit = []
+    choose line_in_config(source, thing):
+        ok(line) then out = append(out, CodeHit{says: thing, path: scene_path, line: line, is_own: true})
+        error(_) then _ = 0
+    written = choose piece_of_config(source, thing):
+        ok(said) then said
+        error(_) then ""
+    (made_at, made) = written_template(source, written)
+    if made_at > 0: out = append(out, CodeHit{says: split(made, ":")[0], path: scene_path, line: made_at, is_own: true})
+    names = parts_said(written + made)
+    edit does: list of CodeHit = []
+    edit others: list of CodeHit = []
+    loop name in names where not has(common_parts, name):
+        loop hit in get_or(now.hits, name, []):
+            if not hit.is_own: others = append(others, hit)
+            else if starts_with(hit.says, "system "): does = if has(does, hit) then does else append(does, hit)
+            else: out = append(out, hit)
+    part(out + does + others, 0, most_places_told)
+
+# The code that is the game's own is opened before the scene.
+define best_hit(all: list of CodeHit) -> maybe CodeHit:
+    loop hit in all where not ends_with(hit.path, ".scene") and hit.is_own: return some(hit)
+    if length(all) > 0 then some(all[0]) else none
+
+# --- Once a picture ---
+
+# Goes on with files, checks and what is chosen, when the tool is seen. It tells whether there is something new to see.
+define code_goes_on given game, parts (edit desk: Desk, live: Bridge<game, parts>, is_seen: truth) -> truth uses files, clock:
+    if desk.asks_orbit is "" or not is_seen and not slot_has("code:now"): return false
+    edit now = code_now()
+    was = what_is_seen(now)
+    now.folder = desk.asks_orbit
+    time = monotonic_ms()
+    if now.looked_ms is 0 or time - now.looked_ms > code_looks:
+        now.looked_ms = time
+        said = read_file("{now.folder}/sources")
+        if said is not now.sources and ends_with(said, "\nend\n"):
+            now.sources = said
+            now.files = code_files(said)
+            now.unread = now.files
+        look_at_docs(edit now)
+        if now.path is "" and live.path is not "" and is_own_code(now, live.path): code_opens(edit now, live.path, 1, false)
+    if now.waits: code_hears(edit now)
+    else if now.due and time - now.wrote_ms > code_rest: code_asks(edit now)
+    if is_seen:
+        reads_on(edit now)
+        follows_chosen(edit now, desk, live)
+        # A side that nobody has made as wide as they want it is wide enough to read in.
+        side = get_or(desk.placed.sides, "Code", "right")
+        if (side is "right" or side is "left") and not has(desk.placed.sizes, side): desk.placed.sizes[side] = code_wide
+    set_code_now(now)
+    is_seen and what_is_seen(now) is not was
+
+define what_is_seen(now: CodeNow) -> text: "{now.goes} {now.path} {now.waits} {now.says} {now.wrong} {now.makes} {length(now.files)} {if has(now.docs, now.path) then now.docs[now.path].stamp else 0}"
+
+define follows_chosen given game, parts (edit now: CodeNow, desk: Desk, live: Bridge<game, parts>) uses files, clock:
+    choose desk.parts.chosen:
+        some(p) then:
+            name = "{p.file}:{p.line}"
+            if now.chosen is name: return
+            now.chosen = name
+            now.makes = []
+            code_opens(edit now, p.file, p.line, false)
+        none then:
+            is_new = now.chosen is not desk.inside.chosen
+            # The game's own files come first, and the thing waits for them.
+            if not is_new and not now.renews or any(now.unread, (f: CodeFile) -> truth: f.is_own): return
+            now.chosen = desk.inside.chosen
+            now.renews = false
+            now.makes = if now.chosen is "" then [] else makes_of(now, live.path, live.source, now.chosen)
+            # One who reads elsewhere since is left there.
+            if is_new: choose best_hit(now.makes):
+                some(hit) then code_opens(edit now, hit.path, hit.line, false)
+                none then _ = 0
+
+# --- From one version of the program to the next ---
+
+# What is written and not saved, and the steps back, go along: the game that comes after a save goes on with them.
+type CodeLeft: path: text, line: number, docs: list of CodeLeftDoc, past: list of Before, undone: list of Before, field: text, at: CodePlace
+type CodeLeftDoc: path: text, written: text, on_disk: text
+
+most_steps_left = 40
+most_bytes_left = 400000
+
+define newest_steps(all: list of Before) -> list of Before:
+    edit from = length(all)
+    edit bytes = 0
+    loop while from > 0 and length(all) - from < most_steps_left and bytes < most_bytes_left:
+        from -= 1
+        bytes += bytes_count(all[from].written)
+    part(all, from, length(all))
+
+define is_code_field(name: text) -> truth: contains(name, "writes_code(")
+
+define code_left(ui: Ui) -> text:
+    if not slot_has("code:now"): return ""
+    now = code_now()
+    if now.path is "": return ""
+    is_in = is_code_field(ui.focus)
+    place = if is_in then code_place(ui, ui.focus) else CodePlace{caret: 0, mark: 0, down: 0, aside: 0}
+    # Packed again only when it is another: this is asked in each picture.
+    of_it = "{now.goes} {now.path} {length(ui.past)} {length(ui.undone)} {ui.past_at} {ui.focus} {place} {bytes_count(now.docs[now.path].written)} {is_unsaved(now.docs[now.path])}"
+    if slot_get("code:left of", "") is of_it: return slot_get("code:left", "")
+    docs = loop path in keys(now.docs) where is_unsaved(now.docs[path]): collect CodeLeftDoc{path: path, written: now.docs[path].written, on_disk: now.docs[path].on_disk}
+    has_steps = is_in and ui.past_of is ui.focus
+    left = pack(CodeLeft{path: now.path, line: now.line, docs: docs, past: if has_steps then newest_steps(ui.past) else [], undone: if has_steps then newest_steps(ui.undone) else [], field: if is_in then ui.focus else "", at: place})
+    slot_set("code:left of", of_it)
+    slot_set("code:left", left)
+    left
+
+define code_again(edit desk: Desk, left: text) uses files, clock:
+    if left is "": return
+    choose left as result CodeLeft:
+        ok(was) then:
+            edit now = code_now()
+            now.folder = desk.asks_orbit
+            loop d in was.docs:
+                doc = code_doc(d.path)
+                now.docs[d.path] = CodeDoc{..doc, written: d.written, is_apart: doc.on_disk is not d.on_disk}
+            if not has(now.docs, was.path) and file_stamp(was.path) is not 0: now.docs[was.path] = code_doc(was.path)
+            if has(now.docs, was.path): now.path = was.path
+            now.line = was.line
+            now.chosen = desk.inside.chosen
+            now.due = length(was.docs) > 0
+            # One who only reads comes to the line again.
+            if was.field is "": now.goes = 1
+            set_code_now(now)
+            if was.field is not "":
+                code_stands(edit desk.inside.ui, was.field, was.at)
+                desk.inside.ui.past_of = was.field
+                desk.inside.ui.past = was.past
+                desk.inside.ui.undone = was.undone
+        error(_another) then _ = 0
+
+# --- The tool ---
+
+# no example: needs a running game - proven by test_code_is_opened_written_and_saved
+public define code_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
+    made = tool("Code", ToolSide.right_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<CodeWish>: code_shown(w.desk.asks_orbit is not "", code_now(), room), (w: Worked<game, parts>, did: Did<CodeWish>) -> Worked<game, parts>: code_did(w, did))
+    Tool{..made,
+        about: (w: Worked<game, parts>, within: text) -> list of ToolKind: if within is "" and w.desk.asks_orbit is not "" then [ToolKind{name: "Code", sign: tool_sign("code"), paint: vec3(0.72, 0.66, 0.86), tools: [ToolSign{name: "Code", sign: tool_sign("code")}]}] else [],
+        does: (w: Worked<game, parts>, _name: text) -> Worked<game, parts>: code_comes(w)}
+
+# The side it stands on is there, and wide enough to read in.
+define code_comes given game, parts (before: Worked<game, parts>) -> Worked<game, parts>:
+    edit w = before
+    side = get_or(w.desk.placed.sides, "Code", "right")
+    set_away(edit w.desk, "Code", false)
+    set_folded(edit w.desk, side, false)
+    bring_front(edit w.desk, "Code")
+    if (side is "right" or side is "left") and get_or(w.desk.placed.sizes, side, 0) < code_wide: w.desk.placed.sizes[side] = code_wide
+    w.desk.unsaved = true
+    edit now = code_now()
+    # Chosen anew, so that it comes to the line though one has read elsewhere since.
+    now.chosen = ""
+    set_code_now(now)
+    w
+
+define code_did given game, parts (w: Worked<game, parts>, did: Did<CodeWish>) -> Worked<game, parts>:
+    edit now = code_now()
+    choose did.what:
+        writes_code(path) then:
+            if has(now.docs, path):
+                now.docs[path].written = did.written
+                now.due = true
+                now.wrote_ms = monotonic_ms()
+        saves then code_saves(edit now)
+        lists_files then:
+            now.lists = not now.lists
+            now.search = ""
+        looks_for then now.search = did.written
+        opens(path, line) then code_opens(edit now, path, line, true)
+        takes_theirs then:
+            if has(now.docs, now.path):
+                now.docs[now.path] = code_doc(now.path)
+                now.due = true
+    set_code_now(now)
+    w
+
+define file_alone(path: text) -> text:
+    example file_alone("a/b/c.or") is "c.or" and file_alone("c.or") is "c.or"
+    steps = split(path, "/")
+    steps[length(steps) - 1]
+
+define code_quiet(says: text) -> Part<CodeWish>: toned(small(words(says)), quiet_tint)
+
+# Words to press, from the left and no taller than they are.
+define code_link(says: text, does: CodeWish, tint: list of Tint) -> Part<CodeWish>: small(Part{..word_link(says, does), tint: tint})
+
+# Where the thing is made, one after the other on as few lines as there is room for.
+define code_places(now: CodeNow) -> Part<CodeWish>:
+    flowing(loop i, hit in now.makes: collect code_link("{hit.says} {file_alone(hit.path)}:{hit.line}{if i + 1 < length(now.makes) then "    " else ""}", CodeWish.opens(hit.path, hit.line), if same_code(hit.path, now.path) and hit.line is now.line then [] else [quiet_tint]))
+
+define code_shown(is_followed: truth, now: CodeNow, room: Vec2) -> list of Part<CodeWish>:
+    if not is_followed: return [code_quiet("The code can be written in here when the game was started with `orbit run`.")]
+    if length(now.files) is 0: return [code_quiet("Looking for the files")]
+    if now.lists or now.path is "": return code_list(now)
+    doc = now.docs[now.path]
+    is_own = is_own_code(now, now.path)
+    unsaved = is_unsaved(doc)
+    edit out: list of Part<CodeWish> = [row([tip(quiet(card([row([icon(tool_sign("folder"), 16), words("{file_alone(now.path)}{if unsaved then " *" else ""}")], gap: 6)], lists_files)), "{now.path}. Press for another file"), space()] + (if is_own then [off(keyed(small(button("Save", saves)), "ctrl s"), when: not unsaved)] else [code_quiet("Read only")]), gap: 4)]
+    edit used: f32 = 40
+    if length(now.makes) > 0 and now.chosen is not "":
+        out = append(out, code_places(now))
+        letters = sum(loop hit in now.makes: collect length(hit.says) + length(file_alone(hit.path)) + 8)
+        used += 12 + 18 * ceil(letters * 7 / max(1, room.x - 30))
+    if doc.is_apart:
+        out = append(out, row([toned(small(words("Somebody else has changed the file")), warning_tint), small(button("Take theirs", takes_theirs))], gap: 6))
+        used += 34
+    here = loop f in now.wrong where same_code(f.path, now.path): collect CodeFault{line: f.line, why: f.why}
+    elsewhere = loop f in now.wrong where not same_code(f.path, now.path): collect f
+    # Said whole below too, as there may be no room for it on the line.
+    told = (loop f in now.wrong where same_code(f.path, now.path): collect f) + elsewhere
+    foot = code_foot(now) + (loop f in part(told, 0, 3): collect flowing([code_link("{file_alone(f.path)}:{f.line}  {f.why}", CodeWish.opens(f.path, f.line), [bad_tint])]))
+    used += 30 * length(foot)
+    rows = max(4, to_whole(floor((room.y - used - 24) / code_row_high)))
+    field_here = code_field(doc.written, writes_code(now.path), rows: rows, faults: here, line: now.line, asked: now.goes, enters: now.enters)
+    append(out, if is_own then field_here else locked_field(field_here)) + foot
+
+# The height of a line of letters as large as the editor's.
+code_row_high = 17.55
+
+define code_foot(now: CodeNow) -> list of Part<CodeWish>:
+    if now.could_not is not "": return [toned(small(words(now.could_not)), bad_tint)]
+    if length(now.wrong) > 0: return []
+    if now.says is not "": return [code_quiet(now.says)]
+    [code_quiet(if now.waits then "Looking through the code" else if now.asked is 0 then "{length(split(now.docs[now.path].written, "\n"))} lines" else "Nothing wrong")]
+
+define code_list(now: CodeNow) -> list of Part<CodeWish>:
+    wanted = lower(now.search)
+    # The program's own come first, and the rest when one writes what they are called.
+    found = loop f in now.files where (f.is_own or wanted is not "") and contains(lower(f.path), wanted): collect f
+    edit out: list of Part<CodeWish> = [row([grow(ready_to_write(field("Which file?", now.search, looks_for, most: 80))), sign_button("close", "Back", lists_files)], gap: 4)]
+    loop f in part(found, 0, most_listed):
+        is_changed = has(now.docs, f.path) and is_unsaved(now.docs[f.path])
+        out = append(out, flowing([code_link("{f.path}{if is_changed then " *" else ""}", CodeWish.opens(f.path, 1), if f.is_own then [] else [quiet_tint])]))
+    if length(found) > most_listed: out = append(out, code_quiet("{length(found) - most_listed} more: write what it is called"))
+    if length(found) is 0: out = append(out, code_quiet("No file is called so"))
+    out
+
+# --- Tests ---
+
+type CodeTestHas: count: number
+type CodeTestGame: scene: Scene<CodeTestHas>
+
+define code_test_folder() -> text uses files:
+    folder = "build/code_test"
+    _ = mkdir_all("{folder}/open")
+    _ = write_file("{folder}/stars.or", "use engine\n\ncomponent count: number\n\nsystem grow(edit count, now):\n    count += 1\n")
+    _ = write_file("{folder}/start.scene", "thing den:\n    at = 1\n    count = 3\n")
+    _ = write_file("{folder}/sources", "own {folder}/stars.or\nown {folder}/start.scene\nelse /orbs/door.or\nend\n")
+    _ = delete_file("{folder}/check")
+    _ = write_file("{folder}/checked", "")
+    slot_set("code:now", CodeNow{..no_code, folder: folder})
+    folder
+
+# As many pictures as it takes to read all the files.
+define code_test_turns(edit w: Worked<CodeTestGame, CodeTestHas>):
+    loop _i in 0 until 6:
+        slot_set("code:now", CodeNow{..code_now(), looked_ms: 0, wrote_ms: 0})
+        edit desk = w.desk
+        _ = code_goes_on(edit desk, w.live, true)
+        w.desk = desk
+
+define code_test_begun(folder: text) -> Worked<CodeTestGame, CodeTestHas>:
+    edit live: Bridge<CodeTestGame, CodeTestHas> = open_bridge("", 0)
+    live.path = "{folder}/start.scene"
+    live.source = read_file(live.path)
+    Worked{game: CodeTestGame{scene: Scene{things: []}}, live: live, desk: Desk{..new_desk("nobody has this title"), asks_orbit: folder}}
+
+define code_test_did(what: CodeWish, written: text = "") -> Did<CodeWish>: Did{what: what, name: "", value: 0, on: false, pick: 0, written: written, carried: [], place: vec2(0, 0)}
+
+define test_code_is_opened_written_and_saved():
+    folder = code_test_folder()
+    path = "{folder}/stars.or"
+    edit w = code_test_begun(folder)
+    code_test_turns(edit w)
+    require code_now().path is w.live.path
+    w = code_did(w, code_test_did(CodeWish.opens(path, 5)))
+    require contains(read_out(screen(code_shown(true, code_now(), vec2(500, 500)))), "system grow")
+    # What is written is looked through before it is saved.
+    w = code_did(w, code_test_did(CodeWish.writes_code(path), "component cont: number\n"))
+    code_test_turns(edit w)
+    require read_file("{folder}/check") is "1\n" and read_file("{folder}/open/0") is "component cont: number\n" and contains(read_file(path), "system grow")
+    _ = write_file("{folder}/checked", "1\norion: ERROR at {path}:1:3 - no `cont`\nend\n")
+    code_test_turns(edit w)
+    require code_now().wrong is [CodeWrong{path: path, line: 1, why: "no `cont`"}]
+    require contains(read_out(screen(code_shown(true, code_now(), vec2(500, 500)))), "stars.or:1  no `cont`")
+    w = code_did(w, code_test_did(CodeWish.saves))
+    require read_file(path) is "component cont: number\n" and not is_unsaved(code_now().docs[path])
+
+define test_what_others_write_is_not_lost():
+    folder = code_test_folder()
+    path = "{folder}/stars.or"
+    edit w = code_test_begun(folder)
+    code_test_turns(edit w)
+    w = code_did(w, code_test_did(CodeWish.opens(path, 1)))
+    _ = write_file(path, "theirs, and longer\r\nthan it was\r\n")
+    slot_set("code:now", with_old_stamp(code_now(), path))
+    code_test_turns(edit w)
+    require code_now().docs[path].written is "theirs, and longer\nthan it was\n"
+    # One that is written in here stays as it is, and one is told.
+    w = code_did(w, code_test_did(CodeWish.writes_code(path), "mine\n"))
+    _ = write_file(path, "theirs again\r\n")
+    slot_set("code:now", with_old_stamp(code_now(), path))
+    code_test_turns(edit w)
+    require code_now().docs[path].is_apart and code_now().docs[path].written is "mine\n"
+    w = code_did(w, code_test_did(CodeWish.saves))
+    require read_file(path) is "mine\r\n"
+
+# A file written twice in the same moment has the same time on it.
+define with_old_stamp(before: CodeNow, path: text) -> CodeNow:
+    edit now = before
+    now.docs[path].stamp = 1
+    now
+
+define test_a_chosen_thing_opens_what_makes_it():
+    folder = code_test_folder()
+    edit w = code_test_begun(folder)
+    code_test_turns(edit w)
+    w.desk.inside.chosen = "den"
+    code_test_turns(edit w)
+    now = code_now()
+    require now.path is "{folder}/stars.or" and now.line is 3 and not now.enters
+    require (loop hit in now.makes: "{hit.says} {hit.line}") is ["den 1", "count 3", "system grow 5"]
+    # One who reads elsewhere is not taken back when the files are read anew, as after each save.
+    w = code_did(w, code_test_did(CodeWish.opens(now.path, 1)))
+    w = code_did(w, code_test_did(CodeWish.saves))
+    code_test_turns(edit w)
+    require code_now().line is 1 and length(code_now().makes) is 3
+    # Nor is there anything new to see then, so the desk may rest.
+    edit desk = w.desk
+    require not code_goes_on(edit desk, w.live, true)
+
+define test_what_is_not_saved_goes_to_the_next_version():
+    folder = code_test_folder()
+    path = "{folder}/stars.or"
+    edit w = code_test_begun(folder)
+    code_test_turns(edit w)
+    w = code_did(w, code_test_did(CodeWish.opens(path, 1)))
+    w = code_did(w, code_test_did(CodeWish.writes_code(path), "mine\n"))
+    edit ui = w.desk.inside.ui
+    ui.focus = "of_tool(3, writes_code({path}))"
+    ui.caret = 4
+    ui.past_of = ui.focus
+    ui.past = [Before{written: "min\n", caret: 3}]
+    left = code_left(ui)
+    slot_set("code:now", no_code)
+    edit desk = Desk{..new_desk("nobody has this title"), asks_orbit: folder}
+    code_again(edit desk, left)
+    require code_now().path is path and code_now().docs[path].written is "mine\n" and is_unsaved(code_now().docs[path])
+    require desk.inside.ui.focus is ui.focus and desk.inside.ui.caret is 4 and desk.inside.ui.past is ui.past

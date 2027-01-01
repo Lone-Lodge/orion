@@ -1,0 +1,399 @@
+# code_field - a field to write code in: letters that are all as wide, a number on each line, words in colours, and what is
+# wrong said on the line it is on.
+#
+#   code_field  CodeFault  code_letters  code_place  code_stands  CodePlace
+#
+#   code_letters(edit ui, font_mono())     # once
+#   code_field(source, writes, rows: 30, faults: [CodeFault{line: 3, why: "`hp` is not defined"}])
+#
+# It is a `long_field` in all else: what is written comes back in `did.written`, whole.
+
+use math
+
+# What is wrong on a line, the first of which is 1.
+public type CodeFault: line: number, why: text
+
+# What a field of code has beside its text. `asked` is another number each time one is to come to `line`, and it `enters` when one is to write there too.
+type CodeLook: faults: list of CodeFault, line: number, asked: number, enters: truth
+
+# A line as it is painted: the letters, and the colour of each by its number in `code_colours`.
+type CodeLine: letters: list of number, colours: list of number
+
+# What a `Ui` knows of the code it shows. `font` is which of its fonts the letters are from, and `step` how wide each is for a size of 1.
+type CodeSeen: written: text, rows: list of Row, widest: number, font: number, step: f32, lines: table of CodeLine, asked: text
+
+no_code_seen = CodeSeen{written: "", rows: [], widest: 0, font: 0, step: 0.6, lines: {}, asked: ""}
+
+# Many lines of code to write in, `rows` of them seen at once. Enter goes on as far in as the line before, tab and shift tab move lines in and out,
+# and control and / makes remarks of them. Each time `asked` is another number the field is at `line`, and with `enters` one writes there.
+public define code_field given wish (written: text, does: wish, rows: number = 20, faults: list of CodeFault = [], line: number = 0, asked: number = 0, enters = true) -> Part<wish>:
+    # no example: needs a type for its words - proven by test_code_is_written
+    require rows > 0
+    Part{..plain(a_field, "", []), hint: written, pick: most_code, does: [does], more: [Extra{..no_extra, rows: rows, code: [CodeLook{faults: faults, line: line, asked: asked, enters: enters}]}]}
+
+most_code = 4000000
+
+# The letters that code is written with, all of them as wide.
+public define code_letters(edit ui: Ui, font: Font):
+    # no example: changes what it is given - proven by test_code_is_written
+    require font.ok
+    if ui.code.font > 0: return
+    add_letters(edit ui, font)
+    ui.code.font = length(ui.further)
+    ui.code.step = advance_width(font, glyph_id(font, 'm')) / font.upm
+
+define is_code given wish (p: Part<wish>) -> truth: p.kind is a_field and length(p.more) > 0 and length(p.more[0].code) > 0
+
+# The text of a field as it is set: code has only its lines, for all letters are as wide.
+define field_run given wish (edit ui: Ui, p: Part<wish>, written: text) -> Run:
+    if not is_code(p): return run_of(edit ui, false, as_shown(p, written))
+    if ui.code.written is not written or length(ui.code.rows) is 0:
+        edit rows: list of Row = []
+        edit from = 0
+        edit widest = 0
+        loop line in split(written, "\n"):
+            long = length(line)
+            rows = append(rows, Row{from: from, to: from + long})
+            widest = max(widest, long)
+            from += long + 1
+        ui.code.written = written
+        ui.code.rows = rows
+        ui.code.widest = widest
+    Run{signs: [], letters: [], x: [], codes: [], levels: [], on: [], aside: [], left: false, even: ui.code.step, rows: ui.code.rows}
+
+# The room for the numbers of the lines.
+define code_margin(ui: Ui, size: f32) -> f32: (max(3, length("{length(ui.code.rows)}")) * ui.code.step * size) + 14
+
+# --- Where one is ---
+
+# Which letter is first on a line, and how far it has scrolled, to come back to. Empty when no code is written in.
+public type CodePlace: caret: number, mark: number, down: f32, aside: f32
+
+# Where one writes in the field with the word `name`.
+public define code_place(ui: Ui, name: text) -> CodePlace:
+    example code_place(new_ui(), "writes").caret is 0
+    CodePlace{caret: ui.caret, mark: ui.mark, down: kept(ui.scrolls, "field {name}", 0), aside: kept(ui.scrolls, "field {name} x", 0)}
+
+# One writes there again, as in another run of the program.
+public define code_stands(edit ui: Ui, name: text, at: CodePlace):
+    # no example: changes what it is given - proven by test_code_goes_on_where_it_was
+    ui.focus = name
+    ui.caret = at.caret
+    ui.mark = at.mark
+    ui.scrolls["field {name}"] = at.down
+    ui.scrolls["field {name} x"] = at.aside
+
+define line_begins(rows: list of Row, line: number) -> number: rows[max(0, min(length(rows) - 1, line - 1))].from
+
+# Comes to the line that is asked for, once, with it a third down.
+define code_goes given wish (edit ui: Ui, laid: Laid<wish>):
+    loop i in laid.items where is_code(i.p):
+        look = extra(i.p).code[0]
+        said = "{i.name} {look.asked}"
+        if look.asked is 0 or ui.code.asked is said: continue
+        ui.code.asked = said
+        rows = field_run(edit ui, i.p, i.p.hint).rows
+        from = line_begins(rows, look.line)
+        if look.enters:
+            ui.focus = i.name
+            ui.caret = from + code_inset(part(i.p.hint, from, rows[row_with(rows, from)].to))
+            ui.mark = ui.caret
+        ui.scrolls["field {i.name}"] = max(0, (look.line - 1 - rows_in(i.p) // 3) * i.p.size * line_high)
+        ui.scrolls["field {i.name} x"] = 0
+
+# How far a field of code is scrolled to the side.
+define code_aside given wish (ui: Ui, i: Placed<wish>) -> f32: if is_code(i.p) then kept(ui.scrolls, "field {i.name} x", 0) else 0
+
+define show_code_aside given wish (edit ui: Ui, i: Placed<wish>, run: Run, row: Row):
+    if not is_code(i.p): return
+    at = caret_in(run, row, ui.caret) * i.p.size
+    wide = field_room(ui, i).wide
+    now = code_aside(ui, i)
+    ui.scrolls["field {i.name} x"] = if at < now + 20 then max(0, at - 60) else if at > now + wide - 20 then at - wide + 60 else now
+
+# --- Keys ---
+
+define code_inset(line: text) -> number:
+    example code_inset("    a") is 4 and code_inset("") is 0 and code_inset("  ") is 2
+    edit n = 0
+    loop while n < length(line) and part(line, n, n + 1) is " ": n += 1
+    n
+
+# What a new line begins with after this, where one stands.
+define code_next_line(line: text) -> text:
+    example code_next_line("    if a:") is "        " and code_next_line("  x = 1") is "  " and code_next_line("") is ""
+    repeat(" ", code_inset(line) + (if ends_with(trim(split(line, "#")[0]), ":") then 4 else 0))
+
+# A line one step in or out, or as a remark or not.
+define code_moved(line: text, how: text, all_are: truth) -> text:
+    example code_moved("a", "in", false) is "    a" and code_moved("", "in", false) is ""
+    example code_moved("      a", "out", false) is "    a" and code_moved("a", "out", false) is "a"
+    example code_moved("    a", "remark", false) is "    # a" and code_moved("    # a", "remark", true) is "    a"
+    inset = code_inset(line)
+    if trim(line) is "": return line
+    choose how:
+        "in" then "{repeat(" ", 4 - inset % 4)}{line}"
+        "out" then part(line, if inset is 0 then 0 else (inset - 1) % 4 + 1, length(line))
+        _ then
+            rest = part(line, inset, length(line))
+            if not all_are then "{part(line, 0, inset)}# {rest}" else "{part(line, 0, inset)}{part(rest, if starts_with(rest, "# ") then 2 else 1, length(rest))}"
+
+# All the lines that are marked, or the one where one writes.
+define move_code_lines given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Placed<wish>, rows: list of Row, how: text):
+    written = written_of(dids, i)
+    m = marked_of(ui, length(written))
+    first = row_with(rows, m.from)
+    # What is marked to the beginning of a line has none of it.
+    last = max(first, if m.to > m.from and rows[row_with(rows, m.to)].from is m.to then row_with(rows, m.to) - 1 else row_with(rows, m.to))
+    lines = loop r in part(rows, first, last + 1): collect part(written, r.from, r.to)
+    all_are = not any(lines, (line: text) -> truth: trim(line) is not "" and not starts_with(trim(line), "#"))
+    moved_lines = loop line in lines: collect code_moved(line, how, all_are)
+    after_it = join(moved_lines, "\n")
+    if after_it is join(lines, "\n"): return
+    caret = ui.caret
+    ui.mark = rows[first].from
+    ui.caret = rows[last].to
+    write_in(edit ui, edit dids, i, after_it)
+    if m.to > m.from: ui.mark = rows[first].from
+    else:
+        ui.caret = max(rows[first].from, caret + length(after_it) - length(lines[0]))
+        ui.mark = ui.caret
+
+# What code has other ways with than other text. Answers whether it was such a key.
+define key_in_code given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Placed<wish>, key: text, shift: truth, control: truth) -> truth:
+    written = written_of(dids, i)
+    rows = field_run(edit ui, i.p, written).rows
+    m = marked_of(ui, length(written))
+    at = min(ui.caret, length(written))
+    row = rows[row_with(rows, at)]
+    before = part(written, row.from, at)
+    if control:
+        if key is "slash":
+            move_code_lines(edit ui, edit dids, i, rows, "remark")
+            return true
+        if key is "home" or key is "end":
+            ui.caret = if key is "home" then 0 else length(written)
+            if not shift: ui.mark = ui.caret
+            show_caret(edit ui, i, written)
+            return true
+        return false
+    if key is "tab":
+        if shift or row_with(rows, m.from) is not row_with(rows, m.to): move_code_lines(edit ui, edit dids, i, rows, if shift then "out" else "in")
+        else: write_in(edit ui, edit dids, i, repeat(" ", 4 - (m.from - rows[row_with(rows, m.from)].from) % 4))
+        return true
+    if key is "enter":
+        write_in(edit ui, edit dids, i, "\n{code_next_line(before)}")
+        return true
+    if key is "backspace" and m.from is m.to and before is not "" and trim(before) is "":
+        ui.mark = at - ((length(before) - 1) % 4 + 1)
+        write_in(edit ui, edit dids, i, "")
+        return true
+    if key is "home":
+        inset = code_inset(part(written, row.from, row.to))
+        ui.caret = row.from + (if at is row.from + inset then 0 else inset)
+        if not shift: ui.mark = ui.caret
+        ui.goal = -1
+        show_caret(edit ui, i, written)
+        return true
+    false
+
+# The name around a letter, for who presses twice.
+define mark_code_word(edit ui: Ui, written: text):
+    is_in = (n: number) -> truth: n >= 0 and n < length(written) and is_name_sign(byte_at(part(written, n, n + 1), 0))
+    edit from = min(ui.caret, length(written))
+    edit to = from
+    loop while is_in(from - 1): from -= 1
+    loop while is_in(to): to += 1
+    ui.mark = from
+    ui.caret = to
+
+# --- How it looks ---
+
+define is_name_sign(b: number) -> truth: b >= 'a' and b <= 'z' or b >= 'A' and b <= 'Z' or b >= '0' and b <= '9' or b is '_' or b > 127
+
+code_words = ["ability", "all", "and", "any", "as", "break", "change", "choose", "collect", "component", "continue", "define", "dial", "edit", "effect", "else", "embed", "ensure", "error", "event", "example", "external", "false", "function", "given", "handle", "if", "in", "is", "let", "like", "loop", "maybe", "none", "not", "of", "ok", "only", "or", "parallel", "perform", "proven", "public", "remove", "require", "result", "return", "rule", "singleton", "some", "system", "template", "then", "thing", "to", "true", "try", "type", "until", "use", "uses", "when", "where", "while", "with"]
+code_types = ["bytes", "f32", "f64", "float", "int", "list", "number", "table", "text", "truth", "u8", "u32"]
+
+# The colours: what is not one of the others, words of the language, text, numbers, remarks, types, and what is called.
+code_colours = [Vec4{x: 0.84, y: 0.84, z: 0.84, w: 1}, Vec4{x: 0.76, y: 0.67, z: 0.9, w: 1}, Vec4{x: 0.66, y: 0.79, z: 0.6, w: 1}, Vec4{x: 0.87, y: 0.74, z: 0.53, w: 1}, Vec4{x: 0.5, y: 0.5, z: 0.5, w: 1}, Vec4{x: 0.55, y: 0.77, z: 0.8, w: 1}, Vec4{x: 0.97, y: 0.97, z: 0.97, w: 1}]
+
+# Which of the colours each sign of a line has. In a text that stands in quotes, `{` and `}` have code between them.
+define colours_in_code(codes: list of number) -> list of number:
+    example colours_in_code([35, 97]) is [4, 4] and colours_in_code([34, 97, 34]) is [2, 2, 2] and colours_in_code([105, 102, 32, 55]) is [1, 1, 0, 3]
+    example colours_in_code([102, 40]) is [6, 0]
+    count = length(codes)
+    edit out: list of number = []
+    edit quotes = false
+    # How many holes one is in, in texts within each other.
+    edit holes = 0
+    edit n = 0
+    loop while n < count:
+        c = codes[n]
+        if quotes:
+            if c is '\\' and n + 1 < count:
+                out = out + [2, 2]
+                n += 2
+                continue
+            if c is '{':
+                holes += 1
+                quotes = false
+                out = append(out, 0)
+            else:
+                if c is '"': quotes = false
+                out = append(out, 2)
+            n += 1
+            continue
+        if c is '"' or c is '}' and holes > 0:
+            if c is '}': holes -= 1
+            quotes = true
+            out = append(out, if c is '"' then 2 else 0)
+            n += 1
+            continue
+        if c is '#':
+            loop _k in n until count: out = append(out, 4)
+            return out
+        if not is_name_sign(c):
+            out = append(out, 0)
+            n += 1
+            continue
+        edit to = n
+        loop while to < count and (is_name_sign(codes[to]) or codes[to] is '.' and c <= '9' and to + 1 < count and codes[to + 1] >= '0' and codes[to + 1] <= '9'): to += 1
+        word = if any(part(codes, n, to), (k: number) -> truth: k > 126) then "" else text_of(part(codes, n, to))
+        kind = if c >= '0' and c <= '9' then 3 else if has(code_words, word) then 1 else if has(code_types, word) or c >= 'A' and c <= 'Z' then 5 else if to < count and codes[to] is '(' then 6 else 0
+        loop _k in n until to: out = append(out, kind)
+        n = to
+    out
+
+define code_line(edit ui: Ui, says: text) -> CodeLine:
+    if has(ui.code.lines, says): return ui.code.lines[says]
+    codes = loop sign in signs_of(says): collect cp_at(bytes_of(sign), 0)
+    edit letters: list of number = []
+    loop code in codes:
+        font = if glyph_id(font_at(ui, false, ui.code.font), code) > 0 then ui.code.font else font_with(ui, false, code)
+        letters = append(letters, if code <= 32 then -1 else letter_of(edit ui, false, font, glyph_id(font_at(ui, false, font), code)))
+    line = CodeLine{letters: letters, colours: colours_in_code(codes)}
+    # What was looked at before is let go of now and then.
+    if length(ui.code.lines) > 600: ui.code.lines = {}
+    ui.code.lines[says] = line
+    line
+
+define set_code(edit ui: Ui, k: Brush, line: CodeLine, x: f32, y: f32, size: f32, colour: list of Vec4):
+    foot = round((y + k.down) * k.unit)
+    big = size * k.unit
+    clip = turned_clip(ui, clipped(k))
+    begins = (x + k.right) * k.unit
+    loop i, n in line.letters where n >= 0:
+        pen = begins + i * ui.code.step * big
+        if pen + big < k.clip.x * k.unit: continue
+        if pen > (k.clip.x + k.clip.wide + k.right) * k.unit: break
+        l = ui.body.letters[n]
+        if l.box.z <= l.box.x: continue
+        c = faded(if length(colour) > 0 then colour[0] else code_colours[line.colours[i]], k.fade)
+        as_seen(edit ui, Ink{box: vec4(pen + l.box.x * big, foot - l.box.w * big, (l.box.z - l.box.x) * big, (l.box.w - l.box.y) * big), clip: clip, top: c, low: c, edge: nothing(), cut: l.box, how: vec4(1, big, l.slice, 0), skin: nothing()})
+
+define paint_code given wish (edit ui: Ui, k: Brush, i: Placed<wish>, focused: truth, time: f32):
+    p = i.p
+    t = ui.theme
+    run = field_run(edit ui, p, p.hint)
+    rows = run.rows
+    room = field_room(ui, i)
+    high = p.size * line_high
+    down = field_down(ui, i, length(rows))
+    aside = code_aside(ui, i)
+    margin = code_margin(ui, p.size)
+    all_of = Brush{..k, clip: both(k.clip, Box{x: room.x - margin, y: room.y - 2, wide: room.wide + margin + 8, tall: room.tall + 4})}
+    inner = Brush{..k, clip: both(k.clip, Box{x: room.x - 2, y: room.y - 2, wide: room.wide + 10, tall: room.tall + 4})}
+    m = marked_of(ui, length(p.hint))
+    see = faded(t.accent, 0.2)
+    first = max(0, to_whole(floor(down / high)))
+    here = row_with(rows, min(ui.caret, length(p.hint)))
+    look = extra(p).code[0]
+    loop n in first until min(length(rows), first + rows_in(p) + 2):
+        r = rows[n]
+        y = room.y + high * n - down
+        foot = y + foot_of(ui.body, p.size, high)
+        wrong = loop f in look.faults where f.line is n + 1: collect f.why
+        if (if focused then n is here and m.from is m.to else n + 1 is look.line): fill(edit ui, all_of, Box{x: room.x - margin, y: y, wide: room.wide + margin + 8, tall: high}, faded(t.accent, 0.05), faded(t.accent, 0.05), 0)
+        if length(wrong) > 0: fill(edit ui, all_of, Box{x: room.x - margin, y: y, wide: room.wide + margin + 8, tall: high}, faded(t.bad, 0.12), faded(t.bad, 0.12), 0)
+        if focused and m.to > m.from and m.from <= r.to and m.to >= r.from:
+            a = caret_in(run, r, max(m.from, r.from)) * p.size
+            b = caret_in(run, r, min(m.to, r.to)) * p.size + (if m.to > r.to then 5 else 0)
+            fill(edit ui, inner, Box{x: room.x + a - aside, y: y, wide: b - a, tall: high}, see, see, 0)
+        number_of_it = "{n + 1}"
+        small_one = p.size * 0.86
+        set_code(edit ui, all_of, code_line(edit ui, number_of_it), room.x - 12 - length(number_of_it) * ui.code.step * small_one, foot, small_one, [if length(wrong) > 0 then t.bad else if focused and n is here then t.ink else faded(t.faint, 0.6)])
+        says = part(p.hint, r.from, r.to)
+        set_code(edit ui, inner, code_line(edit ui, says), room.x - aside, foot, p.size, [])
+        if length(wrong) > 0: set_row(edit ui, inner, run_of(edit ui, false, wrong[0]), Row{from: 0, to: length(wrong[0])}, false, room.x - aside + (length(says) * ui.code.step + 1.5) * p.size, foot, p.size * 0.95, t.bad)
+    if focused and not extra(p).locked:
+        ui.lives = true
+        if time % 1 < 0.6: fill(edit ui, inner, Box{x: room.x - aside + caret_in(run, rows[here], ui.caret) * p.size, y: room.y + high * here - down + 1, wide: 1.5, tall: high - 2}, t.accent, t.accent, 0)
+
+# --- Tests ---
+
+type CodeTest: writes(text), rests
+
+define code_test_screen(events: list of Event, down: list of text = []) -> Screen:
+    Screen{width: 600, height: 400, scale: 1, time: 0, step: 0.1, events: events, down: down, mouse_x: 0, mouse_y: 0}
+
+define code_test_key(key: text) -> Event: Event{what: "key_down", key: key, x: 0, y: 0}
+
+# Does these keys one after the other in code that stands at a line, and gives what is written then.
+define code_test_does(edit ui: Ui, source: text, line: number, events: list of Event, down: list of text = []) -> text:
+    view = (now: text) -> Part<CodeTest>: screen([column([code_field(now, writes("a.or"), rows: 5, line: line, asked: 1)], wide: 400)])
+    edit now = source
+    _ = ask(edit ui, code_test_screen([]), view(now))
+    loop e in events: loop d in ask(edit ui, code_test_screen([e], down), view(now)): now = d.written
+    now
+
+define code_test_ui() -> Ui:
+    edit ui = new_ui()
+    code_letters(edit ui, font_mono())
+    ui
+
+define test_code_is_written():
+    edit ui = code_test_ui()
+    # A line that opens something has the next one further in, and backspace takes all of a step.
+    now = code_test_does(edit ui, "a:\nb", 1, [code_test_key("end"), code_test_key("enter"), Event{what: "text", key: "c", x: 0, y: 0}])
+    require now is "a:\n    c\nb" and ui.caret is 8
+    ui = code_test_ui()
+    require code_test_does(edit ui, "a\n        b", 2, [code_test_key("backspace")]) is "a\n    b"
+    ui = code_test_ui()
+    require code_test_does(edit ui, "ab", 1, [code_test_key("right"), code_test_key("tab")]) is "a   b"
+
+define test_lines_of_code_go_in_and_out():
+    edit ui = code_test_ui()
+    require code_test_does(edit ui, "a\n\nb\nc", 1, [code_test_key("down"), code_test_key("down"), code_test_key("tab")], ["shift"]) is "a\n\nb\nc"
+    ui = code_test_ui()
+    _ = code_test_does(edit ui, "a\n\nb\nc", 1, [])
+    ui.caret = 4
+    dids = ask(edit ui, code_test_screen([code_test_key("tab")]), screen([column([code_field("a\n\nb\nc", CodeTest.writes("a.or"), rows: 5, line: 1, asked: 1)], wide: 400)]))
+    require dids[0].written is "    a\n\n    b\nc"
+    require ui.mark is 0
+    ui = code_test_ui()
+    require code_test_does(edit ui, "    a = 1", 1, [code_test_key("slash")], ["control"]) is "    # a = 1"
+
+define test_code_is_taken_back():
+    edit ui = code_test_ui()
+    now = code_test_does(edit ui, "a", 1, [code_test_key("end"), Event{what: "text", key: "b", x: 0, y: 0}])
+    require now is "ab"
+    dids = ask(edit ui, code_test_screen([code_test_key("z")], ["control"]), screen([column([code_field(now, CodeTest.writes("a.or"), rows: 5, line: 1, asked: 1)], wide: 400)]))
+    require dids[0].written is "a"
+
+define test_code_goes_on_where_it_was():
+    edit ui = code_test_ui()
+    source = join(loop n in 0 until 90: collect "line {n}", "\n")
+    _ = code_test_does(edit ui, source, 60, [code_test_key("down")])
+    at = code_place(ui, "{CodeTest.writes("a.or")}")
+    require at.down > 100 and part(source, at.caret, at.caret + 7) is "line 60"
+    edit next = code_test_ui()
+    code_stands(edit next, "{CodeTest.writes("a.or")}", at)
+    require code_place(next, "{CodeTest.writes("a.or")}") is at
+
+# Three thousand lines are written in as if they were few.
+define test_a_long_file_is_written_in():
+    edit ui = code_test_ui()
+    source = join(loop n in 0 until 3000: collect "    a_line_with_a_number = {n}  # and a remark", "\n")
+    now = code_test_does(edit ui, source, 2990, [Event{what: "text", key: "x", x: 0, y: 0}])
+    require length(now) is length(source) + 1 and length(ui.code.rows) is 3000
+    require length(ui.code.lines) < 40

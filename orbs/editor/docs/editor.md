@@ -26,6 +26,7 @@ the button in the header folds it away. What is in the hand stays there.
 - **Cost**, from the orb [`cost`](../../profiling/docs/cost.md): what each part of the game takes of a picture, on the card and in the program.
 - **Timeline**, from [`travel`](../../engine/docs/travel.md): draw a way in the picture for the chosen thing, and pull its stops to when it is to be there.
 - **Ask AI**, from the orb [`helper`](helper.md): write what you wish for, and an AI changes the scene while you watch.
+- **Code**, from the orb [`code_tool`](code_tool.md): the line that makes the chosen thing, to read and to change.
 - **Views**: `From above`, `From the front`, `From the side` and `Free view` are pictures of the scene beside the game's. Press and pull things in any of them;
   the right button and the wheel turn and move that view. They cost nothing while they are away, and rest while nothing moves.
 - **Layouts**, the grid at the top, or Space: `Four views`, `Animate`, and how you set the desk yourself, kept under a name for every game.
