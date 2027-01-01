@@ -1,7 +1,7 @@
 # extras - crowds: thousands of clothed people, no two alike, each doing something of its own.
 #
 #   Folk  folk_of  Garment  Outfit  move_of  folk_move_seconds
-#   Extra  extra  now_does  moved_on  crowd  held_one  held_ones
+#   Extra  extra  now_does  keeps_step  pace_for  add_gait  gait_for  moved_on  crowd  held_one  held_ones
 #   Heed  no_heed  heed_mixed  BentFigure  bent_to
 #
 #   men = folk_of(model_in(embed "male.glb"), [Outfit{wears: [Garment{part: "shirt", dye: 2, over: 1}, ..]}, ..])
@@ -29,8 +29,10 @@ public type Garment: part: text, dye: number, over: number
 # What is worn together. Heads, hair and what one holds are `Extra.also`.
 public type Outfit: wears: list of Garment
 
-# Where a movement lies on the card: its first picture, how many, and how long it takes.
-public type Told: name: text, first: number, count: number, seconds: f32
+# Where a movement lies on the card: its first picture, how many, and how long it takes. In one that walks or runs, `goes` is how many
+# metres a second the foot that stands goes back under the body, and `strides` how far the left toes are ahead of the right, evenly
+# through it. Anything else has 0 and nothing.
+public type Told: name: text, first: number, count: number, seconds: f32, goes: f32 = 0, strides: list of f32 = []
 
 # What one can be in at one fineness: a model of many, and which pieces of it each garment is.
 type Fineness: mixed: Mixed, welds: Given, from: f32, look: Look, depth: Look, went: Look, swung: Look
@@ -73,7 +75,7 @@ public define folk_of(g: Glb, outfits: list of Outfit, also: list of Garment, co
     require length(outfits) > 0
     rest = at_rest(g)
     grips = grips_in(g, rest)
-    told = told_in(g)
+    told = told_of(g)
     rows = rows_of(g, told)
     whole_sheet = sheet_of(g)
     whole_facing = facing_of(g)
@@ -132,6 +134,127 @@ define told_in(g: Glb) -> list of Told:
         begins = first
         first += count + 1
         collect Told{name: m.name, first: begins, count: count, seconds: m.seconds}
+
+# --- How fast the feet of a movement go ---
+
+# So often a second a walk is looked at. A foot stands while it goes back in the lower half of its way, and at most so many metres over its
+# lowest: toes that push off dip under where they stood.
+looks_often = 60
+stands_within = 0.06
+
+type Toes: left: Vec3, right: Vec3
+
+define toes_at(g: Glb, name: text, seconds: f32) -> Toes:
+    s = stance(g, name, seconds)
+    Toes{left: mat_point(held_at(g, s, "toes_l"), vec3(0, 0, 0)), right: mat_point(held_at(g, s, "toes_r"), vec3(0, 0, 0))}
+
+# All the movements of a model, and how fast those go that do.
+# no example: wants a file - proven by kits/horde, test_what_runs_has_a_jog_that_fits
+public define told_of(g: Glb) -> list of Told: with_feet(g, told_in(g))
+
+# A movement goes when its feet pass each other, once each way or more, and it ends as it began.
+define with_feet(g: Glb, told: list of Told) -> list of Told:
+    if not any(g.nodes, (n: GlbNode) -> truth: n.name is "toes_l") or not any(g.nodes, (n: GlbNode) -> truth: n.name is "toes_r"): return told
+    edit out = told
+    loop parallel i in 0 until length(told): out[i] = with_steps(g, told[i])
+    out
+
+define with_steps(g: Glb, t: Told) -> Told:
+    apart = loop i in 0 to 12:
+        o = toes_at(g, t.name, t.seconds * i * 0.9999 / 12)
+        collect o.left.z - o.right.z
+    if largest(apart) < 0.15 or smallest(apart) > -0.15 or abs(apart[0] - apart[12]) > 0.15: return t
+    n = max(to_whole(t.seconds * looks_often), 8)
+    toes = loop i in 0 until n: collect toes_at(g, t.name, t.seconds * i / n)
+    left = stands_under(loop o in toes: collect o.left.y)
+    right = stands_under(loop o in toes: collect o.right.y)
+    edit fast: list of f32 = []
+    loop i, o in toes:
+        next = toes[(i + 1) % n]
+        if max(o.left.y, next.left.y) < left and o.left.z > next.left.z: fast = append(fast, (o.left.z - next.left.z) * n / t.seconds)
+        if max(o.right.y, next.right.y) < right and o.right.z > next.right.z: fast = append(fast, (o.right.z - next.right.z) * n / t.seconds)
+    if length(fast) is 0: return t
+    middle = sorted(fast)[length(fast) // 2]
+    if middle < 0.2: return t
+    Told{..t, goes: middle, strides: (loop o in toes: collect o.left.z - o.right.z)}
+
+define stands_under(ys: list of f32) -> f32:
+    low = smallest(ys)
+    low + min((largest(ys) - low) / 2, stands_within)
+
+define largest(xs: list of f32) -> f32:
+    edit most = xs[0]
+    loop x in xs: most = max(most, x)
+    most
+
+define smallest(xs: list of f32) -> f32: 0 - largest(loop x in xs: collect 0 - x)
+
+# The pace to hand to `moved_on` for somebody who goes `speed` metres a second, so that the foot that stands stays where it is. 1 for what
+# goes nowhere.
+# no example: needs a graphics card - proven by the examples of pace_in
+public define pace_for(f: Folk, e: Extra, speed: f32) -> f32: pace_in(f.told[e.does], e.size, speed)
+
+define pace_in(t: Told, size: f32, speed: f32) -> f32:
+    example pace_in(Told{name: "walk", first: 0, count: 1, seconds: 1, goes: 2}, 0.5, 3) is 3
+    example pace_in(Told{name: "stand", first: 0, count: 1, seconds: 1}, 1, 3) is 1
+    if t.goes <= 0 then 1 else speed / (t.goes * size)
+
+# A new movement that lies between two that go, `part` of the way from `slow` to `fast` with their feet in step: a jog out of a walk and a run.
+# One who goes at a speed that neither is made for would have to run in slow motion, or skate. Before `folk_of`.
+# no example: changes the model - proven by kits/horde, test_what_runs_has_a_jog_that_fits
+public define add_gait(edit g: Glb, name: text, slow: text, fast: text, part: f32):
+    a = with_steps(g, Told{name: slow, first: 0, count: 0, seconds: movement_length(g, slow)})
+    b = with_steps(g, Told{name: fast, first: 0, count: 0, seconds: movement_length(g, fast)})
+    off = step_like(a, 0, b, 0)
+    long = a.seconds + (b.seconds - a.seconds) * part
+    n = max(to_whole(long * 30), 8)
+    stances = loop i in 0 to n: collect mix_stance(stance(g, slow, a.seconds * (i % n) / n), stance(g, fast, off + b.seconds * (i % n) / n), part)
+    add_movement(edit g, name, stances, n / long)
+
+# Which of these movements suits one who goes `speed` metres a second: the one that has to be played the least faster or slower.
+# no example: needs a graphics card - proven by kits/horde, test_what_runs_has_a_jog_that_fits
+public define gait_for(f: Folk, gaits: list of number, size: f32, speed: f32) -> number: fits_best(f.told, gaits, size, speed)
+
+public define fits_best(told: list of Told, gaits: list of number, size: f32, speed: f32) -> number:
+    example fits_best([Told{name: "walk", first: 0, count: 1, seconds: 1, goes: 1}, Told{name: "run", first: 0, count: 1, seconds: 1, goes: 5}], [0, 1], 1, 3) is 1
+    example fits_best([Told{name: "walk", first: 0, count: 1, seconds: 1, goes: 1}, Told{name: "run", first: 0, count: 1, seconds: 1, goes: 5}], [0, 1], 1, 1.5) is 0
+    edit best = gaits[0]
+    edit least: f32 = 99
+    loop k in gaits where told[k].goes > 0:
+        pace = pace_in(told[k], size, max(speed, 0.01))
+        off = max(pace, 1 / pace)
+        if off < least:
+            least = off
+            best = k
+    best
+
+# It goes over from a walk to a run, or to another walk, with the foot ahead that is ahead already, or the legs would pass through each
+# other on the way. From anything else it begins `since` seconds into it.
+# no example: needs a graphics card - proven by test_feet_keep_step_from_a_walk_to_a_run
+public define keeps_step(f: Folk, e: Extra, does: number, since: f32 = 0) -> Extra:
+    if e.does is does: return now_does(e, does, since)
+    now_does(e, does, step_like(f.told[e.does], e.at_does, f.told[does], since))
+
+define step_like(was: Told, at_was: f32, to: Told, since: f32) -> f32:
+    if length(was.strides) is 0 or length(to.strides) is 0: return since
+    now = step_at(was, to_whole(floor(at_was / was.seconds * length(was.strides))))
+    edit best = 0
+    edit least: f32 = 99
+    loop i in 0 until length(to.strides):
+        here = step_at(to, i)
+        off = distance(here, now)
+        if off < least:
+            least = off
+            best = i
+    to.seconds * best / length(to.strides)
+
+# How far apart the feet are and whether the left one is on its way ahead, both between -1 and 1 whatever the movement.
+define step_at(t: Told, i: number) -> Vec3:
+    n = length(t.strides)
+    wide = max(largest(t.strides), 0 - smallest(t.strides))
+    k = (i % n + n) % n
+    ahead = t.strides[(k + 1) % n] - t.strides[(k + n - 1) % n]
+    vec3(t.strides[k] / wide, if ahead > 0 then 0.7 else -0.7, 0)
 
 # Three rows for each bone, for each picture of each movement. The last picture is the first again.
 define rows_of(g: Glb, told: list of Told) -> list of Vec4:
@@ -1021,3 +1144,16 @@ define test_what_is_done_once_is_held_as_it_ended():
     e = moved_on(does_once(extra(vec3(0, 0, 0), 3), 4), 1)
     again = does_once(e, 4)
     require again.was is 4 and again.at_was is 1 and again.at_does is 0 and again.share is 0
+
+# A walk of a second and a run of half a second that begins with the other foot.
+define test_feet_keep_step_from_a_walk_to_a_run():
+    wave = (wide: f32, off: f32) -> list of f32: loop i in 0 until 60: collect wide * sin(6.28318 * i / 60 + off)
+    slow = Told{name: "walk", first: 0, count: 15, seconds: 1, goes: 1, strides: wave(0.3, 0)}
+    fast = Told{name: "run", first: 16, count: 8, seconds: 0.5, goes: 3, strides: wave(0.6, 3.14159)}
+    still = Told{name: "stand", first: 25, count: 8, seconds: 2}
+    loop k in 0 until 20:
+        at_walk: f32 = k / 20 + 3
+        at_run = step_like(slow, at_walk, fast, 0)
+        require abs(sin(6.28318 * at_walk) - sin(6.28318 * at_run / 0.5 + 3.14159)) < 0.15
+        require cos(6.28318 * at_walk) * cos(6.28318 * at_run / 0.5 + 3.14159) > -0.05
+    require step_like(still, 0.3, fast, 0.2) is 0.2
