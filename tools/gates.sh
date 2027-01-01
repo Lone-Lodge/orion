@@ -137,6 +137,13 @@ wanted() {
 # least so far. The weights are seconds on GitHub's Windows, more or less; a gate that is not
 # named here weighs 15. A wrong weight makes a share slow, and nothing is ever left out.
 weight() {
+    # On GitHub's Linux, as they stood on 1 January 2027. What is not here weighs there what it does on Windows.
+    [ "$(uname -s)" != Linux ] || [ -z "$touched" ] || case "$1" in
+        play_test) echo 660; return ;; screen_test:2of5) echo 620; return ;; screen_test:3of5) echo 510; return ;; screen_test:*) echo 210; return ;;
+        blinks_test) echo 820; return ;; flaws_test) echo 320; return ;; old_saves_test|speed_test) echo 190; return ;; learn_test) echo 175; return ;;
+        fault_test|fmt_test|bridge_test|project_identity_test|negative_test) echo 145; return ;; gameplay_test|combo_test) echo 110; return ;;
+        test) echo 200; return ;; orb_test:*|memory_test|phone_test|ui_files_test) echo 60; return ;;
+    esac
     case "$1" in
         reached:*) echo $((10 + $(echo $REACHED | wc -w) / 3)) ;;
         orb_test:*) echo 330 ;;
