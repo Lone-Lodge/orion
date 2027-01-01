@@ -33,25 +33,13 @@ fi
 # On Windows a folder is held for a moment by a program that has just ended.
 away() { local _; for _ in 1 2 3 4 5; do rm -rf "$1" 2>/dev/null && return 0; sleep 1; done; echo "  left behind: $1"; }
 
-# `orbit run` stops the run before it, and no other of the same name.
-case "$(uname -s)" in
-    Linux|Darwin)
-        work=$(mktemp -d)
-        mkdir "$work/src"
-        printf 'name = "stopper"\n' > "$work/Orbit.toml"
-        printf 'define main() -> number: 0\n' > "$work/src/main.or"
-        # It is the file that counts: one runs from this project's, and one of the same name from another folder.
-        mkdir "$work/build" "$work/elsewhere"
-        cp "$(command -v sleep)" "$work/build/stopper_cli.exe"; cp "$(command -v sleep)" "$work/elsewhere/stopper_cli.exe"
-        bash -c 'exec -a sleep "$1" 60' _ "$work/build/stopper_cli.exe" & old=$!
-        bash -c 'exec -a build/stopper_cli.exe "$1" 60' _ "$work/elsewhere/stopper_cli.exe" & other=$!
-        sleep 0.5
-        ( cd "$work" && "$ORBIT" run >/dev/null 2>&1 ) || { echo "  FAIL  orbit run in a new project"; fail=$((fail + 1)); }
-        if kill "$old" 2>/dev/null; then echo "  FAIL  the run before is still going"; fail=$((fail + 1)); fi
-        if ! kill "$other" 2>/dev/null; then echo "  FAIL  orbit run stopped one of the same name in another folder"; fail=$((fail + 1)); fi
-        wait "$old" "$other" 2>/dev/null || true
-        away "$work" ;;
-esac
+# A new project runs. What `orbit run` ends before it, and what it leaves alone, is asked in orbit_test.sh.
+work=$(mktemp -d)
+mkdir "$work/src"
+printf 'name = "starter"\n' > "$work/Orbit.toml"
+printf 'define main() -> number: 0\n' > "$work/src/main.or"
+( cd "$work" && "$ORBIT" run >/dev/null 2>&1 ) || { echo "  FAIL  orbit run in a new project"; fail=$((fail + 1)); }
+away "$work"
 
 # A program that has not changed keeps its exe; a changed program, or an exe
 # that something else wrote, is built again.
