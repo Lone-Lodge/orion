@@ -10,7 +10,10 @@ cd "$work" || exit 1
 fail=0
 wrong() { echo "  FAIL  $1"; fail=1; }
 
-"$ORBIT" build "$ROOT/tools/launcher/launcher.or" > launcher.txt 2>&1 & launcher=$!
+# In a copy: another gate copies tools/launcher meanwhile, and Windows lets nobody read a program that is being written.
+built=$(mktemp -d)
+cp -r "$ROOT/tools/launcher" "$built/"
+"$ORBIT" build "$built/launcher/launcher.or" > launcher.txt 2>&1 & launcher=$!
 
 cat > boat.or <<'END'
 use engine
@@ -30,7 +33,7 @@ printf 'thing boat:\n    at = 0\n' > boat.scene
 echo secret > Orbit.toml.pem
 mkdir kept; echo 1 > kept/beat
 "$ORBIT" phone boat.or --while=kept/beat > said.txt 2>&1 & orbit=$!
-trap 'kill "$orbit" "$launcher" 2>/dev/null; wait 2>/dev/null; cd /; rm -rf "$work"' EXIT
+trap 'kill "$orbit" "$launcher" 2>/dev/null; wait 2>/dev/null; cd /; rm -rf "$work" "$built"' EXIT
 # The builder begins to write what it made just as somebody looks: an empty file is no answer yet.
 for _i in $(seq 200); do [ -f build/live/boat_phone/v1.said ] && break; sleep 0.05; done
 [ -d build/live/boat_phone ] && : > build/live/boat_phone/v1.made
@@ -88,6 +91,5 @@ for _i in $(seq 50); do kill -0 "$orbit" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$orbit" 2>/dev/null && wrong "it goes on when nobody wants the page"
 
 wait "$launcher" || { cat launcher.txt; wrong "the launcher does not build"; }
-rm -f "$ROOT/tools/launcher/launcher" "$ROOT/tools/launcher/launcher.exe"
 [ "$fail" = 0 ] && echo "  phone: the page is served, kept to who has its address, follows the code and ends"
 exit "$fail"
