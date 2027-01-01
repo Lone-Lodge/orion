@@ -6,9 +6,10 @@ and the scene changes while you watch.
 A game on [`engine`](../../engine/docs/engine.md) has it by itself while it is worked on.
 
 - **In a page that is shown in Claude** it is Claude that is asked, for whoever looks at the page: it asks for their leave the first time, and what it
-  costs is theirs. The page has to be declared as one that may ask (`sample`). Anywhere else the tool says that Claude is not there.
+  costs is theirs. The page has to be declared as one that may ask (`sample`), and with
+  `sample: {images: true}` Claude sees the game as it is when the wish is made. Anywhere else the tool says that Claude is not there.
 - **In a program** the wish waits for an AI on the same computer, as Claude Code in a terminal. `orbit ask wish` gives it the wish with all it
-  needs to know, it changes the scene with `orbit ask add ..` and the others, and `orbit ask wished <words>` says that it is done. No key is
+  needs to know, it sees the game with `orbit ask picture`, changes the scene with `orbit ask add ..` and the others, and `orbit ask wished <words>` says that it is done. No key is
   kept and nothing is sent anywhere.
 
 What is chosen is what "this" means in a wish. The AI is told the scene, what the game builds with, and the last wishes.
