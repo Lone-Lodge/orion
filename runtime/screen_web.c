@@ -317,6 +317,9 @@ i64 gpu_part(i64 x, i64 y, i64 w, i64 h) { page_card_part((int)x, (int)y, (int)w
 i64 gpu_draw(i64 look, i64 corners, i64 items) { shaders_ready(look); page_card_draw(row_of(look), (int)corners, (int)items); return 0; }
 i64 gpu_draw_counted(i64 look, i64 counted) { shaders_ready(look); page_card_draw_counted(row_of(look), row_of(counted)); return 0; }
 i64 gpu_run(i64 work, i64 turns) { shaders_ready(work); if (page_card_run(row_of(work), (int)turns)) shaders_ready(work); return 0; }
+i64 gpu_draws_again(void) { return 0; }
+i64 gpu_draw_again(i64 look, i64 corners, i64 items, i64 again) { (void)again; return gpu_draw(look, corners, items); }
+i64 gpu_draw_counted_again(i64 look, i64 counted, i64 again) { (void)again; return gpu_draw_counted(look, counted); }
 i64 gpu_run_counted(i64 work, i64 counted) { shaders_ready(work); page_card_run_counted(row_of(work), row_of(counted)); return 0; }
 i64 gpu_forget(i64 id) { id = aside_gone(id); if (row_is(id)) page_card_forget(row_of(id), row_done(id)); return 0; }
 /* `number` is from here on another number for what the card calls `id`. */
