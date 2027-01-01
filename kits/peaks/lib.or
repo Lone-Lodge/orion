@@ -20,8 +20,8 @@ public type Peaks: model: Model, look: Look, at: Given
 begins = 1150.0
 ends = 7600.0
 # How many corners there are round, and from the first to the last.
-round_it = 720
-out_from = 46
+round_it = 1440
+out_from = 92
 half_turn = 3.14159265
 
 define eased(low: f32, high: f32, x: f32) -> f32:
@@ -40,7 +40,7 @@ public define peak_high(r: Range, x: f32, z: f32) -> f32:
     along = (dx * r.open.x + dz * r.open.z) / far
     # Down the valley the ridges give way to each other.
     way = eased(0.72, 0.97, along)
-    foot = eased(begins + 250 + 1500 * way, 3700 + 1900 * way, far)
+    foot = eased(begins + 250 + 1500 * way, 3700 + 1900 * way, far + 620 * (noise(vec3(x / 420, 71, z / 420)) - 0.5) + 150 * (noise(vec3(x / 120, 73, z / 120)) - 0.5))
     if foot <= 0: return -160
     bx = x + 340 * (noise(vec3(x / 900, 31, z / 900)) - 0.5)
     bz = z + 340 * (noise(vec3(x / 900, 47, z / 900)) - 0.5)
@@ -49,9 +49,14 @@ public define peak_high(r: Range, x: f32, z: f32) -> f32:
     third = crest(bx, bz, 240, 17)
     fourth = crest(x, z, 96, 23)
     massif = pow(first, 1.7) * (0.45 + 0.9 * noise(vec3(x / 2300, 5, z / 2300)))
-    # Needles stand on the highest crests.
-    needles = eased(0.5, 0.95, massif) * pow(third, 3) * 420
-    -160 + foot * (250 + 1500 * massif + 520 * second * second * (0.35 + massif) + 190 * third * (0.3 + second) + 62 * fourth + needles)
+    # Towers stand on the highest crests: steep walls up to a shoulder, and a smaller head on it.
+    fifth = crest(x + 0.4 * z, z - 0.4 * x, 47, 29)
+    towers = eased(0.5, 0.95, massif) * (190 * eased(0.50, 0.68, third) + 120 * eased(0.74, 0.84, third) + 40 * pow(third, 4)) * (0.72 + 0.4 * fourth)
+    rough = 250 + 1500 * massif + 520 * second * second * (0.35 + massif) + 190 * third * (0.3 + second) + 62 * fourth + 44 * fifth * (0.25 + massif) + towers
+    # Hard beds of rock stand as walls with a ledge over them, each massif at heights of its own.
+    bed = (rough + 260 * noise(vec3(x / 520, 61, z / 520))) / 118
+    wall = bed - floor(bed)
+    -160 + foot * (rough + 118 * 0.72 * eased(300, 700, rough) * (eased(0.28, 0.72, wall) - wall))
 
 # How much of the sun gets there past the mountains between: 0 to 1.
 define past_the_others(r: Range, at: Vec3) -> f32:
@@ -67,16 +72,18 @@ define past_the_others(r: Range, at: Vec3) -> f32:
 define mountains(r: Range) -> Mesh:
     edit m = new_mesh()
     row = round_it + 1
-    loop k in 0 until out_from:
-        far = begins * pow(ends / begins, k / (out_from - 1))
-        loop i in 0 to round_it:
-            a = i / round_it * 2 * half_turn
-            x = r.middle.x + sin(a) * far
-            z = r.middle.z + cos(a) * far
-            y = peak_high(r, x, z)
-            d = 14.0
-            facing = norm(vec3(y - peak_high(r, x + d, z), d, y - peak_high(r, x, z + d)))
-            m.corners = append(m.corners, Corner{at: vec3(x, y, z), facing: facing, on: vec2(past_the_others(r, vec3(x, y, z)), 0)})
+    edit corners = filled(row * out_from, Corner{at: r.middle, facing: vec3(0, 1, 0), on: vec2(0, 0)})
+    # Each corner looks toward the sun past all the others: on as many cores as there are.
+    loop parallel i in 0 until row * out_from:
+        far = begins * pow(ends / begins, (i // row) / (out_from - 1))
+        a = (i % row) / round_it * 2 * half_turn
+        x = r.middle.x + sin(a) * far
+        z = r.middle.z + cos(a) * far
+        y = peak_high(r, x, z)
+        d = 14.0
+        facing = norm(vec3(y - peak_high(r, x + d, z), d, y - peak_high(r, x, z + d)))
+        corners[i] = Corner{at: vec3(x, y, z), facing: facing, on: vec2(past_the_others(r, vec3(x, y, z)), 0)}
+    m.corners = corners
     loop k in 0 until out_from - 1:
         loop i in 0 until round_it:
             a = k * row + i
@@ -180,6 +187,15 @@ define broken(p: Vec3, away: f32) -> Vec4:
         much *= 0.72
     sum
 
+# How much of a ledge there is at a place on a wall, with `apart` metres between them: 1 on top of it, 0 under it.
+define ledge(p: Vec3, high: f32, apart: f32) -> f32:
+    q = high / apart
+    row = floor(q)
+    part = q - row
+    wide = noise(vec3(p.x / (apart * 1.3), row * 7.3, p.z / (apart * 1.3))) + 0.35 * (noise(vec3(p.x / (apart * 0.21), p.y / (apart * 0.3), p.z / (apart * 0.21))) - 0.5)
+    # Thin where it ends, and its snow runs down in tongues.
+    soft_step(0.44, 0.85, wide + 0.55 * part - 0.25) * soft_step(1.0, 0.93, part)
+
 define paint_far(s: Surface, air: Air, between: Between) -> Vec4:
     p = s.own
     sky = vec3(between.sky.x, between.sky.y, between.sky.z)
@@ -193,11 +209,14 @@ define paint_far(s: Surface, air: Air, between: Between) -> Vec4:
     # Rock in beds that lean a little, the lower slopes grown with firs, and snow wherever it can lie: that is only where the rock itself turns up.
     beds = 1 + 0.35 * soft_step(3600, 1200, away) * (noise(vec3(p.x / 260, (p.y + 0.2 * p.x + 30 * b) / 15, p.z / 260)) - 0.5)
     # Its steep sides are fluted by what has run down them.
-    flutes = noise(vec3(p.x / 34, p.y / 420, p.z / 34))
-    rock = scale(mix(vec3(0.03, 0.033, 0.041), vec3(0.082, 0.057, 0.046), b), beds * (0.2 + 1.0 * r.w) * (0.72 + 0.56 * flutes))
+    flutes = noise(vec3(p.x / 34, p.y / 150, p.z / 34))
+    # Ledges where snow stays on the steepest wall: short ones, at heights of their own.
+    lean = p.y + 0.16 * p.x - 0.1 * p.z + 90 * b + 26 * (noise(vec3(p.x / 41, p.y / 60, p.z / 41)) - 0.5)
+    ledges = ledge(p, lean, 92) * 0.75 + ledge(p, lean, 37) * 0.5 * soft_step(3800, 1800, away)
+    rock = scale(mix(vec3(0.024, 0.027, 0.034), vec3(0.060, 0.040, 0.033), b), beds * (0.2 + 1.0 * r.w) * (0.72 + 0.56 * flutes))
     firs = soft_step(0.34, 0.5, s.facing.y + (c - 0.5) * 0.3) * soft_step(560, 330, p.y + (b - 0.5) * 300)
     grown = mix(rock, scale(vec3(0.02, 0.032, 0.026), 0.4 + 1.2 * c), firs)
-    holds = facing.y + (c - 0.5) * 0.1 + (p.y - 700) / 4200
+    holds = facing.y + (c - 0.5) * 0.1 + (p.y - 700) / 4200 + 0.42 * ledges
     snow = soft_step(0.6, 0.67, holds - 0.3 * (r.w - 0.5) - 0.12 * (flutes - 0.5)) * soft_step(200, 640, p.y + (b - 0.5) * 320)
     ground = mix(grown, vec3(0.44, 0.48, 0.53), snow)
     colour = if s.on.y > 1.5 then vec3(0.035, 0.05, 0.08) else if built then scale(vec3(0.15, 0.14, 0.135), 0.7 + 0.6 * c) else ground
