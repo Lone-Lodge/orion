@@ -57,8 +57,8 @@ harbour.mole: wall.height = 5
 
 - **Nothing wrong gets in.** A change is checked against the types before it is written. If
   it does not read, the answer says why, and the file is as it was.
-- **A change can be undone**, `orbit ask undo`, a hundred of them, but not over what somebody
-  has written in the file since.
+- **A change can be undone**, `orbit ask undo`, a hundred of them. What somebody else
+  has written in the file since stays; only the very same value is theirs, and the answer says so.
 - **`changes` lists what is another** than when the program began, with who did it. `agree` takes a change off the list,
   `put_back` puts the scene back there and leaves the others. `before on` shows the game without them, so an AI takes a
   picture before and one after: `before on`, `picture before`, `before off`, `picture after`.
