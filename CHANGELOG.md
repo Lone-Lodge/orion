@@ -28,7 +28,6 @@ versions follow [Semantic Versioning](https://semver.org/).
   of its own in place of the scene.
 - **A large game starts sooner the first time** - a look is made for the sort of picture it says it is drawn on (`onto`), and the rest when the game has begun. Darkwood made 316
   shaders before it was there and drew with 99 of them.
-- **`orbit run` ends only its own program** - the one that runs from the same file, and no longer every program of that name: a build in one folder closed the same game where somebody played it from another.
 - **What is far off costs less** - `place_model` in `patchwork` is for a town one walks in: each part of it gets simpler by itself as it is farther off, with no corner finer than a pixel
   and nothing that stands inside or behind (`in_dots` and `only_seen` in `detail`).
   Figures of `extras` and `flesh` throw simpler shadows in the wide rings, where a pixel is larger than the difference, and their own close by.
