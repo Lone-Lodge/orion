@@ -938,7 +938,9 @@ define by_the_rings(p: Vec3, f: Vec3, level: f32, air: Air, near_shade: Picture,
                 sum += part * (if thin then got_past(near_shade, on.x, on.y, at.z) else shade_in(near_shade, on, at.z, air.shade_size < 1200))
                 left -= part
         wide = wide * air.ring_grows
-    sum + max(left, 0)
+    # A ring that holds next to nothing of the place is not asked, and what it would have said is not light: under a roof that was a
+    # line of sun where two rings meet.
+    if left < 0.02 then sum / (1 - left) else sum + left
 
 # Where in a ring a place is, and how far from the sun. It is lifted a little off its surface, or that
 # would shade itself.
@@ -1215,7 +1217,7 @@ define mirror_of(k: Skin) -> Vec3:
 # no example: runs on the card - proven by tools/screen_test.sh
 public define lit(k: Skin, s: Surface, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
     w = with_marks(just(shimmer_free(k)), s, air, lamps)
-    lit_layers(w, s, sky(thrown_back(s.place, w.skin.facing, air), air), sky(thrown_back(s.place, w.clear.facing, air), air), air, lamps, near_shade, far_shade, lamp_shade, open)
+    lit_layers(w, s, sky(thrown_back(s.place, w.skin.facing, air), air), sky(thrown_back(s.place, w.clear.facing, air), air), vec2(0, 0), air, lamps, near_shade, far_shade, lamp_shade, open)
 
 # The same for a leaf or a blade of grass, that the sun also shines `through` in a colour of its own: what is
 # left of the light when it comes out towards the eye. The shadows are asked once for both, which is most of
@@ -1461,7 +1463,7 @@ define thrown_back(place: Vec3, facing: Vec3, air: Air) -> Vec3:
 # no example: runs on the card - proven by tools/screen_test.sh
 public define lit_with(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
     w = with_marks(just(shimmer_free(k)), s, air, lamps)
-    lit_layers(w, s, seen, sky(thrown_back(s.place, w.clear.facing, air), air), air, lamps, near_shade, far_shade, lamp_shade, open)
+    lit_layers(w, s, seen, sky(thrown_back(s.place, w.clear.facing, air), air), vec2(0, 0), air, lamps, near_shade, far_shade, lamp_shade, open)
 
 # The light that leaves what a place wears towards the eye: once for what lies lowest of what is
 # seen, and once more where something clear is over it, however many layers there are. It puts no marks on:
@@ -1474,8 +1476,11 @@ public define lit_worn(w: Worn, s: Surface, air: Air, lamps: list of Lamp, near_
     top = if wet then w.clear else w.skin
     way = thrown_back(s.place, top.facing, air)
     above = seen_if_smooth(sky(way, air), top.rough, s.place, way, air, depths, before, before_air, blocks)
-    seen = if wet and w.skin.rough > 0.45 then sky(thrown_back(s.place, w.skin.facing, air), air) else above
-    lit_layers(w, s, seen, above, air, lamps, near_shade, far_shade, lamp_shade, open)
+    plain = wet and w.skin.rough > 0.45
+    seen = if plain then sky(thrown_back(s.place, w.skin.facing, air), air) else above
+    # Without blocks only the sky is known of what is not in the picture.
+    there = if cell_of(blocks, 0) <= 0 then 0 else 1 - soft_step(0.25, smooth_below, top.rough)
+    lit_layers(w, s, seen, above, vec2(if plain then 0 else there, there), air, lamps, near_shade, far_shade, lamp_shade, open)
 
 # What a surface mirrors: `plain`, the sky alone, when it is rough, and more of what is there the smoother it is.
 define seen_if_smooth(plain: Vec3, rough: f32, place: Vec3, way: Vec3, air: Air, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec3:
@@ -1490,13 +1495,14 @@ define turned_to(facing: Vec3, bumped: Vec3, sun: Vec3) -> f32:
     way = norm(facing)
     soft_step(-0.15, 0.03, dot(way, sun) * (if dot(way, bumped) < 0 then -1 else 1))
 
-# `seen` is what is mirrored in the skin, and `above` in what is clear over it.
-define lit_layers(w: Worn, s: Surface, seen: Vec3, above: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
+# `seen` is what is mirrored in the skin, and `above` in what is clear over it. `found` is how much of each was looked for where it is,
+# from 0 to 1: the rest is the sky, whether the place sees it or not.
+define lit_layers(w: Worn, s: Surface, seen: Vec3, above: Vec3, found: Vec2, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
     edit sun = turned_to(s.facing, w.skin.facing, air.sun)
     if sun > 0 and (dot(w.skin.facing, air.sun) > 0 or w.over > 0 and dot(w.clear.facing, air.sun) > 0): sun = sun * sun_at(s.place, s.facing, air, near_shade, far_shade)
     else: sun = 0
     round_it = light_round(s, air, open)
-    edit sum = lit_as(w.skin, s, seen, air, lamps, lamp_shade, round_it, sun)
+    edit sum = lit_as(w.skin, s, seen, found.x, air, lamps, lamp_shade, round_it, sun)
     if w.sheen > 0:
         rim = 1 - max(dot(w.skin.facing, towards_eye(w.skin, s, air)), 0)
         comes = add(scale(sky(w.skin.facing, air), 0.6), scale(air.sunlight, max(dot(w.skin.facing, air.sun), 0) * 0.3))
@@ -1506,14 +1512,14 @@ define lit_layers(w: Worn, s: Surface, seen: Vec3, above: Vec3, air: Air, lamps:
     if w.over >= 0.01 and air.mist >= 0:
         k = Skin{..w.clear, colour: vec3(0, 0, 0), metal: 0, glow: 0}
         rim = 1 - max(dot(k.facing, towards_eye(k, s, air)), 0)
-        light = lit_as(k, s, above, air, lamps, lamp_shade, round_it, sun)
+        light = lit_as(k, s, above, found.y, air, lamps, lamp_shade, round_it, sun)
         sum = add(scale(sum, 1 - w.over * (0.04 + 0.96 * fifth(rim) * (1 - k.rough))), scale(light, w.over))
     sum
 
 # The light of one skin when it is known what comes from `round_it` and how much of the `sun`. The lamps come last and are
 # laid on the rest, so that three numbers are kept while they are asked.
-define lit_as(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, lamp_shade: Picture, round_it: Vec4, sun: f32) -> Vec3:
-    lit_by_lamps(add(scale(thrown(k, air.sun, towards_eye(k, s, air), air.sunlight), sun), lit_by_sky(k, s, seen, air, round_it)), k, s, air, lamps, lamp_shade)
+define lit_as(k: Skin, s: Surface, seen: Vec3, found: f32, air: Air, lamps: list of Lamp, lamp_shade: Picture, round_it: Vec4, sun: f32) -> Vec3:
+    lit_by_lamps(add(scale(thrown(k, air.sun, towards_eye(k, s, air), air.sunlight), sun), lit_by_sky(k, s, seen, found, air, round_it)), k, s, air, lamps, lamp_shade)
 
 # A block sends the same light everywhere, so it does not shine towards the eye.
 define towards_eye(k: Skin, s: Surface, air: Air) -> Vec3:
@@ -1522,7 +1528,7 @@ define towards_eye(k: Skin, s: Surface, air: Air) -> Vec3:
 # All of that but the sun: for a look that lets the sun in in its own way.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define lit_but_sun(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, lamp_shade: Picture, open: Picture) -> Vec3:
-    lit_by_lamps(lit_by_sky(k, s, seen, air, light_round(s, air, open)), k, s, air, lamps, lamp_shade)
+    lit_by_lamps(lit_by_sky(k, s, seen, 0, air, light_round(s, air, open)), k, s, air, lamps, lamp_shade)
 
 # The light that comes to a surface from all round, and as the fourth number how much of the sky's light that is, 1 at most.
 # `open` is half as wide as what is drawn, so of the four closest of it those count that lie on the same surface: with
@@ -1583,7 +1589,7 @@ define lies_alike(told: f32, facing: Vec3) -> f32:
     lies = facing.y * facing.y
     if lies > 0.3 and lies < 0.7 or (lies > 0.5) is (told < 0) then 1 else 0.001
 
-define lit_by_sky(k: Skin, s: Surface, seen: Vec3, air: Air, comes: Vec4) -> Vec3:
+define lit_by_sky(k: Skin, s: Surface, seen: Vec3, found: f32, air: Air, comes: Vec4) -> Vec3:
     for_blocks = air.mist < 0
     back = towards_eye(k, s, air)
     # How much sky the place sees, and what light it gets from the things that hide the
@@ -1591,11 +1597,31 @@ define lit_by_sky(k: Skin, s: Surface, seen: Vec3, air: Air, comes: Vec4) -> Vec
     free = comes.w
     # The sky lights from above, and the ground throws some back from below. Where the surface is uneven it leans that way.
     around = around_it(k.facing, air)
-    even = scale(times(k.colour, add(vec3(comes.x, comes.y, comes.z), scale(sub(around, around_it(s.facing, air)), free))), 1 - k.metal)
+    sky_all = around_it(s.facing, air)
+    even = scale(times(k.colour, add(vec3(comes.x, comes.y, comes.z), scale(sub(around, sky_all), free))), 1 - k.metal)
     f = mirror_of(k)
     faint = fifth(1 - dot(k.facing, back)) * (1 - k.rough) * (1 - k.rough)
-    shine = scale(times(add(times(scale(f, 1 - k.rough * 0.5), thrown_again(f, k.rough)), scale(vec3(1, 1, 1), faint)), mix(seen, around, k.rough)), if for_blocks then 0 else free)
+    throws = add(times(scale(f, 1 - k.rough * 0.5), thrown_again(f, k.rough)), scale(vec3(1, 1, 1), faint))
+    shine = scale(times(throws, mirrored_about(seen, around, sky_all, vec3(comes.x, comes.y, comes.z), k.rough, found)), if for_blocks then 0 else 1)
     add(add(even, shine), scale(k.colour, k.glow))
+
+# What a surface mirrors: `seen` along one way, of which so much was `found` where it is, and the more of what is `around` the rougher it is.
+# What was found is as light as it is. The rest is the sky as if nothing hid it, and a place gets so much of each of its colours as
+# `comes` has beside `sky_all`, and what comes from things beyond that: in a red room a rough metal shines red and not as the sky.
+define mirrored_about(seen: Vec3, around: Vec3, sky_all: Vec3, comes: Vec3, rough: f32, found: f32) -> Vec3:
+    sure = (1 - rough) * found
+    part = vec3(min(comes.x / max(sky_all.x, 0.00001), 1), min(comes.y / max(sky_all.y, 0.00001), 1), min(comes.z / max(sky_all.z, 0.00001), 1))
+    more = vec3(max(comes.x - sky_all.x, 0), max(comes.y - sky_all.y, 0), max(comes.z - sky_all.z, 0))
+    guessed = add(times(add(scale(seen, (1 - rough) * (1 - found)), scale(around, rough)), part), scale(more, 1 - sure))
+    add(scale(seen, sure), guessed)
+
+define test_a_metal_in_a_red_room_shines_red():
+    sky_all = vec3(0.3, 0.45, 0.7)
+    in_room = mirrored_about(sky_all, sky_all, sky_all, vec3(0.4, 0.02, 0.01), 0.8, 0)
+    require distance(in_room, vec3(0.4, 0.02, 0.01)) < 0.001
+    # Under the open sky it is the sky, and what was found is not made darker where little light comes.
+    require distance(mirrored_about(sky_all, sky_all, sky_all, sky_all, 0.5, 0), sky_all) < 0.001
+    require distance(mirrored_about(vec3(2, 1, 0), sky_all, sky_all, vec3(0, 0, 0), 0, 1), vec3(2, 1, 0)) < 0.001
 
 # `so_far` is the rest of the light, that the lamps are laid on. It comes first, for that is the answer where `idle_now` leaves
 # this out.
@@ -1687,7 +1713,7 @@ public define lit_skin(k: Skin, s: Surface, lets: Vec3, air: Air, lamps: list of
 # The same with no lamps: for what no lamp should reach, as the inside of a mouth.
 # no example: runs on the card - proven by tools/screen_test.sh
 public define skin_by_day(k: Skin, s: Surface, lets: Vec3, air: Air, near_shade: Picture, far_shade: Picture, open: Picture) -> Vec3:
-    rest = lit_by_sky(k, s, sky(thrown_back(s.place, k.facing, air), air), air, light_round(s, air, open))
+    rest = lit_by_sky(k, s, sky(thrown_back(s.place, k.facing, air), air), 0, air, light_round(s, air, open))
     got = sun_into(s.place, air, lets, near_shade, far_shade)
     straight = dot(k.facing, air.sun)
     # On something as round as a face, and what comes in on the other side.
@@ -3227,15 +3253,18 @@ define light_at(place: Vec3, facing: Vec3, seen_from: Vec3, air: Air, points: Pi
     edit left = close
     edit poor = vec4(0, 0, 0, 0)
     edit untold: f32 = 0
+    edit shut: f32 = 0
     # Under a ball on a floor all points in front lie inside the ball and know nothing, or have the ball between, so then
-    # those a step farther out are asked, and then the large ones.
+    # those a step farther out are asked, and then the large ones. But those stand out in the open and see the sky that the ball
+    # hides, so a part of what they say is all that gets in there, or there is a light patch with straight edges in its shade.
     loop i in 0 until 4:
         if i is 2: left += 1 - close
         if left > 0.01:
             out = scale(facing, spreads[i // 2 * points_layers].step * (i % 2))
             c = from_points(add(place, out), facing, seen_from, points, spreads, i // 2)
             told = max(c.w, 0)
-            sum = add(sum, scale(vec3(c.x, c.y, c.z), left * told))
+            sum = add(sum, scale(vec3(c.x, c.y, c.z), left * told * (if i < 2 then 1 else blend(1, 0.5, shut))))
+            if i is 0: shut = 1 - abs(c.w)
             left = left * (1 - told)
             if c.w > poor.w: poor = c
             if i is 2: untold = max(0 - c.w, 0)
@@ -9014,6 +9043,17 @@ define test_where_no_point_has_been_asked_yet_it_is_under_the_sky():
     require distance(seen_at(points_of(1), 400), sky) < 0.01
     # Inside of something it is dark.
     require seen_at(points_of(1), 9.5).x < sky.x * 0.3
+
+# The small points round the place are inside of something, and the large ones stand out under the sky.
+define test_under_a_ball_the_sky_is_not_as_light_as_beside_it():
+    wide = points_across * 24
+    points = Picture{width: wide, height: points_across * 8, pixels: loop i in 0 until wide * points_across * 8: collect if i < wide * points_across * 4 then vec4(0, 0, 0, 1) else vec4(0.4, 0.4, 0.4, turns * 8 + 5)}
+    spreads = loop i in 0 until points_layers * 2: collect if i < points_layers then Spread{low: vec3(0, i, 0), step: 1} else Spread{low: vec3(0, i - points_layers, 0), step: 4}
+    up = vec3(0, 1, 0)
+    seen_at = (x: f32) -> f32: light_at(vec3(x, 8.05, 9.5), up, up, air_of(morning()), points, spreads, 1).x
+    require seen_at(9.5) < 0.25
+    # Beyond the small points only the large ones are asked, and nothing hides what those see.
+    require seen_at(60) > 0.35
 
 define test_the_grain_goes_with_the_thing():
     corners = packed_corners([Corner{at: vec3(0.5, 0.5, 0.5), facing: vec3(0, 1, 0), on: vec2(0, 0)}])
