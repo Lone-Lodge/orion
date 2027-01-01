@@ -17,6 +17,8 @@ In a game without `main`, `use foliage` is enough: what has `plant` in the scene
 kinds and styles of its own in `plants.kinds` and `plants.styles`, as text, and what has them grows anew when they are changed. `plants.wind` and
 `plants.season` are there too, and a system with `edit plant` changes one thing's.
 
+A program with a `main` of its own takes them from [`engine`](../../engine/docs/engine.md):
+
 ```orion
 garden = new_garden({"my_oak": embed "my_oak.plant"})   # with the rest of what is on the card
 show_things(edit shown, things, screen, eye, also: growing(edit garden, things, eye.from, wind))
