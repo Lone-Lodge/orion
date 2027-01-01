@@ -17,7 +17,7 @@ draw_scene(edit r, v, scene + fireside_drawn(f, v))
 - **`line_of(words, seed)`** in a guest's `lines` is something to say to whoever comes up to them, with the mouth and a voice. What was begun to be said is in `f.heard`, for the speakers.
 - **`weathered_face(seed)`** is a face of `face` with soot, sweat and years on it, for one's own figures.
 - A head is 14,000 corners bent on the processor and 36,000 hairs: a handful of people, and never a crowd. From farther off both are coarser, and nobody is drawn beyond 110 metres.
-  A whole person is 375,000 triangles at 2 metres and 29,000 at 20, on 26 bones.
+  A whole person is 300,000 triangles at 2 metres, 94,000 at 4 and 31,000 at 10, on 26 bones.
 
 ## Where the bodies are from
 
