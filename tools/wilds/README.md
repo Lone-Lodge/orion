@@ -21,5 +21,5 @@ python kings.py ../../kits/kings                          # two minutes
 - `found.py` reads such a model, lays our bones in it however it stands, and puts all its pictures on one sheet.
 - `figures.py` builds roots, gear and straps out of round shapes that melt together, paints them, and writes the figure with its movements.
 - `folk.py` takes the townspeople as they were first made (`git show ef5b131:kits/villagers/male.glb`) and gives them woven cloth, round hats and hair
-  that no scalp comes through.
+  that no scalp comes through. `dress.py` gives them woven edges, fur, beards, weather in the face, fingers that hang together and something to do with their hands while they wait.
 - `kings.py` hews the seated kings, arches, walls, stair and paving, and works out how open each place in them is to the sky.
