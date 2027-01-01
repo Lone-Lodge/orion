@@ -134,6 +134,8 @@ parts of a panel with `preview(name, shows, wide, tall, word)`, where a pull tur
 
 **A value is pulled** to the side: press in the ring, pull, and let go where it is right. A press without a pull lets it follow the hand until the next press. Esc or the right button has it as it was.
 
+Shortest of all, when it only gives values: `system moods() -> list of PlayDeed`, see [ENGINE.md](../../../docs/ENGINE.md).
+
 `quick(name, deeds)` is a tool with no panel and no place on the desk. One that has a panel gets them with `with_deeds(tool, deeds)`, where `deeds(w)` is asked while a ring is opened, so that they may be others at other times.
 
 ## A tool of your own

@@ -227,7 +227,14 @@ An orb or a kit can bring components and systems of its own, in a file in its fo
 `use ai` brings all that `ai` has. `use ai (walk_speed)` brings only the part with that component, the way to go and not the minds, and hides no name of the orb: a game pays for what it asks for.
 
 With these orbs the ring of the editor has the states, minds, goods and talks of the game for the thing one points at, and F3 shows what the nearest figure is, wants and has
-just been through (F4: the next). An orb of your own puts what it has there with a `define state_deeds(g: Game) -> list of PlayDeed` as `gameplay` does. A finished game has neither.
+just been through (F4: the next). A finished game has neither. A game and an orb of your own put theirs there with one system, of any name:
+
+```orion
+system moods() -> list of PlayDeed: [PlayDeed{name: "Angry", kind: "Mood", values: {"mood": "\"angry\""}, sign: "fire"}]
+```
+
+`values` is what a press writes for the thing in the scene, and `kind` the ring it stands in: a new kind is a new ring, and one there is gets one more. With more than twelve
+kinds the smallest stand together under More.
 
 What a kit draws by itself the editor knows nothing of, so a press on it goes through to what stands behind. A system in the kit says while
 `in_editor()` what room each thing takes, and then it can be picked, framed and pulled: `takes_room(it.look, middle, size, turned)`.
