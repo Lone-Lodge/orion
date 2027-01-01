@@ -10,7 +10,8 @@ ORBIT="$ROOT/dist/orbit.exe"
 work="$ROOT/dist/.orbittest"
 rm -rf "$work"; mkdir -p "$work/bare" "$work/game"
 bad=0; tried=0
-unset ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK
+# And as on a machine where somebody works: under CI no compiler stays for the next build.
+unset ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK CI
 
 # refused folder "what it says" command... : a wrong ask
 refused() {
