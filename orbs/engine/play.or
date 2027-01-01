@@ -50,14 +50,27 @@ public define pace_of(owed: number, seconds: number) -> list of number:
     example pace_of(0, 0.05)[0] is 3
     example pace_of(0, 10)[0] is 5
     all = owed + seconds * steps_a_second()
-    # Screens keep time only nearly, and are not to miss a step for it.
+    # Screens keep time only nearly, and are not to miss a step for it. What such a step was ahead is owed by the next
+    # ones, below 0: forgotten, a game at 60.5 pictures a second went half a second too fast each minute.
     steps = floor(all + 0.01)
-    if steps > most_steps then [most_steps, 0] else [steps, max(0, all - steps)]
+    if steps > most_steps then [most_steps, 0] else [steps, all - steps]
 
 # How many of them to take where each takes `each_ms` milliseconds. Steps that take longer than what they cover never catch
 # up, and five of them for each picture only make the pictures few as well as the game slow.
 define most_at(each_ms: f32) -> number:
     if each_ms <= 0 then most_steps else clamp(floor(50 / each_ms), 1, most_steps)
+
+# What was done since the last step. Who chooses in a menu while the game stands still does nothing in the game, which hears
+# only what was let go of meanwhile; another game than in the picture before hears nothing of what was done in that.
+define events_after(waiting: list of Event, new: list of Event, is_still: truth, is_other: truth) -> list of Event:
+    edit out = if is_other then [] else waiting
+    if not is_still: return out + new
+    loop e in new where has(let_go_of, e.what):
+        out = keep(out, (o: Event) -> truth: o.what is not e.what or o.key is not e.key)
+        out = append(out, e)
+    out
+
+let_go_of = ["key_up", "mouse_up", "finger_up", "stick", "blur"]
 
 define paced(owed: number, seconds: number, most: number) -> list of number:
     all = pace_of(owed, seconds)
@@ -126,7 +139,7 @@ define next_picture given game, parts, art, more (made: Play<game, parts, art, m
     edit live = around.live
     edit now = around.now
     edit old = if around.is_other then around.now else was.was
-    edit events = was.events + left.events
+    edit events = events_after(was.events, left.events, around.still, around.is_other)
     pace = if around.still then [0, was.owed] else paced(was.owed, s.step, most_at(was.each_ms))
     steps = to_whole(pace[0])
     began = monotonic_ms()
@@ -154,3 +167,20 @@ define next_picture given game, parts, art, more (made: Play<game, parts, art, m
 define test_a_slow_computer_takes_fewer_steps_for_each_picture():
     require most_at(0) is 5 and most_at(8) is 5 and most_at(25) is 2 and most_at(400) is 1
     require paced(0, 0.05, 5)[0] is 3 and paced(0, 0.05, 2)[0] is 2 and paced(0, 0.05, 2)[1] is 0
+
+define test_a_game_goes_as_fast_as_the_clock_on_every_screen():
+    loop a_second in [30, 59.94, 60, 60.5, 61, 75, 119.9, 120.5, 144, 164.8, 240]:
+        edit owed = 0.0
+        edit taken = 0
+        loop i in 0 until floor(a_second * 60):
+            pace = pace_of(owed, 1 / a_second)
+            taken = taken + to_whole(pace[0])
+            owed = pace[1]
+        require abs(taken - 3600) <= 1
+
+define test_what_is_done_behind_a_menu_is_not_done_in_the_game():
+    down = Event{what: "key_down", key: "space", x: 0, y: 0}
+    up = Event{what: "key_up", key: "space", x: 0, y: 0}
+    require events_after([], [down, up], true, false) is [up]
+    require events_after([up], [up], true, false) is [up] and events_after([down], [up], false, false) is [down, up]
+    require events_after([down], [up], false, true) is [up]
