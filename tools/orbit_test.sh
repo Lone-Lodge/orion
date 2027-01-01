@@ -169,7 +169,7 @@ esac
 for folder in here there; do
     mkdir -p "$work/$folder/src"
     printf '[package]\nname = "twin"\n' > "$work/$folder/Orbit.toml"
-    printf 'define main() -> number:\n    print_line("up")\n    loop i in 0 until 600:\n        if is_file("stays") is 1: sleep_ms(100)\n    0\n' > "$work/$folder/src/main.or"
+    printf 'define main() -> number:\n    print_line("up")\n    loop i in 0 until 600:\n        if (read_file("stays") or "") is not "": sleep_ms(100)\n    0\n' > "$work/$folder/src/main.or"
     does "$folder" "up" run
 done
 echo yes > "$work/there/stays"
