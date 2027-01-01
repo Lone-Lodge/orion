@@ -24,7 +24,7 @@ define main():
   both sides in a fifth of a second, each time that one is about something new.
 - **`draw_signs(edit signs, screen, all)`** draws them over the picture: last in the game's own `draw`, so that buttons lie
   over them. Keep one `new_signs()` with what else the game draws with.
-- With [`handwork`](../../building/docs/handwork.md) there is nothing to choose: `hand_signs` and `hand_lines` give all that a hand needs to see.
+- With [`handwork`](handwork.md) there is nothing to choose: `hand_signs` and `hand_lines` give all that a hand needs to see.
 
 | | |
 |---|---|

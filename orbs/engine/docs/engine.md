@@ -141,7 +141,7 @@ them, `bright` how strong the day is, and `lit` more lamps than those in the sce
 | `moves` | which movements in the file of its `model` it does: `"Walk"`, or `"Attack, Idle"`: see below |
 | `words` | letters in the room: `says`, `high`, `from` (`starts`, `middle`, `ends`), `carved` |
 | `line` | a wall, a house or a road along points, built of what the game gave [`mason`](../../editor/docs/mason.md): then the editor has the tool Build |
-| `goes` | a way it goes by itself, with `things_go` in the game's step: see [`travel`](../../camera/docs/travel.md) |
+| `goes` | a way it goes by itself, with `things_go` in the game's step: see [`travel`](travel.md) |
 | `paint` `coat` | the colour, and how `rough`, `metal`, uneven (`grain`) and glowing (`glow`) it is |
 | `wears` | a material by its name, given to `new_shown` |
 | `glass` `skin` | what one sees through, and what light goes into |
@@ -155,7 +155,7 @@ them, `bright` how strong the day is, and `lit` more lamps than those in the sce
 | `thing_named` `path_in` `things_where` | finds one by its path, says the path of one, finds those that something is true of |
 | `has_now` `set_thing` | reads what a thing has, and gives it something else |
 | `move_thing` | another place and turn, the quick way: for what moves in every step |
-| `things_go` | lets what has a way in the scene go on it, say it in every step: see [`travel`](../../camera/docs/travel.md) |
+| `things_go` | lets what has a way in the scene go on it, say it in every step: see [`travel`](travel.md) |
 | `put_thing` `take_away_thing` | makes one that the scene does not have, and takes one away with all under it |
 | `place_in` | where one is in the world |
 

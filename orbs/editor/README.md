@@ -9,6 +9,7 @@ The tools to build a game in while it runs. A game on [`engine`](../engine/docs/
 | [`library`](docs/library.md) | pictures of the models and materials a game has |
 | [`preview`](docs/preview.md) [`studio`](docs/studio.md) | a thing seen by itself, in a calm light |
 | [`mason`](docs/mason.md) [`acre`](docs/acre.md) | walls, houses, roads and land, drawn as lines |
+| [`handwork`](docs/handwork.md) | pens for whatever is made of lines |
 | [`miniature`](docs/miniature.md) [`tinker`](docs/tinker.md) | small pictures and the sounds of what is built |
 | [`brush`](docs/brush.md) [`coating`](docs/coating.md) [`samples`](docs/samples.md) | marks, surfaces and what they can be made of |
 | [`effect_tool`](docs/effect_tool.md) | fire, smoke and sparks |
