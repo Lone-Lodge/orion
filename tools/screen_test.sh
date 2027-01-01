@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `effects`, `glb`, `extras`, `villagers`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `preview`, `side_view`, `views`, `studio`, `flora`, `scenery`, `heaven`, `2d`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `world_map`, `flaws`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
+# The orbs `window`, `gpu`, `shader`, `render`, `vfx`, `effects`, `glb`, `extras`, `villagers`, `cloth`, `hair`, `flesh`, `face`, `soft`, `water`, `patchwork`, `turf`, `ui`, `vista`, `acre`, `adventure`, `mannequin`, `inspect`, `editor`, `preview`, `side_view`, `views`, `studio`, `flora`, `scenery`, `heaven`, `2d`, `shine`, `material`, `stream`, `trail`, `sea`, `marks`, `settings`, `glass`, `mini`, `miniature`, `world_map`, `flaws`, `watched`, `overture`, `upscale`, `samples`, `aside`, `soon` and `rest`: the same functions on the graphics card and on the
 # processor give the same answers, pictures come out as they should, and a window opens,
 # natively and in a page. Without a card or a screen that part is skipped, and says so.
 #
@@ -25,6 +25,7 @@ mannequin 100 mannequin: drawn
 running 100 running: drawn
 ghost 300 ghost: looked for
 flaws 100 flaws: found
+watched 100 watched: seen
 rings 100 rings: whole
 hair 100 hair: grown
 flesh 100 flesh: worked

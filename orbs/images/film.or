@@ -1,0 +1,507 @@
+# film - what moves, leaps and stops in pictures that come one after another, said in some lines and shown in one small picture.
+#
+#   new_film  film_turn        one picture after another goes in, and none of them is kept longer than it is needed
+#   film_said  film_told       what was seen, as a type and as text
+#   film_leaps  film_strip     the worst of it just before and just after, and how it went all along
+#   film_kept                  both, with the pictures as files
+#
+# For who cannot look at a film, or must pay for each picture that is looked at. See docs/film.md.
+
+use files
+
+# What leaps: `at` is when, in seconds, and `x`, `y`, `wide` and `high` are where, in parts of the picture from the upper left.
+# `way` is "darker", "lighter" or "another shape", and `much` how far it leaps, of 255. `back` is that it leaps straight back
+# again. `times` is how often it did so there. `from` is which part of the drawing it comes from, when that was told.
+public type FilmLeap: at: f32, x: f32, y: f32, wide: f32, high: f32, share: f32, way: text, much: f32, back: truth, times: number, from: text, before: list of u32, after: list of u32
+
+# `speed` is how far what is seen goes in a second, in widths of the picture, all places taken together. `uneven` are the times when it goes much farther or shorter than
+# in the steps round about, `fast` those when it goes too fast for leaps to be told from it, `held` those when the same picture stood longer than the others, with how long, and `cuts` those when all was another.
+public type FilmSaid: pictures: number, seconds: f32, rate: f32, speed: f32, uneven: list of f32, fast: list of f32, held: list of FilmHold, cuts: list of f32, leaps: list of FilmLeap
+public type FilmHold: at: f32, long: f32
+
+# One step between two pictures, in cells: how each went, and how much of it that does not explain.
+type FilmStep: at: f32, across: list of i32, down: list of i32, off: list of f32, sum: list of f32, parts: list of list of f32
+
+type FilmThumb: at: f32, pixels: list of u32
+
+# `wide` and `high` are those of the pictures that come, and each `shrink` by `shrink` of their pixels are one of those that are judged.
+public type Footage: wide: number, high: number, shrink: number, across: number, down: number, pictures: number, began: f32, last_at: f32, last: list of f32, last_parts: list of list of f32, shown: list of list of u32, steps: list of FilmStep, goes: list of list of f32, holds: list of FilmHold, gaps: list of f32, held_for: f32, cuts: list of f32, leaps: list of FilmLeap, thumbs: list of FilmThumb, thumb_each: f32
+
+cell = 8
+# As far as a thing may go from one picture to the next and still be found, in judged pixels.
+reach = 14
+# Where all goes farther than this, much is out of reach and new at the rim.
+too_fast = 5
+# Less than this of 255 nobody sees leap.
+least_leap = 9
+# So much more than in the steps before and after it has to be.
+alone = 2.2
+# So wide is the picture that is judged. In a finer one nothing more is found, and it takes longer.
+judged = 320
+most_leaps = 60
+thumb_wide = 200
+
+# What a film is to begin with, for pictures of this size.
+public define new_film(wide: number, high: number) -> Footage:
+    example new_film(640, 360).shrink is 2
+    shrink = max(1, (wide + judged // 2) // judged)
+    require wide // shrink >= cell * 4 and high // shrink >= cell * 4
+    Footage{wide: wide, high: high, shrink: shrink, across: wide // shrink // cell, down: high // shrink // cell, pictures: 0, began: 0, last_at: 0, last: [], last_parts: [], shown: [], steps: [], goes: [], holds: [], gaps: [], held_for: 0, cuts: [], leaps: [], thumbs: [], thumb_each: 0.004}
+
+# How wide and high the picture is that is judged, and so what `parts` are to be.
+public define film_judges(f: Footage) -> list of number:
+    example film_judges(new_film(1600, 900)) is [320, 180]
+    [f.wide // f.shrink, f.high // f.shrink]
+
+# Pixels out of bytes, four for each: red, green, blue and one that does not count, as `ffmpeg -pix_fmt rgba` writes them.
+public define film_pixels(bytes: text) -> list of u32:
+    example film_pixels("abc ") is [4284703329 as u32]
+    loop i in 0 until bytes_count(bytes) // 4: collect (byte_at(bytes, i * 4) | byte_at(bytes, i * 4 + 1) << 8 | byte_at(bytes, i * 4 + 2) << 16 | 255 << 24) as u32
+
+# How light each judged pixel is.
+define film_light(pixels: list of u32, wide: number, high: number, shrink: number) -> list of f32:
+    w = wide // shrink
+    parted: f32 = 1.0 / (shrink * shrink)
+    loop i in 0 until w * (high // shrink):
+        top = i // w * shrink * wide + i % w * shrink
+        edit sum = 0
+        loop v in 0 until shrink:
+            loop u in 0 until shrink:
+                p: number = pixels[top + v * wide + u]
+                sum += (p & 255) * 77 + (p >> 8 & 255) * 150 + (p >> 16 & 255) * 29
+        collect sum * parted / 256
+
+# One of the three colours of a picture of parts.
+define film_channel(pixels: list of u32, by: number) -> list of f32:
+    loop i in 0 until length(pixels):
+        p: number = pixels[i]
+        collect (p >> by & 255) as f32
+
+# The next picture, `at` in seconds: pixels row by row from the top as `screen_pixels` gives them. `parts` is the same picture taken apart, one
+# pixel for each that is judged or none at all: in red the light that comes straight, in green the light from round about, in blue how far off it is.
+# no example: changes what it is given - proven by test_a_shadow_that_pops_is_told
+public define film_turn(edit f: Footage, pixels: list of u32, at: f32, parts: list of u32 = []):
+    require length(pixels) is f.wide * f.high
+    now = film_light(pixels, f.wide, f.high, f.shrink)
+    w = f.wide // f.shrink
+    if f.pictures is 0:
+        f.began = at
+        f.last_at = at
+    else:
+        # The same picture once more is no step: a film has more pictures a second than the game it shows.
+        edit sum: f32 = 0
+        edit others = 0
+        loop i, x in now:
+            d = abs(x - f.last[i])
+            sum += d
+            if d > 4: others += 1
+        if sum / length(now) < 0.05 and others < 20:
+            f.held_for = at - f.last_at
+            f.pictures += 1
+            return
+        gap = at - f.last_at
+        f.gaps = append(f.gaps, gap)
+        f.holds = append(f.holds, FilmHold{at: f.last_at, long: gap})
+    these = if length(parts) is length(now) then [film_channel(parts, 0), film_channel(parts, 8), film_channel(parts, 16)] else []
+    if length(f.thumbs) is 0 or at - f.thumbs[length(f.thumbs) - 1].at >= f.thumb_each - 0.001:
+        f.thumbs = append(f.thumbs, FilmThumb{at: at, pixels: film_cut(pixels, f.wide, 0, 0, f.wide, f.high, thumb_wide, thumb_wide * f.high // f.wide)})
+        # A long film has them farther apart.
+        if length(f.thumbs) > 64:
+            f.thumbs = loop i, t in f.thumbs where i % 2 is 0: collect t
+            f.thumb_each = (at - f.began) / 32
+    if f.pictures > 0:
+        was = if length(f.steps) > 0 then f.steps[length(f.steps) - 1] else FilmStep{at: 0, across: [], down: [], off: [], sum: [], parts: []}
+        f.steps = append(f.steps, film_step(f, now, these, was, at, w))
+        f.shown = append(f.shown, pixels)
+        if length(f.steps) > 4: f.steps = part(f.steps, 1, length(f.steps))
+        if length(f.shown) > 5: f.shown = part(f.shown, 1, length(f.shown))
+        step = f.steps[length(f.steps) - 1]
+        edit far: f32 = 0
+        loop i, x in step.across: far += sqrt(x * x + step.down[i] * step.down[i])
+        f.goes = append(f.goes, [at, film_middle(step.across), film_middle(step.down), far / length(step.across)])
+        if length(f.steps) is 4: film_judge(edit f)
+    else: f.shown = [pixels]
+    f.last = now
+    f.last_parts = these
+    f.last_at = at
+    f.pictures += 1
+
+define film_middle(xs: list of i32) -> f32:
+    all = sorted(xs)
+    all[length(all) // 2] as f32
+
+# How unlike a cell of `now` is what lies `dx` and `dy` from it in `was`, by every second pixel. Gives up when it is more than `most`.
+define film_apart(now: list of f32, was: list of f32, w: number, x: number, y: number, dx: number, dy: number, most: f32) -> f32:
+    edit sum: f32 = 0
+    loop v in 0 until cell:
+        a = (y + v) * w + x + v % 2
+        b = a + dy * w + dx
+        loop u in 0 until cell // 2: sum += abs(now[a + u * 2] - was[b + u * 2])
+        if sum > most: return sum
+    sum
+
+define film_step(f: Footage, now: list of f32, these: list of list of f32, before: FilmStep, at: f32, w: number) -> FilmStep:
+    high = f.high // f.shrink
+    edit across: list of i32 = []
+    edit down: list of i32 = []
+    edit off: list of f32 = []
+    edit sum: list of f32 = []
+    edit red: list of f32 = []
+    edit green: list of f32 = []
+    edit blue: list of f32 = []
+    enough: f32 = cell * cell // 2 * 2.5
+    loop n in 0 until f.across * f.down:
+        x = n % f.across * cell
+        y = n // f.across * cell
+        left = max(0 - reach, 0 - x)
+        right = min(reach, w - cell - x)
+        top = max(0 - reach, 0 - y)
+        foot = min(reach, high - cell - y)
+        # Where it went is most often where its neighbours went, or where it went itself a picture ago.
+        edit best: f32 = film_apart(now, f.last, w, x, y, 0, 0, 1000000)
+        edit bx = 0
+        edit by = 0
+        edit guesses: list of list of number = []
+        if length(before.across) > 0: guesses = append(guesses, [before.across[n], before.down[n]])
+        if n % f.across > 0: guesses = append(guesses, [across[n - 1], down[n - 1]])
+        if n >= f.across: guesses = append(guesses, [across[n - f.across], down[n - f.across]])
+        loop g in guesses:
+            ox = clamp(g[0], left, right)
+            oy = clamp(g[1], top, foot)
+            much = film_apart(now, f.last, w, x, y, ox, oy, best)
+            if much < best:
+                best = much
+                bx = ox
+                by = oy
+        guessed = best
+        gx = bx
+        gy = by
+        if best > enough:
+            # None of them is good, so it is looked for everywhere, first by every second place.
+            loop dy in top to foot by 2:
+                loop dx in left to right by 2:
+                    much = film_apart(now, f.last, w, x, y, dx, dy, best)
+                    if much < best:
+                        best = much
+                        bx = dx
+                        by = dy
+        loop _i in 0 until 3:
+            mx = bx
+            my = by
+            loop dy in max(top, my - 1) to min(foot, my + 1):
+                loop dx in max(left, mx - 1) to min(right, mx + 1):
+                    much = film_apart(now, f.last, w, x, y, dx, dy, best)
+                    if much < best:
+                        best = much
+                        bx = dx
+                        by = dy
+            if bx is mx and by is my: break
+        # Something a little like it is found everywhere, and is not where it went: so what gets darker is not taken for what moved.
+        if best > guessed * 0.5 and best > enough and abs(bx - gx) + abs(by - gy) > 3:
+            bx = gx
+            by = gy
+        across = append(across, bx as i32)
+        down = append(down, by as i32)
+        told = film_left(now, f.last, w, x, y, bx, by)
+        off = append(off, told[0])
+        sum = append(sum, told[1])
+        if length(these) > 0 and length(f.last_parts) > 0:
+            red = append(red, film_left(these[0], f.last_parts[0], w, x, y, bx, by)[0])
+            green = append(green, film_left(these[1], f.last_parts[1], w, x, y, bx, by)[0])
+            blue = append(blue, film_left(these[2], f.last_parts[2], w, x, y, bx, by)[0])
+    FilmStep{at: at, across: across, down: down, off: off, sum: sum, parts: if length(red) > 0 then [red, green, blue] else []}
+
+# What is left of a cell when it has been moved: how much, and how much lighter it is.
+define film_left(now: list of f32, was: list of f32, w: number, x: number, y: number, dx: number, dy: number) -> list of f32:
+    edit off: f32 = 0
+    edit sum: f32 = 0
+    loop v in 0 until cell:
+        a = (y + v) * w + x
+        b = a + dy * w + dx
+        loop u in 0 until cell:
+            d = now[a + u] - was[b + u]
+            off += abs(d)
+            sum += d
+    [off / (cell * cell), sum / (cell * cell)]
+
+# The most of it in a cell and those beside it: what moves may have come from the next.
+define film_round(xs: list of f32, n: number, across: number) -> f32:
+    x = n % across
+    y = n // across
+    edit most: f32 = 0
+    loop v in max(0, y - 1) to min(length(xs) // across - 1, y + 1):
+        loop u in max(0, x - 1) to min(across - 1, x + 1): most = max(most, xs[v * across + u])
+    most
+
+# What leaps does so in one step alone, and what moves, is uncovered or glitters does it in the steps round about as well.
+# Of four steps it is the second that is judged, and the third says whether it went straight back.
+define film_judge(edit f: Footage):
+    a = f.steps[0]
+    b = f.steps[1]
+    c = f.steps[2]
+    d = f.steps[3]
+    found = loop n in 0 until length(b.off):
+        # 1 is a leap, 2 one that goes back in the next step.
+        is_back = b.sum[n] * c.sum[n] < 0 and abs(b.sum[n]) > b.off[n] * 0.5 and abs(c.sum[n] + b.sum[n]) < abs(b.sum[n]) * 0.4
+        rest = max(film_round(a.off, n, f.across), film_round(if is_back then d.off else c.off, n, f.across))
+        collect if b.off[n] > least_leap and b.off[n] > rest * alone then (if is_back then 2 else 1) else 0
+    # When half of the picture does it, it is another picture.
+    half = film_middle_of(b.off)
+    if half > least_leap / 2 and half > max(film_middle_of(a.off), film_middle_of(c.off)) * alone:
+        f.cuts = append(f.cuts, b.at)
+        return
+    edit seen = loop x in found: collect x is 0
+    loop start in 0 until length(found):
+        if seen[start]: continue
+        # All that leaps side by side is one.
+        edit cells = [start]
+        seen[start] = true
+        edit i = 0
+        loop while i < length(cells):
+            n = cells[i]
+            i += 1
+            loop v in max(0, n // f.across - 1) to min(f.down - 1, n // f.across + 1):
+                loop u in max(0, n % f.across - 1) to min(f.across - 1, n % f.across + 1):
+                    k = v * f.across + u
+                    if not seen[k]:
+                        seen[k] = true
+                        cells = append(cells, k)
+        # One cell alone is a leaf or a bird.
+        if length(cells) >= 2: f.leaps = film_with(f.leaps, film_leap(f, cells, found))
+
+define film_middle_of(xs: list of f32) -> f32: sorted(xs)[length(xs) // 2]
+
+define film_leap(f: Footage, cells: list of number, found: list of number) -> FilmLeap:
+    a = f.steps[0]
+    b = f.steps[1]
+    c = f.steps[2]
+    edit left = f.across
+    edit right = 0
+    edit top = f.down
+    edit foot = 0
+    edit off: f32 = 0
+    edit sum: f32 = 0
+    edit backs = 0
+    edit more: list of f32 = [0, 0, 0]
+    edit usual: list of f32 = [0, 0, 0]
+    has_parts = length(a.parts) is 3 and length(b.parts) is 3 and length(c.parts) is 3
+    loop n in cells:
+        left = min(left, n % f.across)
+        right = max(right, n % f.across + 1)
+        top = min(top, n // f.across)
+        foot = max(foot, n // f.across + 1)
+        off += b.off[n]
+        sum += b.sum[n]
+        if found[n] is 2: backs += 1
+        if has_parts:
+            loop k in 0 until 3:
+                more[k] += b.parts[k][n]
+                usual[k] += max(a.parts[k][n], if found[n] is 2 then 0 else c.parts[k][n])
+    many = length(cells)
+    way = if abs(sum) < off * 0.45 then "another shape" else if sum < 0 then "darker" else "lighter"
+    # A form that is swapped takes shadow and light with it, so how far off it is counts first.
+    edit from = ""
+    if has_parts:
+        leaps = loop k in 0 until 3: collect more[k] / many - usual[k] / many * 1.6
+        from = if leaps[2] > 2.5 then "its form" else if leaps[0] > 4 and leaps[0] >= leaps[1] then "straight light and shadows" else if leaps[1] > 3 then "light from round about" else "its colour"
+    here = film_window(f, left, right, top, foot)
+    count = length(f.shown)
+    # The last of `shown` came with the last step, and the step that is judged is two before it.
+    cut = (pixels: list of u32) -> list of u32: film_cut(pixels, f.wide, here[0], here[1], here[2], here[3], shot_wide, shot_high)
+    FilmLeap{at: b.at, x: left / f.across, y: top / f.down, wide: (right - left) / f.across, high: (foot - top) / f.down, share: many / (f.across * f.down), way: way, much: off / many, back: backs * 2 > many, times: 1, from: from, before: cut(f.shown[count - 4]), after: cut(f.shown[count - 3])}
+
+# How bad it is: large and strong, and a little worse each time it comes again.
+define film_weight(l: FilmLeap) -> f32: l.much * sqrt(l.share) * (1 + min(l.times, 10) * 0.2)
+
+# One at the same place within a second of another is the same, one more time.
+define film_with(all: list of FilmLeap, l: FilmLeap) -> list of FilmLeap:
+    edit out = all
+    loop i, o in all:
+        if l.at - o.at < 1 + o.times * 0.25 and l.x < o.x + o.wide and o.x < l.x + l.wide and l.y < o.y + o.high and o.y < l.y + l.high:
+            out[i] = if film_weight(l) > film_weight(FilmLeap{..o, times: 1}) then FilmLeap{..l, times: o.times + 1} else FilmLeap{..o, times: o.times + 1}
+            return out
+    out = append(out, l)
+    if length(out) > most_leaps: out = part(sort_by(out, (a, b): film_weight(a) > film_weight(b)), 0, most_leaps // 2)
+    out
+
+# --- Pictures of it ---
+
+shot_wide = 200
+shot_high = 150
+
+# What is shown of a leap, in pixels of the picture: twice as wide as itself, for who sees it to know where it is.
+define film_window(f: Footage, left: number, right: number, top: number, foot: number) -> list of number:
+    side = cell * f.shrink
+    wide = min(max(max((right - left) * side * 2, (foot - top) * side * 2 * shot_wide // shot_high), shot_wide), min(f.wide, f.high * shot_wide // shot_high))
+    high = min(wide * shot_high // shot_wide, f.high)
+    x = clamp((left + right) * side // 2 - wide // 2, 0, f.wide - wide)
+    y = clamp((top + foot) * side // 2 - high // 2, 0, f.high - high)
+    [x, y, wide, high]
+
+# A piece of a picture at another size, each pixel the middle of up to sixteen.
+define film_cut(pixels: list of u32, of_wide: number, x: number, y: number, wide: number, high: number, to_wide: number, to_high: number) -> list of u32:
+    fine = clamp((wide + to_wide - 1) // to_wide, 1, 4)
+    loop i in 0 until to_wide * to_high:
+        edit red = 0
+        edit green = 0
+        edit blue = 0
+        loop v in 0 until fine:
+            row = y + (i // to_wide * fine + v) * high // (to_high * fine)
+            loop u in 0 until fine:
+                p: number = pixels[row * of_wide + x + (i % to_wide * fine + u) * wide // (to_wide * fine)]
+                red += p & 255
+                green += p >> 8 & 255
+                blue += p >> 16 & 255
+        n = fine * fine
+        collect (255 << 24 | blue // n << 16 | green // n << 8 | red // n) as u32
+
+# Pictures of the same size beside each other, `across` in each row, with a dark line between.
+define film_sheet(all: list of list of u32, wide: number, high: number, across: number) -> Image:
+    rows = (length(all) + across - 1) // across
+    w = across * (wide + 2)
+    pixels = loop i in 0 until w * rows * (high + 2):
+        x = i % w
+        y = i // w
+        n = y // (high + 2) * across + x // (wide + 2)
+        u = x % (wide + 2)
+        v = y % (high + 2)
+        collect if n < length(all) and u < wide and v < high then all[n][v * wide + u] else 4278190080 as u32
+    Image{width: w, height: rows * (high + 2), pixels: pixels}
+
+# The worst leaps in the order `film_told` has them, two in a row, each just before and just after. None when nothing leaps.
+# no example: a picture is long to write - proven by test_a_shadow_that_pops_is_told
+public define film_leaps(s: FilmSaid, most: number = 6) -> maybe Image:
+    edit all: list of list of u32 = []
+    loop i, l in s.leaps where i < most: all = all + [l.before, l.after]
+    if length(all) is 0 then none else some(film_sheet(all, shot_wide, shot_high, min(4, length(all))))
+
+# The film as `many` small pictures, evenly through it, or between two times.
+# no example: a picture is long to write - proven by test_a_shadow_that_pops_is_told
+public define film_strip(f: Footage, many: number = 12) -> Image:
+    require f.pictures > 0 and many > 1
+    n = length(f.thumbs)
+    shown = if n <= many then f.thumbs else loop i in 0 until many: collect f.thumbs[i * (n - 1) // (many - 1)]
+    film_sheet(loop t in shown: collect t.pixels, thumb_wide, thumb_wide * f.high // f.wide, 4)
+
+# --- What is said ---
+
+# What has been seen so far, the worst leaps first.
+public define film_said(f: Footage) -> FilmSaid:
+    example film_said(new_film(320, 180)).pictures is 0
+    w = f.wide // f.shrink
+    usual = if length(f.gaps) is 0 then 0 as f32 else film_middle_of(f.gaps)
+    # Where nothing moves the picture may stand as long as it likes.
+    held = loop i, h in f.holds where h.long > usual * 1.7 and h.long > 0.025 and i < length(f.goes) and f.goes[i][3] >= 0.5: collect h
+    edit uneven: list of f32 = []
+    edit far: f32 = 0
+    loop i, g in f.goes:
+        gap = max(f.gaps[i], 0.001)
+        far += g[3]
+        if i is 0 or i + 1 >= length(f.goes): continue
+        a = f.goes[i - 1]
+        b = f.goes[i + 1]
+        # By how fast it goes and not how far, for a picture that stood longer.
+        x = g[1] / gap - (a[1] / max(f.gaps[i - 1], 0.001) + b[1] / max(f.gaps[i + 1], 0.001)) / 2
+        y = g[2] / gap - (a[2] / max(f.gaps[i - 1], 0.001) + b[2] / max(f.gaps[i + 1], 0.001)) / 2
+        # It is known by whole pixels, so less than two is nothing.
+        if sqrt(x * x + y * y) * gap > max(2, sqrt(g[1] * g[1] + g[2] * g[2]) * 0.5) and not any(f.cuts, (c: f32) -> truth: abs(c - g[0]) < 0.1): uneven = append(uneven, g[0])
+    seconds = max(f.last_at - f.began + f.held_for, 0)
+    # When the eye itself leaps, or has gone far since a picture that stood, all is somewhere else, and that has been told.
+    fast = loop g in f.goes where g[3] > too_fast: collect g[0]
+    jumps = uneven + fast + loop h in held: collect h.at + h.long
+    leaps = sort_by(keep(f.leaps, (l: FilmLeap) -> truth: not any(jumps, (j: f32) -> truth: abs(j - l.at) < usual * 1.5)), (p, q): film_weight(p) > film_weight(q))
+    FilmSaid{pictures: f.pictures, seconds: seconds, rate: if seconds > 0 then length(f.gaps) / seconds else 0, speed: if seconds > 0 then far / w / seconds else 0, uneven: uneven, fast: fast, held: held, cuts: f.cuts, leaps: leaps}
+
+# The same in words, `most` leaps at the most.
+public define film_told(s: FilmSaid, most: number = 12) -> text:
+    example contains(film_told(film_said(new_film(320, 180))), "0 pictures")
+    edit lines = ["{s.pictures} pictures in {s.seconds:.1} s, {if s.rate < 10 then "{s.rate:.1}" else "{s.rate:.0}"} new ones a second. What is seen goes {s.speed:.2} of the width a second"]
+    if length(s.cuts) > 0: lines = append(lines, "all is another at {film_times(s.cuts)}")
+    if length(s.held) > 0:
+        worst = sort_by(s.held, (a, b): a.long > b.long)
+        said = loop i, h in worst where i < 5: collect "{h.at:.2} s for {h.long * 1000:.0} ms"
+        lines = append(lines, "the picture stands still {length(s.held)} times, longest at {join(said, ", ")}")
+    if length(s.uneven) > 0: lines = append(lines, "the motion jerks {length(s.uneven)} times: {film_times(s.uneven)}")
+    if length(s.fast) > 0: lines = append(lines, "it goes too fast for leaps to be seen in {length(s.fast)} pictures: {film_times(s.fast)}")
+    lines = append(lines, if length(s.leaps) is 0 then "nothing leaps" else "{length(s.leaps)} places leap, the worst first")
+    loop i, l in s.leaps where i < most:
+        from = if l.from is "" then "" else " | {l.from}"
+        lines = append(lines, "{i + 1} | {l.at:.2} s | {(l.x + l.wide / 2) * 100:.0},{(l.y + l.high / 2) * 100:.0} % | {l.share * 100:.1} % of the picture | {l.way}{if l.back then " and straight back" else ""}, {l.much:.0} of 255{if l.times > 1 then ", {l.times} times" else ""}{from}")
+    join(lines, "\n")
+
+define film_times(at: list of f32) -> text:
+    said = loop i, t in at where i < 8: collect "{t:.2}"
+    "{join(said, ", ")} s{if length(at) > 8 then " and {length(at) - 8} more" else ""}"
+
+# The film as text, and beside it `<path>_film.png`, how it went, and `<path>_leaps.png`, the worst leaps just before and just after.
+# no example: writes files - proven by test_a_film_is_kept
+public define film_kept(f: Footage, path: text) -> text uses files:
+    if f.pictures < 5: return "too few pictures to say anything"
+    s = film_said(f)
+    _ = mkdir_all(path_parent(path))
+    strip = film_strip(f)
+    _ = write_file("{path}_film.png", png_of(strip.width, strip.height, strip.pixels))
+    edit says = "{film_told(s)}\nhow it went: {path}_film.png"
+    choose film_leaps(s):
+        some(all) then:
+            _ = write_file("{path}_leaps.png", png_of(all.width, all.height, all.pixels))
+            says = "{says}\njust before and just after, two leaps in a row: {path}_leaps.png"
+        none then _ = 0
+    says
+
+# --- Tests ---
+
+# A land with pattern that goes past, `t` pictures on.
+define test_land(x: number, y: number) -> number:
+    a = (x // 5 * 7919 + y // 5 * 104729) % 97
+    b = (x // 11 * 31 + y // 7 * 17) % 61
+    60 + a + b // 2
+
+define test_film(many: number, look: function(number, number, number, number) -> number, parts: truth = false) -> Footage:
+    edit f = new_film(320, 180)
+    loop t in 0 until many:
+        pixels = loop i in 0 until 320 * 180:
+            grey = clamp(look(t, i % 320, i // 320, test_land(i % 320 + t * 3, i // 320 + t)), 0, 255)
+            collect (255 << 24 | grey * 65793) as u32
+        apart = if not parts then [] else loop i in 0 until 320 * 180: collect (if t >= 7 and i % 320 > 100 and i % 320 < 160 and i // 320 > 60 and i // 320 < 110 then 30 else 200) as u32
+        film_turn(edit f, pixels, t / 30, apart)
+    f
+
+define test_land_that_goes_past_does_not_leap():
+    s = film_said(test_film(10, (_t: number, _x: number, _y: number, land: number) -> number: land))
+    require length(s.leaps) is 0 and length(s.cuts) is 0 and length(s.uneven) is 0
+    # Three pixels across and one down in each picture, thirty times a second.
+    require abs(s.speed - sqrt(10) * 30 / 320) < 0.03
+
+define test_a_shadow_that_pops_is_told():
+    f = test_film(12, (t: number, x: number, y: number, land: number) -> number: if t >= 7 and x > 100 and x < 160 and y > 60 and y < 110 then land // 2 else land, true)
+    s = film_said(f)
+    require length(s.leaps) is 1
+    l = s.leaps[0]
+    require abs(l.at - 7 / 30) < 0.01 and l.way is "darker" and not l.back and l.from is "straight light and shadows"
+    require abs(l.x + l.wide / 2 - 0.4) < 0.05 and abs(l.y + l.high / 2 - 0.47) < 0.06
+    choose film_leaps(s):
+        some(shown) then: require shown.width is 404 and shown.height is 152
+        none then: require s.pictures is 0
+    require film_strip(f).width is 808
+
+define test_a_film_is_kept():
+    said = film_kept(test_film(8, (_t: number, _x: number, _y: number, land: number) -> number: land), "build/film_test/land")
+    require contains(said, "nothing leaps") and contains(said, "build/film_test/land_film.png") and file_exists("build/film_test/land_film.png")
+    _ = delete_file("build/film_test/land_film.png")
+
+define test_what_blinks_goes_straight_back():
+    s = film_said(test_film(12, (t: number, x: number, y: number, land: number) -> number: if t is 6 and x > 200 and x < 260 and y > 60 and y < 110 then land + 60 else land))
+    require length(s.leaps) is 1 and s.leaps[0].way is "lighter" and s.leaps[0].back
+
+define test_a_picture_that_stands_and_a_cut_are_told():
+    edit f = new_film(320, 180)
+    loop t in 0 until 24:
+        # Three times the same, and then another place.
+        on = if t >= 8 and t < 11 then 8 else t
+        pixels = loop i in 0 until 320 * 180: collect (255 << 24 | test_land(i % 320 + on + (if t >= 17 then 5000 else 0), i // 320 + (if t >= 17 then 700 else 0)) * 65793) as u32
+        film_turn(edit f, pixels, t / 30)
+    s = film_said(f)
+    require length(s.held) is 1 and abs(s.held[0].long - 0.1) < 0.001 and abs(s.held[0].at - 8 / 30) < 0.01
+    require length(s.cuts) is 1 and abs(s.cuts[0] - 17 / 30) < 0.01
+    require length(s.leaps) is 0
