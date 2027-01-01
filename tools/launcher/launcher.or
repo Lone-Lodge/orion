@@ -17,7 +17,7 @@ use window
 external define env_put(name: text, value: text) -> int
 external define shell_open(path: text) -> int
 
-type Wish: go(Place), start(number), to_phone(number), open_folder(number), find_project, path_is, take_path, drop_folder(number), end_phone, hide_fault, begin(number), name_it, make, leave_it, seek, only(text), by_name(truth), read_page(text), learn, size_is, orbs_of(number), seek_orb, turn_orb(number), make_and_choose
+type Wish: go(Place), start(number), to_phone(number), open_folder(number), find_project, path_is, take_path, drop_folder(number), end_phone, hide_fault, begin(number), name_it, make, leave_it, seek, only(text), by_name(truth), read_page(text), learn, size_is, orbs_of(number), seek_orb, turn_orb(number), open_group(text), make_and_choose
 
 type Place: projects, templates, engine, docs, settings, orbs
 
@@ -26,10 +26,11 @@ type State: idle, building, running
 type Shelf: own, template, example_one
 
 # An orb a project may be made with: whether it is, and whether it is on this computer.
-type Orb: name: text, says: text, is_used: truth, is_here: truth
+type Orb: name: text, says: text, group: text, is_used: truth, is_here: truth
 
-# The orbs of project `who`, and the command that puts one in or takes one out.
-type Choice: who: number = -1, all: list of Orb = [], query: text = "", job: number = -1, turned: text = ""
+# The orbs of project `who`, and the command that puts one in or takes one out. `mine` are those it had when the page was
+# opened, and `group` the group that is open, or "" for all the groups.
+type Choice: who: number = -1, all: list of Orb = [], mine: list of text = [], group: text = "", query: text = "", job: number = -1, turned: text = ""
 
 # `folder` is where its commands are given, and `path` its program from there. `opened` is in seconds since 1970, 0 for never.
 type Project: name: text, says: text, kind: text, folder: text, path: text, on: Shelf, sheet: list of Given, state: State, job: number, said: text, opened: number
@@ -342,6 +343,9 @@ define heed(edit g: Launcher, did: Did<Wish>, now: f32):
         seek_orb then:
             g.choice.query = did.written
         turn_orb(i) then turn(edit g, g.choice.all[i])
+        open_group(name) then:
+            g.choice.group = name
+            g.choice.query = ""
         seek then:
             g.query = did.written
         only(kind) then:
@@ -439,6 +443,7 @@ define open_orbs(edit g: Launcher, i: number):
     g.choice = Choice{who: i}
     g.place = orbs
     read_orbs(edit g)
+    g.choice.mine = loop o in g.choice.all where o.is_used: collect o.name
 
 # `orbit orbs --plain` says them all, those the project uses first.
 define read_orbs(edit g: Launcher):
@@ -448,10 +453,10 @@ define read_orbs(edit g: Launcher):
     g.choice.all = (loop o in all where o.is_used: collect o) + (loop o in all where not o.is_used: collect o)
 
 define orbs_in(said: text) -> list of Orb:
-    example orbs_in("json\t1\t0\tReads json\nnothing") is [Orb{name: "json", says: "Reads json", is_used: true, is_here: false}]
+    example orbs_in("json\t1\t0\tReads json\tBase\nnothing") is [Orb{name: "json", says: "Reads json", group: "Base", is_used: true, is_here: false}]
     loop line in split(replace(said, "\r", ""), "\n"):
         parts = split(line, "\t")
-        if length(parts) is 4: collect Orb{name: parts[0], says: parts[3], is_used: parts[1] is "1", is_here: parts[2] is "1"}
+        if length(parts) is 5: collect Orb{name: parts[0], says: parts[3], group: parts[4], is_used: parts[1] is "1", is_here: parts[2] is "1"}
 
 define turn(edit g: Launcher, o: Orb):
     if g.choice.job >= 0: return
@@ -761,23 +766,58 @@ define scrolled(rows: list of Part<Wish>, wide: f32, top: f32, foot: f32) -> Par
 define line_of(picture: Part<Wish>, name: text, says: text, room: f32, does: Wish) -> Part<Wish>:
     row([quiet(plate(room, 44, [stands(16, 22, picture), say(42, 14, room - 54, words(name)), say(42, 31, room - 54, faintly(words(says)))], does))])
 
+# The groups first, and the orbs in the one that is pressed. Who writes what they look for is shown it from all the groups.
 define orbs_page(g: Launcher, wide: f32, tall: f32) -> Part<Wish>:
     c = g.choice
     room = wide - margin * 2
-    asked = split(lower(trim(c.query)), " ")
-    found_in = loop i, o in c.all where all(asked, (w: text) -> truth: contains(lower("{o.name} {o.says}"), w)): collect i
-    # One whose name is asked for stands before those that only tell of it.
-    is_named = (i: number) -> truth: all(asked, (w: text) -> truth: contains(c.all[i].name, w))
-    which = keep(found_in, is_named) + keep(found_in, (i: number) -> truth: not is_named(i))
-    rows = loop i in which:
-        o = c.all[i]
-        is_turning = c.job >= 0 and c.turned is o.name
-        picture = if is_turning then spinner(15) else if o.is_used then tinted(icon("success", 15), amber) else toned(icon("add", 14), quiet_tint)
-        collect line_of(picture, if o.is_here then o.name else "{o.name}  -  is fetched when it is added", o.says, room, turn_orb(i))
+    rows = if trim(c.query) is not "" then orb_lines(c, asked_for(c), room)
+        else if c.group is not "" then [line_of(toned(icon("chevron left", 14), quiet_tint), c.group, "Back to all groups", room, open_group(""))] + orb_lines(c, in_group(c, c.group), room)
+        else group_lines(c, room)
     long = search_wide(g, wide + side_wide)
     layers(wide, tall, [say(margin, bar_tall / 2, 110, bold(g.projects[c.who].name, 14)),
         if length(rows) > 0 then scrolled(rows, wide, bar_tall + 12, tall - 8) else stands(wide / 2, tall / 2, faintly(words("There is no orb by that name"))),
         put(search_at - side_wide, 8, long, row_tall, broad(hinted(field("", c.query, seek_orb, most: 60), "Search orbs"), long))])
+
+# Those the words tell of. One whose name is asked for stands before those that only tell of it.
+define asked_for(c: Choice) -> list of number:
+    asked = split(lower(trim(c.query)), " ")
+    found_in = loop i, o in c.all where all(asked, (w: text) -> truth: contains(lower("{o.name} {o.says}"), w)): collect i
+    is_named = (i: number) -> truth: all(asked, (w: text) -> truth: contains(c.all[i].name, w))
+    keep(found_in, is_named) + keep(found_in, (i: number) -> truth: not is_named(i))
+
+define in_group(c: Choice, group: text) -> list of number:
+    its = loop i, o in c.all where o.group is group: collect i
+    sort_by(its, (a: number, b: number) -> truth: comes_before(c.all[a].name, c.all[b].name))
+
+# In the order that `orbit` says them, whichever of them the project uses.
+define groups_of(c: Choice) -> list of text:
+    edit names: list of text = []
+    loop o in c.all: if not has(names, o.group): names = append(names, o.group)
+    last = (name: text) -> truth: name is "Kits" or name is "Packs"
+    sorted(keep(names, (name: text) -> truth: not last(name))) + sorted(keep(names, last))
+
+define test_the_groups_stand_in_order_with_kits_and_packs_last():
+    orb = (name: text, group: text, is_used: truth) -> Orb: Orb{name: name, says: "", group: group, is_used: is_used, is_here: true}
+    c = Choice{all: [orb("castle", "Kits", true), orb("log", "Base", true), orb("files", "Base", false), orb("sound", "Sound", false)]}
+    require groups_of(c) is ["Base", "Sound", "Kits"]
+    require in_group(c, "Base") is [2, 1]
+    require asked_for(Choice{..c, query: "lo"}) is [1]
+
+# What the project has comes first, so that one sees it without opening anything.
+define group_lines(c: Choice, room: f32) -> list of Part<Wish>:
+    mine = loop i, o in c.all where o.is_used or has(c.mine, o.name): collect i
+    groups = loop name in groups_of(c):
+        its = loop i in in_group(c, name): collect c.all[i].name
+        collect line_of(toned(icon("folder", 16), quiet_tint), name, join(its, ", "), room, open_group(name))
+    titled = (says: text) -> Part<Wish>: row([layers(room, 34, [say(4, 20, room, bold(says, 13))])])
+    (if length(mine) > 0 then [titled("In this project")] + orb_lines(c, mine, room) + [titled("All orbs")] else []) + groups
+
+define orb_lines(c: Choice, which: list of number, room: f32) -> list of Part<Wish>:
+    loop i in which:
+        o = c.all[i]
+        is_turning = c.job >= 0 and c.turned is o.name
+        picture = if is_turning then spinner(15) else if o.is_used then tinted(icon("success", 15), amber) else toned(icon("add", 14), quiet_tint)
+        collect line_of(picture, if o.is_here then o.name else "{o.name}  -  is fetched when it is added", o.says, room, turn_orb(i))
 
 define templates_page(g: Launcher, wide: f32, tall: f32) -> Part<Wish>:
     room = wide - margin * 2
