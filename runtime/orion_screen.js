@@ -2162,7 +2162,7 @@ async function orionStarted(canvas, wasm, tell, carrier, first, cover) {
     isTold = true;
     const [, says, file, row] = why.match(/^([^]*?) at (\S+?):(\d+)(?::\d+)?\s*$/) || [null, why, '', ''];
     const exports = program?.host.exports, noted = exports?.flt_page_noted ? orionSends.said.call({ exports }, 'flt_page_noted').trim().split('\n').filter(Boolean) : [];
-    const where = file && `${file.replace(/^.*\/(?=(orbs|kits)\/)/, '')}:${row}`;
+    const where = file && `${file.replace(/^.*\/(?=(orbs|kits|packs)\/)/, '')}:${row}`;
     const report = { game: document.title, why: says.trim(), where, built: canvas.dataset.built || '', seconds: Math.round((performance.now() - fetched) / 100) / 10, pressed: noted.slice(-15), did: did.slice(-25), log: logged, ...(stack ? { stack: stack.slice(0, 2000) } : {}) };
     orionSends.last = report;
     canvas.dispatchEvent(new CustomEvent('orionstopped', { detail: {

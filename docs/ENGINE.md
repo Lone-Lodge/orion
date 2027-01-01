@@ -7,6 +7,7 @@ How a game is put together, in four layers. Each rests only on those before it.
 | **the core** | the window, time in equal steps, the scene from its file, the live link, the start of a game | `orbs/engine`, `orbs/engine` | there |
 | **orbs** | one thing each: light, sound, abilities, ways to walk. A game that does not `use` one does not carry it | `orbs/` | over a hundred |
 | **kits** | what a kind of game needs, made of orbs: painted figures, towns, forests | `kits/` | growing |
+| **packs** | files and a list of them, without code: recorded instruments and sounds of nature. `use instruments (violin)` takes one of them | `packs/` | two |
 | **templates** | a small whole game to begin from and change | `examples/first` | the game of the guide |
 
 ## A game is components and systems

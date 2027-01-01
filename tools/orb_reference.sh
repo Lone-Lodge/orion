@@ -42,13 +42,13 @@ for n in $all; do
 done
 
 kits=""
-for d in "$ROOT"/kits/*/; do
+for d in "$ROOT"/kits/*/ "$ROOT"/packs/*/; do
     n="$(basename "$d")"
     is_orb "${d%/}" || continue
     case " $ordered " in *" $n "*) ;; *) kits="$kits $n";; esac
 done
 
-lib_of() { if is_orb "$ROOT/orbs/$1"; then orb_files "$ROOT/orbs/$1"; else orb_files "$ROOT/kits/$1"; fi; }
+lib_of() { if is_orb "$ROOT/orbs/$1"; then orb_files "$ROOT/orbs/$1"; elif is_orb "$ROOT/kits/$1"; then orb_files "$ROOT/kits/$1"; else orb_files "$ROOT/packs/$1"; fi; }
 
 # The four escapes and the `backtick`->code conversion, shared by every pass.
 AWK_LIB='
@@ -176,7 +176,7 @@ HEAD
     done
     echo '</ol>'
     if [ -n "$kits" ]; then
-        echo '<h2 class="toc-h">The kits</h2>'
+        echo '<h2 class="toc-h">The kits and the packs</h2>'
         echo '<ol>'
         for kit in $kits; do
             echo "<li><a href=\"#$kit\"><code>$kit</code></a></li>"
@@ -191,7 +191,8 @@ HEAD
         section "$orb"
     done
     for kit in $kits; do
-        section "$kit" "<p>A kit in <code>kits/</code>: it is found only where a program says <code>use $kit</code>.</p>"
+        if is_orb "$ROOT/packs/$kit"; then what="A pack of files in <code>packs/</code>"; else what="A kit in <code>kits/</code>"; fi
+        section "$kit" "<p>$what: it is found only where a program says <code>use $kit</code>.</p>"
     done
     echo '</main>'
     echo ''

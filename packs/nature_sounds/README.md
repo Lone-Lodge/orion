@@ -1,6 +1,6 @@
-# wilds
+# nature_sounds
 
-Nature as it was recorded, for the [sound places](../../editor/docs/ambience.md) of a scene.
+Nature as it was recorded, for the [sound places](../../orbs/editor/docs/ambience.md) of a scene.
 
 ```orion
 ambience_sounds(wild_sounds())      # once, when the game begins
@@ -19,18 +19,18 @@ and every `sound_zone` with one of these beds is heard as the real thing:
 | `crickets` | on a summer evening | 10 | 2 |
 | `birds` | several in a wood | 29 | 2 |
 | `robin` `finch` `thrush` | one of them, with long rests | 16 | 1 |
-
-| `firs` | wind through tall firs, made and not recorded | | 2 |
 | `crowd` | a square full of people talking | 14 | 2 |
 
 `wild_call("howl")` is an animal or an old tree, once and another each time: `howl` `growl` `snarl` `yelp` of a wolf, `snort` `blow` `neigh` of a horse, `bark` of a
 frightened deer, `caw` `owl` `woodpecker` `creak` `twig`. `wild_calls_ahead()` as a game begins
-unpacks them on another core. The deer is written as text in [`calls.tune`](calls.tune), and the others are recorded.
+unpacks them on another core. The deer is written as text in [`calls.tune`](assets/calls.tune), and the others are recorded.
+
+Wind through tall firs is made and not recorded: `wild_firs()` in [`weather`](../../orbs/weather).
 
 They go round without a seam, lie at the level of the beds the engine makes by itself, and none that plays at once with
 another goes at quite the same pace. All of them add 2.3 MB to a game, and `ambience_sounds({"wind": wild_wind(), "birds": wild_birds()})` only those two. They are unpacked when they are asked
-for, some 3 MB of memory for each and a twentieth of a second, so a game with all of them makes them beside the game with `there` of [`soon`](../../gpu/docs/soon.md). `wild_fire()` is one of them as a sound of its own, for `play_at`.
-`claps()` is thunder, for `new_voices` in [`thunder`](thunder.md).
+for, some 3 MB of memory for each and a twentieth of a second, so a game with all of them makes them beside the game with `there` of [`soon`](../../orbs/gpu/docs/soon.md). `wild_fire()` is one of them as a sound of its own, for `play_at`.
+`claps()` is thunder, for `new_voices` in [`thunder`](../../orbs/weather/docs/thunder.md).
 
 The three birds are singers cut out of one recording. The names tell them apart; they do not say what species sings.
 

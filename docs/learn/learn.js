@@ -627,7 +627,7 @@ export async function mount(box, shell = {}) {
     const places = (all, isUse) => {
       const seen = new Map();
       for (const [path, name, line, count] of all) {
-        const orb = /^(?:orbs|kits)\/([^/]+)\/lib\.or$/.exec(path)?.[1], where = orb || path.split('/').slice(-2).join('/').replace(/\/src\/main\.or$/, '');
+        const orb = /^(?:orbs|kits|packs)\/([^/]+)\/lib\.or$/.exec(path)?.[1], where = orb || path.split('/').slice(-2).join('/').replace(/\/src\/main\.or$/, '');
         const isTest = name.startsWith('test_') || path.startsWith('tests/'), key = isTest ? 'tests' : isUse ? `${path}${name}` : path, it = seen.get(key) || { label: isTest ? 'tests' : isUse ? (orb === fact.orb || !orb ? name : `${orb}.${name}`) : where, path, line, count: 0, key: `${orb}.${name}`, isTest, names: new Set() };
         it.count += count; it.names.add(name);
         seen.set(key, it);

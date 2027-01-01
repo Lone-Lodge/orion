@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 packages="$1" to="$2"
-mkdir -p "$to/dist" "$to/vendor" "$to/tools" "$to/orbs" "$to/kits"
+mkdir -p "$to/dist" "$to/vendor" "$to/tools" "$to/orbs" "$to/kits" "$to/packs"
 for exe in orbit orion orion-lsp; do [ ! -f "dist/$exe.exe" ] || cp "dist/$exe.exe" "$to/dist/"; done
 cp -r runtime templates "$to/"
 cp -r "$packages/outlines" "$to/outlines"

@@ -205,7 +205,7 @@ awk '
 echo
 if [ -f "$ROOT/docs/reference.html" ]; then
     without=""
-    for dir in "$ROOT"/orbs/*/ "$ROOT"/kits/*/; do
+    for dir in "$ROOT"/orbs/*/ "$ROOT"/kits/*/ "$ROOT"/packs/*/; do
         orb="$(basename "$dir")"
         case "$orb" in orion_*) continue ;; esac
         [ ! -f "$dir/Orb.toml" ] || grep -q "<h2 id=\"$orb\">" "$ROOT/docs/reference.html" || without="$without $orb"

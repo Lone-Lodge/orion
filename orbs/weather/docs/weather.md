@@ -2,7 +2,7 @@
 
 Rain, snow, wind, thunder and mist that follow from each other, and a ground that they
 change: it gets wet, snow settles and is trodden down, grass dries out, burns and is put out, and sand blows over it. It only
-counts; [`scenery`](scenery.md) shows it and [`thunder`](../../nature_sounds/docs/thunder.md) is
+counts; [`scenery`](scenery.md) shows it and [`thunder`](thunder.md) is
 what one hears.
 
 ```orion

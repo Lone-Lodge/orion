@@ -23,7 +23,7 @@ one() {
 }
 export -f one
 
-dirs=$(for dir in orbs/*/ kits/*/; do
+dirs=$(for dir in orbs/*/ kits/*/ packs/*/; do
     dir="${dir%/}"; files="$(orb_files "$dir")"
     [ -z "$files" ] || ! grep -qE "^(public )?define test_|^ +example " $files || echo "$dir"
 done)

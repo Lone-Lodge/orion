@@ -65,7 +65,7 @@ $name"*) return 0 ;; esac; done
             case "$word" in
                 tests/) ;;
                 tests/*) grep -qE "^(reached|within|file) $word" "$touched" && return 0 ;;
-                *) grep -qxE "(reached|within) (orbs|kits)/$word/[^/]+\.or" "$touched" && return 0 ;;
+                *) grep -qxE "(reached|within) (orbs|kits|packs)/$word/[^/]+\.or" "$touched" && return 0 ;;
             esac
         done
         return 1
