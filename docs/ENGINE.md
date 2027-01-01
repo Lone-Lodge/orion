@@ -7,6 +7,7 @@ How a game is put together, in four layers. Each rests only on those before it.
 | **the core** | the window, time in equal steps, the scene from its file, the live link, the start of a game | `orbs/engine`, `orbs/engine` | there |
 | **orbs** | one thing each: light, sound, abilities, ways to walk. A game that does not `use` one does not carry it | `orbs/` | over a hundred |
 | **kits** | what a kind of game needs, made of orbs: painted figures, towns, forests | `kits/` | growing |
+| **packs** | files and a list of them, without code: recorded instruments and sounds of nature. `use instruments (violin)` takes one of them | `packs/` | two |
 | **templates** | a small whole game to begin from and change | `examples/first` | the game of the guide |
 
 ## A game is components and systems
@@ -193,7 +194,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `own_picture(edit r, g, seen)` | what is drawn in place of the scene: `some(OwnPicture{seen: view, copies: rows})` for a world with a sky and fog of its own, as `games/darkwood` does |
 | `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |
 
-[`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`flat`](../orbs/flat/docs/flat.md), all but
+[`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`2d`](../orbs/2d/docs/2d.md), all but
 `materials` and `editor_tools` are the same.
 
 `orbit test` asks every `example` and every `define test_` in all files of the game, in the game as it is. There is nothing to list or set up, and all
@@ -211,11 +212,12 @@ An orb or a kit can bring components and systems of its own, in a file in its fo
 | | what it brings |
 |---|---|
 | [`character`](../orbs/character) | `walks`, somebody one steers, `solid`, what is firm under them, and `walk_on` for a land of your own, or `walk_on_land` with [`weather`](../orbs/weather) for ice, water, trunks and steps; `lets_through` and `layer` say who goes through what; `door`, that opens for who comes, and `loose`, what is shoved, carried and thrown. `character = 1.75`: somebody on two legs who goes where the thing goes, whoever moves it, on feet that do not slide; `ragdoll = 8` lets the body fall when the thing is destroyed |
-| [`gameplay`](../orbs/gameplay) | `states` and `team`: health, damage, states and abilities by the `.rules` beside the program; `carries`, `pickup` and `holds_goods`: bags, what lies about and chests, by the `.goods`; quests by the `.quests`, that follow the facts of the game; `talks`: somebody to talk with, by the `.talks` |
+| [`combat`](../orbs/combat) | `states` and `team`: health, damage, states and abilities by the `.rules` beside the program, and trees of what one can learn by the `.talents`, with experience, levels and points |
+| [`inventory`](../orbs/inventory) | `carries`, `pickup` and `holds_goods`: bags, what lies about and chests, by the `.goods` |
+| [`story`](../orbs/story) | quests by the `.quests`, that follow the facts of the game, and `talks`: somebody to talk with, by the `.talks` |
 | [`ai`](../orbs/ai) | `mind`: figures that see, remember, choose and act, by the `.minds`. `walk_speed`, and `GoTo` finds the way round what is `solid` |
-| [`flat`](../orbs/flat) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
+| [`2d`](../orbs/2d) | ground in the plane as rows of signs, `rows`, somebody who `runs` and jumps on it, and `crate` |
 | [`wildlife`](../kits/wildlife) | `animal = "wolf"`, `"stag"` or `"hind"`: a body on four legs that goes where the thing goes, bites and flinches; `lies_dead = 8` lets it lie on its side when the thing is destroyed |
-| [`talents`](../orbs/gameplay) | trees of what one can learn by the `.talents`, with experience, levels and points |
 | [`town`](../kits/town) | walls, houses and roads that are drawn with a `line`, and are firm |
 | [`terrace`](../kits/terrace) | stone with grass on it in any size, ramps, gates, arches, and hills far off |
 | [`foliage`](../orbs/foliage) | `plant` in the scene grows |
@@ -227,12 +229,19 @@ An orb or a kit can bring components and systems of its own, in a file in its fo
 `use ai` brings all that `ai` has. `use ai (walk_speed)` brings only the part with that component, the way to go and not the minds, and hides no name of the orb: a game pays for what it asks for.
 
 With these orbs the ring of the editor has the states, minds, goods and talks of the game for the thing one points at, and F3 shows what the nearest figure is, wants and has
-just been through (F4: the next). An orb of your own puts what it has there with a `define state_deeds(g: Game) -> list of PlayDeed` as `gameplay` does. A finished game has neither.
+just been through (F4: the next). A finished game has neither. A game and an orb of your own put theirs there with one system, of any name:
+
+```orion
+system moods() -> list of PlayDeed: [PlayDeed{name: "Angry", kind: "Mood", values: {"mood": "\"angry\""}, sign: "fire"}]
+```
+
+`values` is what a press writes for the thing in the scene, and `kind` the ring it stands in: a new kind is a new ring, and one there is gets one more. With more than twelve
+kinds the smallest stand together under More.
 
 What a kit draws by itself the editor knows nothing of, so a press on it goes through to what stands behind. A system in the kit says while
 `in_editor()` what room each thing takes, and then it can be picked, framed and pulled: `takes_room(it.look, middle, size, turned)`.
 
-How a game begins is in the `start.or` of [`engine`](../orbs/engine/start.or), and of [`flat`](../orbs/flat/start.or) for the plane. What the game says
+How a game begins is in the `start.or` of [`engine`](../orbs/engine/start.or), and of [`2d`](../orbs/2d/start.or) for the plane. What the game says
 itself goes before what stands there.
 
 ## Begin a game
@@ -271,7 +280,7 @@ With an `Orbit.toml` there, `use heroes` takes in `heroes.or` from the same fold
 - A file may not be called what an orb is called. The compiler says so.
 
 Several people work on it with `git`: a new project has a `.gitignore`, and changes to the same scene are joined
-[thing by thing](../orbs/bridge/docs/merge.md). On a computer without a screen `orbit test` and `orbit package` do the same as elsewhere, so a server
+[thing by thing](../orbs/live_link/docs/merge.md). On a computer without a screen `orbit test` and `orbit package` do the same as elsewhere, so a server
 can test each change and make the finished game.
 
 ## What others do, and what we do

@@ -1,6 +1,6 @@
 # poser
 
-The moves of a figure of [`cutout`](../../flat/docs/cutout.md) in the hand, while the game runs. A game with the kit [`arches`](../../../kits/arches/README.md) has
+The moves of a figure of [`cutout`](../../2d/docs/cutout.md) in the hand, while the game runs. A game with the kit [`arches`](../../../kits/arches/README.md) has
 it by itself, in the editor that F1 opens.
 
 - **Press the figure** and take **Pose** in the ring. Time stands still, and one looks from near. **Moves** in the same ring begins with a move that goes.

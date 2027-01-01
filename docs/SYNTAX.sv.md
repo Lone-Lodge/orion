@@ -448,10 +448,10 @@ Ett system går över alla som har delarna, på alla kärnor, och svaret är det
 Kroppar som faller, krockar och staplas ligger i en likadan kolumn, och lederna mellan dem
 i en till: `physics`-orben, som också har murar och hus som går sönder. Människor och djur som går,
 springer och faller ligger i `motion`. Vad de kan göra med varandra, som att tända, blöta, bedöva
-och läka, skrivs som regler i en text: `gameplay`. Figurer som ser, minns, hittar vägen och själva räknar ut
+och läka, skrivs som regler i en text: `combat`. Figurer som ser, minns, hittar vägen och själva räknar ut
 av reglerna vad som hjälper ligger i `ai`, med små neurala nät som lär sig medan spelet går och folkmassor
 på tusentals. Där finns också `tester`, som spelar tusentals världar utan bild och säger om det du hoppas på håller.
-Spel i planet ritas med `flat`, ljus och mark också. Flaggor, segel, mantlar, gelé, plåt som bucklas och lera som
+Spel i planet ritas med `2d`, ljus och mark också. Flaggor, segel, mantlar, gelé, plåt som bucklas och lera som
 tar avtryck finns i `cloth`. Hår, muskler under huden och ansikten som ser, känner och pratar finns i `people`, med
 rösten från `sound`. `math` smälter ihop klumpar till en slät form, och `terrain` har berg som formas för hand och hela land.
 Flera spelare i samma värld går genom `multiplayer`: var och en skickar bara vad händerna gör.

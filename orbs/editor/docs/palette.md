@@ -12,7 +12,7 @@ That line, once the window is open, is all of it, and a game on [`play`](../../e
 it by itself while it is worked on, in [`editor`](editor.md) all of it in the search. **F2** opens it, in a window and in a page, and three fingers on a
 telephone. Until then nothing of it is seen. Write a part of a name and it is there:
 
-- **What can be turned**: every [`dial`](../../bridge/docs/dial.md) whose line has been run, under the orb or file it stands in.
+- **What can be turned**: every [`dial`](../../live_link/docs/dial.md) whose line has been run, under the orb or file it stands in.
 - **What takes time**: switch on `Record what takes time`, and each `measure` in the program is a line with its time.
 - **The log**: how much each layer says.
 

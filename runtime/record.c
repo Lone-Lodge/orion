@@ -105,7 +105,7 @@ long long rec_number(const char *name, double value) { if (recording) happens(HA
  * What a game holds goes up and down all the time, so what is looked at is the least it held in each
  * ten seconds. When that has been more than ever before every time for four minutes, something is kept that is never
  * let go. A world that is walked through fills its stores and is level after that, and so are the last three minutes
- * of a game that orbs/bridge keeps to go back to. */
+ * of a game that orbs/live_link keeps to go back to. */
 #define TIDES 24
 #define TIDE_MS 10000
 long long rec_line(long long level, const char *place, const char *text, long long has_where, double x, double y, double z);

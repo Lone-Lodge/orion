@@ -2683,7 +2683,7 @@ long long file_stamp(const char *path) {
 #endif
 }
 
-/* --- The door into a running program, for orbs/bridge ---
+/* --- The door into a running program, for orbs/live_link ---
  * Shut here. live.c opens it, and is linked only while a program is being worked on. */
 long long __orion_monotonic_ms(void);
 __attribute__((weak)) long long live_on(void) { return 0; }

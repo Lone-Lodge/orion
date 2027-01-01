@@ -42,7 +42,7 @@ def egg(p, at, size):
 
 
 def limb(p, a, b, ra, rb, flat=None):
-    """From a to b, as thick as `ra` there and `rb` here. `flat` presses it together along one way."""
+    """From a to b, as thick as `ra` there and `rb` here. `2d` presses it together along one way."""
     a, b = np.array(a, float), np.array(b, float)
     e = b - a
     t = np.clip(sum((p[k] - a[k]) * e[k] for k in range(3)) / (e @ e), 0, 1)

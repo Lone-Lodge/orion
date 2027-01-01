@@ -33,7 +33,7 @@ if [ "$(uname -s)" = Linux ]; then
 fi
 # A new game says of its sounds that they are gone with their line, so it has to stand without them.
 sed -i.old '/^use sounds /d' "$work/game3d/game3d.or"
-( cd "$work/game3d" && "$ROOT/dist/orion.exe" game3d.or without.ll . "$ROOT/orbs" "$ROOT/kits" --lib="$ROOT/orbs" ) > "$work/said.txt" 2>&1 || { echo "  FAIL  a new game cannot do without its sounds"; grep ERROR "$work/said.txt"; fail=$((fail + 1)); }
+( cd "$work/game3d" && "$ROOT/dist/orion.exe" game3d.or without.ll . "$ROOT/orbs" "$ROOT/kits" "$ROOT/packs" --lib="$ROOT/orbs" ) > "$work/said.txt" 2>&1 || { echo "  FAIL  a new game cannot do without its sounds"; grep ERROR "$work/said.txt"; fail=$((fail + 1)); }
 if ( cd "$work" && "$ORBIT" new game 3d > /dev/null 2>&1 ); then echo "  FAIL  a new game was laid over another"; fail=$((fail + 1)); fi
 if ( cd "$work" && "$ORBIT" new other 4d > /dev/null 2>&1 ) || [ -d "$work/other" ]; then echo "  FAIL  a game began from what is not there"; fail=$((fail + 1)); fi
 away "$work"

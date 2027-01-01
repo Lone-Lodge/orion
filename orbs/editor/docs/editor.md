@@ -32,7 +32,7 @@ the button in the header folds it away. What is in the hand stays there.
 - **Windows**: pull a tab out of the window, or press the arrow beside its cross, and the tool has a window of its own, also on another screen. More tabs can be
   put in it. Close it and they go back. Layouts keep them too. On Windows and Linux; a page and, so far, a Mac have one window.
 - **Values**: what the chosen thing is made of. They come with it and go with it, over the side of the picture where the thing is not. A tool made with `of_chosen: true` does so too, and one with `grips` lets the hand take hold of the thing itself in the picture, as a flame. A change is in the game at once and in the scene's file.
-- **Dials**: every [`dial`](../../bridge/docs/dial.md) in the program, with a blue star on what is not as the code says.
+- **Dials**: every [`dial`](../../live_link/docs/dial.md) in the program, with a blue star on what is not as the code says.
 - **Time**: the last pictures as a sky, where the slow ones are stars. Pause, take a step, go back a second.
 - **Console**: what was said, the newest first, and a line for commands: `things`, `dial wind 5`, `change hall.lamp light.reach 9`.
   `help` lists them. Up takes back what was sent before.
@@ -134,6 +134,8 @@ parts of a panel with `preview(name, shows, wide, tall, word)`, where a pull tur
 
 **A value is pulled** to the side: press in the ring, pull, and let go where it is right. A press without a pull lets it follow the hand until the next press. Esc or the right button has it as it was.
 
+Shortest of all, when it only gives values: `system moods() -> list of PlayDeed`, see [ENGINE.md](../../../docs/ENGINE.md).
+
 `quick(name, deeds)` is a tool with no panel and no place on the desk. One that has a panel gets them with `with_deeds(tool, deeds)`, where `deeds(w)` is asked while a ring is opened, so that they may be others at other times.
 
 ## A tool of your own
@@ -173,7 +175,7 @@ its file that begins `with engine`, as [`nursery`](nursery.md) does.
 | `Worked` | what a tool may look at and change |
 |---|---|
 | `game` | the game itself |
-| `live` | the [`bridge`](../../bridge/docs/bridge.md) to the scene's file: `change_thing(edit live, path, "at", "(1, 0, 2)")` |
+| `live` | the [`live_link`](../../live_link/docs/live_link.md) to the scene's file: `change_thing(edit live, path, "at", "(1, 0, 2)")` |
 | `desk` | `desk.inside.chosen` is the path of what is chosen, `desk.seen` its values, `desk.said` the log, `desk.paces` the last pictures |
 
 | | |

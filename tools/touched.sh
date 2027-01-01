@@ -4,7 +4,7 @@
 #   bash tools/touched.sh        # one line for each: file, orb, compiler, reached
 #
 #   file tools/orbit.or          it was changed (also what is not committed yet)
-#   orb flat                     an orb or kit whose files were changed
+#   orb 2d                       an orb or kit whose files were changed
 #   compiler                     the compiler or its runtime was, or an orb every program has
 #   base                         or something that has no part in drawing or playing, so that
 #                                the language, the tools or any program may lean on it
@@ -29,7 +29,7 @@ printf '%s\n' $files | sed 's/^/file /'
 
 all=""
 # What is only written about an orb changes no program.
-orbs="$(printf '%s\n' $files | grep -vE '/(Orb\.toml|README\.md)$' | sed -n -E 's#^(orbs|kits)/([^/]+)/.*#\2#p' | sort -u)"
+orbs="$(printf '%s\n' $files | grep -vE '/(Orb\.toml|README\.md)$' | sed -n -E 's#^(orbs|kits|packs)/([^/]+)/.*#\2#p' | sort -u)"
 for orb in $orbs; do
     echo "orb $orb"
     case "$orb" in orion_lsp|orion_fmt|orion_map|orion_names|orion_split) ;; orion_*|core|iter|assert) all=yes ;; esac
@@ -38,24 +38,24 @@ case "$files" in *runtime/*|*tools/orion_driver.or*|*tools/bundle_orbs.sh*) all=
 [ -z "$all" ] || echo compiler
 # An orb for games has `math` in it; the others are what everything stands on.
 for orb in $orbs; do
-    lib="orbs/$orb/lib.or"; [ -f "$lib" ] || lib="kits/$orb/lib.or"
-    [ "$orb" = math ] || dist/orion.exe "$lib" orbs orbs kits 2>/dev/null | tr -d '\r' | grep -qx "ORB math" || { echo base; break; }
+    lib="orbs/$orb/lib.or"; [ -f "$lib" ] || lib="kits/$orb/lib.or"; [ -f "$lib" ] || lib="packs/$orb/lib.or"
+    [ "$orb" = math ] || dist/orion.exe "$lib" orbs orbs kits packs 2>/dev/null | tr -d '\r' | grep -qx "ORB math" || { echo base; break; }
 done
 [ -n "$orbs$all" ] || exit 0
 
 # But for those that miss a file until their gate has put it beside them.
-entries() { (cd "$1" && ls orbs/*/lib.or kits/*/lib.or examples/*/*.or templates/*/*.or tests/*/*.or tests/speed/*/*.or tools/orbit.or 2>/dev/null) | grep -vE '^tests/(broken_files|beside|open)/|^tests/page/stands.or'; }
+entries() { (cd "$1" && ls orbs/*/lib.or kits/*/lib.or packs/*/lib.or examples/*/*.or templates/*/*.or tests/*/*.or tests/speed/*/*.or tools/orbit.or 2>/dev/null) | grep -vE '^tests/(broken_files|beside|open)/|^tests/page/stands.or'; }
 
 # Every program and orb there is, and what each is made of, now and before.
 made() {
     entries "$1" | xargs -n 12 -P "$(getconf _NPROCESSORS_ONLN)" bash -c '
         orion="$1" tree="$2" out="$3.$$"; shift 3
-        for file in "$@"; do echo "OF $file"; "$orion" "$tree/$file" orbs "$tree/orbs" "$tree/kits" 2>/dev/null; done > "$out"
+        for file in "$@"; do echo "OF $file"; "$orion" "$tree/$file" orbs "$tree/orbs" "$tree/kits" "$tree/packs" 2>/dev/null; done > "$out"
     ' _ "$ROOT/dist/orion.exe" "$1" "$2"
 }
 made "$ROOT" "$work/made.now"
 if [ -z "$all" ]; then
-    git archive "$from" orbs kits examples templates tests tools/orbit.or | tar -x -C "$work/was"
+    git archive "$from" orbs kits $(git ls-tree --name-only "$from" packs) examples templates tests tools/orbit.or | tar -x -C "$work/was"
     made "$work/was" "$work/made.then"
 fi
 entries "$ROOT" > "$work/there"
@@ -63,12 +63,12 @@ entries "$ROOT" > "$work/there"
 cat "$work/there" "$work"/made.* | tr -d '\r' | awk -v all="$all" -v orbs="$(echo $orbs)" '
     BEGIN { n = split(orbs, o, " "); for (i = 1; i <= n; i++) hit[o[i]] = 1 }
     !/^(OF|ORB) / { there[$0] = 1; next }
-    /^OF / { file = $2; split(file, p, "/"); orb = p[1] == "orbs" || p[1] == "kits"; if (all != "" || (orb && (p[2] in hit))) reached[file] = 1; next }
+    /^OF / { file = $2; split(file, p, "/"); orb = p[1] == "orbs" || p[1] == "kits" || p[1] == "packs"; if (all != "" || (orb && (p[2] in hit))) reached[file] = 1; next }
     /^ORB / { if ($2 in hit) reached[file] = 1; part[file, ++parts[file]] = $2 }
     END {
         for (file in reached) if (file in there) for (i = 1; i <= parts[file]; i++) {
             name = part[file, i]; dir = file; sub(/[^\/]*$/, "", dir)
-            if (file ~ /^(orbs|kits)\//) { inside["orbs/" name "/lib.or"] = 1; inside["kits/" name "/lib.or"] = 1 }
+            if (file ~ /^(orbs|kits|packs)\//) { inside["orbs/" name "/lib.or"] = 1; inside["kits/" name "/lib.or"] = 1; inside["packs/" name "/lib.or"] = 1 }
             else inside[dir name ".or"] = 1
         }
         for (file in reached) if (file in there) print ((file in inside) ? "within " : "reached ") file

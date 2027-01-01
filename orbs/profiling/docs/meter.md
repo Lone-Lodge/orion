@@ -40,6 +40,6 @@ meter. Whoever works on the page reads it there and need not ask for a picture o
 | `pictures/<seq>-<visit>-<number>` | a picture that was asked for. The answer says only which |
 | `own/<name>-<visit>` | what the page itself added, `orionMeter.send("mark", {times})` |
 
-`what` is `dials`, `dial` (`name`, `to`) and `compare` (`name`; each value in turns, see [`dial`](../../bridge/docs/dial.md)), which wait up to a minute (`wait`) for a dial whose line has not run yet, `record` (what the program itself measures, counts and says for `seconds`, see [`log`](../../log)), `watch` (`seconds`), `measure`, `whole` (a minute), `picture` (`wide`), `text`, or `call`, which calls one of the
+`what` is `dials`, `dial` (`name`, `to`) and `compare` (`name`; each value in turns, see [`dial`](../../live_link/docs/dial.md)), which wait up to a minute (`wait`) for a dial whose line has not run yet, `record` (what the program itself measures, counts and says for `seconds`, see [`log`](../../log)), `watch` (`seconds`), `measure`, `whole` (a minute), `picture` (`wide`), `text`, or `call`, which calls one of the
 page's own functions (`name`, `given`), so that two ways of drawing can be compared. Other programs on the same card only
 make times longer, so the lower fourth is the one to trust.

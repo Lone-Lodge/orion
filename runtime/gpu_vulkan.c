@@ -1586,7 +1586,7 @@ static void part_set(void) {
     pvkCmdSetScissor(commands(), 0, 1, &inside);
 }
 
-/* Draws go to the target from here on, on a clean one when that was asked for. `flat` when what is
+/* Draws go to the target from here on, on a clean one when that was asked for. `2d` when what is
  * drawn does not ask how deep it is there. */
 static int pass_begin(int flat) {
     int alone = thing_at(target)->bright == DEEP_ALONE;

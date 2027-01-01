@@ -74,7 +74,7 @@ if ask state > /dev/null; then wrong "a program to be handed over answers"; fi
 # A window and a world in one program, and what the window shows through the bridge. It is
 # only built here: there may be no graphics card.
 cat > shown.or << 'END'
-use bridge
+use live_link
 use gpu
 use world
 

@@ -28,7 +28,7 @@ thing fox:
 - The air round a picture is cut away, and pictures that are the same lie on the card once.
 
 In a loop of your own: `read_aseprite(bytes)`, `read_sheet(image, json)` or `reel_in_rows(image, across, down, fast)` gives a `Reel`, and `add_reel(edit sheet, "fox", reel)` lays it on a
-sheet of [`flat`](../../flat/docs/flat.md).
+sheet of [`2d`](../../2d/docs/2d.md).
 
 ## Watch out for
 
