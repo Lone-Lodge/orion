@@ -49,7 +49,7 @@ typedef unsigned long Window, VisualID;
     X(vkCreatePipelineCache) X(vkDestroyPipelineCache) X(vkGetPipelineCacheData) X(vkMergePipelineCaches) \
     X(vkDestroyPipeline) X(vkCreateDescriptorPool) X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) \
     X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBindPipeline) \
-    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdDispatch) X(vkCmdDispatchBase) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
+    X(vkCmdBindDescriptorSets) X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdDraw) X(vkCmdDrawIndirect) X(vkCmdBindIndexBuffer) X(vkCmdDrawIndexed) X(vkCmdDrawIndexedIndirect) X(vkCmdDispatch) X(vkCmdDispatchBase) X(vkCmdDispatchIndirect) X(vkCmdCopyBuffer) \
     X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdBlitImage) X(vkCmdCopyImage) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) \
     X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkCmdBeginQuery) X(vkCmdEndQuery) X(vkGetQueryPoolResults)
 #define VK_SWAP(X) \
@@ -289,8 +289,8 @@ static void row_free(i64 id) {
 #define PARTS 256
 /* `is_look` is what one look or one work takes by itself, asked for with `gpu_told(2)`: every second picture that is
  * measured is for those. `times` is how many drawings or runs, and `corners` three for each triangle. `pixels` is how many
- * were painted, those that were hidden afterwards too. */
-static struct { char recorded_as[72], name[64]; int is_look; double now, ms, times_now, times, corners_now, corners, pixels_now, pixels; } parts[PARTS];
+ * were painted, those that were hidden afterwards too, and `runs` how many corners were reckoned. */
+static struct { char recorded_as[72], name[64]; int is_look; double now, ms, times_now, times, corners_now, corners, pixels_now, pixels, runs_now, runs; } parts[PARTS];
 extern i64 rec_is_on(void), rec_number(const char *name, double value);
 /* Which place in `counter` is being counted in, or -1. */
 static int counting = -1;
@@ -387,11 +387,12 @@ static void clock_read(moment *m) {
     if (m->by_look) {
         by = 1;
         for (int i = 0; i < n / 2; i++) if (m->counted[i]) {
-            uint64_t many[2];
+            uint64_t many[3];
             m->counted[i] = 0;
-            if (pvkGetQueryPoolResults(device, m->counter, (uint32_t)i, 1, sizeof many, many, 16, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) continue;
+            if (pvkGetQueryPoolResults(device, m->counter, (uint32_t)i, 1, sizeof many, many, 24, VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) continue;
             parts[m->stamped[i]].corners_now += (double)many[0] * 3;
-            parts[m->stamped[i]].pixels_now += (double)many[1];
+            parts[m->stamped[i]].pixels_now += (double)many[2];
+            parts[m->stamped[i]].runs_now += (double)many[1];
         }
         for (int i = 0; i < part_count; i++) if (parts[i].is_look && parts[i].ms > 0) by = 0.2;
     }
@@ -400,7 +401,8 @@ static void clock_read(moment *m) {
         parts[i].times += (parts[i].times_now - parts[i].times) * by;
         parts[i].corners += (parts[i].corners_now - parts[i].corners) * by;
         parts[i].pixels += (parts[i].pixels_now - parts[i].pixels) * by;
-        parts[i].times_now = parts[i].corners_now = parts[i].pixels_now = 0;
+        parts[i].runs += (parts[i].runs_now - parts[i].runs) * by;
+        parts[i].times_now = parts[i].corners_now = parts[i].pixels_now = parts[i].runs_now = 0;
     }
     if (m->by_look) return;
     double all = (double)(at[n - 1] - at[0]) * unit;
@@ -448,7 +450,7 @@ static void turn_done(void) {
 
 /* How the last second went, a line for each: pictures, program, worst, draws, runs, wide, high,
  * card, orders, handing over, and then a line `part <ms> <name>` for each pass. The card's own are measured when
- * `closely` is not 0. With 2 there is also a line `look <ms> <drawings> <triangles> <pixels> <name>` for each look and each work. */
+ * `closely` is not 0. With 2 there is also a line `look <ms> <drawings> <triangles> <pixels> <corners> <name>` for each look and each work. */
 const char *gpu_told(i64 closely) {
     static char all[PARTS * 130 + 400];
     if (closely) clock_wanted = 60;
@@ -456,7 +458,7 @@ const char *gpu_told(i64 closely) {
     int n = snprintf(all, sizeof all, "%.1f\n%.2f\n%.2f\n%d\n%d\n%u\n%u\n%.2f\n%.2f\n%.2f\n", told_rate, told_program, told_worst, told_draws, told_runs, told_width, told_height, card_ms, told_orders, told_handing);
     for (int i = 0; closely && i < part_count; i++) {
         if (!parts[i].is_look) n += snprintf(all + n, sizeof all - (size_t)n, "part %.2f %s\n", parts[i].ms, parts[i].name);
-        else if (closely > 1) n += snprintf(all + n, sizeof all - (size_t)n, "look %.2f %.2f %.0f %.0f %s\n", parts[i].ms, parts[i].times, parts[i].corners / 3, parts[i].pixels, parts[i].name);
+        else if (closely > 1) n += snprintf(all + n, sizeof all - (size_t)n, "look %.2f %.2f %.0f %.0f %.0f %s\n", parts[i].ms, parts[i].times, parts[i].corners / 3, parts[i].pixels, parts[i].runs, parts[i].name);
     }
     return orion_text_from_c(all);
 }
@@ -495,7 +497,7 @@ static void buffer_make(VkBuffer *buffer, VkDeviceMemory *memory, VkDeviceSize b
     VkBufferCreateInfo info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     /* One thing is read four numbers at a time, also at its end. */
     info.size = (bytes + 15) / 16 * 16;
-    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     must(pvkCreateBuffer(device, &info, NULL, buffer), "keep a list");
     VkMemoryRequirements need;
     pvkGetBufferMemoryRequirements(device, *buffer, &need);
@@ -669,7 +671,7 @@ static void commands_begin(moment *m) {
     if (clock_on) pvkCmdResetQueryPool(m->commands, m->clock, 0, STAMPS);
     if (clock_on && m->by_look && !m->counter && able.pipelineStatisticsQuery) {
         VkQueryPoolCreateInfo counts = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_PIPELINE_STATISTICS, STAMPS / 2,
-                                        2 | 128 /* triangles that come in, and pixels painted */};
+                                        2 | 4 | 128 /* triangles that come in, corners reckoned and pixels painted */};
         must(pvkCreateQueryPool(device, &counts, NULL, &m->counter), "count what is drawn");
     }
     if (clock_on && m->counter) pvkCmdResetQueryPool(m->commands, m->counter, 0, STAMPS / 2);
@@ -1776,6 +1778,23 @@ i64 gpu_draw_counted(i64 look, i64 counted) {
     return 0;
 }
 
+/* The same with a list that says which corner each is, `again`, so that a corner many triangles share is reckoned once. */
+i64 gpu_draws_again(void) { return able.fullDrawIndexUint32 ? 1 : 0; }
+
+static void again_ready(i64 again) {
+    pvkCmdBindIndexBuffer(commands(), thing_at(again)->buffer, thing_at(again)->from, VK_INDEX_TYPE_UINT32);
+}
+
+i64 gpu_draw_again(i64 look, i64 corners, i64 items, i64 again) {
+    TIMED(orders, draw_ready(look, (double)corners * (double)items); again_ready(again); pvkCmdDrawIndexed(commands(), (uint32_t)corners, (uint32_t)items, 0, 0, 0));
+    return 0;
+}
+
+i64 gpu_draw_counted_again(i64 look, i64 counted, i64 again) {
+    TIMED(orders, draw_ready(look, 0); again_ready(again); pvkCmdDrawIndexedIndirect(commands(), thing_at(counted)->buffer, thing_at(counted)->from, 1, 20));
+    return 0;
+}
+
 /* A work waits for those before it only when it has to do with what they wrote, or writes what they
  * read. A card that waits stands still until the last corner of what was before is done, and all that
  * are free of each other go side by side instead. `counted`: the list that says how many turns, or 0. */
@@ -2569,6 +2588,7 @@ i64 gpu_open(i64 with_window, i64 w, i64 h) {
     features.textureCompressionETC2 = able.textureCompressionETC2;
     features.samplerAnisotropy = able.samplerAnisotropy;
     features.pipelineStatisticsQuery = able.pipelineStatisticsQuery;
+    features.fullDrawIndexUint32 = able.fullDrawIndexUint32;
     const char *swap[3] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     uint32_t wanted = with_window ? 1 : 0;
     if (naming && card_has(VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME)) swap[wanted++] = VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME;

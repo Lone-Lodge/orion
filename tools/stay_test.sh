@@ -108,12 +108,14 @@ put 's|^    p = Place|    unread = 3\n    p = Place|' a.or "unread = 3"; ask
 case "$said" in wrong*"never read"*) ;; *) wrong "a name nobody reads: $said" ;; esac
 put '/unread = 3/d' a.or "p = Place";                       same "after a name nobody reads"
 
+# The first one is asked nothing until the end. It is told that somebody is there, for on a slow machine what follows takes longer than it waits.
+( i=0; while kill -0 "$stayed" 2>/dev/null; do i=$((i + 1)); echo "here $i" > stay/alive; sleep 2; done ) 2>/dev/null &
 # `orbit check` a second time asks the one that stayed, and gives back the reader's end at once.
 "$ROOT/dist/orbit.exe" check a.or > one.txt 2>&1 && grep -q "nothing wrong" one.txt || { wrong "check says no"; cat one.txt; }
 cp a.or right.or; sed 's|shout("hey")|shout(3)|' right.or > a.or
 "$ROOT/dist/orbit.exe" check a.or 2>&1 | grep -q ERROR || wrong "check sees no mistake"
 # What stands below lines that are new is not gone through again, and still knows its own line.
-sed 's|shout("hey")|shout(3)|; 1i # a note\n\n' right.or > a.or
+{ printf '# a note\n\n\n'; sed 's|shout("hey")|shout(3)|' right.or; } > a.or
 "$ROOT/dist/orbit.exe" check a.or 2>&1 | grep -q "a.or:$(grep -n 'shout(3)' a.or | cut -d: -f1):" || wrong "check says another line when something above it is new"
 cp right.or a.or
 "$ROOT/dist/orbit.exe" check a.or > two.txt 2>&1 || { wrong "check after a mistake says no"; cat two.txt; }
