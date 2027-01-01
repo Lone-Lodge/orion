@@ -12,7 +12,7 @@ use terrain
 # In `before_start()`: the land it begins with, and what one builds with on it. `my_kit` gives a `Masonry` of `mason`.
 build_on_land(new_terrain(11), (land: Terrain) -> Masonry: my_kit(land))
 
-# In what the game has: `acre: Acre`, with `new_acre()`. In its step, before `firm_up` and `go_by`:
+# In what the game has: `acre: Acre`, with `new_acre()`. In its step, before `go_by`:
 acre_up(edit g.acre, edit g.walk.who, edit g.walk.bodies, edit g.walk.space, g.walk.eye.at)
 acre = g.acre
 lift_all(edit g.walk, (p: Vec3) -> f32: acre_rose(acre, p))

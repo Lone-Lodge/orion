@@ -1,7 +1,7 @@
 # joins
 
 What is pulled close to something is joined to it: end to end, a wall to the middle of another, a wall into a house, a
-house against a house. [`handwork`](handwork.md) uses it for all that a hand draws and pulls, and it can be used without
+house against a house. [`handwork`](../../editor/docs/handwork.md) uses it for all that a hand draws and pulls, and it can be used without
 a hand, for lines that a program or an AI has written almost right.
 
 ```orion

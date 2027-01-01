@@ -1,0 +1,343 @@
+# deflate - bytes made smaller as zip and png do it, for files that other programs open.
+#
+#   zlib_of                          made smaller
+#   undeflated  undeflated_all       and back
+#   crc_of  crc_table  crc_between   the number that says a piece is whole
+#
+# For what only one's own program reads `squeeze` is smaller and quicker to write. See README.md.
+
+# How far back a repeat is looked for, and how long it may be: DEFLATE's own limits.
+farthest = 32768
+longest = 258
+
+# Where the last three bytes that looked like these were.
+places = 32768
+
+# `loose` are the bits that do not fill a byte yet, `loose_count` of them.
+type DeflateBits: out: list of u8, loose: number, loose_count: number
+
+# CRC-32, as PNG and ZIP have it.
+public define crc_of(t: text) -> number:
+    example crc_of("IEND") is 2923585666
+    crc_between(t, 0, bytes_count(t), crc_table())
+
+# What `crc_between` counts with, made once for many pieces.
+public define crc_table() -> list of u32:
+    example length(crc_table()) is 256
+    edit out: list of u32 = []
+    loop i in 0 until 256:
+        edit c = i
+        loop _k in 0 until 8: c = if c & 1 is 1 then c >> 1 ^ 3988292384 else c >> 1
+        out = append(out, c)
+    out
+
+# Of the bytes from `from` until `to`, where they lie: a large picture is not copied to be checked.
+public define crc_between(t: text, from: number, to: number, table_of: list of u32) -> number:
+    example crc_between("an IEND", 3, 7, crc_table()) is 2923585666
+    edit crc = 4294967295
+    loop i in from until to: crc = table_of[(crc ^ byte_at(t, i)) & 255] ^ crc >> 8
+    crc ^ 4294967295
+
+# DEFLATE with the codes that are fixed in it, in the wrapping that PNG has round it: two
+# bytes before and four after.
+public define zlib_of(raw: list of u8) -> text:
+    example bytes_count(zlib_of([])) is 8
+    size = length(raw)
+    codes = letter_codes()
+    edit last: list of u32 = []
+    loop _i in 0 until places: last = append(last, size)
+    edit bits = DeflateBits{out: [120, 1], loose: 0, loose_count: 0}
+    put_bits(edit bits, 3, 3)
+    edit at = 0
+    loop:
+        if at >= size: break
+        edit same = 0
+        edit back = 0
+        if at + 2 < size:
+            look = wrapped(as_whole(raw[at]) * 506832829 + as_whole(raw[at + 1]) * 16777619 + as_whole(raw[at + 2]) * 65599) >> 8 & places - 1
+            before = last[look]
+            last[look] = at
+            if before < at and at - before <= farthest:
+                back = at - before
+                loop:
+                    if same >= longest or at + same >= size or raw[before + same] is not raw[at + same]: break
+                    same += 1
+        if same >= 4:
+            put_length(edit bits, codes, same)
+            put_distance(edit bits, back)
+            at += same
+        else:
+            put_letter(edit bits, codes, raw[at])
+            at += 1
+    put_letter(edit bits, codes, 256)
+    put_bits(edit bits, 0, 7)
+    edit a = 1
+    edit b = 0
+    loop byte in raw:
+        a = (a + as_whole(byte)) % 65521
+        b = (b + a) % 65521
+    "{text_of(bits.out)}{bytes_high_first(b * 65536 + a)}"
+
+define put_bits(edit bits: DeflateBits, value: number, count: number):
+    bits.loose = bits.loose | value << bits.loose_count
+    bits.loose_count += count
+    loop:
+        if bits.loose_count < 8: break
+        bits.out = append(bits.out, bits.loose & 255)
+        bits.loose = bits.loose >> 8
+        bits.loose_count -= 8
+
+# A code is written from its highest bit, and everything else from its lowest.
+define turned_round(code: number, count: number) -> number:
+    edit out = 0
+    loop i in 0 until count: out = out << 1 | code >> i & 1
+    out
+
+# The code of each letter and length, and how many bits it has in the four lowest.
+define letter_codes() -> list of u32:
+    edit out: list of u32 = []
+    loop i in 0 until 286:
+        count = if i < 144 then 8 else if i < 256 then 9 else if i < 280 then 7 else 8
+        code = if i < 144 then 48 + i else if i < 256 then 256 + i else if i < 280 then i - 256 else i - 88
+        out = append(out, turned_round(code, count) << 4 | count)
+    out
+
+define put_letter(edit bits: DeflateBits, codes: list of u32, letter: number):
+    code = codes[letter]
+    put_bits(edit bits, code >> 4, code & 15)
+
+# Lengths and distances come in steps that double: a code for the step, and how far into it.
+define put_length(edit bits: DeflateBits, codes: list of u32, n: number):
+    if n is longest:
+        put_letter(edit bits, codes, 285)
+    else if n < 11:
+        put_letter(edit bits, codes, 254 + n)
+    else:
+        extra = top_bit(n - 3) - 2
+        step = n - 3 >> extra
+        put_letter(edit bits, codes, 257 + extra * 4 + step)
+        put_bits(edit bits, n - 3 & (1 << extra) - 1, extra)
+
+define put_distance(edit bits: DeflateBits, n: number):
+    if n < 5:
+        put_bits(edit bits, turned_round(n - 1, 5), 5)
+    else:
+        extra = top_bit(n - 1) - 1
+        put_bits(edit bits, turned_round(extra * 2 + (n - 1 >> extra), 5), 5)
+        put_bits(edit bits, n - 1 & (1 << extra) - 1, extra)
+
+define top_bit(n: number) -> number:
+    edit out = 0
+    loop:
+        if n >> out + 1 is 0: break
+        out += 1
+    out
+
+# A byte goes round at 256 in a sum, and this does not.
+define as_whole(byte: u8) -> number: to_whole(byte as number)
+
+# Letters as they are found: `ways` has for the next `most_bits` bits which letter they begin
+# with, and how many of the bits it takes in the four lowest. 0 is no letter at all.
+type DeflateWays: ways: list of u32, most_bits: number
+
+define ways_of(sizes: list of number) -> DeflateWays:
+    edit counts: list of number = loop _i in 0 until 16: collect 0
+    loop n in sizes:
+        if n < 0 or n > 15: return DeflateWays{ways: [0], most_bits: 0}
+        counts[n] = counts[n] + 1
+    edit room = 1
+    loop n in 1 until 16:
+        room = room * 2 - counts[n]
+        if room < 0: return DeflateWays{ways: [0], most_bits: 0}
+    edit most_bits = 1
+    loop n in 1 until 16:
+        if counts[n] > 0: most_bits = n
+    edit next: list of number = loop _i in 0 until 16: collect 0
+    loop n in 2 until 16: next[n] = next[n - 1] + counts[n - 1] << 1
+    edit ways: list of u32 = []
+    loop _i in 0 until 1 << most_bits: ways = append(ways, 0)
+    loop letter, n in sizes:
+        if n > 0:
+            code = next[n]
+            next[n] = code + 1
+            edit at = turned_round(code, n)
+            loop:
+                if at >= 1 << most_bits: break
+                ways[at] = letter << 4 | n
+                at += 1 << n
+    DeflateWays{ways: ways, most_bits: most_bits}
+
+# The next bits of what is read. Past the end there are only zeros, and `at` goes on.
+type DeflateSource: at: number, loose: number, loose_count: number
+
+define fill_up(edit r: DeflateSource, packed: list of u8):
+    loop:
+        if r.loose_count > 40: break
+        if r.at < length(packed): r.loose = r.loose | as_whole(packed[r.at]) << r.loose_count
+        r.at += 1
+        r.loose_count += 8
+
+define take_bits(edit r: DeflateSource, packed: list of u8, count: number) -> number:
+    if r.loose_count < count: fill_up(edit r, packed)
+    out = r.loose & (1 << count) - 1
+    r.loose = r.loose >> count
+    r.loose_count -= count
+    out
+
+# The letter that comes next, or -1.
+define take_letter(edit r: DeflateSource, packed: list of u8, w: DeflateWays) -> number:
+    if r.loose_count < 16: fill_up(edit r, packed)
+    found = wide_word(w.ways[r.loose & (1 << w.most_bits) - 1])
+    if found is 0: return -1
+    r.loose = r.loose >> (found & 15)
+    r.loose_count -= found & 15
+    found >> 4
+
+define wide_word(x: u32) -> number: to_whole(x as number)
+
+# What DEFLATE made small, from byte `from` on and at most `most` bytes of it. Where the
+# bytes make no sense it ends.
+public define undeflated(packed: list of u8, from: number, most: number) -> list of u8:
+    undeflated_all(packed, from, most).bytes
+
+# What came out, whether it came to its end, and how many bytes of what was read it took.
+public type Undeflated: bytes: list of u8, whole: truth, used: number
+
+public define undeflated_all(packed: list of u8, from: number, most: number) -> Undeflated:
+    example undeflated([], 0, 10) is []
+    edit out: list of u8 = []
+    edit r = DeflateSource{at: from, loose: 0, loose_count: 0}
+    edit whole = false
+    loop:
+        is_last = take_bits(edit r, packed, 1) is 1
+        kind = take_bits(edit r, packed, 2)
+        if kind is 3 or r.at > length(packed) + 16: break
+        if kind is 0:
+            _ = take_bits(edit r, packed, r.loose_count % 8)
+            count = take_bits(edit r, packed, 16)
+            inverse = take_bits(edit r, packed, 16)
+            if inverse is not (count ^ 65535) or count > most - length(out): break
+            loop _i in 0 until count:
+                if length(out) >= most: break
+                out = append(out, take_bits(edit r, packed, 8))
+        else:
+            edit sizes = fixed_sizes()
+            edit letters = 288
+            if kind is 2:
+                letters = take_bits(edit r, packed, 5) + 257
+                fars = take_bits(edit r, packed, 5) + 1
+                sizes = take_sizes(edit r, packed, letters + fars)
+                if length(sizes) is 0: break
+            words = ways_of(part(sizes, 0, letters))
+            steps = ways_of(part(sizes, letters, length(sizes)))
+            if not unpack_block(edit out, edit r, packed, words, steps, most): break
+        if is_last:
+            whole = true
+            break
+    Undeflated{bytes: out, whole: whole, used: r.at * 8 - r.loose_count}
+
+define fixed_sizes() -> list of number:
+    loop i in 0 until 320: collect if i < 144 then 8 else if i < 256 then 9 else if i < 280 then 7 else if i < 288 then 8 else 5
+
+# How long the code of each letter is, itself told in code.
+define take_sizes(edit r: DeflateSource, packed: list of u8, count: number) -> list of number:
+    many = take_bits(edit r, packed, 4) + 4
+    edit first: list of number = loop _i in 0 until 19: collect 0
+    order = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+    loop i in 0 until many: first[order[i]] = take_bits(edit r, packed, 3)
+    ways = ways_of(first)
+    edit out: list of number = []
+    loop:
+        if length(out) >= count: break
+        letter = take_letter(edit r, packed, ways)
+        if letter < 0 or r.at > length(packed) + 16: return []
+        if letter < 16:
+            out = append(out, letter)
+        else:
+            if letter is 16 and length(out) is 0: return []
+            again = if letter is 16 then get_or(out, length(out) - 1, 0) else 0
+            times = if letter is 16 then 3 + take_bits(edit r, packed, 2) else if letter is 17 then 3 + take_bits(edit r, packed, 3) else 11 + take_bits(edit r, packed, 7)
+            loop _i in 0 until times: out = append(out, again)
+    part(out, 0, count)
+
+# False when what stands there cannot be. Nearly all the time goes here, so the bits are
+# held in names of its own, which is nine times as fast as in `r`.
+define unpack_block(edit out: list of u8, edit r: DeflateSource, packed: list of u8, words: DeflateWays, steps: DeflateWays, most: number) -> truth:
+    word_ways = words.ways
+    step_ways = steps.ways
+    word_mask = (1 << words.most_bits) - 1
+    step_mask = (1 << steps.most_bits) - 1
+    size = length(packed)
+    edit at = r.at
+    edit loose = r.loose
+    edit count = r.loose_count
+    edit fine = false
+    loop:
+        # Enough for a length and a distance, with what each has more of.
+        loop:
+            if count > 48: break
+            if at < size: loose = loose | as_whole(packed[at]) << count
+            at += 1
+            count += 8
+        found = wide_word(word_ways[loose & word_mask])
+        letter = found >> 4
+        if found is 0 or letter > 285 or at > size + 16: break
+        loose = loose >> (found & 15)
+        count -= found & 15
+        if letter < 256:
+            if length(out) >= most: break
+            out = append(out, letter)
+        else if letter is 256:
+            fine = true
+            break
+        else:
+            step = letter - 257
+            extra = if step < 8 or step is 28 then 0 else step // 4 - 1
+            start = if step is 28 then 258 else if step < 8 then 3 + step else 3 + (4 + step % 4 << extra)
+            long = start + (loose & (1 << extra) - 1)
+            loose = loose >> extra
+            way = wide_word(step_ways[loose & step_mask])
+            far = way >> 4
+            if way is 0 or far > 29: break
+            loose = loose >> (way & 15)
+            more = if far < 4 then 0 else far // 2 - 1
+            back = (if far < 4 then 1 + far else 1 + (2 + far % 2 << more)) + (loose & (1 << more) - 1)
+            loose = loose >> more
+            count -= extra + (way & 15) + more
+            from = length(out) - back
+            if from < 0 or length(out) + long > most: break
+            loop i in 0 until long: out = append(out, out[from + i])
+    r.at = at
+    r.loose = loose
+    r.loose_count = count
+    fine
+
+# --- Tests ---
+
+define as_bytes(t: text) -> list of u8:
+    loop i in 0 until bytes_count(t): collect byte_at(t, i)
+
+define test_what_is_squeezed_comes_out_again():
+    edit raw: list of u8 = []
+    edit plain: list of number = []
+    edit seed = 7
+    loop i in 0 until 90000:
+        # Noise, long runs, and what was there long ago.
+        seed = (seed * 75 + 74) % 65537
+        v = if i < 300 then i % 256 else if i % 7000 < 900 then seed % 256 else if i % 900 < 300 then 5 else plain[i - 299]
+        raw = append(raw, v)
+        plain = append(plain, v)
+    packed = zlib_of(raw)
+    require undeflated(as_bytes(packed), 2, 1000000) is raw
+    require bytes_count(packed) < 40000
+
+define test_invalid_huffman_lengths_are_refused():
+    require length(ways_of([15]).ways) is 32768
+    require ways_of([1, 1, 1]).most_bits is 0
+    require ways_of([16]).most_bits is 0
+
+define test_the_small_steps_of_deflate():
+    # The number every PNG ends with.
+    require crc_of("IEND") is 2923585666
+    require turned_round(6, 4) is 6 and turned_round(1, 5) is 16
+    require top_bit(1) is 0 and top_bit(255) is 7

@@ -14,4 +14,5 @@ made = capture_stdout("git", ["rev-parse", "HEAD"])
 | [`file`](docs/file.md) | a large file a piece at a time |
 | [`watch`](docs/watch.md) | which file has changed |
 | [`compress`](docs/compress.md) | small and quick, for what one reads oneself |
-| [`ship`](docs/ship.md) | the packages a finished program is handed over in |
+| [`zip`](docs/zip.md) | several files as one, which everything opens |
+| [`deflate`](docs/zip.md) | bytes made smaller as zip and png do it |

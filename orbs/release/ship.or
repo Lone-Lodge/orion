@@ -1,6 +1,5 @@
 # ship - the files a finished program is handed over in.
 #
-#   zip_of  names_in_zip  read_zip   a .zip
 #   windows_resource            the icon and the manifest of a Windows program
 #   windows_facts               its name, version and maker, as Windows shows them
 #   mac_icon  mac_facts         the icon and the Info.plist of a Mac app
@@ -9,111 +8,15 @@
 #   quoted
 #   picture_size  plain_icon
 #
-# `orbit package` puts them together. Nothing here touches a disk. See README.md.
+# `orbit package` puts them together, in a zip from `files`. Nothing here touches a disk. See README.md.
 
-use images (png_of, zlib_of, crc_of, undeflated)
+use images (png_of)
+use files (ShipFile, bytes_low_first, bytes_high_first, number_low_first, crc_of, zlib_of)
 use data (base64_encode, sha256_hex)
-
-# --- Zip ---
-
-# A file in a zip. `runs` is for a program: Mac and Linux are told that it may be started.
-public type ShipFile: path: text, body: text, runs: truth
-
-# The files as one .zip. Paths have `/` between their parts.
-public define zip_of(files: list of ShipFile) -> text:
-    example bytes_count(zip_of([])) is 22
-    edit parts: list of text = []
-    edit listed: list of text = []
-    edit at = 0
-    loop f in files:
-        packed = zlib_of(ship_bytes(f.body))
-        size = bytes_count(packed)
-        # Deflated, name in UTF-8, and the first day there is: the same files give the same zip.
-        said = "{low(20, 2)}{low(2048, 2)}{low(8, 2)}{low(0, 2)}{low(33, 2)}{low(crc_of(f.body), 4)}{low(size - 6, 4)}{low(bytes_count(f.body), 4)}{low(bytes_count(f.path), 2)}{low(0, 2)}"
-        parts = append(parts, "PK{low(1027, 2)}{said}{f.path}")
-        # Without what zlib has round it.
-        parts = append(parts, cut(packed, 2, size - 4))
-        rights = (if f.runs then 33261 else 33188) << 16
-        listed = append(listed, "PK{low(513, 2)}{low(788, 2)}{said}{low(0, 6)}{low(rights, 4)}{low(at, 4)}{f.path}")
-        at += 30 + bytes_count(f.path) + size - 6
-    list_of_all = join(listed, "")
-    count = length(files)
-    "{join(parts, "")}{list_of_all}PK{low(1541, 2)}{low(0, 4)}{low(count, 2)}{low(count, 2)}{low(bytes_count(list_of_all), 4)}{low(at, 4)}{low(0, 2)}"
-
-# The files in a .zip, by path, without unpacking them; none when it is no .zip.
-public define names_in_zip(bytes: text) -> list of text:
-    example names_in_zip(zip_of([ShipFile{path: "a/b.txt", body: "hello", runs: false}])) is ["a/b.txt"]
-    example names_in_zip("no zip") is []
-    edit end = bytes_count(bytes) - 22
-    loop while end >= 0 and low_number(bytes, end, 4) is not 101010256: end -= 1
-    if end < 0: return []
-    edit out: list of text = []
-    edit at = low_number(bytes, end + 16, 4)
-    loop _i in 0 until low_number(bytes, end + 10, 2):
-        if at + 46 > end: break
-        long = low_number(bytes, at + 28, 2)
-        path = replace(cut(bytes, at + 46, at + 46 + long), "\\", "/")
-        if not ends_with(path, "/"): out = append(out, path)
-        at += 46 + long + low_number(bytes, at + 30, 2) + low_number(bytes, at + 32, 2)
-    out
-
-# The files in a .zip, by their paths. One that would be larger than `most` bytes when it is
-# opened, that is cut or changed, or with a path that leads out of the folder it is opened
-# in, is refused whole.
-public define read_zip(bytes: text, most: number) -> result table of text:
-    example read_zip(zip_of([ShipFile{path: "a/b.txt", body: "hello", runs: false}]), 100) is ok({"a/b.txt": "hello"})
-    example is_err(read_zip("no zip", 100))
-    # The list of all files stands last, and where it begins stands after that.
-    edit end = bytes_count(bytes) - 22
-    loop:
-        if end < 0 or bytes_count(bytes) - end > 65557: return error("this is no .zip, or the end of it is missing")
-        if low_number(bytes, end, 4) is 101010256: break
-        end -= 1
-    edit out: table of text = {}
-    edit left = most
-    edit at = low_number(bytes, end + 16, 4)
-    loop _i in 0 until low_number(bytes, end + 10, 2):
-        if at + 46 > end or low_number(bytes, at, 4) is not 33639248: return error("the list of files in it is broken")
-        size = low_number(bytes, at + 20, 4)
-        whole = low_number(bytes, at + 24, 4)
-        long = low_number(bytes, at + 28, 2)
-        path = replace(cut(bytes, at + 46, at + 46 + long), "\\", "/")
-        kind = low_number(bytes, at + 10, 2)
-        from = low_number(bytes, at + 42, 4)
-        if leads_out(path): return error("`{path}` leads out of the folder")
-        if low_number(bytes, at + 8, 2) & 1 is 1: return error("`{path}` is locked with a password")
-        left -= whole
-        if left < 0: return error("there is more than {most // 1000000} MB in it")
-        if from + 30 > end: return error("`{path}` is broken")
-        begins = from + 30 + low_number(bytes, from + 26, 2) + low_number(bytes, from + 28, 2)
-        if begins + size > end or (kind is not 0 and kind is not 8): return error("`{path}` is broken, or packed in a way that is not known")
-        if not ends_with(path, "/"):
-            body = if kind is 0 then cut(bytes, begins, begins + size) else text_of(undeflated(ship_bytes(cut(bytes, begins, begins + size)), 0, whole))
-            if bytes_count(body) is not whole or crc_of(body) is not low_number(bytes, at + 16, 4): return error("`{path}` is broken")
-            out = set(out, path, body)
-        at += 46 + long + low_number(bytes, at + 30, 2) + low_number(bytes, at + 32, 2)
-    ok(out)
-
-# Would a file with this path lie somewhere else than in the folder it is meant for?
-public define leads_out(path: text) -> truth:
-    example leads_out("../a") and leads_out("/a") and leads_out("C:/a") and leads_out("a\\..\\..\\b")
-    example not leads_out("sounds/a..b.wav")
-    if path is "" or contains(path, ":"): return true
-    parts = split(replace(path, "\\", "/"), "/")
-    parts[0] is "" or has(parts, "..")
-
-# A number as `count` bytes, the lowest first.
-define low(n: number, count: number) -> text:
-    edit out: list of u8 = []
-    loop i in 0 until count: out = append(out, if i > 7 then 0 else n >> i * 8 & 255)
-    text_of(out)
 
 define cut(t: text, from: number, to: number) -> text: text_of(bytes_part(t, from, to))
 
-define ship_bytes(t: text) -> list of u8:
-    edit out: list of u8 = []
-    loop i in 0 until bytes_count(t): out = append(out, byte_at(t, i))
-    out
+define ship_bytes(t: text) -> list of u8: loop i in 0 until bytes_count(t): collect byte_at(t, i)
 
 # --- Icons ---
 
@@ -128,8 +31,6 @@ define high_number(t: text, at: number) -> number:
     edit out = 0
     loop i in 0 until 4: out = out << 8 | to_whole(byte_at(t, at + i) as number)
     out
-
-define high(n: number) -> text: text_of([n >> 24 & 255, n >> 16 & 255, n >> 8 & 255, n & 255])
 
 # What a program without an icon gets: a sun over a hill, in a colour of its name.
 public define plain_icon(name: text) -> text:
@@ -165,15 +66,15 @@ public define windows_resource(icon: text, manifest: text, facts: text = "") -> 
             about = [text_of([0, 0, 0, 0, 1, 0, 32, 0])]
         else:
             require cut(icon, 0, 4) is text_of([0, 0, 1, 0])
-            loop i in 0 until low_number(icon, 4, 2):
+            loop i in 0 until number_low_first(icon, 4, 2):
                 at = 6 + i * 16
-                from = low_number(icon, at + 12, 4)
-                pictures = append(pictures, cut(icon, from, from + low_number(icon, at + 8, 4)))
+                from = number_low_first(icon, at + 12, 4)
+                pictures = append(pictures, cut(icon, from, from + number_low_first(icon, at + 8, 4)))
                 about = append(about, cut(icon, at, at + 8))
-        edit group = "{low(0, 2)}{low(1, 2)}{low(length(pictures), 2)}"
+        edit group = "{bytes_low_first(0, 2)}{bytes_low_first(1, 2)}{bytes_low_first(length(pictures), 2)}"
         loop i in 0 until length(pictures):
             out = "{out}{resource(3, i + 1, pictures[i])}"
-            group = "{group}{about[i]}{low(bytes_count(pictures[i]), 4)}{low(i + 1, 2)}"
+            group = "{group}{about[i]}{bytes_low_first(bytes_count(pictures[i]), 4)}{bytes_low_first(i + 1, 2)}"
         out = "{out}{resource(14, 1, group)}"
     if facts is not "": out = "{out}{resource(16, 1, facts)}"
     if manifest is not "": out = "{out}{resource(24, 1, manifest)}"
@@ -184,24 +85,24 @@ public define windows_facts(name: text, title: text, version: text, publisher: t
     example bytes_count(windows_facts("a", "A", "1", "")) is 464
     parts = split(version, ".")
     numbers = loop i in 0 until 4: if i < length(parts) and is_number(parts[i]) then to_whole(clamp(parts[i] as number, 0, 65535)) else 0
-    both = "{low(numbers[1], 2)}{low(numbers[0], 2)}{low(numbers[3], 2)}{low(numbers[2], 2)}"
+    both = "{bytes_low_first(numbers[1], 2)}{bytes_low_first(numbers[0], 2)}{bytes_low_first(numbers[3], 2)}{bytes_low_first(numbers[2], 2)}"
     # The signature and its version, the numbers twice, and that it is a program for Windows.
-    fixed = "{low(4277077181, 4)}{low(65536, 4)}{both}{both}{low(63, 4)}{low(0, 4)}{low(262148, 4)}{low(1, 4)}{low(0, 12)}"
+    fixed = "{bytes_low_first(4277077181, 4)}{bytes_low_first(65536, 4)}{both}{both}{bytes_low_first(63, 4)}{bytes_low_first(0, 4)}{bytes_low_first(262148, 4)}{bytes_low_first(1, 4)}{bytes_low_first(0, 12)}"
     said = loop pair in [["CompanyName", publisher], ["FileDescription", title], ["FileVersion", version], ["InternalName", name], ["OriginalFilename", "{name}.exe"], ["ProductName", title], ["ProductVersion", version]] where pair[1] is not "":
-        info_block(pair[0], wide(pair[1]) + low(0, 2), true, [])
+        info_block(pair[0], wide(pair[1]) + bytes_low_first(0, 2), true, [])
     # English, in Unicode.
     strings = info_block("StringFileInfo", "", true, [info_block("040904B0", "", true, said)])
-    language = info_block("VarFileInfo", "", true, [info_block("Translation", "{low(1033, 2)}{low(1200, 2)}", false, [])])
+    language = info_block("VarFileInfo", "", true, [info_block("Translation", "{bytes_low_first(1033, 2)}{bytes_low_first(1200, 2)}", false, [])])
     info_block("VS_VERSION_INFO", fixed, false, [strings, language])
 
 # Its size, that of its value (in letters when it is words), its key, the value and what is in it, each from an even place.
 define info_block(key: text, value: text, is_words: truth, inside: list of text) -> text:
-    edit out = even("{low(if is_words then bytes_count(value) // 2 else bytes_count(value), 2)}{low(if is_words then 1 else 0, 2)}{wide(key)}{low(0, 2)}", 2) + value
+    edit out = even("{bytes_low_first(if is_words then bytes_count(value) // 2 else bytes_count(value), 2)}{bytes_low_first(if is_words then 1 else 0, 2)}{wide(key)}{bytes_low_first(0, 2)}", 2) + value
     loop one in inside: out = even(out, 2) + one
-    "{low(bytes_count(out) + 2, 2)}{out}"
+    "{bytes_low_first(bytes_count(out) + 2, 2)}{out}"
 
 # With zeros after it until its end, counted from `before` bytes earlier, is a whole four.
-define even(t: text, before: number) -> text: t + low(0, (4 - (bytes_count(t) + before) % 4) % 4)
+define even(t: text, before: number) -> text: t + bytes_low_first(0, (4 - (bytes_count(t) + before) % 4) % 4)
 
 # Letters as Windows has them, two bytes each, and four for those beyond the first 65,536.
 define wide(t: text) -> text:
@@ -212,19 +113,14 @@ define wide(t: text) -> text:
         many = if c >= 240 then 4 else if c >= 224 then 3 else if c >= 192 then 2 else 1
         edit letter = if many is 1 then c else c & (255 >> many + 1)
         loop k in 1 until many: letter = letter << 6 | to_whole(byte_at(t, i + k) as number) & 63
-        out = if letter < 65536 then "{out}{low(letter, 2)}" else "{out}{low(55296 + (letter - 65536 >> 10), 2)}{low(56320 + (letter - 65536 & 1023), 2)}"
+        out = if letter < 65536 then "{out}{bytes_low_first(letter, 2)}" else "{out}{bytes_low_first(55296 + (letter - 65536 >> 10), 2)}{bytes_low_first(56320 + (letter - 65536 & 1023), 2)}"
         i += many
-    out
-
-define low_number(t: text, at: number, count: number) -> number:
-    edit out = 0
-    loop i in 0 until count: out = out | to_whole(byte_at(t, at + i) as number) << i * 8
     out
 
 define resource(kind: number, name: number, body: text) -> text:
     size = bytes_count(body)
-    head = "{low(size, 4)}{low(32, 4)}{low(65535, 2)}{low(kind, 2)}{low(65535, 2)}{low(name, 2)}{low(0, 16)}"
-    "{head}{body}{low(0, (4 - size % 4) % 4)}"
+    head = "{bytes_low_first(size, 4)}{bytes_low_first(32, 4)}{bytes_low_first(65535, 2)}{bytes_low_first(kind, 2)}{bytes_low_first(65535, 2)}{bytes_low_first(name, 2)}{bytes_low_first(0, 16)}"
+    "{head}{body}{bytes_low_first(0, (4 - size % 4) % 4)}"
 
 # --- Mac ---
 
@@ -232,7 +128,7 @@ define resource(kind: number, name: number, body: text) -> text:
 public define mac_icon(png: text) -> text:
     example bytes_count(mac_icon("12345678")) is 24
     size = bytes_count(png)
-    "icns{high(size + 16)}ic08{high(size + 8)}{png}"
+    "icns{bytes_high_first(size + 16)}ic08{bytes_high_first(size + 8)}{png}"
 
 # The Info.plist of an app: `name` is the file that is started, `title` what people read.
 public define mac_facts(name: text, title: text, version: text) -> text:
@@ -277,32 +173,32 @@ public define android_facts(name: text, title: text, version: text, internet = f
     rows: list of list of text = [
         ["manifest", "versionCode", "#{version_number(version)}", "versionName", version, "package", app],
         ["uses-sdk", "minSdkVersion", "#29", "targetSdkVersion", "#35"], ["/"]] + leave + [
-        ["application", "label", title, "icon", "@{android_icon_id()}", "hasCode", "no", "allowBackup", "yes", "isGame", "yes", "extractNativeLibs", "no"],
-        # Black behind, without a title. It is told of every change and never begun anew by one.
-        ["activity", "theme", "@16973834", "name", "android.app.NativeActivity", "exported", "yes", "launchMode", "#2", "screenOrientation", turned, "configChanges", "#1073774591"],
-        ["meta-data", "name", "android.app.lib_name", "value", name], ["/"],
-        ["intent-filter"], ["action", "name", "android.intent.action.MAIN"], ["/"], ["category", "name", "android.intent.category.LAUNCHER"], ["/"], ["/"],
-        ["/"], ["/"], ["/"]]
+            ["application", "label", title, "icon", "@{android_icon_id()}", "hasCode", "no", "allowBackup", "yes", "isGame", "yes", "extractNativeLibs", "no"],
+            # Black behind, without a title. It is told of every change and never begun anew by one.
+            ["activity", "theme", "@16973834", "name", "android.app.NativeActivity", "exported", "yes", "launchMode", "#2", "screenOrientation", turned, "configChanges", "#1073774591"],
+            ["meta-data", "name", "android.app.lib_name", "value", name], ["/"],
+            ["intent-filter"], ["action", "name", "android.intent.action.MAIN"], ["/"], ["category", "name", "android.intent.category.LAUNCHER"], ["/"], ["/"],
+            ["/"], ["/"], ["/"]]
     loop row in rows: loop w in row: if not has(words, w): words = append(words, w)
     words = append(append(words, "android"), space)
     spot = (w: text) -> number: position_of(words, w)
-    body = xml_piece(256, "{low(spot("android"), 4)}{low(spot(space), 4)}")
+    body = xml_piece(256, "{bytes_low_first(spot("android"), 4)}{bytes_low_first(spot(space), 4)}")
     loop row in rows:
         if row[0] is "/":
             last = open[length(open) - 1]
             open = part(open, 0, length(open) - 1)
-            body = "{body}{xml_piece(259, "{none_here()}{low(spot(last), 4)}")}"
+            body = "{body}{xml_piece(259, "{none_here()}{bytes_low_first(spot(last), 4)}")}"
             continue
         open = append(open, row[0])
         edit told = ""
         loop i in 0 until (length(row) - 1) // 2:
             key = row[1 + i * 2]
             says = row[2 + i * 2]
-            of_android = if key is "package" then none_here() else low(spot(space), 4)
-            told = "{told}{of_android}{low(spot(key), 4)}{android_value(says, spot(says))}"
-        body = "{body}{xml_piece(258, "{none_here()}{low(spot(row[0]), 4)}{low(20, 2)}{low(20, 2)}{low((length(row) - 1) // 2, 2)}{low(0, 6)}{told}")}"
-    body = "{body}{xml_piece(257, "{low(spot("android"), 4)}{low(spot(space), 4)}")}"
-    numbers = join(loop i in 0 until known: collect low(ids[words[i]], 4), "")
+            of_android = if key is "package" then none_here() else bytes_low_first(spot(space), 4)
+            told = "{told}{of_android}{bytes_low_first(spot(key), 4)}{android_value(says, spot(says))}"
+        body = "{body}{xml_piece(258, "{none_here()}{bytes_low_first(spot(row[0]), 4)}{bytes_low_first(20, 2)}{bytes_low_first(20, 2)}{bytes_low_first((length(row) - 1) // 2, 2)}{bytes_low_first(0, 6)}{told}")}"
+    body = "{body}{xml_piece(257, "{bytes_low_first(spot("android"), 4)}{bytes_low_first(spot(space), 4)}")}"
+    numbers = join(loop i in 0 until known: collect bytes_low_first(ids[words[i]], 4), "")
     chunk(3, "", "{android_words(words)}{chunk(384, "", numbers)}{body}")
 
 define none_here() -> text: text_of([255, 255, 255, 255])
@@ -317,30 +213,30 @@ define position_of(words: list of text, w: text) -> number:
 define android_value(says: text, at: number) -> text:
     plain = "{none_here()}{text_of([8, 0, 0])}"
     if says is "yes": return "{plain}{text_of([18])}{none_here()}"
-    if says is "no": return "{plain}{text_of([18])}{low(0, 4)}"
+    if says is "no": return "{plain}{text_of([18])}{bytes_low_first(0, 4)}"
     rest = part(says, 1, length(says))
-    if starts_with(says, "#"): return "{plain}{text_of([16])}{low(to_whole(rest as number), 4)}"
-    if starts_with(says, "@"): return "{plain}{text_of([1])}{low(to_whole(rest as number), 4)}"
-    "{low(at, 4)}{text_of([8, 0, 0, 3])}{low(at, 4)}"
+    if starts_with(says, "#"): return "{plain}{text_of([16])}{bytes_low_first(to_whole(rest as number), 4)}"
+    if starts_with(says, "@"): return "{plain}{text_of([1])}{bytes_low_first(to_whole(rest as number), 4)}"
+    "{bytes_low_first(at, 4)}{text_of([8, 0, 0, 3])}{bytes_low_first(at, 4)}"
 
 # What Android's files are made of: a kind, how long what comes first is, how long all is.
 define chunk(kind: number, head: text, body: text) -> text:
     first = 8 + bytes_count(head)
-    "{low(kind, 2)}{low(first, 2)}{low(first + bytes_count(body), 4)}{head}{body}"
+    "{bytes_low_first(kind, 2)}{bytes_low_first(first, 2)}{bytes_low_first(first + bytes_count(body), 4)}{head}{body}"
 
-define xml_piece(kind: number, body: text) -> text: chunk(kind, "{low(1, 4)}{none_here()}", body)
+define xml_piece(kind: number, body: text) -> text: chunk(kind, "{bytes_low_first(1, 4)}{none_here()}", body)
 
 define android_words(words: list of text) -> text:
     edit places = ""
     edit all = ""
     loop w in words:
-        places = "{places}{low(bytes_count(all), 4)}"
-        all = "{all}{short_or_long(length_in_java(w))}{short_or_long(bytes_count(w))}{w}{low(0, 1)}"
-    all = "{all}{low(0, (4 - bytes_count(all) % 4) % 4)}"
+        places = "{places}{bytes_low_first(bytes_count(all), 4)}"
+        all = "{all}{short_or_long(length_in_java(w))}{short_or_long(bytes_count(w))}{w}{bytes_low_first(0, 1)}"
+    all = "{all}{bytes_low_first(0, (4 - bytes_count(all) % 4) % 4)}"
     count = length(words)
-    chunk(1, "{low(count, 4)}{low(0, 4)}{low(256, 4)}{low(28 + count * 4, 4)}{low(0, 4)}", "{places}{all}")
+    chunk(1, "{bytes_low_first(count, 4)}{bytes_low_first(0, 4)}{bytes_low_first(256, 4)}{bytes_low_first(28 + count * 4, 4)}{bytes_low_first(0, 4)}", "{places}{all}")
 
-define short_or_long(n: number) -> text: if n < 128 then low(n, 1) else text_of([128 | n >> 8, n & 255])
+define short_or_long(n: number) -> text: if n < 128 then bytes_low_first(n, 1) else text_of([128 | n >> 8, n & 255])
 
 # Java counts in pieces of sixteen bits.
 define length_in_java(t: text) -> number:
@@ -382,14 +278,14 @@ public define android_icons(name: text) -> text:
     example part(android_icons("boat"), 0, 1) is text_of([2])
     app = "orion.{android_name(name)}"
     edit wide = ""
-    loop i in 0 until 128: wide = "{wide}{low(if i < bytes_count(app) then to_whole(byte_at(app, i) as number) else 0, 2)}"
+    loop i in 0 until 128: wide = "{wide}{bytes_low_first(if i < bytes_count(app) then to_whole(byte_at(app, i) as number) else 0, 2)}"
     kinds = android_words(["mipmap"])
     names = android_words(["icon"])
-    what = chunk(514, "{low(1, 4)}{low(1, 4)}", low(0, 4))
+    what = chunk(514, "{bytes_low_first(1, 4)}{bytes_low_first(1, 4)}", bytes_low_first(0, 4))
     # For any screen, and in it the first word of the table's own.
-    which = chunk(513, "{low(1, 4)}{low(1, 4)}{low(88, 4)}{low(64, 4)}{low(0, 60)}", "{low(0, 4)}{low(8, 2)}{low(0, 6)}{text_of([8, 0, 0, 3])}{low(0, 4)}")
-    kept = "{low(127, 4)}{wide}{low(288, 4)}{low(1, 4)}{low(288 + bytes_count(kinds), 4)}{low(1, 4)}{low(0, 4)}"
-    chunk(2, low(1, 4), "{android_words(["res/icon.png"])}{chunk(512, kept, "{kinds}{names}{what}{which}")}")
+    which = chunk(513, "{bytes_low_first(1, 4)}{bytes_low_first(1, 4)}{bytes_low_first(88, 4)}{bytes_low_first(64, 4)}{bytes_low_first(0, 60)}", "{bytes_low_first(0, 4)}{bytes_low_first(8, 2)}{bytes_low_first(0, 6)}{text_of([8, 0, 0, 3])}{bytes_low_first(0, 4)}")
+    kept = "{bytes_low_first(127, 4)}{wide}{bytes_low_first(288, 4)}{bytes_low_first(1, 4)}{bytes_low_first(288 + bytes_count(kinds), 4)}{bytes_low_first(1, 4)}{bytes_low_first(0, 4)}"
+    chunk(2, bytes_low_first(1, 4), "{android_words(["res/icon.png"])}{chunk(512, kept, "{kinds}{names}{what}{which}")}")
 
 # The files as an app that is not signed yet. Nothing is packed: the system reads libraries
 # and tables where they lie, and a library must begin on a page of memory, up to 16 KB.
@@ -404,13 +300,13 @@ public define apk_of(files: list of ShipFile) -> text:
         even = if ends_with(f.path, ".so") then 16384 else 4
         # What is left out of the zip's list fills up to there: a field of its own, at least 4 long.
         fill = (even - (at + 34 + named) % even) % even
-        said = "{low(10, 2)}{low(2048, 2)}{low(0, 2)}{low(0, 2)}{low(33, 2)}{low(crc_of(f.body), 4)}{low(size, 4)}{low(size, 4)}{low(named, 2)}"
-        parts = append(append(parts, "PK{low(1027, 2)}{said}{low(4 + fill, 2)}{f.path}{low(55605, 2)}{low(fill, 2)}{zeros(fill)}"), f.body)
-        listed = append(listed, "PK{low(513, 2)}{low(20, 2)}{said}{low(0, 12)}{low(at, 4)}{f.path}")
+        said = "{bytes_low_first(10, 2)}{bytes_low_first(2048, 2)}{bytes_low_first(0, 2)}{bytes_low_first(0, 2)}{bytes_low_first(33, 2)}{bytes_low_first(crc_of(f.body), 4)}{bytes_low_first(size, 4)}{bytes_low_first(size, 4)}{bytes_low_first(named, 2)}"
+        parts = append(append(parts, "PK{bytes_low_first(1027, 2)}{said}{bytes_low_first(4 + fill, 2)}{f.path}{bytes_low_first(55605, 2)}{bytes_low_first(fill, 2)}{zeros(fill)}"), f.body)
+        listed = append(listed, "PK{bytes_low_first(513, 2)}{bytes_low_first(20, 2)}{said}{bytes_low_first(0, 12)}{bytes_low_first(at, 4)}{f.path}")
         at += 34 + named + fill + size
     all = join(listed, "")
     count = length(files)
-    "{join(parts, "")}{all}PK{low(1541, 2)}{low(0, 4)}{low(count, 2)}{low(count, 2)}{low(bytes_count(all), 4)}{low(at, 4)}{low(0, 2)}"
+    "{join(parts, "")}{all}PK{bytes_low_first(1541, 2)}{bytes_low_first(0, 4)}{bytes_low_first(count, 2)}{bytes_low_first(count, 2)}{bytes_low_first(bytes_count(all), 4)}{bytes_low_first(at, 4)}{bytes_low_first(0, 2)}"
 
 define zeros(n: number) -> text:
     edit out: list of u8 = []
@@ -422,29 +318,29 @@ define zeros(n: number) -> text:
 public define apk_to_sign(apk: text, certificate: text) -> text:
     example bytes_count(apk_to_sign(apk_of([]), "")) is 56
     end = bytes_count(apk) - 22
-    from = low_number(apk, end + 16, 4)
+    from = number_low_first(apk, end + 16, 4)
     edit sums: list of text = []
     loop span in [[0, from], [from, end], [end, end + 22]]:
         edit at = span[0]
         loop:
             if at >= span[1]: break
             upto = min(at + 1048576, span[1])
-            sums = append(sums, sum_of("{text_of([165])}{low(upto - at, 4)}{cut(apk, at, upto)}"))
+            sums = append(sums, sum_of("{text_of([165])}{bytes_low_first(upto - at, 4)}{cut(apk, at, upto)}"))
             at = upto
-    sum = sum_of("{text_of([90])}{low(length(sums), 4)}{join(sums, "")}")
-    "{counted(counted("{low(259, 4)}{counted(sum)}"))}{counted(if certificate is "" then "" else counted(certificate))}{counted("")}"
+    sum = sum_of("{text_of([90])}{bytes_low_first(length(sums), 4)}{join(sums, "")}")
+    "{counted(counted("{bytes_low_first(259, 4)}{counted(sum)}"))}{counted(if certificate is "" then "" else counted(certificate))}{counted("")}"
 
 # The app with its signature in it. `key` is the public half of the key, as DER.
 public define apk_signed(apk: text, signed: text, signature: text, key: text) -> text:
     end = bytes_count(apk) - 22
-    from = low_number(apk, end + 16, 4)
-    signer = "{counted(signed)}{counted(counted("{low(259, 4)}{counted(signature)}"))}{counted(key)}"
+    from = number_low_first(apk, end + 16, 4)
+    signer = "{counted(signed)}{counted(counted("{bytes_low_first(259, 4)}{counted(signature)}"))}{counted(key)}"
     value = counted(counted(signer))
     size = 8 + 4 + bytes_count(value) + 8 + 16
-    block = "{low(size, 8)}{low(4 + bytes_count(value), 8)}{low(1896449818, 4)}{value}{low(size, 8)}APK Sig Block 42"
-    "{cut(apk, 0, from)}{block}{cut(apk, from, end + 16)}{low(from + bytes_count(block), 4)}{low(0, 2)}"
+    block = "{bytes_low_first(size, 8)}{bytes_low_first(4 + bytes_count(value), 8)}{bytes_low_first(1896449818, 4)}{value}{bytes_low_first(size, 8)}APK Sig Block 42"
+    "{cut(apk, 0, from)}{block}{cut(apk, from, end + 16)}{bytes_low_first(from + bytes_count(block), 4)}{bytes_low_first(0, 2)}"
 
-define counted(t: text) -> text: "{low(bytes_count(t), 4)}{t}"
+define counted(t: text) -> text: "{bytes_low_first(bytes_count(t), 4)}{t}"
 
 define sum_of(t: text) -> text:
     said = sha256_hex(t)
@@ -491,22 +387,10 @@ public define page_facts(title: text, held = "") -> text:
 
 # --- Tests ---
 
-define test_a_broken_zip_is_refused():
-    good = zip_of([ShipFile{path: "a.txt", body: "one one one one one one", runs: false}, ShipFile{path: "in/b.txt", body: "", runs: false}])
-    require read_zip(good, 23) is ok({"a.txt": "one one one one one one", "in/b.txt": ""}) and is_err(read_zip(good, 22))
-    require is_err(read_zip(zip_of([ShipFile{path: "../a", body: "", runs: false}]), 9))
-    # Whatever byte is wrong, what comes out is what was put in, or nothing.
-    loop i in 0 until bytes_count(good):
-        choose read_zip("{cut(good, 0, i)}{text_of([byte_at(good, i) ^ 85])}{cut(good, i + 1, bytes_count(good))}", 1000):
-            ok(files) then
-                loop path in files: require files[path] is "" or files[path] is "one one one one one one"
-            error(_why) then _ = i
-        require is_err(read_zip(cut(good, 0, i), 1000))
-
 define test_an_icon_file_is_taken_apart():
     # A .ico with two pictures, of three and five bytes.
-    first = "{text_of([16, 16, 0, 0, 1, 0, 32, 0])}{low(3, 4)}{low(38, 4)}"
-    second = "{text_of([32, 32, 0, 0, 1, 0, 32, 0])}{low(5, 4)}{low(41, 4)}"
+    first = "{text_of([16, 16, 0, 0, 1, 0, 32, 0])}{bytes_low_first(3, 4)}{bytes_low_first(38, 4)}"
+    second = "{text_of([32, 32, 0, 0, 1, 0, 32, 0])}{bytes_low_first(5, 4)}{bytes_low_first(41, 4)}"
     ico = "{text_of([0, 0, 1, 0, 2, 0])}{first}{second}abcdefgh"
     res = windows_resource(ico, "")
     require bytes_count(res) is 32 + 36 + 40 + 32 + 36

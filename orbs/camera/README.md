@@ -16,4 +16,3 @@ draw_scene(edit r, view(s, eye, day(9)), scene)
 | [`camera`](docs/camera.md) | follows, films and shakes, as in a game or a film |
 | [`film`](docs/film.md) | scenes on a timeline, as text |
 | [`photo`](docs/photo.md) | a photo mode for any game |
-| [`travel`](docs/travel.md) | things that go along a way drawn in the scene |
