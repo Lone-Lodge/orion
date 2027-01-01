@@ -131,7 +131,7 @@ for a game with steps of its own. Who has no such system asks `steps_heard`.
 **Doors and what lies loose** answer who walks:
 
 ```
-thing door:                     # opens for who comes, away from them, and shuts behind them
+thing door:                     # opens for who comes, away from them, and shuts behind them; for who has a `walk_speed` too
     solid = true
     door = true                 # `false` is a locked one
 thing crate:                    # falls, slides when one walks into it, is taken with E and thrown with F

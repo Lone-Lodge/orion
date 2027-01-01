@@ -27,10 +27,14 @@ once in every step, and a new `goal` may be set at any time.
   come to rest: only the squares around it are made again, and only those whose way it
   matters to look for another. What moves is not on the map until it lies still.
 - **More than one floor.** One can go under a gate and over it, up a stair and in below it.
+- **A common door is wide enough**: who is 0.6 m wide goes through 0.8 m, however the house is turned. A step as high as `climb` and a slope
+  as steep as `steep` are taken.
+- **Doors are opened.** What has `door = true` opens for who goes through it by itself too. They wait until there is room, and those who meet
+  in a door go one way at a time.
 - **Who cannot get there goes as near as possible**, `reaches` is false, and it goes on by
   itself when a way opens. `can_reach` is known already, so asking costs next to nothing.
 - **Nobody walks into anybody.** Those who meet both give way, and to the same side. Who has
-  come steps aside for the others, and who has been held up for long squeezes through.
+  come steps aside for the others, and who has been held up for long turns sideways. Nobody stands in anybody, in a crowded gate either.
 - **Other cores do the work.** Squares of the map and ways are begun some steps before they are
   wanted ([`aside`](../../tasks/docs/aside.md)), and taken in at a given step, never sooner.
 - **The answer is the same every time**, on one core, on all of them and on the web. `Paths`
@@ -40,6 +44,7 @@ once in every step, and a new `goal` may be set at any time.
 |---|---|
 | the map | `new_paths` `survey` |
 | ask it | `way` `can_reach` `foot_at` `height_at` `spots` |
+| doors | `door_link` |
 | those who walk | `walker` `guide` |
 
 `spots(paths, place, 60, 0.9)` answers where sixty can stand around a place, for a crowd that
@@ -60,6 +65,18 @@ lead(edit g.crowd, edit g.bodies, g.who, (p: Vec3) -> f32: height_at(paths, p, 0
 
 Set `minds: 4294967293` to walk over those who have fallen: `motion` gives their bodies bit 2.
 
+## Doors
+
+In a program with a `main` the door is its own. Say where it is and how far it is open before each `guide`, and open it for who has it as its `link`:
+
+```orion
+g.paths.links = [door_link(leaf, vec3(0, 0, 0), 0.25, 0.9, open)]
+guide(edit g.paths, g.who)
+comes = any(g.paths.walkers.items, (w: Walker) -> truth: w.link is 1 and w.link_far < 1.9)
+```
+
+The body `leaf` is then no wall on the map. A locked door is left out of `links`, and is one.
+
 ## For whom the map is made
 
 A map is for one size: `new_paths(low, high, wide, tall)`. Give a giant or a mouse one of its
@@ -77,7 +94,8 @@ ones 6.5 instead of 9.
 
 ## What it does not do
 
-- Jump, climb, swim, or open doors.
+- Jump, climb or swim.
+- Let large crowds from both sides through a narrow door: ten from each side get through 0.8 m, thirty get stuck.
 - Grow: the map has the corners it was given.
 - Get out of the way of what comes flying.
 - Prefer a road to the grass beside it.
