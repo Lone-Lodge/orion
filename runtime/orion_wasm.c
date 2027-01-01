@@ -436,6 +436,8 @@ long long wire_open(long long port) { (void)port; return -1; }
 long long wire_post(long long sock, const char *host, long long port, const char *data) { (void)sock; (void)host; (void)port; (void)data; return -1; }
 const char *wire_next(long long sock, long long most) { (void)sock; (void)most; return orion_text_empty(); }
 const char *wire_sender(void) { return orion_text_empty(); }
+// Nothing lies beside a page.
+const char *orion_dir_list(const char *dir) { (void)dir; return orion_text_empty(); }
 long long wire_port(long long sock) { (void)sock; return -1; }
 long long wire_call(const char *host, long long port) { (void)host; (void)port; return 0; }
 long long wire_called(long long call) { (void)call; return -2; }
