@@ -76,9 +76,17 @@ grep -q '^theirs\|^use theirs' Orbit.lock Orbit.toml hello.or && fail "orbit rem
 
 # Over http, as it is for everybody. Not where there is no python to serve with.
 if command -v python3 >/dev/null && [ "$(uname -s)" = Linux ]; then
-    port=$((20000 + $$ % 20000))
-    python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/packages" >/dev/null 2>&1 & server=$!
-    for _ in 1 2 3 4 5 6 7 8 9 10; do curl -s --noproxy 127.0.0.1 -o /dev/null "http://127.0.0.1:$port/" && break; sleep 0.2; done
+    # A busy machine takes a while to start it, and somebody else may have the door: then the next one is tried.
+    port=$((20000 + $$ % 20000)) is_up=""
+    for _ in $(seq 150); do
+        if [ -z "$server" ] || ! kill -0 "$server" 2>/dev/null; then
+            port=$((port + 1))
+            python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/packages" >/dev/null 2>&1 & server=$!
+        fi
+        sleep 0.2
+        kill -0 "$server" 2>/dev/null && curl -s --noproxy 127.0.0.1 -o /dev/null "http://127.0.0.1:$port/" && { is_up=yes; break; }
+    done
+    [ -n "$is_up" ] || fail "the server of the packages did not start"
     export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
     ORION_PACKAGES="http://127.0.0.1:$port" runs add water || fail "over http"
     has water || fail "water was not fetched over http"
