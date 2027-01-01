@@ -42,6 +42,6 @@ Both lie in `build/watch`. Ask for a shorter time to see a movement closer.
 
 - A film is judged 320 pixels wide, so what is smaller than eight pixels by sixteen there is not seen.
 - What comes softly, over several pictures, is no leap.
-- Where the eye goes so fast that a thing is more than fourteen of those pixels away in the next picture, it is not found again.
+- Where the eye is whipped round, nothing can be told of leaps. Those times are said, `goes too fast`.
 - To film a running game takes some milliseconds of each picture, so do not measure its speed meanwhile.
 - A file with a film takes ffmpeg.
