@@ -239,9 +239,9 @@ long long remove_file(const char *path) {
     }
     return -1;
 }
-static int fseek(FILE *f, long at, int from) {
-    size_t len = f->file->len, to = (size_t)at + (from == SEEK_END ? len : 0);
-    f->at = to > len ? len : to;
+static int fseek(FILE *f, long long at, int from) {
+    long long len = (long long)f->file->len, to = at + (from == SEEK_END ? len : 0);
+    f->at = (size_t)(to > len ? len : to);
     return 0;
 }
 static long ftell(FILE *f) { return (long)f->at; }
