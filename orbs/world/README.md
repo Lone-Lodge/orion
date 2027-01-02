@@ -18,4 +18,5 @@ update_with(edit g.at, g.speed, g.who, (at: Vec3, speed: Vec3) -> Vec3: add(at, 
 |---|---|
 | [`world`](docs/world.md) | ids, columns and systems, on all cores |
 | [`scene`](docs/scene.md) | a tree of things as text, put in a world |
+| [`data_files`](docs/data_files.md) | the swords and foes of a game, in `.data` files |
 | [`nearby`](docs/nearby.md) | who is near a place, among thousands |

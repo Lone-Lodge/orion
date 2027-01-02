@@ -35,7 +35,7 @@ type ConfigSaidKind: said_number, said_text, said_word, said_call, said_list, sa
 # call with names. In a block, `things` are the things that stand in it; each is a
 # block with its name in `word` and what it is made from in `like`. `said_over` is
 # a block that changes parts of the one value in `things`.
-type ConfigSaid: kind: ConfigSaidKind, word: text, like: text, names: list of text, items: list of ConfigSaid, things: list of ConfigSaid, file: text, line: number, col: number, from: number, upto: number
+type ConfigSaid: kind: ConfigSaidKind, word: text, like: text, resembles: text, names: list of text, items: list of ConfigSaid, things: list of ConfigSaid, file: text, line: number, col: number, from: number, upto: number
 
 # Reading goes on after a fault with nothing done, so only the first is told.
 type ConfigReader: source: text, at: number, size: number, line: number, line_at: number, file: text, why: text, json: truth
@@ -45,7 +45,7 @@ most_deep = 40
 most_things = 1000000
 
 define said(r: ConfigReader, kind: ConfigSaidKind, word: text) -> ConfigSaid:
-    ConfigSaid{kind: kind, word: word, like: "", names: [], items: [], things: [], file: r.file, line: r.line, col: r.at - r.line_at, from: r.at, upto: r.at}
+    ConfigSaid{kind: kind, word: word, like: "", resembles: "", names: [], items: [], things: [], file: r.file, line: r.line, col: r.at - r.line_at, from: r.at, upto: r.at}
 
 define place_of(file: text, line: number, col: number) -> text:
     if file is "" then "line {line}:{col}" else "{file}:{line}:{col}"
@@ -401,6 +401,17 @@ define take_thing(edit r: ConfigReader, edit entry: ConfigSaid, word: text, inde
             base = take_name(edit r)
             if base is "": fault(edit r, "the name of a template is wanted after `like`")
             entry.like = "template {base}"
+    else if word is not "change" and word is not "remove":
+        # `sword fire like plain`: all of another thing of its kind, but for what is said here.
+        after_name = r
+        skip_spaces(edit r)
+        if is_letter(look(r)):
+            if take_name(edit r) is not "like":
+                r = after_name
+                return
+            skip_spaces(edit r)
+            entry.resembles = take_name(edit r)
+            if entry.resembles is "": fault(edit r, "the name of a thing is wanted after `like`")
 
 define is_template(s: ConfigSaid) -> truth: starts_with_bytes(s.like, "template ")
 
@@ -437,7 +448,7 @@ define put_said(edit r: ConfigReader, edit out: ConfigSaid, path: list of text, 
         out.items[slot] = held
         return
     if slot < 0:
-        edit inner = ConfigSaid{..value, kind: said_block, word: "", like: "", names: [], items: [], things: []}
+        edit inner = ConfigSaid{..value, kind: said_block, word: "", like: "", resembles: "", names: [], items: [], things: []}
         put_said(edit r, edit inner, path, at + 1, value)
         out.names = append(out.names, name)
         out.items = append(out.items, inner)
@@ -654,7 +665,7 @@ define laid_on(base: ConfigSaid, top: ConfigSaid, is_file: truth) -> ConfigLayer
             else if t.like is "change" or t.like is old.like:
                 inner = laid_on(old, t, false)
                 out.why = inner.why
-                out.whole.things[slot] = inner.whole
+                out.whole.things[slot] = if t.resembles is "" then inner.whole else ConfigSaid{..inner.whole, resembles: t.resembles}
             else:
                 out.why = told(t, "`{t.word}` is made from `{old.like}`, not from `{t.like}`")
     out
@@ -693,10 +704,11 @@ define tell_lines(edit out: list of ConfigLine, source: text, s: ConfigSaid, pat
 
 # A thing with all it is made from in it. Things in it are made as well, `change` and
 # `remove` are followed, and `like` is empty.
-type ConfigMaker: templates: table of ConfigSaid, made: table of ConfigSaid, count: number, why: text
+# `furthest_out` are the things that stand furthest out, for those that are `like` one of them.
+type ConfigMaker: templates: table of ConfigSaid, furthest_out: table of ConfigSaid, made: table of ConfigSaid, count: number, why: text
 
 define make_all(files: list of ConfigSaid) -> result ConfigSaid:
-    edit m = ConfigMaker{templates: {}, made: {}, count: 0, why: ""}
+    edit m = ConfigMaker{templates: {}, furthest_out: {}, made: {}, count: 0, why: ""}
     loop file in files:
         loop t in file.things:
             if t.like is "use":
@@ -710,6 +722,7 @@ define make_all(files: list of ConfigSaid) -> result ConfigSaid:
                 if has(m.templates, t.word):
                     return error(told(t, "there is already a template `{t.word}`, at {place_of(m.templates[t.word].file, m.templates[t.word].line, m.templates[t.word].col)}"))
                 m.templates = set(m.templates, t.word, t)
+            else if t.like is not "use" and not has(m.furthest_out, t.word): m.furthest_out = set(m.furthest_out, t.word, t)
     # A first one called `*` is no file: those after it are one text together, and may all hold things.
     are_equal = length(files) > 0 and files[0].word is "*"
     loop i, file in files:
@@ -750,6 +763,10 @@ define made_thing(edit m: ConfigMaker, t: ConfigSaid, like: text, deep: number) 
     edit mine = t
     mine.like = ""
     mine.things = made_things(edit m, t.things, deep + 1)
+    if t.resembles is not "":
+        mine.resembles = ""
+        base = made_alike(edit m, t, deep)
+        return if m.why is not "" then t else over(edit m, base, mine, t.resembles)
     if like is "thing":
         loop inner in mine.things:
             if inner.like is not "" and m.why is "": m.why = told(inner, "`{t.word}` is made from nothing, so there is no `{inner.word}` to {inner.like}")
@@ -759,6 +776,28 @@ define made_thing(edit m: ConfigMaker, t: ConfigSaid, like: text, deep: number) 
         return t
     base = made_template(edit m, like, t, deep)
     if m.why is not "" then t else over(edit m, base, mine, like)
+
+# The thing that `t` is like, with all it is made from in it.
+define made_alike(edit m: ConfigMaker, t: ConfigSaid, deep: number) -> ConfigSaid:
+    name = t.resembles
+    if not has(m.furthest_out, name):
+        m.why = told(t, "there is no `{name}` for `{t.word}` to be like{known_words(map_keys(m.furthest_out))}")
+        return t
+    other = m.furthest_out[name]
+    if other.like is not t.like:
+        m.why = told(t, "`{t.word}` is a `{t.like}`, so it cannot be like `{name}`, which is a `{other.like}`")
+        return t
+    # No name has a space in it, so this is no template's.
+    kept = "like {name}"
+    if has(m.made, kept):
+        made = m.made[kept]
+        m.count += made.upto
+        return made
+    before = m.count
+    edit made = made_thing(edit m, other, other.like, deep + 1)
+    made.upto = m.count - before
+    if m.why is "": m.made = set(m.made, kept, made)
+    made
 
 define made_template(edit m: ConfigMaker, name: text, from: ConfigSaid, deep: number) -> ConfigSaid:
     if has(m.made, name):
@@ -1791,6 +1830,56 @@ define lines_of_parts(source: text, s: ConfigSaid) -> list of number:
         if byte_at(source, at) is 10: out = append(out, at + 1)
     out
 
+# Takes away what the text says of a field, so that it is as the template or the thing it is like has it.
+public define unsay_in_config(source: text, thing: text, field: text) -> result text:
+    example unsay_in_config("sword b like a:\n    harm = 2\n    reach = 1\n", "b", "harm") is ok("sword b like a:\n    reach = 1\n")
+    example unsay_in_config("sword b like a:\n    harm = 2\n", "b", "harm") is ok("sword b like a\n")
+    in_its_lines(source, thing, (some_of_it: text) -> result text: unsaid_here(some_of_it, thing, field))
+
+define unsaid_here(source: text, thing: text, field: text) -> result text:
+    whole = try read_to_change(source)
+    place = try place_in(whole, thing)
+    edit at = place.held
+    # A block that holds nothing but this goes with it, from `goes`.
+    edit goes = place.held
+    edit is_whole = true
+    loop i, name in dotted(field):
+        slot = if length(place.missing) is 0 then index_named(at, name) else -1
+        if slot < 0: return ok(source)
+        if i > 0 and length(at.names) > 1: is_whole = false
+        at = at.items[slot]
+        if i is 0 or not is_whole: goes = at
+    gone = lines_of_parts(source, goes)
+    is_all = is_whole and not place.is_file and length(place.held.things) is 0 and length(place.held.names) is 1
+    name_end = if place.is_file then -1 else line_name_end(source, place.held)
+    edit out = ""
+    edit from = 0
+    loop while from < bytes_count(source):
+        end = line_end(source, from)
+        if not has(gone, from):
+            # Nothing may follow a `:` but what stands under it.
+            out = out + (if is_all and name_end >= from and name_end < end then config_piece(source, from, name_end) + config_piece(source, name_end + 1, end) else config_piece(source, from, end))
+        from = end
+    still_reads(out)
+
+# A thing that stands furthest out, as it is written: `kind like` of `sword fire like plain` are "sword" and "plain", and `says` is what is said of it
+# and not what it has from there.
+public type ConfigEntry: kind: text, name: text, like: text, line: number, says: list of ConfigLine
+
+# All of them, for a tool that shows them beside each other. A template is none of them.
+public define entries_of_config(source: text) -> result list of ConfigEntry:
+    example entries_of_config("sword a:\n    harm = 2\nsword b like a\n") is ok([ConfigEntry{kind: "sword", name: "a", like: "", line: 1, says: [ConfigLine{where: "harm", value: "2"}]}, ConfigEntry{kind: "sword", name: "b", like: "a", line: 3, says: []}])
+    whole = try read_to_change(source)
+    out = loop t in whole.things where t.like is not "use" and not is_template(t):
+        edit says: list of ConfigLine = []
+        # What is written in one piece stays so, as `{"oil": 2}`.
+        loop i, name in t.names:
+            if t.items[i].kind is said_block: tell_lines(edit says, source, t.items[i], name)
+            else: says = append(says, ConfigLine{where: name, value: config_piece(source, t.items[i].from, t.items[i].upto)})
+        loop inner in t.things: tell_lines(edit says, source, inner, inner.word)
+        collect ConfigEntry{kind: t.like, name: t.word, like: t.resembles, line: t.line, says: says}
+    ok(out)
+
 # Puts a thing last in another: `add_to_config(source, "hall", "wall north:\n    height = 3")`.
 public define add_to_config(source: text, thing: text, lines: text) -> result text:
     example add_to_config("thing hall", "hall", "wall north") is ok("thing hall:\n    wall north\n")
@@ -1979,6 +2068,10 @@ define line_name_end(source: text, held: ConfigSaid) -> number:
     _ = take_name(edit r)
     skip_spaces(edit r)
     _ = take_name(edit r)
+    if held.resembles is not "":
+        loop _word in 0 until 2:
+            skip_spaces(edit r)
+            _ = take_name(edit r)
     r.at
 
 define read_to_change(source: text) -> result ConfigSaid:

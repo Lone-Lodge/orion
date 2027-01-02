@@ -678,8 +678,11 @@ define in_a_layer(place: Vec3, face: Face, corners: list of PackedCorner, it: Co
     most = if abs(n.y) >= max(abs(n.x), abs(n.z)) then n.y else if abs(n.x) > abs(n.z) then n.x else n.z
     # The other side of the blocks takes it, so here all three corners go to the same place and nothing is drawn.
     if most * front * air.lean < 0: return vec3(0, 0 - far_away * 100, 0)
-    if abs(n.y) >= max(abs(n.x), abs(n.z)): return place
-    if abs(n.x) > abs(n.z) then vec3(place.x + up, place.y, place.z) else vec3(place.x, place.y, place.z + up)
+    # Of two that share a block the one in front is kept, or a picture on a wall was lost in the wall. What is lowest wins, so what faces
+    # up is turned over, and an upright wall leans so that what is in front lies lower where they meet. What slopes keeps one lean.
+    if abs(n.y) >= max(abs(n.x), abs(n.z)): return if air.lean > 0 then vec3(place.x, place.y - up * 2, place.z) else place
+    aside = if abs(n.y) < abs(most) * 0.1 then up * air.lean else up
+    if abs(n.x) > abs(n.z) then vec3(place.x + aside, place.y, place.z) else vec3(place.x, place.y, place.z + aside)
 
 define as_light(c: Vec3) -> Vec3:
     vec3(pow(max(c.x, 0), 2.2), pow(max(c.y, 0), 2.2), pow(max(c.z, 0), 2.2))
@@ -1558,9 +1561,21 @@ define let_through(w: Worn, k: Skin, s: Surface, air: Air) -> f32:
 # The light of one skin when it is known what comes from `round_it` and how much of the `sun`. The lamps come last and are
 # laid on the rest, so that three numbers are kept while they are asked.
 define lit_as(k: Skin, s: Surface, seen: Vec3, air: Air, lamps: list of Lamp, lamp_shade: Picture, round_it: Vec4, sun: f32) -> Vec3:
-    lit_by_lamps(add(scale(thrown(k, air.sun, towards_eye(k, s, air), air.sunlight), sun), lit_by_sky(k, s, seen, air, round_it)), k, s, air, lamps, lamp_shade)
+    own = sent_all_round(k, air)
+    lit_by_lamps(add(scale(thrown(own, air.sun, towards_eye(own, s, air), air.sunlight), sun), lit_by_sky(own, s, seen, air, round_it)), own, s, air, lamps, lamp_shade)
 
-# A block sends the same light everywhere, so it does not shine towards the eye.
+# In blocks a metal is as what has no shine: a block sends the same light everywhere, and what a polished thing throws one way alone
+# would be many times what comes to it if it went all ways.
+define sent_all_round(k: Skin, air: Air) -> Skin: if air.mist < 0 then Skin{..k, metal: 0, rough: 1} else k
+
+define test_a_polished_metal_in_blocks_sends_no_more_than_it_gets():
+    up = vec3(0, 1, 0)
+    k = Skin{colour: vec3(0.9, 0.9, 0.9), facing: up, rough: 0.1, metal: 1, glow: 0}
+    own = sent_all_round(k, Air{..air_of(morning()), mist: -1})
+    require thrown(own, up, up, vec3(1, 1, 1)).x < 1.05 and thrown(own, up, up, vec3(1, 1, 1)).x > 0.85
+    require sent_all_round(k, Air{..air_of(morning()), mist: 1}).metal is 1
+
+# So it does not shine towards the eye.
 define towards_eye(k: Skin, s: Surface, air: Air) -> Vec3:
     if air.mist < 0 then k.facing else norm(sub(air.eye, s.place))
 
@@ -2957,10 +2972,13 @@ define point_at(points: Picture, part: number, g: Vec3, side: number) -> Vec4:
     layer = round_again(g.y, points_layers)
     pixel_at(points, layer % 8 * points_across * 3 + round_again(g.x, points_across) * 3 + side % 3, (part * 2 + layer // 8) * points_across * 2 + round_again(g.z, points_across) * 2 + side // 3)
 
-# Which way ray `i` goes in one of the turns. Those of one turn are spread evenly over a ball, and those of all turns too.
-define ray_way(i: number, its: number) -> Vec3:
-    up = 1 - 2 * (i + (its + 0.5) / turns) / point_rays
-    turned = i * 2.399963 + its * 3.883222
+# Which way ray `i` of point `g` goes in one of the turns. Those of one turn are spread evenly over a ball, and those of all turns too.
+# Eight points that lie together send theirs between those of the others: a small window that one of them misses another sees, and
+# since a place is lit by all eight the light from it is not blotches.
+define ray_way(i: number, its: number, g: Vec3) -> Vec3:
+    own = round_again(g.x, 2) + round_again(g.y, 2) * 2 + round_again(g.z, 2) * 4
+    up = 1 - 2 * (i + (its + (own + 0.5) / 8) / turns) / point_rays
+    turned = i * 2.399963 + its * 3.883222 + own * 0.97081
     wide = sqrt(max(1 - up * up, 0))
     vec3(cos(turned) * wide, up, sin(turned) * wide)
 
@@ -2998,8 +3016,9 @@ define send_rays(f: Flat, air: Air, blocks: Picture, mine: Spread, its: PointTur
     x = to_whole(floor(f.on.x * points_across * 6))
     y = to_whole(floor(f.on.y * points_across * 8))
     if pixel_at(wanted, x // 6, y // 8).x < 0.5: return vec4(0, 0, 0, 0)
-    from = scale(add(point_place(x // 6, y // 8, mine), vec3(0.5, 0.5, 0.5)), mine.step)
-    way = ray_way(x % 6 + y % 8 * 6, its.its as number)
+    g = point_place(x // 6, y // 8, mine)
+    from = scale(add(g, vec3(0.5, 0.5, 0.5)), mine.step)
+    way = ray_way(x % 6 + y % 8 * 6, its.its as number, g)
     # The large points ask the small blocks too, where there are any, and see as finely there.
     c = follow(from, vec3(0, 0, 0), way, 160, blocks, 0)
     rest = scale(if way.y > 0 then mix(air.horizon, air.above, 0.55) else air.below, max(c.left, 0))
@@ -3028,17 +3047,18 @@ define lit_about(c: Met, from: Vec3, blocks: Picture) -> Vec3:
 
 # From them what comes from each of the six sides, and 1, or 0 in all for a point inside of something: one that comes out in
 # more than a fourth of all ways. The fourth number is -1 for a point that sent none.
-define sum_rays(f: Flat, sent: Picture, its: PointTurn, wanted: Picture) -> Vec4:
+define sum_rays(f: Flat, sent: Picture, its: PointTurn, wanted: Picture, mine: Spread) -> Vec4:
     x = to_whole(floor(f.on.x * points_across * 3))
     y = to_whole(floor(f.on.y * points_across * 2))
     if pixel_at(wanted, x // 3, y // 2).x < 0.5: return vec4(0, 0, 0, -1)
     facing = side_way(x % 3 + y % 2 * 3)
+    g = point_place(x // 3, y // 2, mine)
     edit sum = vec3(0, 0, 0)
     edit weight: f32 = 0
     edit told = 0
     loop i in 0 until point_rays:
         c = pixel_at(sent, x // 3 * 6 + i % 6, y // 2 * 8 + i // 6)
-        much = max(dot(ray_way(i, its.its as number), facing), 0)
+        much = max(dot(ray_way(i, its.its as number, g), facing), 0)
         if c.w > 0.5: told += 1
         sum = add(sum, scale(vec3(c.x, c.y, c.z), much))
         weight += much
@@ -3117,15 +3137,20 @@ define nearest_on(at: Vec3, way: Vec3, blocks: Picture, part: number) -> f32:
     over = vec3(abs(way.z), abs(way.x), abs(way.y))
     # How many of them are at most so far away.
     edit within = vec4(0, 0, 0, 0)
+    edit along = 0
     loop k in 0 until 4:
         aside = add(scale(beside, k % 2 - 0.5), scale(over, k // 2 - 0.5))
         far = nearest_in_row(add(at, aside), way, blocks, part)
+        if far > 4.5: along += 1
         within = add4(within, vec4(if far < 0.5 then 1 else 0, if far < 1.5 then 1 else 0, if far < 2.5 then 1 else 0, if far < 3.5 then 1 else 0))
-    if within.x > 3.5 then 0 else if within.y > 2.5 then 1 else if within.z > 2.5 then 2 else if within.w > 2.5 then 3 else 4
+    # In the corner of a room two of them lie in the other wall and tell nothing of this one, so there the two that are left are enough.
+    most = if along is 2 then 1.5 else 2.5
+    if within.x > 3.5 then 0 else if within.y > most then 1 else if within.z > most then 2 else if within.w > most then 3 else 4
 
-# The same in one row of blocks. What only lies along that way is not in it. A thin roof has both its faces in one block, and
+# The same in one row of blocks, where 5 is as 4 in one that begins along the face of something. What only lies along that way is not in it. A thin roof has both its faces in one block, and
 # of those the one that faces the point is what stands in the way.
 define nearest_in_row(at: Vec3, way: Vec3, blocks: Picture, part: number) -> f32:
+    edit along = false
     loop i in 0 until 3:
         p = add(at, scale(way, i + 0.5))
         y = floor(p.y)
@@ -3138,8 +3163,9 @@ define nearest_in_row(at: Vec3, way: Vec3, blocks: Picture, part: number) -> f32
                 leans = dot(way_of(there.w), way)
                 if leans < -0.4: return 1 + i
                 if leans > 0.4: comes_out = true
+                if i is 0 and abs(leans) <= 0.4: along = true
         if comes_out: return 0
-    4
+    if along then 5 else 4
 
 # What a turn saw, and how light that is beside the whole.
 define note_turn(f: Flat, now: Picture, all: Picture, kept: Picture, mine: Spread, its: PointTurn) -> Vec4:
@@ -3259,7 +3285,16 @@ define ease_points(f: Flat, known: Picture, shown: Picture, spreads: list of Spr
     g = point_place(x // 3 % points_across, y // 2 % points_across, lay)
     is_new = before.w < 7.5 or was[layer].step is not lay.step or not is_among(g, was[layer])
     turns_seen = floor(now.w * 0.125)
-    edit c = vec3(now.x, now.y, now.z)
+    # Each point sends its rays other ways than those beside it, so together they know more than any of them. Only where nothing stands
+    # between. This is not kept with what the point itself knows, or light that goes out would stay in the points round about.
+    side = x % 3 + y % 2 * 3
+    edit all = vec4(now.x, now.y, now.z, 1)
+    loop k in 0 until 6:
+        free = point_at(known, part, g, k).w
+        if free - floor(free * 0.125) * 8 > 2.9:
+            there = known_at(known, spreads, part, add(g, side_way(k)), side, lay.step)
+            if there.w > 7.5 and abs(there.w - floor(there.w * 0.125) * 8 - now.w + floor(now.w * 0.125) * 8) < 0.6: all = add4(all, vec4(there.x, there.y, there.z, 1))
+    edit c = scale(vec3(all.x, all.y, all.z), 1 / all.w)
     edit from = vec3(before.x, before.y, before.z)
     # What a few rays say is chance. So a new one shows what the large points have there until it has had all its turns, and
     # glides over to its own light then.
@@ -8105,7 +8140,7 @@ define next_points(edit w: Round, air: Air):
     x = layer % 8 * points_across * 3
     y = (part * 2 + layer // 8) * points_across * 2
     draw_whole(w.send_rays, w.sent, [one(air), w.blocks, mine, which, w.wanted])
-    draw_whole(w.sum_rays, w.six, [w.sent, which, w.wanted])
+    draw_whole(w.sum_rays, w.six, [w.sent, which, w.wanted, mine])
     draw_whole(w.join_turns, w.six_all, [w.six, w.point_turns, w.points, w.blocks, mine, data(was), data(w.spreads), which])
     draw_whole(w.note_turn, w.six_noted, [w.six, w.six_all, w.point_turns, mine, which])
     copy_part(w.six_noted, 0, 0, points_across * 3, points_across * 2, w.point_turns, x, y + its * points_across * 8)

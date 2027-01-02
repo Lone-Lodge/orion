@@ -233,7 +233,7 @@ draw_ui(edit g.ui, s)
 |---|---|
 | to choose in | `button` `card` (a button with anything in it) `prompt` `toggle` `tick_box` `radio` `choice` `dropdown` `pick_several` `tabs` `slot` `word_link` |
 | to set | `slider` `slider_between` `amount` `stepper` `date_field` `colour_field` |
-| to write in | `field` `long_field` `code_field`, made more of with `hinted` `secret_field` `locked_field` `field_fault` `on_enter` |
+| to write in | `field` `long_field` `code_field`, made more of with `hinted` `secret_field` `locked_field` `field_fault` `on_enter` `on_escape` |
 | that open | `menu_button` `opens_menu` `menu_bar` `foldout` `popup` `toast` |
 | to look at | `title` `words` `flowing` `code_page` `copyable` `spelled` `icon` `bar` `ring` `spinner` `image` `patch` `trace` `divider` |
 | to place | `menu` `panel` `column` `row` `grid` `tiles` `side_by_side` `split_view` `sideways` `padded` `in_shape` `screen` `pinned` `over` `gap` `space` `pane` `popup` `round_menu` `layers` `stands` `long_list` `branch` `region` |

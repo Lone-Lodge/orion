@@ -8,7 +8,7 @@ set -eu
 cd "$(dirname "$0")/.."
 now="$(sed -n 's/^version = "\(.*\)"$/\1/p' Orbit.toml | head -1)"
 since="${1:-$(git log -1 --format=%H -S"version = \"$now\"" -- Orbit.toml)}"
-offers() { tr -d '\r' | sed -nE 's/^public ((define|type|const|external|event|component|singleton) .*)$/\1/p' | sed -E 's/[ ]*#.*$//; s/\):.*$/)/; s/( ->[^:]*):.*$/\1/' | sort -u; }
+offers() { tr -d '\r' | sed -nE 's/^public ((define|type|const|external|event|component|singleton|data) .*)$/\1/p' | sed -E 's/[ ]*#.*$//; s/\):.*$/)/; s/( ->[^:]*):.*$/\1/' | sort -u; }
 
 for dir in orbs/*/ kits/*/ packs/*/; do
     dir="${dir%/}"; toml="$dir/Orb.toml"

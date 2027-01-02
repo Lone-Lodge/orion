@@ -96,6 +96,10 @@ settle_ms = 60
 
 # A version waits so long for the other: for its state, and for its first picture.
 leave_ms = 4000
+# It may have much to lay aside, or a picture that takes long to draw. Without its state the new one would begin again with the editor shut.
+state_comes_ms = 30000
+# So long the last picture stands for a new version that has taken over and has none yet: a card may have much to build.
+picture_comes_ms = 60000
 
 # More than this is not carried over of what there is to go back to: every change of the code waits for it.
 most_left = 16000000
@@ -151,18 +155,29 @@ public define takes_over() -> truth:
     said = split(if live_on() is 1 then live_follow() else "", "|")
     length(said) is 2 and is_number(said[1]) and to_whole(said[1] as number) > 1
 
+# Whether this version has not taken over yet from the one before it, which goes on meanwhile. It does at the next `meet`.
+public define waits_to_take_over given game, parts (live: Bridge<game, parts>) -> truth:
+    # no example: says its types where it is made - proven by test_a_scene_is_opened_beside
+    live.is_next
+
 define opened(port: number) -> text:
     if live_open(port) >= 0: return ""
-    door = "port {port} is taken, so nobody can ask this program anything; is it already running?"
+    door = taken_port(port)
     log_warn(door)
     door
+
+define taken_port(port: number) -> text: "port {port} is taken, so nobody can ask this program anything; is it already running?"
 
 # The version before this one may have been too busy beginning to hear that it was to leave, and still has the port. It is
 # not asked for later than that: another program may be the one that has it.
 define knock_again given game, parts (edit live: Bridge<game, parts>):
     now_ms = to_whole(monotonic_ms())
     if live.shut_since is 0: live.shut_since = now_ms
-    if now_ms - live.shut_since > shut_ms or now_ms - live.knocked < retry_ms: return
+    if live.shut_since < 0 or now_ms - live.knocked < retry_ms: return
+    if now_ms - live.shut_since > shut_ms:
+        live.shut_since = -1
+        log_warn(live.door)
+        return
     live.knocked = now_ms
     if live_open(live.port) >= 0: live.door = ""
 
@@ -1903,8 +1918,9 @@ define take_over given game, parts (edit live: Bridge<game, parts>, edit g: game
     live.is_next = false
     path = "{live.follow}/state.{live.version}"
     _ = write_file("{live.follow}/want", "{live.version}")
-    wait_for(path)
-    if is_written(path):
+    wait_for(path, state_comes_ms)
+    if not is_written(path): log_warn("the version before this one never said where it was, so the game begins again")
+    else:
         choose read_once_there(path) as result BridgeState:
             ok(state) then
                 live.at_step = state.left_step
@@ -1927,7 +1943,8 @@ define take_over given game, parts (edit live: Bridge<game, parts>, edit g: game
                 stand_if_other(edit live, edit g, state, stand)
             error(why) then log_warn("the version before this one left nothing to go on from, so the game begins again: {why}")
     _ = write_file("{live.follow}/took.{live.version}", "")
-    if live.port > 0: live.door = opened(live.port)
+    # The one before it may still have the port for a moment, and it is knocked at again.
+    if live.port > 0 and live_open(live.port) < 0: live.door = taken_port(live.port)
 
 define go_on_from given game, parts (edit live: Bridge<game, parts>, edit g: game, state: BridgeState):
     choose state.whole as result BridgeLeft<game>:
@@ -1975,10 +1992,17 @@ define leave_if_asked given game, parts (edit live: Bridge<game, parts>, g: game
     stood = if is_stood then saved_bytes(stand(g, live.scene)) else ""
     texts_go_over(edit live, said)
     _ = live_shut()
-    _ = live_hand(path, pack(BridgeState{left_step: live.at_step, stands_still: live.is_paused, whole: pack(BridgeLeft{now: g, moments: moments}), saved: saved_bytes(g), agreed: write_config(live.agreed), makers: join((loop key, by in makers_of(live): collect "{key}\t{by}"), "\n"), scene: scene, stood: stood, turns: pack(BridgeTurns{undos: live.undos, redos: live.redos}), tools: live.tools}))
+    _ = live_hand(path, pack(BridgeState{left_step: live.at_step, stands_still: live.is_paused, whole: pack(BridgeLeft{now: g, moments: moments}), saved: saved_bytes(g), agreed: write_config(live.agreed), makers: join((loop key, by in makers_of(live): collect "{key}\t{by}"), "\n"), scene: scene, stood: stood, turns: pack(BridgeTurns{undos: live.undos, redos: live.redos}), tools: if live.tools_left is not "" then live.tools_left else live.tools}))
     # With a window, the last picture stands until the new one has its first.
-    seen = if is_written("{live.follow}/place") then "up" else "took"
-    wait_for("{live.follow}/{seen}.{said}")
+    if not is_written("{live.follow}/place"): wait_for("{live.follow}/took.{said}", leave_ms)
+    else:
+        # It got itself ready before it asked, so this is soon. Should it stop instead, `orbit run` takes its wish away and this one goes on.
+        until = monotonic_ms() + picture_comes_ms
+        loop while not is_written("{live.follow}/up.{said}") and monotonic_ms() < until and live_wait() is not 0:
+            if not is_written("{live.follow}/want"):
+                _ = remove_file(path)
+                if live.port > 0: live.door = opened(live.port)
+                return
     _ = live_leave()
 
 # At most `room` of them, as far apart as they have to be, and the last one always.
@@ -1996,8 +2020,8 @@ define test_what_is_carried_over_is_spread_out():
     require length(spread_out(xs, 0)) is 0
 
 # A page cannot stand still, and there each has what it needs before it begins.
-define wait_for(path: text):
-    until = monotonic_ms() + leave_ms
+define wait_for(path: text, most_ms: number):
+    until = monotonic_ms() + most_ms
     loop:
         if is_written(path) or monotonic_ms() > until or live_wait() is 0: break
 
@@ -2726,7 +2750,7 @@ define test_a_change_in_a_file_is_undone():
 define test_a_scene_is_opened_beside():
     folder = "build/bridge_beside"
     edit live: Bridge<BridgeTestGame, BridgeTestHas> = Bridge{..open_beside("no such file"), follow: folder, version: 2}
-    require not live.is_next and not is_to_leave(live)
+    require not waits_to_take_over(live) and not is_to_leave(live)
     _ = mkdir_all(folder)
     loop version, leaves in {"2": false, "3": true}:
         require write_file("{folder}/want", version) is 1

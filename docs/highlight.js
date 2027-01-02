@@ -23,7 +23,7 @@
   const CONSTS = new Set(['true', 'false', 'none']);
   // Words the language retired: painted as an error, like the editor does.
   const RETIRED = new Set([
-    'data', 'enum', 'for', 'comptime', 'take', 'dyn', 'region', 'query',
+    'enum', 'for', 'comptime', 'take', 'dyn', 'region', 'query',
     'fn', 'mut', 'pub', 'extern', 'match', 'yield', 'const', 'int', 'float', 'bool'
   ]);
 
