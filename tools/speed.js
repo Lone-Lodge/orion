@@ -214,7 +214,7 @@ async function openPage(file, first, counts) {
   // A text that the program answers with, or nothing from one that has no such function.
   page.text = (name) => {
     if (!exports[name]) return '';
-    const all = new Uint8Array(exports.memory.buffer), from = exports[name]();
+    const all = new Uint8Array(exports.memory.buffer), from = exports[name]() >>> 0;
     return new TextDecoder().decode(all.slice(from, all.indexOf(0, from)));
   };
   // Instructions the program has carried out so far.

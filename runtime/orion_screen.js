@@ -1915,7 +1915,7 @@ const orionSends = {
   // Which dial is meant, for the call after it.
   named({ layer = '', name }) {
     const text = new TextEncoder().encode(`${layer}\t${name}`).slice(0, 255), at = this.exports.orion_page_dial();
-    new Uint8Array(this.exports.memory.buffer).set([...text, 0], at);
+    new Uint8Array(this.exports.memory.buffer).set([...text, 0], at >>> 0);
   },
   // Somebody has compared something in the program itself.
   async compared() {
@@ -1926,7 +1926,7 @@ const orionSends = {
   },
   // A text that the program's own C gives.
   said(name) {
-    const from = this.exports[name](), all = new Uint8Array(this.exports.memory.buffer);
+    const from = this.exports[name]() >>> 0, all = new Uint8Array(this.exports.memory.buffer);
     return new TextDecoder().decode(all.slice(from, all.indexOf(0, from)));
   },
   // A picture is made, and is fetched from the card: the canvas forgets its own at once.
@@ -2284,7 +2284,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     }
   }
 
-  const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
+  const bytes = (at, n) => new Uint8Array(host.memory.buffer, at >>> 0, n);
   const text = (at, n) => new TextDecoder().decode(bytes(at, n));
   const answer = (said, at, room) => {
     const whole = new TextEncoder().encode(said).subarray(0, room);
@@ -2380,7 +2380,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     window_field: page.field,
     window_writes: (yes) => page.writes(yes),
     pads_fresh: () => (page.padTalk.fresh() ? 1 : 0),
-    pads_read: (at) => page.padTalk.read(new Float64Array(host.memory.buffer, at, 80)),
+    pads_read: (at) => page.padTalk.read(new Float64Array(host.memory.buffer, at >>> 0, 80)),
     pads_by: () => page.padTalk.by(),
     pads_ask: () => page.padTalk.ask(),
     pads_ms: () => performance.now(),
@@ -2527,7 +2527,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
     pictured = () => {
       if (hasBeside && !pictureCame) {
         pictureCame = true;
-        const all = new Uint8Array(exports.memory.buffer), from = exports.orion_beside_paths();
+        const all = new Uint8Array(exports.memory.buffer), from = exports.orion_beside_paths() >>> 0;
         host.beside.all(new TextDecoder().decode(all.subarray(from, all.indexOf(0, from))).split('\n'));
       }
       hasPicture = true;
@@ -2614,7 +2614,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       if (live) live.begun(program);
       meterAsks = (name) => {
         if (!exports[name]) return '';
-        const all = new Uint8Array(exports.memory.buffer), from = exports[name]();
+        const all = new Uint8Array(exports.memory.buffer), from = exports[name]() >>> 0;
         return new TextDecoder().decode(all.subarray(from, all.indexOf(0, from)));
       };
       if (canvas.dataset.meter !== undefined) orionMeter.show(card, parseFloat(canvas.dataset.meter) || 10, meterAsks);
