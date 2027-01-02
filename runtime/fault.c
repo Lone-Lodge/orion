@@ -198,17 +198,14 @@ const char *flt_asked(void) {
 }
 
 /* Which program this is, as `orbit package` named it, or "". */
-#if defined(__APPLE__)
-extern const char orion_build[];
-#elif !defined(__wasm__)
-extern const char orion_build[] __attribute__((weak));
+#if !defined(__wasm__)
+const char *orion_build_name(void);
 #endif
 const char *flt_build(void) {
 #if defined(__wasm__)
     return orion_text_alloc(0);
 #else
-    const char *said = orion_build;
-    if (!said) return orion_text_alloc(0);
+    const char *said = orion_build_name();
     char *out = orion_text_alloc((i64)strlen(said));
     memcpy(out, said, strlen(said));
     return out;

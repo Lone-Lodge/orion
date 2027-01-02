@@ -12,6 +12,8 @@ __attribute__((weak)) const char orion_build[13] = "";
 #else
 extern const char orion_build[] __attribute__((weak));
 #endif
+/* Asked for here alone: Windows lets a name that may be missing be looked for in one file only. */
+const char *orion_build_name(void) { return orion_build ? orion_build : ""; }
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
