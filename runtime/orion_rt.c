@@ -2909,6 +2909,7 @@ __attribute__((weak)) long long live_shut(void) { return 0; }
 __attribute__((weak)) long long live_hand(const char *path, const char *bytes) { (void)path; (void)bytes; return 0; }
 __attribute__((weak)) long long live_wait(void) { return 0; }
 __attribute__((weak)) long long live_leave(void) { return 0; }
+__attribute__((weak)) long long live_tell_waits(void (*hands)(long long leaves)) { (void)hands; return 0; }
 __attribute__((weak)) long long live_next(void) { return -1; }
 __attribute__((weak)) const char *live_question(long long who) { (void)who; return orion_text_from_c(""); }
 __attribute__((weak)) long long live_answer(long long who, const char *said) { (void)who; (void)said; return -1; }

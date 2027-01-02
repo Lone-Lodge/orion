@@ -70,6 +70,36 @@ sed -i.old 's/three/fours/' "$work/bare/fresh/help.or"
 does bare/fresh "fours" run
 rm -rf "$work/bare/fresh"
 
+# ----- What an editor has open and not saved is what is looked through, files that go into the program too -----
+mkdir -p "$work/bare/open/at"
+printf 'wide = 1\n' > "$work/bare/open/lamp.config"
+printf 'type Lamp: wide: number\nlamp = embed "lamp.config" as Lamp\ndefine main(): print_line("{lamp.wide}")\n' > "$work/bare/open/a.or"
+does bare/open "nothing wrong" check a.or --open=at
+printf 'high = 1\n' > "$work/bare/open/at/0"
+printf '0 lamp.config\n' > "$work/bare/open/at/list"
+refused bare/open "has no \`high\`" check a.or --open=at
+printf 'type Lamp: high: number\nlamp = embed "lamp.config" as Lamp\ndefine main(): print_line("{lamp.high}")\n' > "$work/bare/open/at/1"
+printf '0 lamp.config\n1 a.or\n' > "$work/bare/open/at/list"
+does bare/open "nothing wrong" check a.or --open=at
+rm -rf "$work/bare/open"
+
+# ----- A compiler that was stopped while it began is not waited for -----
+mkdir -p "$work/bare/gone/build/gone_cli_check/1"
+printf 'name = "gone"\n' > "$work/bare/gone/Orbit.toml"
+printf 'define main() -> number: 0\n' > "$work/bare/gone/gone.or"
+does bare/gone "nothing wrong" check gone.or
+made_by="$(tail -n 1 "$work/bare/gone/build/gone_cli_check/now" 2>/dev/null)"
+stays="$(head -n 1 "$work/bare/gone/build/gone_cli_check/now" 2>/dev/null)"
+if [ -n "$stays" ]; then
+    echo over > "$work/bare/gone/$stays/alive"
+    mkdir -p "$work/bare/gone/build/gone_cli_check/99"
+    printf 'build/gone_cli_check/99\n%s' "$made_by" > "$work/bare/gone/build/gone_cli_check/now"
+    began=$(date +%s)
+    does bare/gone "nothing wrong" check gone.or
+    [ $(($(date +%s) - began)) -lt 60 ] || { echo "  FAIL check: waits for a compiler that is gone"; bad=1; }
+fi
+rm -rf "$work/bare/gone"
+
 # ----- Two who changed the same scene -----
 if command -v git > /dev/null; then
     does bare "created" new both windowless

@@ -8,9 +8,28 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself while it runs
 - **Press a thing in the picture** and the code stands at the line that makes it: what the game does with its parts first, otherwise its
   place in the scene. All the places stand above the code, to go to with a press. A part of a `.ui` file has its line too.
 - **What is wrong** stands at the end of the line it is on, a moment after the last key and before anything is saved. Faults in other files
-  stand below.
-- **Ctrl S** saves, and the game goes on with what is new. What is written and not saved, where one stands and the steps back go along.
-- **The name of the file** opens the list of files. The game's own come first; those of the orbs are found by their name and can only be read.
+  stand below. When it is certain how one is mended there is a button for it, and **Ctrl .** does the same.
+- **Ctrl S** lays the code out as `orbit fmt` does and saves it, and the game goes on with what is new. What is written and not saved, where one stands and the steps back go along.
+- **New code for** a thing makes a small file that works at once, the `use` for it, and the line on the thing in the scene. What is loose is thrown up
+  now and then, anything else sways. Change it from there.
+- **Stand on a line** and the things in the picture that it is about are marked: a component and its systems all that have it, a line in the scene its thing.
+- **The files of the game** stand to the left, and those that are open as tabs above the code. `+` makes a file; the right button on one
+  renames or deletes it, and the `use` lines follow. The magnifying glass finds a file by its name, those of the orbs too: they can only be read.
+- **Hold Ctrl and pull a number** to the side, and it changes as you pull. In the scene that is open it is seen in the game all the while; in a
+  program it is made anew when you let go. Ctrl Z takes the whole pull back.
+- **What is other** than when the game was started has a stroke beside its lines, and its file a lighter sign in the tree. Stand there and it is told
+  how the lines were; **Take these lines back** writes them so again.
+- **Ctrl F** while you write looks for words in all the files of the game, and for files by their names. **In all files** writes something else
+  instead, the same large and small letters only.
+- **While you write** the names that may be meant stand under the caret with what is said of them: the game's own, those of the orbs the file
+  uses, and words in the file. In a scene they are what a thing can have. The arrows choose and Enter takes what is chosen, Tab takes the first at once, Esc puts them away.
+- **Ctrl D** marks the word one stands in, and then the next place where the same is written: one writes in all of them at once. Ctrl Shift D takes them
+  all, and Esc leaves the others.
+- **Stand on a name** and it is told below: its line, the remark above it and where it is made. **Ctrl G** or Ctrl and a press goes there,
+  **Ctrl -** goes back, and **Ctrl U** lists where it is used in the game.
+- **Ctrl R** gives the name one stands on another, wherever it is meant: in the code, in the scenes and on the screen. A name within a function
+  stays there. The compiler is asked first, and no file is touched when something would be wrong; words in texts are left, and it says where.
+- **Take it back** undoes the last new, renamed or deleted file, the last words written anew in all files, or the last new name, with all the lines that went with it. It is refused when they have been written in since.
 - When somebody else, as an AI, writes in a file that is open, it is shown as it became. When one has written in it oneself, both are kept until one presses **Take theirs** or saves.
 
 Tab and Shift Tab move lines in and out, and Ctrl / makes remarks of them. The field itself is `code_field` in [`ui`](../../ui/docs/ui.md).

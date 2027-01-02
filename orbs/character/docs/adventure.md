@@ -143,7 +143,7 @@ A thing with `form` or `model` that is larger than half a metre and says nothing
 `solid = false` says that it is meant.
 
 **A model is as firm as it looks**: `solid = true` beside `model = "rock"` stops who walks at every side of it, and lets them in under the branches of a tree.
-One that is `loose` falls and rolls as the box round it.
+One that is `loose` falls and rolls as the box round it. `send(edit world, Push{to: me, way: vec3(0, 5, 0)})` makes it hop.
 
 Both are heard, by `underfoot` or else as wood. A thing with `form = ball(0.2)` rolls. A door is as wide as its form and hangs by the edge at the low end of it:
 see [`hinges`](../../building/docs/hinges.md). What is `solid` may be moved, come and go while somebody stands there.
