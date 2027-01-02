@@ -16,7 +16,7 @@ use helpers
 type Place: x: number, y: number
 type House: jobs: table of list of function(number) -> number
 
-const FIRST = 3
+FIRST = 3
 
 edit drawn: number = 2
 

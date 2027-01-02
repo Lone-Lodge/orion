@@ -48,7 +48,7 @@ page() {
     # shellcheck disable=SC2046
     is_new compiler.wasm "$ROOT/runtime" "$ROOT/docs/learn/page_compiler.c" "$ROOT/tools/orion_driver.or" $(cd "$ROOT" && dist/orion.exe tools/orion_driver.or orbs orbs | tr -d '\r' | sed -n 's#^ORB \(.*\)#orbs/\1#p') || compiler
     # shellcheck disable=SC2086
-    (cd "$ROOT" && dist/orbit.exe run tools/learn.or main "$OUT/learn.json" $orbs > "$OUT/learn.log" 2>&1) || { cat "$OUT/learn.log"; exit 1; }
+    (cd "$ROOT" && dist/orbit.exe run tools/learn.or "$OUT/learn.json" $orbs > "$OUT/learn.log" 2>&1) || { cat "$OUT/learn.log"; exit 1; }
     node "$ROOT/tools/learn_make.mjs"
 }
 

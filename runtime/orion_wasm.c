@@ -55,12 +55,26 @@ __attribute__((export_name("main"))) int web_main(void) {
 #define C_NAME(name) __asm__("c_" #name)
 void *malloc(size_t n) C_NAME(malloc);
 void *memcpy(void *to, const void *from, size_t n) C_NAME(memcpy);
+void *memmove(void *to, const void *from, size_t n) C_NAME(memmove);
 int memcmp(const void *a, const void *b, size_t n) C_NAME(memcmp);
 size_t strlen(const char *s) C_NAME(strlen);
 
 /* ---- text ---- */
 void *memcpy(void *to, const void *from, size_t n) { return __builtin_memcpy(to, from, n); }
+void *memmove(void *to, const void *from, size_t n) { return __builtin_memmove(to, from, n); }
 void *memset(void *to, int byte, size_t n) { return __builtin_memset(to, byte, n); }
+static size_t span_of(const char *s, const char *set, int inside) {
+    size_t n = 0;
+    for (; s[n]; n++) {
+        const char *c = set;
+        while (*c && *c != s[n]) c++;
+        if ((*c != 0) != inside) break;
+    }
+    return n;
+}
+size_t strspn(const char *s, const char *set) { return span_of(s, set, 1); }
+size_t strcspn(const char *s, const char *set) { return span_of(s, set, 0); }
+char *strpbrk(const char *s, const char *set) { s += strcspn(s, set); return *s ? (char *)s : 0; }
 int memcmp(const void *a, const void *b, size_t n) {
     const unsigned char *x = a, *y = b;
     /* Sixteen at a time as long as they are the same: a page may read from any place. */

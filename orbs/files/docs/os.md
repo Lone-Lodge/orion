@@ -12,7 +12,8 @@ Three sources feed it:
 
 ```orion
 arg(1)                              # a command-line argument
-read_file("x.or")   write_file(p, c)
+read_file("x.or")      `ok` with the text, or `error` with why; read_file("x.or") or "" when it does not matter
+   write_file(p, c)
 run_command("clang", ["a.c", "-o", "a.exe"])
 capture_stdout("git", ["rev-parse", "HEAD"])
 id = start_command("server", [])    # background; command_result(id) later

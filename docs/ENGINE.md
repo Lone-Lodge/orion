@@ -185,7 +185,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `mouse = locked` | the mouse turns the view; without it, it is `free` to point with |
 | `modes = [...]` | what one does for a while, each with actions and a mouse of its own |
 | `kept_as = "Coins"` | the game and the player's settings are kept by that name when one leaves it, and go on the next time. Leave it when the game gets a new title |
-| `menu_words = swedish()` `menu_look = night()` | the words and the look of the menu. Escape opens it, Start on a pad, and for whoever plays with fingers a small button |
+| `menu_words = swedish()` `menu_look = night()` | the words and the look of the menu. Escape opens it, Start on a pad, and for whoever plays with fingers a small button. The game stands still behind it, with its wind, water and sounds, and only the music goes on. With `multiplayer` it goes on for the others, and a game with a net of its own says `share_world(true)` |
 | `steps_a_second = 60` | how often the systems run |
 | `materials()` | what the things of the scene can be made of |
 | `before_start()` | done once, before there is a window. It takes the place of a kit's own: with `use town` say `build_with(..)` in it too |

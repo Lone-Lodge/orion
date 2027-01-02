@@ -8,7 +8,7 @@
 #   new_layers  takes_pixels  row_bytes  level_count  fill_layer
 #   read_data  read_pixels  times_written  forget  kept_now
 #   upscalers  Seen  upscaled_picture  upscale  use_frame_gen  tell_motion  scene_is_drawn  use_reflex  show_in_step  set_filtering  card_memory  makers  usual_upscaler
-#   Noted  note_from  all_noted  is_shader  lay
+#   Noted  note_from  taken_pixels  all_noted  is_shader  can_lay  lay
 #
 #   define place(corner: number, item: number, dots: list of Dot) -> Spot: ...
 #   define paint(s: Spot) -> Vec4: ...
@@ -659,6 +659,8 @@ public define data given item (items: list of item) -> Given:
 # The same for one record.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define one given item (value: item) -> Given:
+    # For work that is noted: it is done in a later picture, so the record has to stay until then.
+    if is_aside(): return keep_data([value])
     data([value])
 
 # A list that stays on the card as long as the program has it: what is large and seldom changed, and
@@ -903,7 +905,13 @@ define format_number(format: text) -> number:
 # Whether this card reads pixels that lie so.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define takes_pixels(format: text) -> truth:
+    # Another core has no card to ask, so what the program told it when the work began holds there.
+    if is_aside(): return has(slot_get("gpu:takes", format_names), format)
     gpu_takes(format_number(format)) > 0
+
+# All that this card takes.
+# no example: only for work that is done aside - proven by tests/screen/soon.or
+public define taken_pixels() -> list of text: if card_is_there() then keep(format_names, takes_pixels) else []
 
 # How many times stronger than white the screen shows light, 1 on most. Ask in every picture that wants it:
 # from the next one on the screen takes numbers above 1, and until then the answer is 1. It is for a
@@ -938,20 +946,25 @@ public define level_count(width: number, height: number) -> number:
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define new_layers(format: text, width: number, height: number, count: number) -> Given:
     require width > 0 and height > 0 and count > 0
-    not_aside("makes layers to fill")
-    needs_card()
     n = format_number(format)
-    if gpu_takes(n) is 0: _ = stop_with("this card does not take pixels as `{format}`; ask with `takes_pixels`")
+    if not is_aside(): needs_card()
+    if not takes_pixels(format): _ = stop_with("this card does not take pixels as `{format}`; ask with `takes_pixels`")
     if n > 1 and (width % 4 > 0 or height % 4 > 0): _ = stop_with("`{format}` packs squares of four by four pixels, and {width} by {height} is not made of those")
-    id = gpu_layers(n, width, height, count, level_count(width, height))
-    if id is 0: _ = stop_with(gpu_says())
+    if is_aside(): return noted(Noted{..nothing_noted, what: "layers", bytes: n, count: count, width: to_whole(width), height: to_whole(height)})
+    id = layers_made(n, width, height, count)
     Given{id: id, shape: "layers", bytes: n, count: count, width: to_whole(width), height: to_whole(height), kept: some(gpu_stand_for(id, none))}
+
+define layers_made(format: number, width: number, height: number, count: number) -> number:
+    id = gpu_layers(format, width, height, count, level_count(width, height))
+    if id is 0: _ = stop_with(gpu_says())
+    id
 
 # Version `level` of picture `layer`, 0 the largest, from the kept list `from`, which the card
 # may have counted out itself. It begins with item `at` there, and its rows lie `row_bytes` apart. With
 # `rows` it is only so many rows of pixels, from row `top` on: a large picture that comes a little at a time.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define fill_layer(g: Given, layer: number, level: number, from: Given, at: number = 0, top: number = 0, rows: number = 0):
+    if is_aside(): return note(Noted{..nothing_noted, what: "fill", given: [g, from], words: loop n in [layer, level, at, top, rows]: collect n as u32})
     refuse_gone(g, "layers")
     refuse_gone(from, "list")
     require layer >= 0 and layer < g.count and level >= 0 and level < level_count(g.width, g.height) and at >= 0
@@ -996,6 +1009,8 @@ public define screen_pixels() -> list of u32:
 # is drawn, when the program has let go of it; so this is only for what is large and made anew in the middle of one.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define forget(g: Given):
+    # What is done aside has nothing on the card yet, and what it let go of goes when it has been laid there.
+    if is_aside(): return
     # Who had it before a picture that is only gone through has it after that too.
     if g.id > 0 and not rehearses():
         gpu_forget(g.id)
@@ -1022,7 +1037,7 @@ define refuse_gone(g: Given, shape: text):
 define does_as(g: Given, shape: text) -> truth: g.shape is shape or shape is "picture" and g.shape is "depth picture"
 
 define not_aside(does: text):
-    if is_aside(): _ = stop_with("work that is done aside only makes lists, pictures and shaders; this {does}, which the program does when `soon` has given it")
+    if is_aside(): _ = stop_with("work that is done aside makes lists, pictures and shaders and counts with `compute`; this {does}, which the program does when `soon` has given it")
 
 # --- Made aside ---
 
@@ -1033,19 +1048,20 @@ type Written: key: text, sources: list of text, codes: list of list of u32, inpu
 # What work that is done aside wanted to have on the card, for the program to put there. `number` is what a `Given`, a `Look` or a
 # `Work` has for `id` meanwhile. `crate` is how many bytes of a list lie ready under that number, where only the card gets at them.
 # The orb `gpu` does all of it.
-public type Noted: what: text, number: number, bytes: number, count: number, width: number, height: number, words: list of u32, crate: number, kept: maybe Kept, shader: maybe Written
+public type Noted: what: text, number: number, bytes: number, count: number, width: number, height: number, words: list of u32, crate: number, kept: maybe Kept, shader: maybe Written, given: list of Given, for_work: maybe Work
 
-nothing_noted = Noted{what: "", number: 0, bytes: 0, count: 0, width: 0, height: 0, words: [], crate: 0, kept: none, shader: none}
+nothing_noted = Noted{what: "", number: 0, bytes: 0, count: 0, width: 0, height: 0, words: [], crate: 0, kept: none, shader: none, given: [], for_work: none}
 
 # Numbers from here on are no rows of the card's: runtime/screen.h. The upper half are those of shaders.
 made_aside = 4398046511104
 
 define is_aside() -> truth: aside_inside() > 0
 
-# From here on what is made aside is noted, with numbers from `first` on.
+# From here on what is made aside is noted, with numbers from `first` on. `takes` is what `taken_pixels` said where the card is.
 # no example: only for work that is done aside - proven by tests/screen/soon.or
-public define note_from(first: number):
+public define note_from(first: number, takes: list of text):
     slot_set("gpu:next", first)
+    slot_set("gpu:takes", takes)
 
 # What has been noted since.
 # no example: only for work that is done aside - proven by tests/screen/soon.or
@@ -1081,6 +1097,13 @@ define shaders_noted(what: text, w: Written) -> number:
 # no example: needs a graphics card - proven by tests/screen/soon.or
 public define is_shader(n: Noted) -> truth: n.shader is not none
 
+# Whether the card can do what is noted now: a page that counts with a work not yet made would stand still until it is.
+# no example: needs a graphics card - proven by tests/screen/soon.or
+public define can_lay(n: Noted) -> truth:
+    choose n.for_work:
+        some(w) then is_work_made(w)
+        none then true
+
 # Puts something noted on the card, about `most` bytes of it from byte `from` on, and answers with where to go on, or -1 when all
 # of it is there. It is there as long as `n` or what was made with it is held.
 # no example: needs a graphics card - proven by tests/screen/soon.or
@@ -1096,6 +1119,10 @@ public define lay(n: Noted, from: number, most: number) -> number:
             if last < n.crate: return last
             aside_crate_gone(n.number)
         "picture" then gpu_same_as(n.number, picture_made(n.width, n.height, n.words))
+        "layers" then gpu_same_as(n.number, layers_made(n.bytes, n.width, n.height, n.count))
+        "fill" then fill_layer(n.given[0], n.words[0], n.words[1], n.given[1], n.words[2], n.words[3], n.words[4])
+        "compute" then:
+            if let some(w) = n.for_work: compute(w, n.given)
         _ then:
             choose n.shader:
                 some(w) then gpu_same_as(n.number, shaders_laid(n.what, w))
@@ -1282,6 +1309,7 @@ public define screen_in(r: ScreenRoom, s: Screen) -> Screen:
 # One turn for every item of the first list that is written, all at the same time.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define compute(w: Work, given: list of Given):
+    if is_aside(): return note(Noted{..nothing_noted, what: "compute", given: given, for_work: some(w)})
     hand_over(w.name, w.inputs, given)
     edit turns = 0 - 1
     loop i, input in w.inputs:

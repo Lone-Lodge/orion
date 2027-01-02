@@ -149,7 +149,7 @@ check "line ends stay as they were" cmp "$WORK/crlf.want" "$WORK/crlf.or"
 # prints, and the length and hash that the text of it begins with.
 code_of() { # orbs, program
     "$ROOT/dist/orion.exe" "$2" "$WORK/out.ll" "$1" --quiet > "$WORK/compile" 2>&1 || { cat "$WORK/compile"; return 1; }
-    sed -E -e 's/\[[0-9]+ x i8\]/[]/g' -e '/:[0-9]+:[0-9]+\\00"/s/c".*[^0-9](:[0-9]+:[0-9]+)\\00"/PLACE/' "$WORK/out.ll" | sed -E 's/:[0-9]+:[0-9]+/:L/g'
+    sed -E -e 's/\[[0-9]+ x i8\]/[]/g' -e '/:[0-9]+:[0-9]+\\00"/s/c".*[^0-9](:[0-9]+:[0-9]+)\\00"/PLACE/' "$WORK/out.ll" | sed -E -e 's/:[0-9]+:[0-9]+/:L/g' -e '/:L\\0A  asks:/s/c"(\\[0-9A-F]{2}){16}/c"/'
 }
 mkdir -p "$WORK/tree/tools"
 cp -r "$ROOT/orbs" "$WORK/tree/orbs"

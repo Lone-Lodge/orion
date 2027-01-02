@@ -50,11 +50,10 @@ $GO
     choose json_read(\"[1, 2]\"):
         ok(j) then length(json_items(j)) + n
         error(_) then 0"
-try "a file it may read" "files" "" "$GO n + length(read_file(\"x\"))"
-try "a file" "net" "$FILES (\`go\`, through \`read_file\`)" "$GO n + length(read_file(\"x\"))"
-try "a file by a word of the language" "" "$FILES" "$GO n + length(file_read(\"x\"))"
+try "a file it may read" "files" "" "$GO n + length(read_file(\"x\") or \"\")"
+try "a file" "net" "$FILES (\`go\`, through \`read_file\`)" "$GO n + length(read_file(\"x\") or \"\")"
 try "a file in a function without a name" "" "$FILES" "$GO
-    f = (x: number) -> number: length(read_file(\"{x}\"))
+    f = (x: number) -> number: length(read_file(\"{x}\") or \"\")
     f(n)"
 try "a function handed out" "" "$FILES" "use files
 public define go(n: number) -> (text) -> text:
@@ -62,20 +61,20 @@ public define go(n: number) -> (text) -> text:
     read_file" 'use weblib
 define main() -> number: length(go(1)("x"))'
 try "a file in what a parameter is when nobody says" "" "$FILES" "use files
-public define go(n: number, d: text = read_file(\"d\")) -> number: length(d) + n"
+public define go(n: number, d: text = (read_file(\"d\") or \"\")) -> number: length(d) + n"
 try "a file in what a field is when nobody says" "" "$FILES" "use files
-public type P: b: text = read_file(\"b\")
+public type P: b: text = read_file(\"b\") or \"\"
 $GO n" 'use weblib
 define main() -> number: go(1) + length(P{}.b)'
 try "a file in the condition of a type" "" "$FILES" "use files
-public type Odd = number where value + length(read_file(\"f\")) > 0
+public type Odd = number where value + length(read_file(\"f\") or \"\") > 0
 $GO n" 'use weblib
 define odd(n: Odd) -> number: n
 define main() -> number: go(1) + odd(go(3))'
 try "a file in what handles an effect" "" "$FILES" "use files
 effect Ask:
     n: function(x: number) -> number
-handle Ask.n(x: number) -> number: resume(length(read_file(\"{x}\")))
+handle Ask.n(x: number) -> number: resume(length(read_file(\"{x}\") or \"\"))
 $GO perform Ask.n(n)"
 try "a program" "files, net" '`weblib` may not reach programs' "$GO n + run_command(\"ls\", [\"x\"])"
 try "the environment" "files" '`weblib` may not reach computer' "$GO n + length(env(\"HOME\"))"
@@ -111,7 +110,7 @@ try "a table that forgets what it holds" "" "$NOBODY" "define forgets(t: table) 
 $GO forgets({\"a\": \"hello there {n}\"})[\"a\"][0]"
 try "a file outside it taken in" "native" "lies outside the orb" "$GO n + length(embed \"../../Orbit.toml\")"
 try "that in a text" "native" "lies outside the orb" "$GO n + length(\"{embed \"../../Orbit.toml\"}\")"
-echo "define more(n: number) -> number: n + length(read_file(\"x\"))" > orbs_pkg/weblib/more.or
+echo "define more(n: number) -> number: n + length(read_file(\"x\") or \"\")" > orbs_pkg/weblib/more.or
 try "a file read in another of its files" "" "$FILES" "$GO more(n)"
 try "that when it may" "files" "" "$GO more(n)"
 [ "$(grep -c 'name of another orb' <<< "$said")" = 0 ] || fail "an orb of two files is taken for two orbs"
@@ -120,7 +119,7 @@ try "a slot of another in its second file" "" "$NOBODY" "$GO more(n)"
 echo "define more(n: number) -> number: n" > orbs_pkg/weblib/more.or
 try "a sum in two files" "" "" "$GO more(n)"
 rm orbs_pkg/weblib/more.or
-printf 'with no main\ndefine main() -> number: length(read_file("x"))\n' > orbs_pkg/weblib/begin.or
+printf 'with no main\ndefine main() -> number: length(read_file("x") or "")\n' > orbs_pkg/weblib/begin.or
 try "a beginning put into the program" "" "$NOBODY" "$GO n" "use weblib
 define other() -> number: 1"
 rm orbs_pkg/weblib/begin.or
@@ -157,7 +156,7 @@ printf 'use weblib\ndefine main() -> number: go(1)\n' > app.or
 "$ORBIT" run app.or > said.txt 2>&1; [ $? = 41 ] || fail "what was allowed does not run: $(cat said.txt)"
 
 sed -i.old 's/"net"/"net, files"/' "$PKG/Orb.toml"; rm "$PKG/Orb.toml.old"
-echo "$GO n + 41 + length(read_file(\"nothing\"))" > "$PKG/lib.or"
+echo "$GO n + 41 + length(read_file(\"nothing\") or \"\")" > "$PKG/lib.or"
 G "$PKG" add -A; G "$PKG" commit -qm two
 echo n | "$ORBIT" update > said.txt 2>&1 && fail "an update got more without a yes"
 grep -q "files" said.txt || fail "update said $(cat said.txt)"

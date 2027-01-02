@@ -3,6 +3,8 @@
 #   PixelRows  pixel_rows   where the pixels lie, and where they go
 #   PixelPress  press_pixels       how one kind of pixels is made: "bc7", "bc5", "astc", "eac", "colour", "plain"
 #   packing_for             which kind this card takes
+#   worn_picture            a picture on a model: packed, and with all its smaller versions
+#   pixel_halving  halved_pixels   half as many pixels each way
 #   press_level             packs one version of a picture, or some rows of it, into its `Layers`
 #
 # See README.md.
@@ -11,6 +13,7 @@ use gpu
 use math
 
 external define stop_with(why: text) -> int
+external define list_item_bytes(items: list) -> int
 
 # --- Where they lie ---
 
@@ -377,6 +380,67 @@ public define press_level(p: PixelPress, to: Given, layer: number, level: number
     compute(p.how, if p.codes.count > 0 then [room, from, p.codes, one(sheet)] else [room, from, one(sheet)])
     fill_layer(to, layer, level, room, 0, top, sheet.high)
     forget(room)
+
+# --- Smaller versions ---
+
+public type HalvedAs: wide: i32, high: i32, as_light: i32
+
+public define halved_as(wide: number, high: number, as_light: truth) -> HalvedAs:
+    example halved_as(4, 2, true).as_light is 1
+    HalvedAs{wide: wide as i32, high: high as i32, as_light: if as_light then 1 else 0}
+
+# Colours of a screen are weighed as light, or what is far away gets too dark.
+# no example: for a shader, and for one who has to do it without - proven by tests/screen/stream.or
+public define halve_rows(i: number, edit small: list of u32, words: list of u32, how: HalvedAs):
+    half = max(how.wide // 2, 1)
+    x = i % half * 2
+    y = i // half * 2
+    edit sum = vec4(0, 0, 0, 0)
+    loop k in 0 until 4:
+        n = words[min(y + k // 2, how.high - 1) * how.wide + min(x + k % 2, how.wide - 1)]
+        c = vec4((n & 255) / 255, ((n >> 8) & 255) / 255, ((n >> 16) & 255) / 255, ((n >> 24) & 255) / 255)
+        sum = add4(sum, if how.as_light is 1 then vec4(pow(c.x, 2.2), pow(c.y, 2.2), pow(c.z, 2.2), c.w) else c)
+    even = scale4(sum, 0.25)
+    out = if how.as_light is 1 then vec4(pow(even.x, 0.4545), pow(even.y, 0.4545), pow(even.z, 0.4545), even.w) else even
+    small[i] = (texels_byte_of(out.x) | (texels_byte_of(out.y) << 8) | (texels_byte_of(out.z) << 16) | (texels_byte_of(out.w) << 24)) as u32
+
+define texels_byte_of(x: f32) -> number: to_whole(clamp(x, 0, 1) * 255 + 0.5)
+
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define pixel_halving() -> Work: work(shader_of(halve_rows))
+
+# The pixels in `words` half as many each way, and `words` is given back. With `as_light` they are weighed as light.
+# no example: needs a graphics card - proven by tools/screen_test.sh
+public define halved_pixels(halve: Work, words: Given, wide: number, high: number, as_light: truth) -> Given:
+    small = keep_room([0 as u32], max(wide // 2, 1) * max(high // 2, 1))
+    compute(halve, [small, words, one(halved_as(wide, high, as_light))])
+    forget(words)
+    small
+
+# A picture that lies on a model, as `Layers` with one layer: packed to a quarter where the card can, and with all its smaller
+# versions, so that it is calm from afar. `what` is as in `packing_for`, and `as_light` says that its numbers are colours of a
+# screen, also where the shader turns them into light by itself and wants them `plain`.
+# no example: needs a graphics card - proven by tests/screen/glb.or
+# Also called: mipmaps, mip chain, texture compression, generate mipmaps.
+public define worn_picture(width: number, height: number, pixels: list of u32, what: text = "colour", as_light: truth = true, way: text = "") -> Given:
+    # A small one is not worth packing, and what is packed has sides of whole fours.
+    kind = if width % 4 is 0 and height % 4 is 0 and width * height >= 4096 then packing_for(what, way) else what
+    press = press_pixels(kind)
+    halve = pixel_halving()
+    layers = new_layers(kind, width, height, 1)
+    # A list that was written out in the program has wider items.
+    edit words = keep_data(if list_item_bytes(pixels) is 4 then pixels else (loop p in pixels: collect p as u32))
+    edit wide = width
+    edit high = height
+    last = level_count(width, height) - 1
+    loop level in 0 to last:
+        press_level(press, layers, 0, level, words, pixel_rows(kind, wide, high))
+        if level < last: words = halved_pixels(halve, words, wide, high, as_light)
+        wide = max(wide // 2, 1)
+        high = max(high // 2, 1)
+    forget(words)
+    forget_press(press)
+    layers
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define forget_press(p: PixelPress):

@@ -319,7 +319,7 @@ define ssa_value_type(value_id: number, fn_value: IRFn, module: IRModule) -> tex
         "i64"
     else:
         inst = fn_value.instructions[value_id]
-        if inst.op is "call":
+        if inst.op is "call" and inst.name is not "orion_list_without":
             find_fn_return_type(module, inst.name)
         else:
             inst.type_text
@@ -394,7 +394,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         result = "    {value_ref(my_id)} = call double @orion_slot_real(ptr {value_ref(inst.value)})"
 
     if op is "call":
-        ret_type = find_fn_return_type(module, inst.name)
+        ret_type = ssa_value_type(my_id, fn_value, module)
         if is_parts(ret_type):
             words = emit_word_args(my_id, inst.args, fn_value, module, false)
             result = "{words.casts}    {value_ref(my_id)} = call {together(ret_type)} @{inst.name}({words.args})"
@@ -520,8 +520,10 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
 
     if op is "fadd" or op is "fsub" or op is "fmul" or op is "fdiv":
         result = "    {value_ref(my_id)} = {op} double {value_ref(inst.lhs)}, {value_ref(inst.rhs)}"
+        if inst.name is not "": result = "    call void @orion_divisor(double {value_ref(inst.rhs)}, i64 0, ptr {emit_place(inst, my_id, fn_value)})\n{result}"
     if op is "frem":
         result = "    {value_ref(my_id)} = call double @orion_fmod(double {value_ref(inst.lhs)}, double {value_ref(inst.rhs)})"
+        if inst.name is not "": result = "    call void @orion_divisor(double {value_ref(inst.rhs)}, i64 1, ptr {emit_place(inst, my_id, fn_value)})\n{result}"
 
     if op is "fcmp":
         fb = "%v{my_id}.b"
@@ -533,7 +535,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         result = "    {value_ref(my_id)} = sitofp i64 {value_ref(inst.value)} to double"
 
     if op is "fptosi":
-        result = if inst.name is "" then "    {value_ref(my_id)} = fptosi double {value_ref(inst.value)} to i64" else "    {value_ref(my_id)} = call i64 @orion_whole(double {value_ref(inst.value)}, ptr {emit_place(inst, my_id, fn_value)})"
+        result = if inst.name is "" then "    {value_ref(my_id)} = fptosi double {value_ref(inst.value)} to i64" else "    {value_ref(my_id)} = call i64 @orion_{if inst.rhs is 1 then "all_whole" else "whole"}(double {value_ref(inst.value)}, ptr {emit_place(inst, my_id, fn_value)})"
 
     if op is "iadd":
         result = if inst.value is 0 then "    {value_ref(my_id)} = add i64 {value_ref(inst.lhs)}, {value_ref(inst.rhs)}" else "    {value_ref(my_id)} = call i64 @orion_iadd(i64 {value_ref(inst.lhs)}, i64 {value_ref(inst.rhs)}, ptr {emit_place(inst, my_id, fn_value)})"
@@ -1095,7 +1097,7 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
             result = "{l1}\n{l2}"
 
     if op is "map_remove":
-        # value is map_id, lhs is key_id. In-place swap-remove; the map
+        # value is map_id, lhs is key_id. In place, and the keys after it keep their order; the map
         # pointer re-yields as this inst's SSA value.
         mr_key = llvm_type_of(ssa_value_type(inst.lhs, fn_value, module))
         mr_fam = if mr_key is "i64" then "orion_table_remove_number" else "orion_table_remove"
@@ -1598,7 +1600,7 @@ define emit_place(inst: Inst, id: number, fn_value: IRFn) -> text:
 
 define has_place(inst: Inst) -> truth:
     op = inst.op
-    inst.name is not "" and inst.name is not sure_mark() and (op is "list_at" or op is "item_at" or op is "item_set" or op is "text_byte_at" or op is "list_set_val" or op is "map_get" or op is "map_get_or" or op is "idiv" or op is "imod" or op is "fptosi" or op is "iadd" or op is "isub" or op is "imul" or op is "shl" or op is "shr")
+    inst.name is not "" and inst.name is not sure_mark() and (op is "list_at" or op is "item_at" or op is "item_set" or op is "text_byte_at" or op is "list_set_val" or op is "map_get" or op is "map_get_or" or op is "idiv" or op is "imod" or op is "fdiv" or op is "frem" or op is "fptosi" or op is "iadd" or op is "isub" or op is "imul" or op is "shl" or op is "shr")
 
 define emit_places(fn_value: IRFn) -> text:
     edit lines: list of text = []
@@ -2043,6 +2045,7 @@ define emit_runtime() -> text:
     text = "{text}declare void @orion_no_byte_at(i64, i64, ptr) cold noreturn\n"
     text = "{text}declare void @orion_by_zero_at(i64, ptr) cold noreturn\n"
     text = "{text}declare void @orion_not_whole_at(double, ptr) cold noreturn\n"
+    text = "{text}declare void @orion_no_whole_at(double, ptr) cold noreturn\n"
     text = "{text}declare void @orion_no_room_at(i64, i64, i64, ptr) cold noreturn\n"
     text = "{text}declare i64 @orion_breakpoint(ptr)\n"
     # Values and their counts (runtime/orion_heap.c).
@@ -2388,6 +2391,7 @@ define emit_runtime() -> text:
     text = "{text}declare ptr @orion_list_own(ptr, i64, i64)\n"
     text = "{text}declare ptr @orion_list_sorted(ptr, i64)\n"
     text = "{text}declare ptr @orion_list_more(ptr, i64)\n"
+    text = "{text}declare ptr @orion_list_without(ptr, i64, ptr)\n"
     text = "{text}declare void @orion_list_swap_in(ptr, i64, i64, i64)\n"
     text = "{text}declare ptr @orion_table_new(i64)\n"
     text = "{text}declare ptr @orion_table_copy(ptr)\n"
@@ -2549,10 +2553,15 @@ define emit_runtime() -> text:
     # The byte offset of character `k`. The loop only ever stands at the
     # START of a character, so the lead byte says how far to step: under
     # 0xC0 is one byte, then 0xE0, 0xF0 for two, three and four.
+    text = "{text}declare i64 @text_letter_at(ptr, i64)\ndeclare i64 @text_letters(ptr)\n"
     text = "{text}define internal i64 @orion_cpoff(ptr %s, i64 %k) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %on = call i64 @orion_tlen(ptr %s)\n"
-    text = "{text}  br label %oloop\n"
+    text = "{text}  %olong = icmp sge i64 %k, 64\n"
+    text = "{text}  br i1 %olong, label %ofar, label %oloop\n"
+    text = "{text}ofar:\n"
+    text = "{text}  %ofrom = call i64 @text_letter_at(ptr %s, i64 %k)\n"
+    text = "{text}  ret i64 %ofrom\n"
     text = "{text}oloop:\n"
     text = "{text}  %oi = phi i64 [ 0, %entry ], [ %oi2, %obody ]\n"
     text = "{text}  %oc = phi i64 [ 0, %entry ], [ %oc2, %obody ]\n"
@@ -2581,7 +2590,11 @@ define emit_runtime() -> text:
     text = "{text}entry:\n"
     text = "{text}  %chp = getelementptr i8, ptr %p, i64 -8\n"
     text = "{text}  %cn = load i64, ptr %chp\n"
-    text = "{text}  br label %cloop\n"
+    text = "{text}  %clong = icmp sge i64 %cn, 1024\n"
+    text = "{text}  br i1 %clong, label %cfar, label %cloop\n"
+    text = "{text}cfar:\n"
+    text = "{text}  %call = call i64 @text_letters(ptr %p)\n"
+    text = "{text}  ret i64 %call\n"
     text = "{text}cloop:\n"
     text = "{text}  %ci = phi i64 [ 0, %entry ], [ %ci2, %cbody ]\n"
     text = "{text}  %cc = phi i64 [ 0, %entry ], [ %cc2, %cbody ]\n"
@@ -3034,6 +3047,19 @@ define emit_runtime() -> text:
     text = "{text}  %v = fptosi double %x to i64\n"
     text = "{text}  ret i64 %v\n"
     text = "{text}\}\n\n"
+    # The same where a fraction may not be cut away: no turn of a parallel loop is number 0.5.
+    text = "{text}define internal i64 @orion_all_whole(double %x, ptr %where) \{\n"
+    text = "{text}entry:\n"
+    text = "{text}  %v = call i64 @orion_whole(double %x, ptr %where)\n"
+    text = "{text}  %back = sitofp i64 %v to double\n"
+    text = "{text}  %same = fcmp oeq double %x, %back\n"
+    text = "{text}  br i1 %same, label %whole, label %none\n"
+    text = "{text}none:\n"
+    text = "{text}  call void @orion_no_whole_at(double %x, ptr %where)\n"
+    text = "{text}  unreachable\n"
+    text = "{text}whole:\n"
+    text = "{text}  ret i64 %v\n"
+    text = "{text}\}\n\n"
     # `+`, `-` and `*` that stop where the answer is no whole number.
     loop op in ["add", "sub", "mul"]:
         sign = if op is "add" then 43 else if op is "sub" then 45 else 42
@@ -3118,6 +3144,7 @@ define emit_runtime() -> text:
     text = "{text}\}\n\n"
     parts = append(parts, text)
     text = ""
+    text = "{text}define internal void @orion_divisor(double %b, i64 %rest, ptr %where) alwaysinline \{\nentry:\n  %z = fcmp oeq double %b, 0.0\n  br i1 %z, label %fail, label %fine\nfail:\n  call void @orion_by_zero_at(i64 %rest, ptr %where)\n  unreachable\nfine:\n  ret void\n\}\n\n"
     text = "{text}define internal double @orion_fmod(double %a, double %b) \{\n"
     text = "{text}entry:\n"
     text = "{text}  %r = frem double %a, %b\n"

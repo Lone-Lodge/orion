@@ -34,6 +34,9 @@ says the same thing the second time.
 `orbit run tools/covers_view.or` shows what no test runs yet, orb by orb and line by line. It takes
 a quarter of an hour, so it is for finding what to test and not for every change.
 
+`python3 tools/twin.py` makes programs by lot, each in Orion and in Python, and both must say the same. It finds what
+goes wrong when forms that work by themselves are used together. `--less 7:3:5` gives the few lines a finding needs.
+
 Each gate is also a script of its own in `tools/`, run from the repo root. A new
 `tools/<name>_test.sh` or `<name>_check.sh` is picked up by being there. The lsp
 and wasm gates want `node`, the wasm gates a clang with the wasm32 target and

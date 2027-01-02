@@ -32,8 +32,9 @@ the program puts them on the card.
 
 - **Ask before it is needed.** Ask as the next room comes near, and there is nothing to wait for when one is there.
 - **It is made with a copy** of what it is given, as in `aside`. Give it a number and not the whole game.
-- **It makes, and does not draw.** Lists, pictures and shaders may be made. `data`, drawing, computing and reading back from
-  the card stop the program with a word about it: the program does those with what it got.
+- **It makes, and does not draw.** Lists, pictures, layers and shaders may be made, and `compute` is done when they are laid on
+  the card. `data`, drawing and reading back from the card stop the program with a word about it: the program does those with
+  what it got.
 - **What is worked out once for all and kept in a slot comes along**, so the program does not do it again. What the program has
   in a slot already stays.
 - One thing at a time uses less memory: ask for the next when the one before is there. A helper with nothing to do for twenty

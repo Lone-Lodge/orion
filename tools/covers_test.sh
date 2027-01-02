@@ -35,7 +35,7 @@ define main() -> number:
     if small(5) is 0 or small(5) is 1: never(1)
     0
 
-define arguments_given() -> number: length(arguments()) + length(loop _i in 0 until 4: collect nowhere)
+define arguments_given() -> number: length(arguments) + length(loop _i in 0 until 4: collect nowhere)
 
 nowhere = kind.one
 ORION
