@@ -86,7 +86,7 @@ title fallen:
 - **New things** are made from a thing in the scene with `hidden = true`: `spawn(edit world, Entity{look: some("spark"), at: some(at)})`
   has all that the spark has in the scene, and what is said here instead of it. `lasts` is how many seconds it is there.
 - **What is drawn that no scene has** is a system too: `-> list of Copies`, or `-> list of Sprite` in the plane, gives things to draw,
-  `-> list of Lamp` lamps, and `-> list of Playing` what is heard all the while: `wide: vec3(40, 6, 40)` has it come from all of a place that large and not from one spot in it.
+  `-> list of Lamp` lamps, and `-> list of Playing` what is heard all the while: `wide: vec3(40, 6, 40)` has it come from all of a place that large and not from one spot in it. `-> list of HeardWalls` is what stands between: `adventure` tells of all that is `solid`, so a shut door dulls what is behind it and a room rings.
 - **What is heard once** is an event, `PlaySound{sound: chime(), at: some(at), group: "steps"}`. How a group is mixed is said in the scene, and
   `sounds.mood = "combat"` brings a mood: [`mixer`](../orbs/editor/docs/mixer.md).
 - **What is seen once** is an event too: `PlayEffect{name: "sparks", at: p, size: 0.5}`, in a game that says `use effects`.
