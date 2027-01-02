@@ -5800,3 +5800,34 @@ int orion_end(long long answer) {
     slots_let_go();
     return heap_left() ? 71 : (int)answer;
 }
+
+/* Numbers in a game's code that are changed while it goes on (`live_place` in orbs/orion_ast_to_ir): which place, and
+ * what stands there now. The main thread writes, all may read, and what is not full yet reads as not there. */
+#define ORION_LIVE_N 4096
+static long long orion_live_at[ORION_LIVE_N];
+static double orion_live_is[ORION_LIVE_N];
+static volatile long long orion_live_count;
+
+double orion_live_number(long long place, double written) {
+    if (!orion_live_count) return written;
+    for (unsigned long long i = ((unsigned long long)place * 0x9E3779B97F4A7C15ull) >> 52;; i = (i + 1) % ORION_LIVE_N) {
+        long long there = orion_live_at[i];
+        if (there == place) return orion_live_is[i];
+        if (!there) return written;
+    }
+}
+
+/* 0 when there is room for no more. */
+long long live_number_set(long long place, double now) {
+    unsigned long long i = ((unsigned long long)place * 0x9E3779B97F4A7C15ull) >> 52;
+    while (orion_live_at[i] && orion_live_at[i] != place) i = (i + 1) % ORION_LIVE_N;
+    if (!orion_live_at[i]) {
+        if (orion_live_count >= ORION_LIVE_N / 2) return 0;
+        orion_live_is[i] = now;
+        __sync_synchronize();
+        orion_live_at[i] = place;
+        orion_live_count++;
+    }
+    orion_live_is[i] = now;
+    return 1;
+}

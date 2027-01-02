@@ -1539,7 +1539,8 @@ define ast_for_range_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvRes
 
 define ast_int_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     value_text = get(node, "value")
-    pr = ir_fn_push(fn_value, ir_iconst_typed(parse_int(value_text), if has(node, "truth") then "truth" else "i64"))
+    made = ir_iconst_typed(parse_int(value_text), if has(node, "truth") then "truth" else "i64")
+    pr = ir_fn_push(fn_value, if has(node, "truth") then made else placed(made, live_place(node)))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
 
 # True if literal value v fits sized integer type NAME. i64/int and floats always "fit" here.
@@ -1568,8 +1569,28 @@ define otir_int_fits(v: number, t: text) -> truth:
 
 define ast_float_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
     value_text = get(node, "value")
-    pr = ir_fn_push(fn_value, ir_fconst(value_text))
+    pr = ir_fn_push(fn_value, placed(ir_fconst(value_text), live_place(node)))
     ConvResult{function: pr.function, scope: scope, id: pr.id}
+
+# Where a number is written, in one number: 0 but in the files of the game that `orbit run` has going. The editor reckons
+# it the same way, and hands the program another number for that place (`orion_live_number` in runtime/orion_rt.c).
+define live_place(node: table) -> number:
+    if not has(node, "nth"): return 0
+    where = otir_where(dfv_line(node), 0)
+    beside = slot_get("drv:live_numbers")
+    # A program in the folder one stands in has no folder before its files, and an orb from elsewhere has.
+    is_own = if beside is "" then not (starts_text(where, "/") or starts_text(where, "..") or contains(where, ":/") or contains(where, ":\\")) else starts_text(where, beside)
+    is_theirs = slot_has("drv:lib") and starts_text(where, slot_get("drv:lib"))
+    if is_own and not is_theirs then live_key(where, get_int(node, "nth")) else 0
+
+# As `number_place` in orbs/editor: the file, 20 bits of the line, and which number on it, from the right.
+define live_key(where: text, nth: number) -> number:
+    example live_key("./a.or:3:4", 1) is live_key("a.or:3:0", 1)
+    parts = split(replace(where, "\\", "/"), ":")
+    n = length(parts)
+    if n < 3: return 0
+    path = join(part(parts, 0, n - 2), ":")
+    text_hash(if starts_text(path, "./") then text_after(path, 2) else path) * 4294967296 + parse_int(parts[n - 2]) % 1048576 * 4096 + nth % 4096
 
 define near_scope_name(scope: Scope, name: text) -> text:
     local = near_name(name, scope.names)
@@ -16988,7 +17009,7 @@ define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
             # so without this guard `still = false` was rebuilt as `0.0` and
             # the binding was told a truth had become a real.
             if get(get(out, "value"), "kind") is "Int" and not has(get(out, "value"), "truth"):
-                out = set(out, "value", {"kind": "Float", "value": "{get(get(out, \"value\"), \"value\")}.0"})
+                out = set(out, "value", as_fraction(get(out, "value")))
             else:
                 # Not only literals. `edit width = the_game.width` followed by
                 # `width = event.x` - a whole FIELD read into a slot a real
@@ -17031,6 +17052,15 @@ define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
     # A statement that is an expression itself.
     num_rewrite_call(out, fn_name)
 
+# `7` as `7.0`, written where it was.
+define as_fraction(whole: table) -> table:
+    edit made = {"kind": "Float", "value": "{get(whole, "value")}.0"}
+    if has(whole, "line"):
+        made = set(made, "line", get(whole, "line"))
+        made = set(made, "col", get(whole, "col"))
+    if has(whole, "nth"): made = set(made, "nth", get(whole, "nth"))
+    made
+
 # A number at a site the analysis called real has to be BUILT real: an i64 bit
 # pattern read as a double is not a small number, it is nonsense (2.96e-323,
 # measured). A truth is an Int node with a marker, and stays what it is.
@@ -17041,7 +17071,7 @@ define num_real_value(node: table, fn_name: text) -> table:
     if num_tv(node, fn_name, 0) is not "": return node
     if get(node, "kind") is "Int":
         if not is_number(get(node, "value")): compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - {get(node, "value")} has more digits than a `number` that may have a fraction keeps, and this is one; say `i64` where it is declared")
-        return {"kind": "Float", "value": "{get(node, \"value\")}.0"}
+        return as_fraction(node)
     # Two bindings of one name share a site, so this may be no number at all:
     # `widen` converts a whole number and leaves the rest alone, and at 2 also a `u8`: it is made
     # into a fraction where it is put, and in a `Box<u8>` it is to stay one.

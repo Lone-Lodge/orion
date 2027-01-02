@@ -12,7 +12,11 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself while it is w
   needs to know, it sees the game with `orbit ask picture`, changes the scene with `orbit ask add ..` and the others, and `orbit ask wished <words>` says that it is done. No key is
   kept and nothing is sent anywhere.
 
-What is chosen is what "this" means in a wish. The AI is told the scene, what the game builds with, and the last wishes.
+What is chosen is what "this" means in a wish. The AI is told the scene, what the game builds with, and the last three wishes.
+
+It remembers what those did, line by line, and what you said of the code it proposed. So the next wish may be "a little more", "no, the other way" or
+"the same on the left". **Goes on from** tells which wish it goes on from. It forgets when you choose something else than what the last one was about or made,
+or press **Forget**.
 
 It builds more than the scene: with `files`, `read` and `write` it writes what is on the screen (`ui/*.ui`) and the quests, talks, goods, minds,
 rules and talents of the game, see [`live_link`](../../live_link/docs/live_link.md). That needs a program under `orbit run`, and not a page.
