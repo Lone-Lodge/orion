@@ -15,11 +15,12 @@ use window (Screen)
 # `waits` until somebody has taken the wish, and then it `works`.
 type HelperStage: rests, waits, works
 
-type WishDone: wish: text, says: text
+# One that is over: what it was about, the lines of the scene that became others, and what came of the code that was proposed for it.
+type WishDone: wish: text, says: text, chosen: text = "", did: text = "", code: text = ""
 
 # `before` is the scene's text when the wish was made, and `after` what it was when all was done, if that is one change to
 # undo. `since` is when that was. `begun` are the commands that wait for an answer, in the order they came: the bridge knows them by their number here.
-type HelperNow: line: OpenLine, has_asked: truth, stage: HelperStage, written: text, wish: text, says: text, why: text, did: list of text, begun: list of HelperCommand, before: text, after: text, past: list of WishDone, chosen: text, since: number = 0
+type HelperNow: line: OpenLine, has_asked: truth, stage: HelperStage, written: text, wish: text, says: text, why: text, did: list of text, begun: list of HelperCommand, before: text, after: text, past: list of WishDone, chosen: text, since: number = 0, code: text = ""
 
 type HelperCommand: id: text, text: text
 
@@ -55,10 +56,63 @@ how_it_goes = "You build in a running game together with the person who plays it
 define told_all(now: HelperNow, scene: text, about: text) -> text:
     short = if length(scene) > most_scene then "{part(scene, 0, most_scene)}\n(there is more: ask with `things` and `see`)" else scene
     edit past = ""
-    loop p in now.past: past = "{past}The person: {p.wish}\nYou: {p.says}\n"
-    if past is not "": past = "\n\nBEFORE THIS\n{past}"
+    loop p in now.past: past = "{past}{wish_told(p)}"
+    if past is not "": past = "\n\nBEFORE THIS, the oldest first\n{past}{how_it_goes_on}"
     chosen = if now.chosen is "" then "" else "\n\nThe person has chosen `{now.chosen}`: \"this\" and \"here\" mean that."
     "{how_it_goes}\n\n{about}\n\nTHE SCENE NOW\n{short}{past}{chosen}"
+
+# A wish may be a few words that go on from the last one.
+how_it_goes_on = "The wish may go on from the last of these, and then it is about the same thing unless another is chosen. \"A little more\" is one more step the same way, about half as large as the last. \"No, the other way\" has it as it was before the last step, and then as much the other way. What the person said no to is not to be done again."
+
+define wish_told(p: WishDone) -> text:
+    about = if p.chosen is "" then "" else " (about `{p.chosen}`)"
+    "The person{about}: {p.wish}\nYou: {if p.says is "" then "(you were stopped)" else p.says}\n{if p.did is "" then "" else "What became other in the scene, - was and + is:\n{p.did}\n"}{if p.code is "" then "" else "The code: {p.code}\n"}"
+
+# The lines that are others, each as it was and as it is.
+define lines_told(before: text, after: text) -> text:
+    example lines_told("thing a:\n    at = 1\n", "thing a:\n    at = 4\n") is "in thing a\n-     at = 1\n+     at = 4" and lines_told("a", "a") is ""
+    now = split(after, "\n")
+    edit out: list of text = []
+    edit under = ""
+    loop c in code_changes(before, after):
+        # Which thing it is stands on a line above, where nothing may have changed.
+        thing = thing_above(now, c.line)
+        if thing is not "" and thing is not under: out = append(out, "in {thing}")
+        under = thing
+        out = out + (loop line in c.was: collect "- {line}") + (loop i in 0 until c.many where c.line - 1 + i < length(now): collect "+ {now[c.line - 1 + i]}")
+    if length(out) > most_lines then "{join(part(out, 0, most_lines), "\n")}\n(and {length(out) - most_lines} lines more)" else join(out, "\n")
+
+# The thing that the line with that number is said of, when it is not said on that line.
+define thing_above(lines: list of text, line: number) -> text:
+    edit i = min(line - 2, length(lines) - 1)
+    if line - 1 < length(lines) and line > 0 and not starts_with(lines[line - 1], " "): return ""
+    loop while i >= 0:
+        if lines[i] is not "" and not starts_with(lines[i], " "): return if ends_with(lines[i], ":") then part(lines[i], 0, length(lines[i]) - 1) else lines[i]
+        i -= 1
+    ""
+
+# So many lines of what a wish did are told with the next.
+most_lines = 40
+
+# What was proposed of the code in `steps`, and what the person said of it, is known to whoever is asked the next time.
+define remembers_code(steps: list of TextStep, said: text):
+    if not slot_has("helper:now"): return
+    edit now = helper_now()
+    told = said + join(loop s in steps: collect "\n{s.path}\n{lines_told(s.before, s.after)}", "")
+    last = length(now.past) - 1
+    if now.stage is rests and last >= 0: now.past[last].code = joined_with(now.past[last].code, told)
+    else if now.stage is not rests: now.code = joined_with(now.code, told)
+    slot_set("helper:now", now)
+
+define joined_with(all: text, more: text) -> text: if all is "" then more else "{all}\n{more}"
+
+# Is a wish about `chosen` a new matter? It is when that is neither what the last one was about nor anything it touched.
+define is_about_another(now: HelperNow, chosen: text) -> truth:
+    last = length(now.past) - 1
+    if chosen is "" or last < 0: return false
+    p = now.past[last]
+    steps = split(chosen, ".")
+    p.chosen is not "" and p.chosen is not chosen and not contains(p.did, "thing {replace(steps[length(steps) - 1], "_", " ")}")
 
 # For an AI that can open a file. In a page the picture goes with the wish.
 define how_it_looks(folder: text) -> text: "Look at the game before you begin and when you are done: `orbit ask picture wish` writes what it shows in {folder}/build/pictures/wish.png. `orbit ask eye <a thing>` first looks at that thing, and `orbit ask eye game` gives the person their view back."
@@ -133,7 +187,8 @@ define helper_is_over given game, parts (edit now: HelperNow, edit live: Bridge<
     now.says = says
     now.why = why
     now.after = if as_one_change(edit live, now.before, now.wish, now.since) then bridge_text(live) else ""
-    if says is not "": now.past = part(append(now.past, WishDone{wish: now.wish, says: says}), max(0, length(now.past) + 1 - most_past), length(now.past) + 1)
+    did = lines_told(now.before, bridge_text(live))
+    if says is not "" or did is not "": now.past = part(append(now.past, WishDone{wish: now.wish, says: says, chosen: now.chosen, did: did, code: now.code}), max(0, length(now.past) + 1 - most_past), length(now.past) + 1)
 
 define cut_at(all: text, sign: text) -> list of text:
     first = split(all, sign)[0]
@@ -158,7 +213,7 @@ define step_told(command: text) -> text:
 
 # --- The tool ---
 
-type HelperWish: writes, sends, stops, puts_back
+type HelperWish: writes, sends, stops, puts_back, forgets
 
 # no example: needs a running game - proven by test_a_wish_is_carried_out
 public define helper_tool given game, parts (_live: Bridge<game, parts>) -> Tool<game, parts>:
@@ -191,7 +246,7 @@ define helper_comes given game, parts (before: Worked<game, parts>) -> Worked<ga
 
 define helper_heard given game, parts (before: Worked<game, parts>, dids: list of Did<text>) -> Worked<game, parts>:
     edit w = before
-    loop d in dids: loop one in [HelperWish.writes, sends, stops, puts_back] where "{one}" is d.what:
+    loop d in dids: loop one in [HelperWish.writes, sends, stops, puts_back, forgets] where "{one}" is d.what:
         w = helper_did(w, Did{what: one, name: d.name, value: d.value, on: d.on, pick: d.pick, written: d.written, carried: [], place: d.place})
     w
 
@@ -220,9 +275,12 @@ define helper_did given game, parts (w: Worked<game, parts>, did: Did<HelperWish
             helper_is_over(edit now, edit live, "", "Stopped")
         puts_back then:
             ask_game(edit live, "undo")
+            # It is not to be done again, and what it was is still known.
+            if length(now.past) > 0: now.past[length(now.past) - 1].says = "{now.says} (The person put all of it back.)"
             now.after = ""
             now.did = []
             now.says = ""
+        forgets then now.past = []
     slot_set("helper:now", now)
     out.live = live
     out
@@ -231,7 +289,8 @@ define wished given game, parts (w: Worked<game, parts>) -> Worked<game, parts>:
     now = helper_now()
     wish = trim(now.written)
     if wish is "" or now.stage is not rests: return w
-    slot_set("helper:now", HelperNow{..now, stage: waits, written: "", wish: wish, says: "", why: "", did: [], begun: [], before: bridge_text(w.live), after: "", since: to_whole(monotonic_ms()), chosen: join(all_chosen(w.desk.inside), "`, `")})
+    chosen = join(all_chosen(w.desk.inside), "`, `")
+    slot_set("helper:now", HelperNow{..now, stage: waits, written: "", wish: wish, says: "", why: "", did: [], begun: [], before: bridge_text(w.live), after: "", since: to_whole(monotonic_ms()), chosen: chosen, code: "", past: if is_about_another(now, chosen) then [] else now.past})
     w
 
 define helper_shown(now: HelperNow, scene: text, chosen: text, wide: f32) -> list of Part<HelperWish>:
@@ -241,7 +300,7 @@ define helper_shown(now: HelperNow, scene: text, chosen: text, wide: f32) -> lis
     edit out: list of Part<HelperWish> = [row([grow(field("What do you wish for?", now.written, HelperWish.writes, most: 600)), if is_busy then sign_button("stop", "Stop", stops) else sign_button("ask ai", "Ask", sends)], gap: 4)]
     if now.wish is "":
         about = if code_now().marked is not "" then "\"This\" is what you marked in the code." else if chosen is "" then "It changes the scene while you watch, and one press puts it all back." else "\"This\" is {chosen}."
-        return append(out, helper_quiet_words(about))
+        return out + [helper_quiet_words(about)] + what_is_known(now, chosen)
     out = append(out, helper_quiet_words("> {now.wish}"))
     if now.stage is waits: out = append(out, helper_quiet_words(if outside_in_page() then "Asking Claude" else "Waits for an AI on this computer: it asks with `orbit ask wish`"))
     loop step in part(now.did, max(0, length(now.did) - most_steps), length(now.did)): out = append(out, helper_quiet_words(step))
@@ -249,7 +308,13 @@ define helper_shown(now: HelperNow, scene: text, chosen: text, wide: f32) -> lis
     else if now.stage is works: out = append(out, helper_quiet_words("Working"))
     if now.why is not "": out = append(out, toned(small(words(now.why)), warning_tint))
     if not is_busy and now.after is not "" and now.after is scene: out = append(out, button("Put it all back", puts_back))
-    out
+    if is_busy then out else out + what_is_known(now, chosen)
+
+# The last wish that the next may go on from, until one forgets it or chooses something else.
+define what_is_known(now: HelperNow, chosen: text) -> list of Part<HelperWish>:
+    last = length(now.past) - 1
+    if last < 0 or is_about_another(now, chosen): return []
+    [row([grow(cut_after(helper_quiet_words("Goes on from: {now.past[last].wish}"), 1)), tip(quiet(small(button("Forget", forgets))), "The next wish is a new matter")], gap: 4)]
 
 define helper_quiet_words(says: text) -> Part<HelperWish>: toned(small(words(says)), quiet_tint)
 
@@ -344,6 +409,30 @@ define test_it_is_told_where_it_is():
     require contains(how_it_looks("/a/yard"), "/a/yard/build/pictures/wish.png")
     require contains(said, "It is a yard.") and contains(said, "THE SCENE NOW\nthing house:") and contains(said, "`house`") and contains(said, "The person: a barn\nYou: There it is.")
     require length(told_all(now, repeat("a", 90000), "")) < most_scene + 4000
+
+define test_a_wish_goes_on_from_the_last():
+    edit w = helper_test_begun()
+    require w.live.is_on
+    w.desk.inside.chosen = "house"
+    w = helper_did(w, helper_test_did(HelperWish.writes, "further off"))
+    w = helper_did(w, helper_test_did(sends))
+    slot_set("helper:now", HelperNow{..helper_now(), stage: works})
+    helper_test_hears(edit w, "run 1 change house at 5")
+    remembers_code([TextStep{path: "a.or", before: "pace = 1", after: "pace = 2"}], "the person said no, and nothing is written")
+    helper_test_hears(edit w, "end It is further off.")
+    # What was decided after it was over is known too.
+    remembers_code([], "the person took it back")
+    w = helper_did(w, helper_test_did(HelperWish.writes, "a little more"))
+    w = helper_did(w, helper_test_did(sends))
+    said = told_all(helper_now(), "", "")
+    require contains(said, "(about `house`): further off") and contains(said, "in thing house\n-     at = 1\n+     at = 5") and contains(said, "- pace = 1\n+ pace = 2") and contains(said, "took it back") and contains(said, "one more step the same way")
+    # With something else chosen it is a new matter, and with what the last wish made it is not.
+    slot_set("helper:now", HelperNow{..helper_now(), stage: rests})
+    require is_about_another(helper_now(), "barn") and not is_about_another(helper_now(), "") and not is_about_another(helper_now(), "house")
+    require not is_about_another(HelperNow{..helper_now(), past: [WishDone{wish: "a barn", says: "", chosen: "house", did: "+ thing red barn:"}]}, "yard.red_barn")
+    require contains(read_out(screen(what_is_known(helper_now(), "house"))), "Goes on from: further off") and length(what_is_known(helper_now(), "barn")) is 0
+    w = helper_did(w, helper_test_did(forgets))
+    require length(helper_now().past) is 0
 
 define test_it_is_asked_beside_the_thing():
     edit w = helper_test_begun()
