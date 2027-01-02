@@ -114,7 +114,14 @@ long long live_hand(const char *path, const char *bytes) {
     remove(part);
     return 0;
 }
-long long live_wait(void) { __orion_sleep_ms(2); return 1; }
+/* A window that has had a picture hears what is typed in it while it waits for the next version, and hands that on when it leaves. */
+static void (*waits)(long long leaves);
+long long live_tell_waits(void (*hands)(long long leaves)) { waits = hands; return 0; }
+long long live_wait(void) {
+    if (waits) waits(0);
+    __orion_sleep_ms(2);
+    return 1;
+}
 /* The folder that the program runs in, for whoever asks from another one. */
 const char *orion_text_from_c(const char *text);
 #ifdef _WIN32
@@ -131,7 +138,11 @@ const char *live_folder(void) {
 #endif
     return orion_text_from_c(at);
 }
-long long live_leave(void) { fflush(stdout); exit(0); }
+long long live_leave(void) {
+    if (waits) waits(1);
+    fflush(stdout);
+    exit(0);
+}
 
 char *orion_text_alloc(long long len);
 long long tcp_listen(long long port);
