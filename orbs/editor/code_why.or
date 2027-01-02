@@ -1,0 +1,109 @@
+# "Why?": what last changed each thing that the chosen one has, and the line that did it. The game tells which system
+# (orbs/world/why.or), and the line is found in the code. A part of the tool for code in `editor`, see docs/code_tool.md.
+
+use files (read_file)
+use world (WhyChange, WhyHit)
+
+# What a component was or is, in few words: `some(Vec3{x: 1.5, y: 2, z: 3})` is "1.5, 2, 3".
+define why_value(said: text) -> text:
+    example why_value("some(Vec3\{x: 1.25, y: 2, z: 0.3333333\})") is "1.25, 2, 0.333" and why_value("none") is "nothing" and why_value("some(5)") is "5"
+    example why_value("some(Ghost\{name: \"Bo\", seen: true\})") is "name: \"Bo\", seen: true"
+    if said is "none": return "nothing"
+    bare = if starts_with(said, "some(") and ends_with(said, ")") then part(said, 5, length(said) - 1) else said
+    opens = index_of(bare, "\{")
+    if opens < 0 or not ends_with(bare, "\}"): return number_short(bare)
+    inside = part(bare, opens + 1, length(bare) - 1)
+    fields = loop field in split(inside, ", "): collect (if contains(field, ": ") then split(field, ": ")[1] else field)
+    shorter(if all(fields, (one: text) -> truth: is_number(one)) then join(loop one in fields: collect number_short(one), ", ") else inside, 60)
+
+define number_short(said: text) -> text:
+    if not is_number(said) or not contains(said, "."): return said
+    edit out = "{(said as number):.3}"
+    loop while ends_with(out, "0"): out = part(out, 0, length(out) - 1)
+    if ends_with(out, ".") then part(out, 0, length(out) - 1) else out
+
+# The first line in the system at `line` that gives `name` another value, or `line` itself.
+define line_that_sets(source: text, line: number, name: text) -> number:
+    example line_that_sets("system a(edit at):\n    x = at.y\n    if x < 1: at.y += 1\n\nat = 3\n", 1, "at") is 3
+    example line_that_sets("system a(edit at): at.y = 2\n", 1, "at") is 1 and line_that_sets("system a(edit at):\n    turn(edit at)\n", 1, "at") is 2
+    lines = split(source, "\n")
+    edit i = line
+    loop while i < length(lines) and (trim(lines[i]) is "" or starts_with(lines[i], " ") or starts_with(lines[i], "#")):
+        if sets_name(lines[i], name): return i + 1
+        i += 1
+    line
+
+define sets_name(line: text, name: text) -> truth:
+    example sets_name("    at.y += 1", "at") and not sets_name("    if at.y is 1: hat = 2", "at") and sets_name("x: at = y", "at") and not sets_name("    # at = 2", "at")
+    edit from = 0
+    loop:
+        at = index_of(part(line, from, length(line)), name)
+        if at < 0: return false
+        begins = from + at
+        from = begins + length(name)
+        if begins > 0 and (is_word_letter(part(line, begins - 1, begins)) or part(line, begins - 1, begins) is ".") or not is_in_code(line, begins): continue
+        if ends_with(part(line, 0, begins), "edit "): return true
+        edit i = from
+        loop while i < length(line) and (is_word_letter(part(line, i, i + 1)) or has([".", "[", "]"], part(line, i, i + 1))): i += 1
+        rest = trim(part(line, i, min(i + 4, length(line))))
+        if (i is from or has([".", "["], part(line, from, from + 1))) and any(["=", "+=", "-=", "*=", "/="], (sign: text) -> truth: starts_with(rest, sign)): return true
+    false
+
+# Where a system is written, when it is in the game's own files or in an orb that has been read.
+define system_at(now: CodeNow, name: text) -> maybe CodeKnown:
+    all = keep(get_or(now.known, first_letters(name), []), (k: CodeKnown) -> truth: k.name is name and k.kind is "system")
+    own = keep(all, (k: CodeKnown) -> truth: k.is_own)
+    if length(own) > 0 then some(own[0]) else if length(all) > 0 then some(all[0]) else none
+
+define when_said(steps: number) -> text:
+    example when_said(3) is "now" and when_said(150) is "2 s ago" and when_said(7300) is "2 min ago"
+    if steps < 30 then "now" else if steps < 7200 then "{max(1, steps // 60)} s ago" else "{steps // 3600} min ago"
+
+why_wide = 400
+
+# One row for each, the latest first.
+define code_why(now: CodeNow) -> list of Part<CodeWish>:
+    loop (c, ago) in why_told():
+        found = if c.system is "" then none else system_at(now, c.system)
+        by = if c.system is "" then "the editor, the scene or an event" else c.system
+        place = choose found:
+            some(k) then "{file_alone(k.path)}:{k.line}"
+            none then ""
+        collect Part{..card([column([row([in_bold(small(words(c.part))), small(words(by)), code_quiet(place), space(), code_quiet(when_said(ago))], gap: 8), code_quiet("was {why_value(c.was)}, is {why_value(c.now)}")], gap: 3, wide: why_wide - 40)], CodeWish.opens_why(c.system, c.part)), pad: 6}
+
+define opens_what_did(edit now: CodeNow, system: text, name: text) uses files, clock:
+    choose system_at(now, system):
+        some(k) then:
+            source = if has(now.docs, k.path) then now.docs[k.path].written else replace(read_file(k.path) or "", "\r", "")
+            code_opens(edit now, k.path, line_that_sets(source, k.line, name), true)
+        none then _ = 0
+
+# Is the way of the chosen thing to be drawn some seconds ahead? `engine` does that.
+# no example: is turned on with a button - proven by test_a_way_ahead_is_found in engine
+public define asks_ahead() -> truth: slot_get("code:ahead", 0) is 1
+
+# Are the last seconds to be played again and again?
+# no example: is turned on with a button - proven by test_a_moment_is_played_again in engine
+public define asks_replay() -> truth: slot_get("code:replay", 0) is 1
+
+# What the game is to stop for is written here, and when it has stopped this tells what made it so.
+define stop_row(now: CodeNow) -> list of Part<CodeWish>:
+    writes = [grow(on_escape(on_enter(field("at.y < 0", now.stop, writes_stop, most: 80), sets_stop), stops_when))]
+    says = choose why_hit():
+        some(it) then [code_quiet(stop_told(it)), small(button("Go on", goes_on))]
+        none then if now.stop_wrong is not "" then [toned(small(words(now.stop_wrong)), bad_tint)] else if why_stops_for() is not "" then [code_quiet("Waits for {why_stops_for()}")] else [code_quiet("Press Enter")]
+    writes + says
+
+define stop_told(it: WhyHit) -> text:
+    example stop_told(WhyHit{path: "ball", system: "fall", part: "life", was: "1", now: "0"}) is "fall made life 0, it was 1"
+    "{if it.system is "" then "Something between two steps" else it.system} made {it.part} {why_value(it.now)}, it was {why_value(it.was)}"
+
+# The line that made it so comes up, once.
+define shows_what_stopped(edit now: CodeNow) uses files, clock:
+    choose why_hit():
+        none then now.stopped = ""
+        some(it) then:
+            if now.stopped is "{it}": return
+            now.stopped = "{it}"
+            now.stops = true
+            opens_what_did(edit now, it.system, it.part)

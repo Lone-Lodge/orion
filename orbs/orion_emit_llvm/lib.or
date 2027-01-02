@@ -250,7 +250,17 @@ define constant_whole(inst: Inst, f: IRFn) -> text:
     less = f.instructions[inst.rhs]
     if from.op is "iconst" and from.value is 0 and less.op is "iconst" and less.value > 0 then "-{less.value}" else ""
 
+# A number that `orbit run` can change while the program goes on (`placed` in orion_ir): what it is now. "" for all others.
+# A whole number is one only where it is made a fraction: as a place in a list it has been seen to be right.
+define live_sum(inst: Inst, f: IRFn) -> text:
+    if inst.op is "fconst": return if inst.rhs is 0 then "" else "call double @orion_live_number(i64 {inst.rhs}, double {orion_f64_literal_hex(inst.name)})"
+    if inst.op is not "sitofp": return ""
+    whole = f.instructions[inst.value]
+    if whole.op is not "iconst" or whole.rhs is 0: return ""
+    "call double @orion_live_number(i64 {whole.rhs}, double {orion_f64_literal_hex("{whole.value}")})"
+
 define constant_real(inst: Inst, elem: text, f: IRFn) -> text:
+    if live_sum(inst, f) is not "": return ""
     if inst.op is "fconst": return inst.name
     if inst.op is "sitofp": return constant_whole(f.instructions[inst.value], f)
     if inst.op is "round32" and elem is "f32": return constant_real(f.instructions[inst.value], elem, f)
@@ -516,7 +526,8 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         # Exact IEEE-754 bits via strtod at compile time - LLVM rejects
         # inexact decimal FP literals (0.1), hex form is always exact.
         hex_bits = orion_f64_literal_hex(inst.name)
-        result = "    {value_ref(my_id)} = fadd double {hex_bits}, 0x0000000000000000"
+        live = live_sum(inst, fn_value)
+        result = if live is not "" then "    {value_ref(my_id)} = {live}" else "    {value_ref(my_id)} = fadd double {hex_bits}, 0x0000000000000000"
 
     if op is "fadd" or op is "fsub" or op is "fmul" or op is "fdiv":
         result = "    {value_ref(my_id)} = {op} double {value_ref(inst.lhs)}, {value_ref(inst.rhs)}"
@@ -532,7 +543,11 @@ define emit_instruction(inst: Inst, my_id: number, fn_value: IRFn, module: IRMod
         result = "{l1}\n{l2}"
 
     if op is "sitofp":
-        result = "    {value_ref(my_id)} = sitofp i64 {value_ref(inst.value)} to double"
+        live = live_sum(inst, fn_value)
+        less = fn_value.instructions[inst.value]
+        # `-7` is 0 less that much.
+        under = if live is "" and less.op is "isub" and fn_value.instructions[less.lhs].op is "iconst" and fn_value.instructions[less.lhs].value is 0 then live_sum(Inst{..inst, value: less.rhs}, fn_value) else ""
+        result = if live is not "" then "    {value_ref(my_id)} = {live}" else if under is not "" then "    {value_ref(my_id)}.up = {under}\n    {value_ref(my_id)} = fsub double 0.0, {value_ref(my_id)}.up" else "    {value_ref(my_id)} = sitofp i64 {value_ref(inst.value)} to double"
 
     if op is "fptosi":
         result = if inst.name is "" then "    {value_ref(my_id)} = fptosi double {value_ref(inst.value)} to i64" else "    {value_ref(my_id)} = call i64 @orion_{if inst.rhs is 1 then "all_whole" else "whole"}(double {value_ref(inst.value)}, ptr {emit_place(inst, my_id, fn_value)})"
@@ -1945,7 +1960,7 @@ define those_in_32_bits(insts: list of Inst, reads: table of number) -> list of 
         alone = op is "phi" and (i is 0 or insts[i - 1].op is not "phi") and (i + 1 >= length(insts) or insts[i + 1].op is not "phi")
         maybe_name = op is "alloca" and real
         any = any or maybe_name or (alone and real)
-        fits = append(fits, maybe_name or op is "round32" or (alone and real) or (op is "load" and real) or ((op is "item_load" or op is "call_part" or op is "param") and inst.type_text is "f32") or is_small_field(inst) or (op is "fconst" and is_in_32_bits(inst.name)))
+        fits = append(fits, maybe_name or op is "round32" or (alone and real) or (op is "load" and real) or ((op is "item_load" or op is "call_part" or op is "param") and inst.type_text is "f32") or is_small_field(inst) or (op is "fconst" and inst.rhs is 0 and is_in_32_bits(inst.name)))
     if not any: return fits
     loop inst in insts:
         # Whoever else is given a name's place itself wants what always was there.
@@ -3144,6 +3159,7 @@ define emit_runtime() -> text:
     text = "{text}\}\n\n"
     parts = append(parts, text)
     text = ""
+    text = "{text}declare double @orion_live_number(i64, double)\n"
     text = "{text}define internal void @orion_divisor(double %b, i64 %rest, ptr %where) alwaysinline \{\nentry:\n  %z = fcmp oeq double %b, 0.0\n  br i1 %z, label %fail, label %fine\nfail:\n  call void @orion_by_zero_at(i64 %rest, ptr %where)\n  unreachable\nfine:\n  ret void\n\}\n\n"
     text = "{text}define internal double @orion_fmod(double %a, double %b) \{\n"
     text = "{text}entry:\n"

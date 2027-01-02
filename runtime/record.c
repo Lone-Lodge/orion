@@ -39,6 +39,9 @@ static ring *rings;
 static ORION_TLS ring *my_ring;
 static thread_lock record_lock = THREAD_LOCK_NEW;
 static int volatile recording;
+/* While a thread only looks at what would come, as the editor does when it goes through a game ahead, nothing it does is kept. */
+static ORION_TLS int is_aside;
+long long rec_aside(long long on) { is_aside = on != 0; return 0; }
 static unsigned long long recorded_from;
 
 /* Names are few, so each is kept once and has a number. */
@@ -93,14 +96,14 @@ static void happens(int kind, int name, double value) {
 
 static char *copy_of(const char *text);
 long long orion_measure_in(const char *name, const char *place) {
-    if (!recording) return 0;
+    if (!recording || is_aside) return 0;
     int it = name_number(name);
     if (!record_places[it] && place) record_places[it] = copy_of(place);
     happens(HAPPENED_IN, it, 0);
     return 0;
 }
-long long orion_measure_out(void) { if (recording) happens(HAPPENED_OUT, 0, 0); return 0; }
-long long rec_number(const char *name, double value) { if (recording) happens(HAPPENED_NUMBER, name_number(name), value); return 0; }
+long long orion_measure_out(void) { if (recording && !is_aside) happens(HAPPENED_OUT, 0, 0); return 0; }
+long long rec_number(const char *name, double value) { if (recording && !is_aside) happens(HAPPENED_NUMBER, name_number(name), value); return 0; }
 /* ---- Memory that only grows ----
  * What a game holds goes up and down all the time, so what is looked at is the least it held in each
  * ten seconds. When that has been more than ever before every time for four minutes, something is kept that is never
@@ -370,7 +373,7 @@ static char *copy_of(const char *text) {
 long long rec_line(long long level, const char *place, const char *text, long long has_where, double x, double y, double z) {
     static const char *const colours[] = {"\x1b[31;1m", "\x1b[33m", "\x1b[36m", "\x1b[2m", ""};
     char layer[32], where[96] = "";
-    if (!rec_shows(level, place)) return 0;
+    if (is_aside || !rec_shows(level, place)) return 0;
     layer_of(place, layer, sizeof layer);
     if (has_where) snprintf(where, sizeof where, " at %.4g, %.4g, %.4g", x, y, z);
     unsigned long long now = exact_ns();
