@@ -108,11 +108,15 @@ static i64 rows_used; /* how many have something in them */
 static inline i64 row_number(i64 row) { return row_at(row)->turn << ROW_BITS | row; }
 static inline i64 row_begin(i64 row) { return rows_used++, row_number(row); }
 static inline int row_is(i64 id) { return id > 0 && row_real(id) > 0 && row_number(ROW(id)) == row_real(id); }
-/* What `id` was is given back. Whether the row may be used again. */
-static inline int row_done(i64 id) { return rows_used--, ++row_at(ROW(id))->turn < ROW_TURNS; }
+/* What `id` was is given back. Whether the row may be used again. What comes there next has not been written. */
+static inline int row_done(i64 id) {
+    card_row *row = row_at(ROW(id));
+    row->changes = 0;
+    return rows_used--, ++row->turn < ROW_TURNS;
+}
 
-/* How many times what the card keeps under each number was written, and `more` to that. */
-static inline i64 changes_of(i64 id, i64 more) { return id < 1 || !ROW(id) ? 0 : (row_at(ROW(id))->changes += more); }
+/* How many times what the card keeps under each number was written, and `more` to that. -1 for what was given back. */
+static inline i64 changes_of(i64 id, i64 more) { return id < 1 || !ROW(id) ? 0 : !row_is(id) ? -1 : (row_at(ROW(id))->changes += more); }
 
 /* A value that stands for what the card keeps, and what none stands for any longer (orion_heap.c). */
 extern void *orion_stand_for(i64 what, i64 on);

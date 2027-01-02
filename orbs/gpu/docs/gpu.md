@@ -74,7 +74,7 @@ What `data` and `one` lend lasts for the picture it was made in. Kept in the sta
 later one it stops the program, which says which shader it was given to.
 
 `times_written(g)` is another number when what is kept has been written since, by the program or by
-the card, so what follows from it need not be made anew as long as it is the same.
+the card, so what follows from it need not be made anew as long as it is the same. It is -1 when that was given back.
 
 **When a driver refuses a shader** in a page, as a telephone's may do with one that is right but long, the page
 names the shader and the program goes on without what it does. Keep a `work` short: split it in two.
