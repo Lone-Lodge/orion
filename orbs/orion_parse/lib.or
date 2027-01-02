@@ -921,6 +921,20 @@ define psr_parse_cond_match(tokens: [table], position: number) -> table:
         cm_chain = {"kind": "If", "cond": cm_cond_list[cm_idx], "then": cm_body_list[cm_idx], "else": cm_chain, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
     {"node": cm_chain, "next": cursor}
 
+# Past the names `(a, (b, c))` that begin at `position`, or 0 when that is not what stands there.
+define psr_pattern_end(tokens: [table], position: number) -> number:
+    if not psr_is_symbol(tokens, position, "("): return 0
+    edit at = position + 1
+    edit places = 0
+    loop:
+        at = if psr_peek_kind(tokens, at) is "ident" then at + 1 else psr_pattern_end(tokens, at)
+        if at is 0: return 0
+        places += 1
+        if psr_is_symbol(tokens, at, ")"): return if places > 1 then at + 1 else 0
+        if not psr_is_symbol(tokens, at, ","): return 0
+        at += 1
+    0
+
 # What stands between `loop` and `in`: `x`, `i, x`, `(a, b)` or `i, (a, b)`. A pair is taken
 # apart first in the body, `takes`.
 define psr_loop_names(tokens: [table], position: number) -> table:
@@ -938,6 +952,16 @@ define psr_loop_names(tokens: [table], position: number) -> table:
     edit place = 0
     cursor += 1
     loop:
+        inner_end = psr_pattern_end(tokens, cursor)
+        if inner_end > 0:
+            # `(k, (x, y))`: the pair within gets a name, and is taken apart after it.
+            inner = psr_loop_names(tokens, cursor)
+            held = {"kind": "Field", "object": {"kind": "Ident", "name": whole, "line": line, "col": col}, "field": "_{place}", "line": line, "col": psr_peek_col(tokens, cursor)}
+            takes = append(takes, {"kind": "LetOrAssign", "name": get(inner, "var"), "value": held, "line": line, "col": psr_peek_col(tokens, cursor)}) + get_list(inner, "takes")
+            place += 1
+            cursor = inner_end
+            if psr_is_symbol(tokens, cursor, ","): cursor += 1
+            continue
         if psr_peek_kind(tokens, cursor) is not "ident": break
         name = psr_peek_value(tokens, cursor)
         if name is not "_":
@@ -1212,6 +1236,9 @@ define psr_parse_par_loop(tokens: [table], position: number) -> table:
         pl_high_r = psr_parse_expr(tokens, cursor)
         pl_high = get_map(pl_high_r, "node")
         cursor = get_int(pl_high_r, "next")
+    pl_by = cursor
+    if pl_is_range: cursor = psr_past_step(tokens, cursor)
+    pl_has_step = cursor > pl_by
     if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
         cursor = cursor + 1
     pl_body_col = psr_peek_col(tokens, cursor)
@@ -1228,16 +1255,25 @@ define psr_parse_par_loop(tokens: [table], position: number) -> table:
     edit pl_strip = {"kind": "ForIn", "var": pl_var, "index_var": "", "iter": {"kind": "Ident", "name": pl_name, "line": pl_line, "col": pl_col}, "body": pl_body, "strip": 1, "line": pl_line, "col": pl_col}
     if pl_is_range:
         pl_strip = {"kind": "ForRange", "var": pl_var, "low": pl_zero, "high": pl_zero, "inclusive": 0, "body": pl_body, "strip": 1, "line": pl_line, "col": pl_col}
+    pl_to_end = pl_range_op is "..=" or pl_range_op is "to"
+    edit pl_stmts: list of table = []
+    if pl_has_step:
+        # `by 2`: the turns are counted, and the name is worked out from which turn it is.
+        pl_steps = get_list(psr_steps(tokens, pl_by, set(set(set(pl_strip, "low", pl_low), "high", pl_high), "inclusive", if pl_to_end then 1 else 0)), "stmts")
+        pl_counted = pl_steps[length(pl_steps) - 1]
+        pl_stmts = part(pl_steps, 0, length(pl_steps) - 1)
+        pl_low = pl_zero
+        pl_high = get_map(pl_counted, "high")
+        pl_strip = set(set(set(pl_counted, "high", pl_zero), "named", pl_var), "strip", 1)
     # `par`: what the body writes is written where it stands, for the caller to see.
     # The position is what an unknown name in the body is reported at.
     pl_block = {"kind": "Block", "stmts": append(append([], pl_strip), {"kind": "ExprStmt", "expr": pl_zero})}
     pl_lambda = {"kind": "Lambda", "par": 1, "params": [], "param_types": [], "body": pl_block, "line": pl_line, "col": pl_col}
-    edit pl_stmts: list of table = []
     if not pl_is_range:
         pl_stmts = append(pl_stmts, {"kind": "LetOrAssign", "name": pl_name, "value": pl_low, "line": pl_line, "col": pl_col})
         pl_low = pl_zero
         pl_high = {"kind": "Call", "callee": "length", "args": [{"kind": "Ident", "name": pl_name, "line": pl_line, "col": pl_col}]}
-    else if pl_range_op is "..=" or pl_range_op is "to":
+    else if pl_to_end and not pl_has_step:
         pl_high = {"kind": "Binary", "op": "+", "left": pl_high, "right": {"kind": "Int", "value": "1"}, "line": pl_line, "col": pl_col}
     pl_stmts = append(pl_stmts, {"kind": "ExprStmt", "expr": {"kind": "Call", "callee": "__par_range", "args": [pl_low, pl_high, pl_lambda], "line": pl_line, "col": pl_col}})
     {"node": {"kind": "Block", "stmts": pl_stmts}, "next": cursor}
@@ -1614,7 +1650,7 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
             lv = psr_peek_value(tokens, ll_scan)
             if lk is "symbol" and lv is ")":
                 break
-            is_pair = lk is "symbol" and lv is "(" and psr_peek_kind(tokens, ll_scan + 1) is "ident" and psr_is_symbol(tokens, ll_scan + 2, ",")
+            is_pair = lk is "symbol" and lv is "(" and (psr_pattern_end(tokens, ll_scan) > 0 or psr_peek_kind(tokens, ll_scan + 1) is "ident" and psr_is_symbol(tokens, ll_scan + 2, ","))
             if lk is "ident" and lv is "edit" and psr_peek_kind(tokens, ll_scan + 1) is "ident":
                 ll_edits = append(ll_edits, psr_peek_value(tokens, ll_scan + 1))
                 ll_scan = ll_scan + 1
@@ -3456,14 +3492,21 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         # `(a, b) = expr` is the same, written as the pair is.
         # So is `xs[i], p.x = expr`, where what is written to has a place in something.
         de_first = if kind_here is "ident" and value_here is "edit" then cursor + 1 else cursor
-        de_wrapped = psr_is_symbol(tokens, de_first, "(") and psr_peek_kind(tokens, de_first + 1) is "ident" and psr_is_symbol(tokens, psr_target_end(tokens, de_first + 1), ",")
+        # `(a, b), c = expr` begins with a pair within the pair.
+        de_end = psr_pattern_end(tokens, de_first)
+        de_opens = de_end > 0 and psr_is_symbol(tokens, de_end, ",")
+        de_wrapped = not de_opens and psr_is_symbol(tokens, de_first, "(") and (de_end > 0 and psr_is_symbol(tokens, de_end, "=") or psr_peek_kind(tokens, de_first + 1) is "ident" and psr_is_symbol(tokens, psr_target_end(tokens, de_first + 1), ","))
         de_placed = kind_here is "ident" and (psr_is_symbol(tokens, cursor + 1, "[") or psr_is_symbol(tokens, cursor + 1, ".")) and psr_is_symbol(tokens, psr_target_end(tokens, cursor), ",")
-        de_edits = value_here is "edit" and (de_wrapped or psr_peek_kind(tokens, cursor + 1) is "ident" and psr_is_symbol(tokens, cursor + 2, ","))
-        if de_wrapped or de_edits or de_placed or ((not is_let_or_assign) and kind_here is "ident" and psr_peek_kind(tokens, cursor + 1) is "symbol" and psr_peek_value(tokens, cursor + 1) is ","):
+        de_edits = value_here is "edit" and (de_wrapped or de_opens or psr_peek_kind(tokens, cursor + 1) is "ident" and psr_is_symbol(tokens, cursor + 2, ","))
+        if de_wrapped or de_opens or de_edits or de_placed or ((not is_let_or_assign) and kind_here is "ident" and psr_peek_kind(tokens, cursor + 1) is "symbol" and psr_peek_value(tokens, cursor + 1) is ","):
             edit de_ok = true
             edit de_sc = if de_wrapped then de_first + 1 else if de_edits then cursor + 1 else cursor
             loop:
-                if psr_peek_kind(tokens, de_sc) is "ident":
+                de_inner = psr_pattern_end(tokens, de_sc)
+                if de_inner > 0:
+                    de_pos_list = append(de_pos_list, de_sc)
+                    de_sc = de_inner
+                else if psr_peek_kind(tokens, de_sc) is "ident":
                     de_pos_list = append(de_pos_list, de_sc)
                     de_sc = if de_edits then de_sc + 1 else psr_target_end(tokens, de_sc)
                 else:
@@ -3657,7 +3700,9 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             de_rhs_r = psr_parse_values(tokens, de_rhs_at)
             de_temp = "__td_{cursor}"
             edit de_names: [text] = []
-            loop de_at in de_pos_list: de_names = append(de_names, psr_peek_value(tokens, de_at))
+            loop de_at in de_pos_list:
+                loop de_part in de_at until max(de_at + 1, psr_pattern_end(tokens, de_at)):
+                    if psr_peek_kind(tokens, de_part) is "ident": de_names = append(de_names, psr_peek_value(tokens, de_part))
             statements = append(statements, {"kind": "MutLet", "name": de_temp, "value": get_map(de_rhs_r, "node"), "names": de_names})
             de_count = length(de_pos_list)
             loop de_i in 0 until de_count:
@@ -3666,6 +3711,11 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                 de_col = psr_peek_col(tokens, de_pos_list[de_i])
                 de_read = {"kind": "Field", "object": {"kind": "Ident", "name": de_temp}, "field": "_{de_i}", "line": de_line, "col": de_col}
                 if de_nm is "_": continue
+                if de_nm is "(":
+                    de_within = psr_loop_names(tokens, de_pos_list[de_i])
+                    statements = append(statements, {"kind": "MutLet", "name": get(de_within, "var"), "value": de_read, "line": de_line, "col": de_col})
+                    loop de_take in get_list(de_within, "takes"): statements = append(statements, if de_edits then set(de_take, "kind", "MutLet") else de_take)
+                    continue
                 de_ends = psr_target_end(tokens, de_pos_list[de_i])
                 if de_ends > de_pos_list[de_i] + 1:
                     statements = append(statements, psr_write_place(tokens, de_pos_list[de_i], de_ends, de_temp, "_{de_i}"))
@@ -4987,10 +5037,13 @@ public define self_parse(all_tokens: [table]) -> table:
             decls = append(decls, {"kind": "Const", "name": value_here, "value": get_map(tc_val, "node"), "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             cursor = get_int(tc_val, "next")
         if is_effect:
-            cursor = psr_skip_effect(tokens, cursor)
+            # What answers an effect is asked from other files too, unless the effect is this file's own.
+            if not is_pub: slot_set("psr:owneffect:{psr_turn()}:{psr_peek_value(tokens, cursor + 1)}", 1)
+            cursor = psr_skip_effect(tokens, if is_pub then cursor - 1 else cursor)
         if is_handle:
             handle_result = psr_parse_handle(tokens, cursor)
-            decls = append(decls, set(get_map(handle_result, "node"), "pub", if is_pub then 1 else 0))
+            handle_open = is_pub or not slot_has("psr:owneffect:{psr_turn()}:{psr_peek_value(tokens, cursor + 1)}")
+            decls = append(decls, set(get_map(handle_result, "node"), "pub", if handle_open then 1 else 0))
             cursor = get_int(handle_result, "next")
         not_recognized = not (is_fn or is_fn_retired or is_data or is_enum or is_unsupported_decl or is_extern or is_use or is_orbmark or is_type_decl or is_const or is_top_const or is_held or is_effect or is_handle)
         if not_recognized:
