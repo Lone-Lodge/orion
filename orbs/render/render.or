@@ -1484,13 +1484,25 @@ public define lit_worn(w: Worn, s: Surface, air: Air, lamps: list of Lamp, near_
     wet = w.over > 0.01
     top = if wet then w.clear else w.skin
     way = thrown_back(s.place, top.facing, air)
-    above = seen_if_smooth(sky(way, air), top.rough, s.place, way, air, depths, before, before_air, blocks)
-    seen = if wet and w.skin.rough > 0.45 then sky(thrown_back(s.place, w.skin.facing, air), air) else above
-    lit_layers(w, s, seen, above, air, lamps, near_shade, far_shade, lamp_shade, open)
+    above = sky(way, air)
+    dull = wet and w.skin.rough > smooth_below
+    seen = if dull then sky(thrown_back(s.place, w.skin.facing, air), air) else above
+    round_it = light_round(s, air, open)
+    sum = lit_round(w, s, seen, above, air, lamps, near_shade, far_shade, lamp_shade, round_it)
+    # How much of the sky there is to be another light. To follow a way asks for the most of all, so it comes last, when of all that the
+    # place wears no more than this is needed.
+    edit gain = if dull then vec3(0, 0, 0) else scale(thrown_to_eye(w.skin, towards_eye(w.skin, s, air)), 1 - w.skin.rough)
+    if wet:
+        k = over_it(w)
+        gain = add(scale(gain, let_through(w, k, s, air)), scale(thrown_to_eye(k, towards_eye(k, s, air)), (1 - k.rough) * w.over))
+    seen_if_smooth(sum, scale(gain, if air.mist < 0 then 0 else round_it.w), top.rough, s.place, way, air, depths, before, before_air, blocks)
 
-# What a surface mirrors: `plain`, the sky alone, when it is rough, and more of what is there the smoother it is.
-define seen_if_smooth(plain: Vec3, rough: f32, place: Vec3, way: Vec3, air: Air, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec3:
-    if rough >= smooth_below then plain else mix(mirrored(place, way, air, depths, before, before_air, blocks), plain, soft_step(0.25, smooth_below, rough))
+# `so_far`, lit with the sky alone mirrored in it, when what is there is mirrored instead: nothing when it is rough, and more the
+# smoother it is. `gain` is how much of what is mirrored comes to the eye.
+define seen_if_smooth(so_far: Vec3, gain: Vec3, rough: f32, place: Vec3, way: Vec3, air: Air, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec3:
+    if rough >= smooth_below or max(gain.x, max(gain.y, gain.z)) < 0.0005: return so_far
+    there = mirrored(place, way, air, depths, before, before_air, blocks)
+    add(so_far, times(scale(gain, 1 - soft_step(0.25, smooth_below, rough)), sub(there, sky(way, air))))
 
 smooth_below = 0.45
 
@@ -1503,10 +1515,13 @@ define turned_to(facing: Vec3, bumped: Vec3, sun: Vec3) -> f32:
 
 # `seen` is what is mirrored in the skin, and `above` in what is clear over it.
 define lit_layers(w: Worn, s: Surface, seen: Vec3, above: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec3:
+    lit_round(w, s, seen, above, air, lamps, near_shade, far_shade, lamp_shade, light_round(s, air, open))
+
+# The same when it is known what light comes from all `round_it`.
+define lit_round(w: Worn, s: Surface, seen: Vec3, above: Vec3, air: Air, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, round_it: Vec4) -> Vec3:
     edit sun = turned_to(s.facing, w.skin.facing, air.sun)
     if sun > 0 and (dot(w.skin.facing, air.sun) > 0 or w.over > 0 and dot(w.clear.facing, air.sun) > 0): sun = sun * sun_at(s.place, s.facing, air, near_shade, far_shade)
     else: sun = 0
-    round_it = light_round(s, air, open)
     edit sum = lit_as(w.skin, s, seen, air, lamps, lamp_shade, round_it, sun)
     if w.sheen > 0:
         rim = 1 - max(dot(w.skin.facing, towards_eye(w.skin, s, air)), 0)
@@ -1515,11 +1530,17 @@ define lit_layers(w: Worn, s: Surface, seen: Vec3, above: Vec3, air: Air, lamps:
     # Not a turn of a loop with what lies under it: a card then keeps all that either of them asks for until both are done,
     # and what wears nothing pays for it too.
     if w.over >= 0.01 and air.mist >= 0:
-        k = Skin{..w.clear, colour: vec3(0, 0, 0), metal: 0, glow: 0}
-        rim = 1 - max(dot(k.facing, towards_eye(k, s, air)), 0)
+        k = over_it(w)
         light = lit_as(k, s, above, air, lamps, lamp_shade, round_it, sun)
-        sum = add(scale(sum, 1 - w.over * (0.04 + 0.96 * fifth(rim) * (1 - k.rough))), scale(light, w.over))
+        sum = add(scale(sum, let_through(w, k, s, air)), scale(light, w.over))
     sum
+
+# What is clear over a skin, by itself, and how much of the light from under it gets out through it.
+define over_it(w: Worn) -> Skin: Skin{..w.clear, colour: vec3(0, 0, 0), metal: 0, glow: 0}
+
+define let_through(w: Worn, k: Skin, s: Surface, air: Air) -> f32:
+    rim = 1 - max(dot(k.facing, towards_eye(k, s, air)), 0)
+    1 - w.over * (0.04 + 0.96 * fifth(rim) * (1 - k.rough))
 
 # The light of one skin when it is known what comes from `round_it` and how much of the `sun`. The lamps come last and are
 # laid on the rest, so that three numbers are kept while they are asked.
@@ -1603,10 +1624,14 @@ define lit_by_sky(k: Skin, s: Surface, seen: Vec3, air: Air, comes: Vec4) -> Vec
     # The sky lights from above, and the ground throws some back from below. Where the surface is uneven it leans that way.
     around = around_it(k.facing, air)
     even = scale(times(k.colour, add(vec3(comes.x, comes.y, comes.z), scale(sub(around, around_it(s.facing, air)), free))), 1 - k.metal)
+    shine = scale(times(thrown_to_eye(k, back), mix(seen, around, k.rough)), if for_blocks then 0 else free)
+    add(add(even, shine), scale(k.colour, k.glow))
+
+# How much of the light from all round a skin throws back to the eye as a mirror.
+define thrown_to_eye(k: Skin, back: Vec3) -> Vec3:
     f = mirror_of(k)
     faint = fifth(1 - dot(k.facing, back)) * (1 - k.rough) * (1 - k.rough)
-    shine = scale(times(add(times(scale(f, 1 - k.rough * 0.5), thrown_again(f, k.rough)), scale(vec3(1, 1, 1), faint)), mix(seen, around, k.rough)), if for_blocks then 0 else free)
-    add(add(even, shine), scale(k.colour, k.glow))
+    add(times(scale(f, 1 - k.rough * 0.5), thrown_again(f, k.rough)), scale(vec3(1, 1, 1), faint))
 
 # `so_far` is the rest of the light, that the lamps are laid on. It comes first, for that is the answer where `idle_now` leaves
 # this out.
