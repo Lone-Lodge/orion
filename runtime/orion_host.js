@@ -461,7 +461,11 @@ function orionOutside(speakers) {
         execute: ({ command }) => new Promise((done) => { waits.set(String(count += 1), done); tell(`run ${count} ${command}`); }),
       };
       try {
-        const answer = await sample([{ role: 'user', content: words }], { signal: mine.signal, tools: [run], onText: ({ text }) => { if (stop === mine) tell(`said ${text}`); } });
+        // Claude sees what the one who wishes sees, where the page may send pictures.
+        const sees = await Promise.resolve(sample.limits?.()).then((it) => it?.images, () => false);
+        const still = sees ? await globalThis.orionStill?.(960) : null;
+        if (stop !== mine) return;
+        const answer = await sample([{ role: 'user', content: still ? `${words}\n\nThe picture is what the game shows now.` : words }], { signal: mine.signal, tools: [run], ...(still && { images: [still] }), onText: ({ text }) => { if (stop === mine) tell(`said ${text}`); } });
         if (stop === mine) tell(`end ${answer.text}`);
       } catch (why) {
         if (stop === mine) tell(`wrong ${why?.code || why?.message || why}`);
