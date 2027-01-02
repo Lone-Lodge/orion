@@ -155,17 +155,21 @@ Dictionary-passing syns i koden, ingen dold resolution.
 
 ## En stavning per sak
 
-Där två stavningar fanns är den vänstra den enda som skrivs. Parsern gör samma nod av båda,
-så migrationen var ren omstavning - identisk IR.
+Den vänstra är den enda som finns. Den högra vägras, och felet säger vad man skriver i stället.
 
 | skrivs | inte |
 |---|---|
 | `is` / `is not` | `==` / `!=` |
 | `xs[i]` | `at(xs, i)` |
-| `0 until n` | `0..<n` |
+| `0 until n` / `1 to n` | `0..<n` / `1..=n` |
 | `loop` | `for` |
 | `edit` | `mut` |
 | `define` | `fn` |
+| `function(number) -> text` (typen) / `(n): n + 1` | `fn(number)` / `function(n): n + 1` |
+| `SPEED = 3` | `const SPEED = 3` |
+| `table of T` / `list of T` | `table<T>` / `list<T>` |
+| `type Door: open, shut` | `type Door: open \| shut` |
+| `arguments` | `arguments()` |
 | `public` | `pub` |
 | `choose` … `then` | `match` … `->` |
 | `some` / `none` / `ok` / `error` | `Some` / `None` / `Ok` / `Err` |
@@ -185,7 +189,7 @@ så migrationen var ren omstavning - identisk IR.
 - Returtyp inferreras för privata, valfri på publika som kontrakt.
 - Named arguments och default-värden: `spawn(at: origin, health: 50)`, `health = 100`.
   Utan utskriven typ är parametern vad dess värde är: `loud = 1.0` tar tal med decimaler, `who = ""` text.
-- Anonym funktion utan keyword: `(n): n + k`. `each(xs, (n): n * 2)`. Behöver den flera rader står de
+- Anonym funktion utan ord framför: `(n): n + k`. `each(xs, (n): n * 2)`. Behöver den flera rader står de
   indragna under `(n):`, och parentesen stängs på den sista raden eller på raden efter.
 - `x.f()` betyder `f(x)`.
 - `uses` säger vad en publik funktion rör: `public define save(w: world) uses files:`.
@@ -219,7 +223,8 @@ bump(edit hits)                         # hits är nu [1, 7]
   ändrade kvar i `p`. Så också `xs = append(xs, f(edit xs))`, `xs[0] = f(edit xs)` och `n += f(edit n)`.
 - `n = f(edit n)` går inte, för svaret skriver över ändringen, och inte `g(n, f(edit n))`, där
   det inte syns vilket `n` som menas. Ta svaret i ett eget namn först.
-- En funktion med `edit` kan inte lämnas vidare som värde, och `defer` kan inte ta `edit`.
+- En funktion med `edit` är ett värde som andra, `system: function(edit World)`, och anropas `system(edit w)`.
+  `defer` kan inte ta `edit`.
 
 Argument till ett anrop räknas från vänster till höger. Hela argumenten räknas ut innan
 funktionen körs:
@@ -231,7 +236,7 @@ define say(word: text) -> text:
 
 define pair(first: text, second: text) -> text: "{first}{second}"
 
-pair(say("först"), say("sedan"))  # skriver först, sedan, och svarar "förstsedan"
+print_line(pair(say("först"), say("sedan")))  # skriver först, sedan och förstsedan
 ```
 
 Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
@@ -243,6 +248,7 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
   Samma två former över en `table`.
 - `loop while hp > 0:` går så länge svaret är ja.
 - `0 to n` till och med, `0 until n` fram till. `0 until n by 3` tar vart tredje, och `n to 0 by -1` går nedåt.
+  Bråk går också: `0 to 1 by 0.1` tar elva varv och slutar på 1.
 - `loop (name, hp) in pairs:` tar isär ett par, `loop i, (name, hp) in pairs:` ger platsen också.
 - `collect` samlar ur en loop, `where` filtrerar. `ys = loop x in xs:` håller listan, och en
   funktion som slutar med en samlande loop svarar med den.
@@ -250,7 +256,8 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
   kärnor. En webbsida har en tråd och kör dem i tur och ordning, med samma svar.
   Vad varven skriver ut kommer i den ordning de hinner. Ett varv skriver bara sin egen plats, `out[i] = ...`,
   och läser bara `out[i]` och `length(out)` ur en lista som loopen skriver; behövs de gamla
-  värdena, skriv `before = out` före loopen. Ett varv kan ha en egen sträcka: `loop i in varv * k until (varv + 1) * k:` skriver `out[i]`. Allt annat som når utanför varvet vägras.
+  värdena, skriv `before = out` före loopen. Ett varv kan ha en egen sträcka: `loop i in varv * k until (varv + 1) * k:` skriver `out[i]`. Allt annat som når utanför varvet vägras,
+  också när det är en funktion som varvet anropar som skriver.
   `continue` hoppar över ett varv, och `break` går inte.
 - `choose x:` med `pattern then body`-armar. `then:` går lika bra. `true` och `false` är mönster som andra.
   `1 | 2 then` och `ball(r) | box(r) then` tar flera, `1 to 9 then` och `1 until 10 then` ett spann, och
@@ -276,8 +283,17 @@ Fel är data. Inga exceptions, inget try/catch, inga dolda hopp.
 - Ett namn eller en parameter som aldrig läses. Heter det `_något` är det meningen.
 - En rad som bara är ett värde: `x is 5` där `x = 5` var tänkt.
 
+- En fil som inte går att läsa. `read_file(p)` svarar `ok(texten)` eller `error(varför)`, och
+  `read_file(p) or ""` säger att det inte spelar någon roll. `write_file(p, s)` svarar 1 när allt skrevs och 0 annars.
+
 Ett stopp när programmet kör (index utanför, nyckel som saknas, delat med noll, tal som inte
-ryms) säger fil, rad och kolumn.
+ryms) säger fil, rad och kolumn. Det gäller `/`, `//` och `%` på varje `number`. Bara `f32` delar som grafikkortet
+gör, så att `1 / 0` är oändligt där. `sqrt` av ett tal under noll och `ln(0)` vägras när talet går att se vid bygget;
+räknas det fram ger de `nan` och `-inf`, för en avrundning strax under noll ska inte stoppa ett spel. `clamp(x, lo, hi)`
+kräver `lo <= hi`.
+
+`part(xs, from, to)` är förlåtande med flit: det som ligger utanför är inte med, så att `part(xs, 1, length(xs))` går bra
+på en tom lista. Gränser som är utskrivna och bakvända vägras.
 
 **Är stoppet säkert vägras programmet redan när det byggs.** Kompilatorn följer det som koden
 själv säger, i en lista som står utskriven, ett `if`, en loops gränser och ett `require`:
@@ -371,7 +387,8 @@ define work() -> text:
 - Samlingar: `length`, `append`, `xs[i]`, `part`, `each`, `keep`, `combine`, `get`/`set`/`has`.
 - Ordning: `sorted(xs)` för tal och texter, `sort_by_key(players, (p): p.hp)` efter något hos var och en, `sort_by(players, (a, b): a.hp < b.hp)` för allt annat,
   `max_by(players, (p): p.hp)` och `min_by`.
-- Ta bort och sätta in: `xs = remove_at(xs, i)`, `xs = insert_at(xs, i, v)`, `t = map_remove(t, k)`.
+- Ta bort och sätta in: `xs = remove_at(xs, i)`, `xs = insert_at(xs, i, v)`, `t = map_remove(t, k)`. Att ta bort sker på plats, utan kopia.
+- En tabell gås igenom i den ordning nycklarna kom. En som tas bort och läggs till igen kommer sist.
 - `read_line()` svarar med nästa rad som någon skriver, `some(rad)`, eller `none` när det är slut. På en sida alltid `none`.
 - `contains(x, y)` - text: delsträng. table: nyckeln. Lista: finns värdet där?
 - `lookup(t, k)` ger `some(värdet)` under nyckeln eller `none`: `lookup(priser, "te") or 0`.
@@ -418,7 +435,8 @@ define work() -> text:
   bestämma helt eller reellt själv. `int` och `float` går inte att skriva - kompilatorn
   väljer maskinen, och `as int` / `as float` / `to_text(x)` säger vad du ska skriva i stället.
 - `"12x" as number` stoppar programmet, för hela texten måste vara ett tal. Fråga `is_number(t)`
-  först när texten kommer utifrån. Samma sak gäller JSON: `json_read(t)` svarar med `result`,
+  först när texten kommer utifrån. Ett helt tal med fler än 15 siffror, som ett id, läses med `as i64`, som har dem alla.
+  Samma sak gäller JSON: `json_read(t)` svarar med `result`,
   och `json_whole(json_in(j, "ålder"), 0)` med talet där, eller 0 när där står något annat.
 - `all_choices(Colour)` svarar med en lista av allt en egen enum kan vara, i ordning:
   `loop c in all_choices(Colour):`. Håller någon av dem ett värde vägras det.
@@ -474,7 +492,7 @@ type Lamp: at: Vec3, model: text, reach: f32
 
 lamp = embed "lamp.config" as Lamp                  # läses, prövas och packas när programmet byggs
 choose config_from("lamp.config") as result Lamp:   # läses när programmet kör
-    ok(lamp) then use(lamp)
+    ok(lamp) then hang(lamp)
     error(why) then print_line(why)                 # `lamp.config:3:8 - ...`
 ```
 
@@ -486,7 +504,7 @@ Orben `data` läser också en typ åt andra hållet: `fields_of(monster)` ger na
 `change_at(edit game, "monsters[3].hp", "40")` ändrar ett av dem. Kompilatorn skriver vägen in i de typer som någon
 frågar om, och inget för de andra.
 
-`text as result T` läser också JSON: `choose file_read("save.json") as result Save:`, och `write_json(värde)` skriver
+`text as result T` läser också JSON: `choose (read_file("save.json") or "") as result Save:`, och `write_json(värde)` skriver
 vilket värde som helst så. Ett objekt får säga mer än typen frågar efter, `null` är `none` och `"red"` är valet `red`.
 
 `text as result T` läser både text och det som `pack(värde)` ger. En fil kan ha mallar och saker

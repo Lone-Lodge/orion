@@ -5,7 +5,7 @@ is a [`glb`](glb.md) model with bones, no shape and one movement, so all that ta
 takes this one: [`puppet`](../../motion/docs/puppet.md) and [`mimic`](../../motion/docs/mimic.md).
 
 ```orion
-choose read_bvh("walk", file_read("16_15.bvh")):
+choose read_bvh("walk", read_file("16_15.bvh") or ""):
     ok(somebody) then why = learn(edit habits, somebody)
     error(why) then print_line(why)
 ```

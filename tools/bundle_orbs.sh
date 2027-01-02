@@ -6,7 +6,7 @@
 # needed) and concatenate in dependency order: ir → facts → lex → parse →
 # ast_to_ir → count → emit_llvm → driver.
 #
-# After bundling: `orbit run dist/orion_self_bundled.or main <input>.or`
+# After bundling: `orbit run dist/orion_self_bundled.or <input>.or`
 # compiles a .or file via the bundled pipeline.
 
 set -e

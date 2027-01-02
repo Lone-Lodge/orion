@@ -3,7 +3,7 @@
 A picture as the bytes of a `.png` file, that every program opens, and back again.
 
 ```orion
-file_write("boat.png", png_of(width, height, pixels))
+write_file("boat.png", png_of(width, height, pixels))
 ```
 
 `pixels` go row by row from the top, each as `0xAABBGGRR`: what `screen_pixels` and
@@ -13,7 +13,7 @@ It is made for pictures of a running game, so it is quick rather than small: 128
 takes about 80 ms.
 
 ```orion
-choose read_png(file_read("boat.png")):
+choose read_png(read_file("boat.png") or ""):
     ok(boat) then picture(boat.width, boat.height, boat.pixels)
     error(why) then ...
 ```

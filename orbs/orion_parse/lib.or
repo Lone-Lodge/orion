@@ -2,13 +2,15 @@
 # each node tagged with a source line for later diagnostics. Stage two of
 # lex -> parse -> lower -> emit. See README.md.
 
+external define orion_file_read(path: text) -> text
+
 external define psr_depth_bump() -> int
 external define psr_depth_drop() -> int
 
 # Below any real nesting (the compiler's own bundle peaks in the low tens),
 # far under the depth where recursion faults (~8k for blocks, ~25k for
 # expressions, on the 64 MB linked stack). One obvious cliff, not a guess.
-const PSR_MAX_DEPTH = 1000
+PSR_MAX_DEPTH = 1000
 
 # orion_parse - the Orion parser, written in Orion.
 #
@@ -156,6 +158,7 @@ define psr_parse_type(tokens: [table], position: number) -> table:
                 of_orb = psr_parse_type(tokens, position + 2)
                 slot_set("psr:says_orb", 1)
                 return set(of_orb, "node", set(get_map(of_orb, "node"), "from", psr_peek_value(tokens, position)))
+            if psr_peek_value(tokens, position) is "fn": psr_note_old(tokens, position, "`fn` is not written here; the type is `function(number) -> text`")
             name_text = psr_spoken_type(psr_peek_value(tokens, position))
             # `int` is retired on the surface: the spelling is `number`. Marked
             # rather than reported here, so lowering can point at the place -
@@ -253,7 +256,54 @@ define psr_parse_fn_type(tokens: [table], position: number) -> table:
 
 # Past the `then` of an arm. `then:` means the same.
 define psr_after_then(tokens: [table], position: number) -> number:
+    if psr_is_symbol(tokens, position, "->"): psr_note_old(tokens, position, "what a case gives is written after `then`: `one then 1`")
     if psr_peek_kind(tokens, position + 1) is "symbol" and psr_peek_value(tokens, position + 1) is ":" then position + 2 else position + 1
+
+# A spelling that was taken away, and what to write. `self_parse` tells of them all when it is done, and until then the
+# file is read on as it was meant.
+define psr_note_old(tokens: [table], position: number, why: text):
+    line = psr_peek_line(tokens, position)
+    col = psr_peek_col(tokens, position)
+    key = "psr:old:{psr_turn()}:{line}:{col}"
+    if slot_has(key): return
+    slot_set(key, 1)
+    olds: [table] = if slot_has("psr:olds") then slot_get("psr:olds") else part([{}], 0, 0)
+    slot_set("psr:olds", append(olds, {"kind": "Stray", "why": why, "line": line, "col": col}))
+
+OLD_SIGNS = {"==": "write `is`", "!=": "write `is not`", "..<": "write `0 until n`, which leaves out the last", "..=": "write `1 to n`, which takes the last along"}
+OLD_CHOICES = {"Some": "some(x)", "None": "none", "Ok": "ok(x)", "Err": "error(why)", "Option": "maybe T", "Result": "result T"}
+
+# The old signs and words in `tokens`. A program may have a type, a choice or a function of its own called `Ok`.
+define psr_note_olds(tokens: [table], from: text):
+    signs = OLD_SIGNS
+    choices = OLD_CHOICES
+    edit orb = from
+    edit in_type = false
+    edit met: [number] = []
+    loop i in 0 until length(tokens) - 1:
+        word = get(tokens[i], "value")
+        kind = get(tokens[i], "kind")
+        if kind is "symbol":
+            if has(signs, word): psr_note_old(tokens, i, "`{word}` is not written here; {signs[word]}")
+        else if kind is "ident":
+            is_first = get_int(tokens[i], "col") is 0 and (i is 0 or psr_peek_kind(tokens, i - 1) is not "symbol")
+            if is_first: in_type = word is "type" or (word is "public" and psr_peek_value(tokens, i + 1) is "type")
+            if is_first and word is "orb" and psr_peek_kind(tokens, i + 1) is "str": orb = psr_peek_value(tokens, i + 1)
+            if has(choices, word) and orb is not "core":
+                before = if i > 0 then psr_peek_value(tokens, i - 1) else ""
+                is_begun = before is "," or before is ":" or before is "|" or i > 0 and psr_peek_kind(tokens, i - 1) is "newline"
+                is_own = before is "type" or before is "define" or in_type and is_begun and not psr_is_symbol(tokens, i + 1, "<") and word is not "Option" and word is not "Result"
+                if is_own: slot_set("psr:own choice:{word}", 1)
+                met = append(met, i)
+            else if word is "const" and psr_peek_kind(tokens, i + 1) is "ident" and (psr_is_symbol(tokens, i + 2, "=") or psr_is_symbol(tokens, i + 2, ":")):
+                psr_note_old(tokens, i, "`const` is not written here; a value at the top of a file is `{psr_peek_value(tokens, i + 1)} = ..`")
+            else if word is "fn" and psr_is_symbol(tokens, i + 1, "("):
+                psr_note_old(tokens, i, "`fn` is not written here; the type is `function(number) -> text`, and a function without a name is `(n): n + 1`")
+            else if (word is "table" or word is "list") and psr_is_symbol(tokens, i + 1, "<") and psr_peek_col(tokens, i + 1) is get_int(tokens[i], "col") + length(word):
+                psr_note_old(tokens, i, "write `{word} of T`")
+    loop i in met:
+        word = get(tokens[i], "value")
+        if not slot_has("psr:own choice:{word}"): psr_note_old(tokens, i, "`{word}` is not written here; write `{choices[word]}`")
 
 # Is one of these a `[]`, which only what is wanted there tells the type of?
 define holds_empty(items: [table]) -> truth:
@@ -562,7 +612,7 @@ define psr_words(tokens: [table], first: number, last: number) -> text:
         kind = psr_peek_kind(tokens, i)
         word = psr_peek_value(tokens, i)
         mark = kind is "symbol"
-        close = joined or (mark and (word is ")" or word is "]" or word is "," or word is ":" or word is "." or ((word is "(" or word is "[") and psr_peek_kind(tokens, i - 1) is "ident")))
+        close = joined or (mark and (word is ")" or word is "]" or word is "," or word is ":" or word is "." or ((word is "(" or word is "[") and psr_peek_kind(tokens, i - 1) is "ident" and not has(["not", "and", "or", "is", "in", "then", "else"], psr_peek_value(tokens, i - 1)))))
         shown = if kind is "str" then "\"{word}\"" else word
         out = "{out}{if close then "" else " "}{shown}"
         joined = mark and (word is "(" or word is "[" or word is "." or (word is "-" and (i is first or psr_peek_kind(tokens, i - 1) is "symbol" or psr_peek_value(tokens, i - 1) is "to")))
@@ -916,19 +966,20 @@ define psr_steps(tokens: [table], cursor: number, turns: table) -> table:
     nr = psr_lambda_nr()
     from = {"kind": "Ident", "name": "__from_{nr}", "line": line, "col": col}
     by = {"kind": "Ident", "name": "__by_{nr}", "line": line, "col": col}
+    upto = {"kind": "Ident", "name": "__upto_{nr}", "line": line, "col": col}
     turn = {"kind": "Ident", "name": "__turn_{nr}", "line": line, "col": col}
     one = {"kind": "Int", "value": "1"}
-    edit way = {"kind": "Binary", "op": "-", "left": get_map(turns, "high"), "right": from, "line": line, "col": col}
+    edit way = {"kind": "Binary", "op": "-", "left": upto, "right": from, "line": line, "col": col}
     if get_int(turns, "inclusive") is 0:
         forward = {"kind": "Binary", "op": ">", "left": by, "right": {"kind": "Int", "value": "0"}, "line": line, "col": col}
         sign = if get(step, "kind") is "Int" then one else if get(step, "kind") is "Unary" then {"kind": "Int", "value": "-1"} else {"kind": "If", "cond": forward, "then": one, "else": {"kind": "Int", "value": "-1"}, "line": line, "col": col}
         way = set(set(way, "left", way), "right", sign)
-    many = {"kind": "Binary", "op": "+", "left": {"kind": "Binary", "op": "//", "left": way, "right": by, "line": line, "col": col}, "right": one, "line": line, "col": col}
+    many = {"kind": "Binary", "op": "+", "left": {"kind": "Binary", "op": "//", "left": way, "right": by, "line": line, "col": col}, "right": one, "line": line, "col": col, "steps": 1}
     here = {"kind": "Binary", "op": "+", "left": from, "right": {"kind": "Binary", "op": "*", "left": turn, "right": by, "line": line, "col": col}, "line": line, "col": col}
     named = {"kind": "LetOrAssign", "name": get(turns, "var"), "value": here, "line": line, "col": col}
     edit counted = set(set(set(turns, "var", get(turn, "name")), "low", {"kind": "Int", "value": "0"}), "high", many)
     counted = set(set(counted, "inclusive", 0), "body", psr_after_takes(append([], named), get_map(turns, "body")))
-    {"stmts": [{"kind": "LetOrAssign", "name": get(from, "name"), "value": get_map(turns, "low"), "line": line, "col": col}, {"kind": "LetOrAssign", "name": get(by, "name"), "value": step, "line": line, "col": col}, counted], "next": next}
+    {"stmts": [{"kind": "LetOrAssign", "name": get(from, "name"), "value": get_map(turns, "low"), "line": line, "col": col}, {"kind": "LetOrAssign", "name": get(by, "name"), "value": step, "line": line, "col": col}, {"kind": "LetOrAssign", "name": get(upto, "name"), "value": get_map(turns, "high"), "line": line, "col": col}, counted], "next": next}
 
 # `loop v in seq: body` in EXPRESSION position - collects into a list.
 # Two body shapes share one desugar into a `__yield` accumulator:
@@ -1394,6 +1445,7 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
     if is_match_expr:
         result = psr_parse_match_node(tokens, position)
     if is_fn_lambda:
+        if value is "function": psr_note_old(tokens, position, "a function without a name has no word before it; write `(n): n + 1`")
         # `function(a, b): expr` - collect param idents up to `)`, skip `:`, parse body.
         # A param may carry a type: `function(s: text): length(s)`. Types collect into a
         # parallel `param_types` list (defaulting to `int` when omitted) so the
@@ -1453,7 +1505,7 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
         embed_at = if is_beside then position + 2 else position + 1
         embed_rel = psr_peek_value(tokens, embed_at)
         embed_full = psr_embed_dir(embed_line) + embed_rel
-        embed_content = file_read(embed_full)
+        embed_content = orion_file_read(embed_full)
         if slot_has("drv:stays"): psr_note_embed(embed_full, embed_content)
         if embed_content is "":
             result = {"node": {"kind": "Error", "found": embed_rel, "why": "embed: cannot read `{embed_full}` (path is relative to the file the embed is written in)", "line": embed_line, "col": psr_peek_col(tokens, position)}, "next": embed_at + 1}
@@ -1936,6 +1988,7 @@ define psr_interpolate_str(raw_text: text, str_line: number, str_col: number, to
                     # `refs` needs the column inside the hole, so there the nodes are moved instead.
                     hole_tokens = psr_own_types(self_lex(ident_text), slot_or_empty("psr:orb"))
                     interp_tokens = if slot_has("drv:refs") then hole_tokens else psr_moved_to(hole_tokens, str_line, str_col, from)
+                    if not slot_has("drv:refs"): psr_note_olds(interp_tokens, slot_or_empty("psr:orb"))
                     interp_parsed = psr_parse_expr(interp_tokens, 0)
                     edit hole_end = get_int(interp_parsed, "next")
                     if psr_is_symbol(interp_tokens, hole_end, ":") and get(get_map(interp_parsed, "node"), "kind") is not "Error":
@@ -2324,6 +2377,14 @@ define psr_parse_call(tokens: [table], position: number, callee_name: text) -> t
     # question and keeps its own name.
     # A slot holds a `number` - which machine type is the compiler's answer,
     # decided from the write, exactly as everywhere else.
+    if callee_name is "at" and length(args) is 2 and not psr_is_symbol(tokens, position - 1, ".") and not slot_has("psr:own word:{psr_turn()}:{slot_or_empty("psr:orb")}:at"):
+        retired = "`at(xs, i)` is retired; write `xs[i]`"
+    if callee_name is "file_read" and slot_get("psr:orb") is not "files":
+        retired = "`file_read(p)` is retired; write `read_file(p)`, which answers `ok(the text)` or `error(why)`, or `read_file(p) or \"\"`"
+    if callee_name is "file_write" and slot_get("psr:orb") is not "files":
+        retired = "`file_write(p, s)` is retired; write `write_file(p, s)`, which answers 1 when all of it was written and 0 when not"
+    if callee_name is "arguments":
+        retired = "`arguments` is a list and not a function; write it without `()`"
     if callee_name is "slot_get_int":
         retired = "`slot_get_int` is retired; write `slot_get_number` (a slot carries a real too, as its bits)"
     if callee_name is "characters":
@@ -3039,7 +3100,7 @@ define psr_change_place(tokens: [table], position: number, op_at: number) -> tab
     # `xs[i].ys = append(xs[i].ys, v)` changes the list where it lies.
     callee = if get(value, "kind") is "Call" then get(value, "callee") else ""
     edit grows = false
-    if op is "=" and (callee is "append" or callee is "set" or callee is "map_remove"):
+    if op is "=" and (callee is "append" or callee is "set" or callee is "map_remove" or callee is "remove_at"):
         args = get_list(value, "args")
         grows = length(args) > 1 and psr_same_place(args[0], get_map(psr_parse_expr(tokens, position), "node"))
     # What is read of `root`, or changes something, is worked out before a part is out.
@@ -3625,7 +3686,7 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             fa_node = get_map(fa_rhs, "node")
             fa_places = psr_path(tokens, cursor)
             fa_callee = if get(fa_node, "kind") is "Call" then get(fa_node, "callee") else ""
-            if psr_peek_value(tokens, field_op_at) is "=" and (fa_callee is "append" or fa_callee is "set" or fa_callee is "map_remove"):
+            if psr_peek_value(tokens, field_op_at) is "=" and (fa_callee is "append" or fa_callee is "set" or fa_callee is "map_remove" or fa_callee is "remove_at"):
                 fa_args = get_list(fa_node, "args")
                 if length(fa_args) > 1 and psr_is_path(tokens, fa_args[0], fa_places, length(fa_places)):
                     # Past the call's name, its `(` and its first argument.
@@ -3690,8 +3751,9 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         if is_require:
             req_line = psr_peek_line(tokens, cursor)
             req_result = psr_parse_expr(tokens, cursor + 1)
-            statements = append(statements, {"kind": "Require", "expr": get_map(req_result, "node"), "line": req_line})
-            cursor = get_int(req_result, "next")
+            req_next = get_int(req_result, "next")
+            statements = append(statements, {"kind": "Require", "expr": get_map(req_result, "node"), "line": req_line, "col": psr_peek_col(tokens, cursor), "said": psr_words(tokens, cursor + 1, req_next)})
+            cursor = req_next
         if is_ensure:
             slot_set("psr:defers", 1)
             ens_line = psr_peek_line(tokens, cursor)
@@ -4076,13 +4138,11 @@ define psr_parse_enum_inline(tokens: [table], position: number) -> table:
         held = psr_held_types(tokens, cursor)
         cursor = get_int(held, "next")
         variant_list = append(variant_list, {"name": variant_name, "payload": get_list(held, "types")})
-        # `|` or `,` continues the sum; anything else ends it. Both spellings
-        # are real: `type R: Ok(T) | Err(E)` reads as a sum, and the older
-        # comma form (`type Tile: Empty, Wall, Loot`) is what the whole corpus
-        # was written in. Accepting only `|` silently kept the FIRST variant.
+        # `,` goes on with the cases, and anything else ends them. A `|` is read on as if it were one, and told.
         sep_kind = psr_peek_kind(tokens, cursor)
         sep_val = psr_peek_value(tokens, cursor)
         if sep_kind is "symbol" and (sep_val is "|" or sep_val is ","):
+            if sep_val is "|": psr_note_old(tokens, cursor, "a `,` goes between the cases of a type")
             cursor = cursor + 1
         else:
             break
@@ -4602,7 +4662,7 @@ public define psr_join_lines(tokens: [table]) -> [table]:
 # define. MUST stay in sync with the dispatch flags; a name listed here but
 # not dispatched only over-rejects loudly, the reverse crashes silently.
 public define is_builtin_name(n: text) -> truth:
-    a = n is "length" or n is "at" or n is "get" or n is "get_int" or n is "get_map" or n is "get_list" or n is "get_text_list" or n is "get_int_list" or n is "get_or" or n is "has" or n is "set" or n is "part" or n is "contains" or n is "push" or n is "append" or n is "__push_inplace" or n is "__set_inplace" or n is "__own" or n is "__own_given" or n is "__move" or n is "__back" or n is "map_keys" or n is "map_values" or n is "map_remove"
+    a = n is "length" or n is "at" or n is "get" or n is "get_int" or n is "get_map" or n is "get_list" or n is "get_text_list" or n is "get_int_list" or n is "get_or" or n is "has" or n is "set" or n is "part" or n is "contains" or n is "push" or n is "append" or n is "__push_inplace" or n is "__set_inplace" or n is "__own" or n is "__own_given" or n is "__move" or n is "__back" or n is "map_keys" or n is "map_values" or n is "map_remove" or n is "remove_at"
     b = n is "print" or n is "print_line" or n is "print_raw" or n is "to_text" or n is "to_whole" or n is "to_real" or n is "pow" or n is "atan2" or n is "resume" or n is "call_ptr" or n is "breakpoint" or n is "argc" or n is "argv" or n is "__interp_join" or n is "wrapped" or n is "shader_of" or n is "all_choices"
     c = n is "bytes_of" or n is "text_of" or n is "bytes_count" or n is "bytes_part" or n is "bytes_concat" or n is "bytes_zeros" or n is "byte_at" or n is "slot_get" or n is "slot_set" or n is "slot_has" or n is "slot_get_int" or n is "slot_get_number" or n is "slot_get_real" or n is "file_read" or n is "file_write" or n is "time_now_ms" or n is "monotonic_ms" or n is "sleep_ms" or n is "par_run" or n is "__par_range" or n is "par_madd" or n is "vec_add" or n is "vec_sub" or n is "vec_mul" or n is "vec_dot" or n is "vec_madd" or n is "vec_addi"
     a or b or c
@@ -4629,7 +4689,7 @@ define psr_note_own_words(tokens: [table]):
         else if word is "orb" and get_int(tokens[i], "col") is 0 and psr_peek_kind(tokens, i + 1) is "str": orb = psr_peek_value(tokens, i + 1)
         else if word is "use" and get_int(tokens[i], "col") is 0: uses = append(uses, [orb, psr_peek_value(tokens, i + 1)])
         else if (word is "max" or word is "min") and (psr_is_symbol(tokens, i + 1, "=") or (psr_is_symbol(tokens, i + 1, ":") and psr_peek_value(tokens, i + 2) is "function")): mine = append(mine, [orb, word])
-        else if word is "type" and orb is not "core" and (psr_peek_value(tokens, i + 1) is "Option" or psr_peek_value(tokens, i + 1) is "Result") and not psr_is_like_core(tokens, i):
+        else if word is "type" and orb is not "core" and (psr_peek_value(tokens, i + 1) is "Option" or psr_peek_value(tokens, i + 1) is "Result"):
             types = append(types, [orb, psr_peek_value(tokens, i + 1)])
     # Only what the file itself calls by these names: the ones of `core` are everybody's.
     loop one in mine:
@@ -4649,13 +4709,6 @@ define psr_note_own_words(tokens: [table]):
         slot_set("psr:own word:{psr_turn()}:{from}:{one[1]}", 1)
         if is_offered:
             loop u in uses where u[1] is from: slot_set("psr:own word:{psr_turn()}:{u[0]}:{one[1]}", 1)
-
-# A type that says itself what `some` or `ok` is stands in the place of the language's own.
-define psr_is_like_core(tokens: [table], at: number) -> truth:
-    loop i in at + 1 until length(tokens):
-        if get_int(tokens[i], "col") is 0 and psr_peek_kind(tokens, i) is "ident" and i > at + 1: return false
-        if get(tokens[i], "value") is "Some" or get(tokens[i], "value") is "Ok": return true
-    false
 
 # `type Option: title: text, chosen: truth` is no `maybe`, which is called `Option` in here: the program's own is
 # `Option__in_own` from here on, as a name that two orbs have.
@@ -4691,6 +4744,7 @@ public define self_parse(all_tokens: [table]) -> table:
         return {"kind": "Program", "decls": append([], {"kind": "Stray", "why": psr_unclosed_why(all_tokens, unclosed), "line": psr_peek_line(all_tokens, unclosed), "col": psr_peek_col(all_tokens, unclosed)})}
     joined = psr_join_lines(all_tokens)
     psr_note_own_words(joined)
+    psr_note_olds(joined, "")
     tokens = psr_own_types(joined, "")
     slot_set("psr:orb", "")
     edit cursor = psr_skip_newlines(tokens, 0)
@@ -4921,6 +4975,10 @@ public define self_parse(all_tokens: [table]) -> table:
         # outcome - no message, no exit.
         if cursor is decl_start:
             cursor = cursor + 1
+    if slot_has("psr:olds"):
+        olds: [table] = slot_get("psr:olds")
+        decls = decls + olds
+        slot_set("psr:olds", part([{}], 0, 0))
     {"kind": "Program", "decls": decls}
 
 # What is wrong at an `Error` that the parser left in the tree: the token there was the start of nothing the language has.
@@ -4929,7 +4987,7 @@ public define why_not_read(node: table) -> text:
     if has(node, "why") and get(node, "why") is not "": return get(node, "why")
     found = if has(node, "found") then get(node, "found") else ""
     if found is "\n": return "the line ends where a value was expected"
-    hint = if found is "|" then " (Orion has one lambda form, `function(x): body`, and no pipe operator)" else (if found is ":" then " (an arm of `choose` is `pattern then value`; `:` opens a block after `if`, `loop` and `define`)" else "")
+    hint = if found is "|" then " (a function without a name is `(x): x + 1`, and there is no pipe operator)" else (if found is ":" then " (an arm of `choose` is `pattern then value`; `:` opens a block after `if`, `loop` and `define`)" else "")
     "`{found}` is not valid here, an expression was expected{hint}"
 
 public type Misread: line: number, col: number, why: text

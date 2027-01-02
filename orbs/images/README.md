@@ -3,7 +3,7 @@
 Pictures from files and as files, in Orion alone.
 
 ```orion
-choose read_png(file_read("boat.png")):
+choose read_png(read_file("boat.png") or ""):
     ok(boat) then picture(boat.width, boat.height, boat.pixels)
     error(why) then log_warn(why)
 ```

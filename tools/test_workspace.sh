@@ -38,7 +38,7 @@ define main():
     print(hello())
 EOF
 
-out="$( cd "$WS/games/mygame" && "$ORBIT" run src/main.or main 2>&1 )" || true
+out="$( cd "$WS/games/mygame" && "$ORBIT" run src/main.or 2>&1 )" || true
 if printf '%s\n' "$out" | grep -q "name-resolved"; then
     echo "PASS: name-based orb resolution across an arbitrary layout"
 else
@@ -63,10 +63,10 @@ os = "*"
 EOF
 cat > "$SOLO/proj/src/main.or" <<'EOF'
 define main():
-    print(if length(read_file("Orbit.toml")) > 0 then "stdlib-reached" else "no")
+    print(if length(read_file("Orbit.toml") or "") > 0 then "stdlib-reached" else "no")
 EOF
 
-out="$( cd "$SOLO/proj" && "$ORBIT" run src/main.or main 2>&1 )" || true
+out="$( cd "$SOLO/proj" && "$ORBIT" run src/main.or 2>&1 )" || true
 if printf '%s\n' "$out" | grep -q "stdlib-reached"; then
     echo "PASS: the stdlib resolves outside any workspace"
 else

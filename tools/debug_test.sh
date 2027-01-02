@@ -20,7 +20,7 @@ type Wolf: name: text, hp: number, at: list of f64
 define inner(n: number) -> number:
     breakpoint()
     xs = [1, 2, 3]
-    at(xs, n)
+    xs[n]
 
 define middle(w: Wolf, n: number) -> number:
     inner(n + w.hp)

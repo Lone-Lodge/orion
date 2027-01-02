@@ -56,7 +56,7 @@ static int says_the_same(long long a, long long b, int *left) {
         if (list_shape(x) == SHAPE_WORD) return words_the_same(x + 2, y + 2, x[1], left);
         return memcmp(x + 2, y + 2, (size_t)x[1] * (size_t)shape_bytes(list_shape(x))) == 0;
     }
-    if (one->kind == KIND_TABLE) return x[2] == y[2] && x[7] == y[7] && words_the_same(table_entries(x), table_entries(y), x[2] * 2, left);
+    if (one->kind == KIND_TABLE) return x[2] == y[2] && !x[5] && !y[5] && x[7] == y[7] && words_the_same(table_entries(x), table_entries(y), x[2] * 2, left);
     if (one->kind == KIND_FIELDS || one->kind == KIND_WIDE)
         return cell_size(one) == cell_size(two) && words_the_same(x, y, (long long)(cell_size(one) - sizeof *one) / 8, left);
     return 0;

@@ -85,7 +85,7 @@ cd "$APP"
 [ -f orbs_pkg/cpkg/lib.or ] || fail "transitive cpkg not fetched"
 grep -q '^cpkg ' Orbit.lock || fail "transitive dep missing from lock"
 
-"$ORBIT" run src/main.or main >/dev/null 2>&1; code=$?
+"$ORBIT" run src/main.or >/dev/null 2>&1; code=$?
 [ "$code" = "41" ] || fail "expected 20+21=41 after get, got $code"
 
 # the remote moves: a_answer 20 -> 21. A locked project must NOT follow.
@@ -97,13 +97,13 @@ public define a_answer() -> number:
 EOF
 G "$APKG" add -A; G "$APKG" commit -qm two
 "$ORBIT" get >/dev/null || fail "second get errored"
-"$ORBIT" run src/main.or main >/dev/null 2>&1; code=$?
+"$ORBIT" run src/main.or >/dev/null 2>&1; code=$?
 [ "$code" = "41" ] || fail "lock did not hold after remote moved, got $code"
 
 # update apkg: now it follows - 21+21=42. The tag pin stays where it is.
 "$ORBIT" update apkg >/dev/null || fail "orbit update errored"
 [ -f orbs_pkg/apkg/lib.or ] || fail "apkg gone after update"
-"$ORBIT" run src/main.or main >/dev/null 2>&1; code=$?
+"$ORBIT" run src/main.or >/dev/null 2>&1; code=$?
 [ "$code" = "42" ] || fail "expected 21+21=42 after update, got $code"
 
 # The folder of a package is removed by `orbit update`, so its name may not lead out of orbs_pkg.
@@ -124,7 +124,7 @@ cp Orbit.toml.kept Orbit.toml
 
 # Code that is swapped after it was fetched is not built, whichever file it is, and `get` does not take it for good.
 grep -q '^cpkg .* sha256:' Orbit.lock || fail "no fingerprint in Orbit.lock"
-stopped() { "$ORBIT" run src/main.or main > said.txt 2>&1 && return 1; grep -qF "orbs_pkg/$1 are not the ones" said.txt; }
+stopped() { "$ORBIT" run src/main.or > said.txt 2>&1 && return 1; grep -qF "orbs_pkg/$1 are not the ones" said.txt; }
 cp orbs_pkg/cpkg/lib.or kept.or; sed 's/15/16/g' kept.or > orbs_pkg/cpkg/lib.or
 stopped cpkg || { cat said.txt; fail "swapped code was built"; }
 "$ORBIT" get > said.txt 2>&1 && fail "orbit get took swapped code for good"
@@ -133,8 +133,8 @@ cp kept.or orbs_pkg/cpkg/lib.or; mkdir orbs_pkg/cpkg/more; echo x > orbs_pkg/cpk
 stopped cpkg || fail "a file that came later was not seen"
 rm -r orbs_pkg/cpkg; mkdir orbs_pkg/other; cp kept.or orbs_pkg/other/lib.or
 "$ORBIT" get > said.txt 2>&1 || { cat said.txt; fail "what is right was not fetched again"; }
-"$ORBIT" run src/main.or main > said.txt 2>&1; grep -qF "does not say what is in orbs_pkg/other" said.txt || fail "a package that nobody fetched"
+"$ORBIT" run src/main.or > said.txt 2>&1; grep -qF "does not say what is in orbs_pkg/other" said.txt || fail "a package that nobody fetched"
 rm -r orbs_pkg/other
-"$ORBIT" run src/main.or main >/dev/null 2>&1; [ $? = 42 ] || fail "it does not run with the right files back"
+"$ORBIT" run src/main.or >/dev/null 2>&1; [ $? = 42 ] || fail "it does not run with the right files back"
 
 echo "  packages: get/lock/transitive/update all hold (41 -> 41 -> 42)"

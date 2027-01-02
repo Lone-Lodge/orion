@@ -4,7 +4,7 @@ The picture in the bytes of a `.jpg` file, which is what most photographs and ma
 of models are kept as.
 
 ```orion
-choose read_jpg(file_read("bark.jpg")):
+choose read_jpg(read_file("bark.jpg") or ""):
     ok(bark) then picture(bark.width, bark.height, bark.pixels)
     error(why) then ...
 ```

@@ -16,7 +16,7 @@ loop path in arrivals(edit files):
 - **Nothing waits for the disk.** Two threads read, in the order that was asked. In a page
   the files are fetched from where the page is.
 - **The bytes are a text**, whatever they are: a picture, a sound, or data as text or
-  packed, which `as result T` reads (`orbs/data`). `file_write("cave.pack", pack(cave))`
+  packed, which `as result T` reads (`orbs/data`). `write_file("cave.pack", pack(cave))`
   makes a packed one.
 - **Files that change:** `refresh` asks again for those that were written since. The old
   bytes stay until the new ones are here. A page does not notice.

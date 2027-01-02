@@ -3,7 +3,7 @@
 Models as others hand them out, made into the `.glb` that [`glb`](glb.md) reads.
 
 ```orion
-choose to_glb("chair.gltf", bytes, (file: text) -> text: read_file("models/{file}")):
+choose to_glb("chair.gltf", bytes, (file: text) -> text: (read_file("models/{file}") or "")):
     ok(glb) then _ = write_file("models/chair.glb", glb)
     error(why) then print_line(why)
 ```
