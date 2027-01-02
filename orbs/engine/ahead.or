@@ -1,0 +1,128 @@
+# Where the chosen thing will go: the editor asks for it, and the game is gone through some seconds ahead, as it would be if nobody did
+# anything. A game is a value, so the one that is played knows nothing of that. It is done a little in each picture, and anew as soon
+# as a number in the code, the scene or the game itself is another.
+
+use engine (Engine, System, Turn, run_systems)
+use editor
+use log (log_rests)
+use live_link (Bridge, bridge_step)
+use input (Steer)
+use math
+use window (Screen)
+use world (why_rests)
+
+# So many steps ahead, and a place for each so many.
+ahead_steps = 240
+ahead_each = 4
+# Milliseconds of a picture that it may take, and seconds between two when the game goes on.
+ahead_ms = 3.0
+ahead_rests = 0.25
+
+# One that is on its way: the game as far as it has come, where the thing has been in it, and `seen`, the whole way the last time.
+type Ahead given game: path: text, of: text, now: list of game, steps: number, points: list of Vec3, seen: list of Vec3, waited: f32
+
+define no_ahead_for given game (_g: game) -> Ahead<game>: Ahead{path: "", of: "", now: [], steps: 0, points: [], seen: [], waited: 0}
+
+# Is there anything to see of a way?
+define leads_away(points: list of Vec3) -> truth:
+    example leads_away([vec3(0, 0, 0), vec3(0, 0.001, 0)]) is false and leads_away([vec3(0, 0, 0), vec3(0, 1, 0)])
+    length(points) > 1 and any(points, (p: Vec3) -> truth: distance(p, points[0]) > 0.02)
+
+# Once a picture, when the editor has had its turn.
+# no example: needs a whole game - proven by test_a_way_ahead_is_found
+public define look_ahead given game, parts, art, wish (systems: list of System<game, art, wish>, g: game, live: Bridge<game, parts>, edit desk: Desk, has_now: function(game, text) -> maybe parts, s: Screen):
+    path = desk.inside.chosen
+    if length(desk.inside.way) > 0:
+        edit it = desk.inside
+        it.way = []
+        desk.inside = it
+    if not desk.is_open or path is "" or not asks_ahead():
+        if slot_get("engine:looks ahead", 0) is 1: slot_set("engine:ahead", no_ahead_for(g))
+        slot_set("engine:looks ahead", 0)
+        return
+    slot_set("engine:looks ahead", 1)
+    edit a = slot_get("engine:ahead", no_ahead_for(g))
+    if a.path is not path: a = Ahead{..no_ahead_for(g), path: path}
+    a.waited += s.step
+    of = "{bridge_step(live)} {live.edits} {code_numbers_told()}"
+    if length(a.now) is 0 and of is not a.of and (live.is_paused or a.waited > ahead_rests):
+        a.now = [g]
+        a.of = of
+        a.steps = 0
+        a.points = []
+        a.waited = 0
+    if length(a.now) > 0: ahead_goes(systems, edit a, has_now, s)
+    slot_set("engine:ahead", a)
+    if leads_away(a.seen):
+        way_in_picture(edit desk, a.seen, a.seen[0], s)
+        # It can be held and pulled there.
+        edit it = desk.inside
+        it.way = way_beside(desk, a.seen, a.seen[0])
+        desk.inside = it
+
+# A way of the chosen thing, which says that it is at `now`. One that stands under another says where it is there, and is seen somewhere else.
+# no example: needs a picture - proven by templates/3d
+public define way_in_picture(edit desk: Desk, points: list of Vec3, now: Vec3, s: Screen, is_past = false):
+    if not leads_away(points): return
+    edit it = desk.inside
+    line_in_picture(edit it, desk.told, s, way_beside(desk, points, now), vec2(desk.room.x, desk.room.y), is_past: is_past)
+    desk.inside = it
+
+define way_beside(desk: Desk, points: list of Vec3, now: Vec3) -> list of Vec3:
+    stands = loop b in desk.told.boxes where b.path is desk.inside.chosen: collect b.at
+    aside = if length(stands) is 0 then vec3(0, 0, 0) else sub(stands[0], now)
+    loop p in points: collect add(p, aside)
+
+# What it has as `at`, when that is told.
+# no example: needs a thing of a game - proven by test_a_way_ahead_is_found
+public define place_told given parts (has: parts) -> list of Vec3:
+    loop v in values_of(has) where v.field is "at":
+        n = loop one in split(replace(replace(v.value, "(", ""), ")", ""), ","): collect (if is_number(trim(one)) then trim(one) as f64 else 0)
+        if length(n) >= 2: return [vec3(n[0], n[1], if length(n) > 2 then n[2] else 0)]
+    []
+
+# While a game is gone through aside nothing of it is told of, and afterwards what it has told is as it was.
+# no example: changes what the program records - proven by test_a_way_ahead_is_found
+public define begins_aside() -> TravelClock:
+    why_rests(true)
+    log_rests(true)
+    travel_clock()
+
+# no example: changes what the program records - proven by test_a_way_ahead_is_found
+public define ends_aside(clock: TravelClock):
+    if clock.goes: slot_set("travel:clock", clock)
+    log_rests(false)
+    why_rests(false)
+
+# A step in which nobody does anything.
+define quiet_turn given wish (s: Screen) -> Turn<wish>:
+    quiet = Screen{..s, events: [], down: [], step: 1 / steps_a_second()}
+    Turn{hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: [], did: [], step: quiet.step, screen: quiet}
+
+define ahead_goes given game, parts, art, wish (systems: list of System<game, art, wish>, edit a: Ahead<game>, has_now: function(game, text) -> maybe parts, s: Screen):
+    begun = monotonic_ms()
+    clock = begins_aside()
+    loop while a.steps <= ahead_steps and monotonic_ms() - begun < ahead_ms:
+        if a.steps % ahead_each is 0: choose has_now(a.now[0], a.path):
+            some(has) then a.points = a.points + place_told(has)
+            none then _ = 0
+        a.now[0] = run_systems(systems, a.now[0], quiet_turn(s))
+        a.steps += 1
+    ends_aside(clock)
+    if a.steps > ahead_steps:
+        a.seen = a.points
+        a.now = []
+
+# --- Tests ---
+
+type AheadGame: high: f32, speed: f32
+type AheadHas: at: maybe Vec3
+
+define test_a_way_ahead_is_found():
+    falls: System<AheadGame, truth, truth> = system("falls", (g: AheadGame, t: Turn<truth>) -> AheadGame: AheadGame{high: g.high + g.speed * t.step, speed: g.speed - 10 * t.step})
+    s = Screen{width: 100, height: 100, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    g = AheadGame{high: 10, speed: 0}
+    edit a = Ahead{..no_ahead_for(g), path: "ball", now: [g]}
+    loop _i in 0 until 1000 where length(a.now) > 0: ahead_goes([falls], edit a, (now: AheadGame, _path: text) -> maybe AheadHas: some(AheadHas{at: some(vec3(0, now.high, 0))}), s)
+    require length(a.seen) is ahead_steps // ahead_each + 1 and leads_away(a.seen)
+    require a.seen[0].y > 9.99 and a.seen[60].y < -60 and a.seen[60].y > -80 and g.high is 10
