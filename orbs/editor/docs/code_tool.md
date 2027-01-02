@@ -32,8 +32,13 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself while it runs
 - **Ahead** draws where the chosen thing will go in the next four seconds, as if nobody did anything: the game is a value, so a copy of it
   is played on while yours stays where it is. Pull a number in the code and the line follows. It takes at most 3 ms of a picture, and nothing
   when it is off.
+- **Goal** takes what is to be so about the chosen thing in the next four seconds: `at.y < 3` (never above), `at.y > 1`, `at.y is 4` (comes as far as that), or
+  with a time, `at.x > 2 at 1.5 s`. Enter, and the game is gone through with other numbers in the systems that move it, until it is so. The least change is made at
+  once and its line comes up; the others stand beside it. **Keep it** saves, **As before** has the code as it was.
+- **Pull the way.** With Ahead on, take hold of the line in the game and pull it where you want it: the game rests while you hold it, and the numbers in the code
+  follow, as few of them as can do it. Keep it or have it as before, in the same row.
 - **What is other** than when the game was started has a stroke beside its lines, and its file a lighter sign in the tree. Stand there and it is told
-  how the lines were; **Take these lines back** writes them so again.
+  how the lines were; **Take back** writes them so again.
 - **Ctrl F** while you write looks for words in all the files of the game, and for files by their names. **In all files** writes something else
   instead, the same large and small letters only.
 - **While you write** the names that may be meant stand under the caret with what is said of them: the game's own, those of the orbs the file
