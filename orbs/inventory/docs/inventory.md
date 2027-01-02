@@ -15,6 +15,7 @@ thing coin:
 thing chest:
     holds_goods = {"oil": 2}    # into the bag of whoever presses `use` beside it
     finds = "cellar"            # or a `find` of the file, once
+    opens_with = "key"          # and nothing until that is in the bag: then `Locked` is heard
 ```
 
 `PutGoods` `Make` `Buy` `Wear` `Undress` `OpenChest` are sent, `Got` `Worn` `NoRoom` are heard. What the player carries are facts by the names of the
