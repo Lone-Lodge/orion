@@ -23,6 +23,9 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself while it runs
 - **How long it takes** stands to the right of each system and each `measure`, in milliseconds of a picture. It is orange from 1 ms.
 - **Why?** is there when something is chosen that the game has changed. It tells, for each thing it has, which system changed it last, when, and what
   it was before. Press a row, and you stand on the line that did it.
+- **Replay** plays the last ten seconds again and again, with what the hands did in them. Change a number, the code or the scene meanwhile,
+  and it is seen in that very moment, also by a new version of the code. The way of the chosen thing as it went at first is faint, and as it
+  goes now it is white. Press it again and the game is where it was. The ten seconds are kept only under `orbit run`.
 - **Ahead** draws where the chosen thing will go in the next four seconds, as if nobody did anything: the game is a value, so a copy of it
   is played on while yours stays where it is. Pull a number in the code and the line follows. It takes at most 3 ms of a picture, and nothing
   when it is off.
