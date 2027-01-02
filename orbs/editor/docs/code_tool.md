@@ -23,6 +23,9 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself while it runs
 - **How long it takes** stands to the right of each system and each `measure`, in milliseconds of a picture. It is orange from 1 ms.
 - **Why?** is there when something is chosen that the game has changed. It tells, for each thing it has, which system changed it last, when, and what
   it was before. Press a row, and you stand on the line that did it.
+- **Ahead** draws where the chosen thing will go in the next four seconds, as if nobody did anything: the game is a value, so a copy of it
+  is played on while yours stays where it is. Pull a number in the code and the line follows. It takes at most 3 ms of a picture, and nothing
+  when it is off.
 - **What is other** than when the game was started has a stroke beside its lines, and its file a lighter sign in the tree. Stand there and it is told
   how the lines were; **Take these lines back** writes them so again.
 - **Ctrl F** while you write looks for words in all the files of the game, and for files by their names. **In all files** writes something else
