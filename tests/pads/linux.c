@@ -4,6 +4,7 @@
 const char *orion_text_from_c(const char *s) { return s; }
 i64 orion_call_turn(void *closure, i64 arg) { (void)closure; return arg; }
 long long live_on(void) { return 0; }
+long long live_tell_waits(void (*hands)(long long leaves)) { (void)hands; return 0; }
 
 static int wrong;
 static void is(const char *what, double got, double wanted) {

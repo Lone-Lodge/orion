@@ -167,6 +167,8 @@ packs "no such asset \`gone\`" 'assets = ["gone"]'
 printf 'use gpu\n\ndefine main() -> number:\n    print_line("{keep_data([1, 2]).count}")\n    0\n' > "$work/game/src/early.or"
 # Twice before: what is built is left there, and the second time it is not built.
 (cd "$work/game" && "$ORBIT" run src/early.or; "$ORBIT" run src/early.or) > /dev/null 2>&1
+# The compiler that stayed says that it is over a moment after the program, and its file would be counted as left behind.
+for _ in 1 2 3 4 5 6 7 8 9 10; do ls "$work"/game/build/live/early_stay/*/over > /dev/null 2>&1 && break; sleep 0.5; done
 refused game "no graphics card to put this on yet" run src/early.or
 
 # ----- The tests of a game that has no `main`, and those in a file beside it -----
