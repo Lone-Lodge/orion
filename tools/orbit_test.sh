@@ -13,6 +13,13 @@ bad=0; tried=0
 # And as on a machine where somebody works: under CI no compiler stays for the next build.
 unset ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK CI
 
+# Takes a folder away. Windows does not take away what a compiler that still runs holds open, so they are told to end, and it is asked again.
+ends_compilers() {
+    for room in "$1"/build/*_check/*/; do [ ! -d "$room" ] || printf over > "$room/alive"; done
+    for _ in $(seq 40); do rm -rf "$1" 2> /dev/null && return; sleep 0.25; done
+    echo "  FAIL check: a compiler told to end still holds its files"; bad=1
+}
+
 # refused folder "what it says" command... : a wrong ask
 refused() {
     local folder="$1" says="$2" before after said code
@@ -82,7 +89,16 @@ refused bare/open "has no \`high\`" check a.or --open=at
 printf 'type Lamp: high: number\nlamp = embed "lamp.config" as Lamp\ndefine main(): print_line("{lamp.high}")\n' > "$work/bare/open/at/1"
 printf '0 lamp.config\n1 a.or\n' > "$work/bare/open/at/list"
 does bare/open "nothing wrong" check a.or --open=at
-rm -rf "$work/bare/open"
+# A whole new file that is on no disk yet.
+printf 'name = "open"\n' > "$work/bare/open/Orbit.toml"
+printf 'use b\ndefine main(): print_line("{deep()}")\n' > "$work/bare/open/at/1"
+printf 'public define deep() -> number: 1\n' > "$work/bare/open/at/2"
+printf '1 a.or\n2 b.or\n' > "$work/bare/open/at/list"
+does bare/open "nothing wrong" check a.or --open=at
+printf 'public define deep() -> number: 1 + wide\n' > "$work/bare/open/at/2"
+said="$(cd "$work/bare/open" && "$ORBIT" check a.or --open=at 2>&1)"
+case "$said" in *"ERROR at b.or:1"*) ;; *) echo "  FAIL check --open: a new file with a fault: $said"; bad=1 ;; esac
+ends_compilers "$work/bare/open"
 
 # ----- A compiler that was stopped while it began is not waited for -----
 mkdir -p "$work/bare/stopped/build/stopped_cli_check/1"
@@ -99,10 +115,7 @@ if [ -n "$stays" ]; then
     does bare/stopped "nothing wrong" check stopped.or
     [ $(($(date +%s) - began)) -lt 60 ] || { echo "  FAIL check: waits for a compiler that is gone"; bad=1; }
 fi
-# Windows does not take away what a compiler that still runs holds open, so they are told to end, and it is asked again.
-for room in "$work"/bare/stopped/build/stopped_cli_check/*/; do printf over > "$room/alive"; done
-for _ in $(seq 40); do rm -rf "$work/bare/stopped" 2> /dev/null && break; sleep 0.25; done
-[ ! -e "$work/bare/stopped" ] || { echo "  FAIL check: a compiler told to end still holds its files"; bad=1; }
+ends_compilers "$work/bare/stopped"
 
 # ----- Two who changed the same scene -----
 if command -v git > /dev/null; then

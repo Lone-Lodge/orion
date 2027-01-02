@@ -3,6 +3,8 @@
 #
 #   TextSort     a sort of file, and how the game tells whether one can be read
 #   hear_texts   answers `files`, `read` and `write`, once a picture
+#   hear_code    what is proposed of the code, which waits for a yes: whoever shows it answers with `tell_asked`
+#   write_texts  several files at once, as one change to undo
 #
 # A file is written only when the game can read it. Whether a `.ui` can is for the compiler to say, so it is written, the next version of the
 # game is waited for, and if none comes the file is put back. Each write is a change to undo, as one in the scene is.
@@ -15,7 +17,7 @@ use files (delete_file, list_dir)
 public type TextSort: ends: text, folder: text, within: text = "", told: text, wrong: function(function(text) -> table of text) -> text, in_code: function(text) -> text
 
 # One file, before and after it was written. "" is one that is not there.
-type TextStep: path: text, before: text, after: text
+public type TextStep: path: text, before: text, after: text
 
 # A file that the next version of the program is made of: `knew` is what was wrong with the code already, and with `why` it has been put back.
 type TextWait: asker: number, name: text, step: TextStep, since: number, knew: text, why: text
@@ -31,7 +33,9 @@ define text_now(path: text) -> text: if file_stamp(path) is 0 then "" else repla
 
 define put_text(path: text, said: text) -> truth:
     if said is "": return delete_file(path) is 0
-    live_hand(path, said) is 1
+    # It keeps the ends of lines that it has.
+    has_returns = contains(read_file(path) or "", "\r\n")
+    live_hand(path, if has_returns then replace(said, "\n", "\r\n") else said) is 1
 
 define place_of_sort(s: TextSort) -> text: if s.within is "" then s.folder else "{s.folder}/{s.within}"
 
@@ -61,6 +65,58 @@ define asks_for_text(q: Question) -> truth:
     slot_set("live_link:texts", now)
     true
 
+# --- The code ---
+
+# The files that `orbit run` says are the game's own. They are read by these names and no others, so nobody gets at another folder.
+define own_files(follow: text) -> list of text:
+    if follow is "": return []
+    loop line in split(read_file("{follow}/sources") or "", "\n") where starts_with(line, "own "): collect part(line, 4, length(line))
+
+public how_code_is_proposed = "The code is not written with `write`. `propose <file> <lines>` shows the person the file before and after, beside each other, and they say yes or no. <lines> is all that is to stand in the file. Several files go in one: a line `=== <file>` begins the next. A new file needs a `use` in one that is there. The compiler tries it first, and what does not build is refused with the reason. `proposed` tells whether they have answered. Nothing is written before a yes."
+
+# Is something proposed, in a program where somebody can say yes to it? It is kept for the next picture.
+define asks_for_code(q: Question) -> truth:
+    if not slot_has("live_link:code") or not has(["propose", "proposed"], split_first(q.text)[0]): return false
+    waits: list of Question = slot_get("live_link:code")
+    slot_set("live_link:code", append(waits, q))
+    true
+
+# What has been proposed since the last time. Each is to have its answer with `tell_asked`, now or some pictures later.
+public define hear_code given game, parts (live: Bridge<game, parts>) -> list of Question:
+    # no example: needs a running game - proven by test_what_is_proposed_is_heard
+    if live.follow is "": return []
+    nobody: list of Question = []
+    waits: list of Question = slot_get("live_link:code", nobody)
+    if length(waits) > 0 or not slot_has("live_link:code"): slot_set("live_link:code", nobody)
+    if length(waits) > 0: slot_set("live_link:code owed", code_owed() + waits)
+    waits
+
+# Those who have been heard and not yet told. This version may leave before it has an answer.
+define code_owed() -> list of Question:
+    nobody: list of Question = []
+    owed: list of Question = slot_get("live_link:code owed", nobody)
+    owed
+
+public asks_again = "the game has just gone over to a new version of itself: ask again"
+
+public define tell_asked given game, parts (edit live: Bridge<game, parts>, q: Question, said: result text):
+    # no example: needs a running game - proven by test_what_is_proposed_is_heard
+    owed = code_owed()
+    if length(owed) > 0: slot_set("live_link:code owed", keep(owed, (other: Question) -> truth: other is not q))
+    tell(edit live, q.asker, said)
+
+# Writes them all as one change to undo called `about`, or none of them: not when somebody has written in one since it was as `before`.
+public define write_texts given game, parts (edit live: Bridge<game, parts>, about: text, steps: list of TextStep) -> result text:
+    # no example: writes files - proven by test_several_files_are_one_change
+    loop s in steps where text_now(s.path) is not s.before: return error("`{s.path}` has been written in since")
+    read_again(edit live)
+    loop i, s in steps:
+        if not put_text(s.path, s.after):
+            loop done in part(steps, 0, i): _ = put_text(done.path, done.before)
+            return error("`{s.path}` cannot be written")
+    remember_texts(edit live, about, steps, "asked")
+    ok(about)
+
 # Once a picture. `sorts` are asked for only when somebody wants something.
 public define hear_texts given game, parts (edit live: Bridge<game, parts>, sorts: function() -> list of TextSort):
     # no example: needs a running game - proven by test_a_text_is_read_and_written
@@ -80,13 +136,17 @@ public define hear_texts given game, parts (edit live: Bridge<game, parts>, sort
 define text_asked given game, parts (edit live: Bridge<game, parts>, q: Question, all: list of TextSort) -> maybe TextWait:
     sorts = keep(all, (s: TextSort) -> truth: s.folder is not "")
     line = split_first(q.text)
-    if length(sorts) is 0:
+    own = own_files(live.follow)
+    if length(sorts) is 0 and length(own) is 0:
         tell(edit live, q.asker, error("the files of this program are read and written only while `orbit run` follows it"))
         return none
     if line[0] is "files":
-        tell(edit live, q.asker, ok(files_told(sorts, line[1])))
+        tell(edit live, q.asker, ok(files_told(sorts, own, line[1])))
         return none
     asked_for = split_first(line[1])
+    if has(own, asked_for[0]) and not is_ok(sort_of_text(sorts, asked_for[0])):
+        tell(edit live, q.asker, if line[0] is "read" then ok(text_now(asked_for[0])) else error(how_code_is_proposed))
+        return none
     choose sort_of_text(sorts, asked_for[0]):
         error(why) then:
             tell(edit live, q.asker, error(why))
@@ -98,11 +158,13 @@ define text_asked given game, parts (edit live: Bridge<game, parts>, q: Question
             none
 
 # With a sort, as `files quests`, how that one is written, and without one how all of them are.
-define files_told(sorts: list of TextSort, only: text) -> text:
+define files_told(sorts: list of TextSort, own: list of text, only: text) -> text:
     edit out = ""
+    loop path in own where (only is "" or ends_with(path, ".{only}")) and not is_ok(sort_of_text(sorts, path)): out = "{out}{path}, {length(split(trim(text_now(path)), "\n"))} lines\n"
     loop s in sorts where only is "" or only is s.ends: loop name in names_of_sort(s): out = "{out}{name}, {length(split(trim(text_now("{s.folder}/{name}")), "\n"))} lines\n"
     if out is "": out = "there are none yet\n"
     loop s in sorts where only is "" or only is s.ends: out = "{out}\nHOW `{if s.within is "" then "" else "{s.within}/"}<name>.{s.ends}` IS WRITTEN\n{trim(s.told)}\n"
+    if length(own) > 0 and (only is "" or only is "or"): out = "{out}\nHOW THE CODE IS WRITTEN\n{how_code_is_proposed}\n"
     out
 
 define text_written given game, parts (edit live: Bridge<game, parts>, asker: number, sorts: list of TextSort, s: TextSort, name: text, lines: text) -> maybe TextWait:
@@ -121,16 +183,16 @@ define text_written given game, parts (edit live: Bridge<game, parts>, asker: nu
     if not put_text(path, step.after):
         tell(edit live, asker, error("`{name}` cannot be written"))
         return none
-    remember_text(edit live, name, step, if asker is own_program then "here" else "asked")
+    remember_texts(edit live, name, [step], if asker is own_program then "here" else "asked")
     # A new file is not in the program yet, whatever sort it is.
     if live.follow is not "" and (step.before is "" or s.in_code(step.before) is not s.in_code(step.after)):
         return some(TextWait{asker: asker, name: name, step: step, since: to_whole(monotonic_ms()), knew: knew, why: ""})
     tell(edit live, asker, ok("`{name}` is written, and the game has it"))
     none
 
-define remember_text given game, parts (edit live: Bridge<game, parts>, name: text, step: TextStep, by: text):
+define remember_texts given game, parts (edit live: Bridge<game, parts>, name: text, steps: list of TextStep, by: text):
     kept = part(live.undos, max(0, length(live.undos) - most_undos + 1), length(live.undos))
-    live.undos = append(kept, BridgeUndo{before: live.source, after: live.source, about: name, at_ms: to_whole(monotonic_ms()), by: by, texts: [step]})
+    live.undos = append(kept, BridgeUndo{before: live.source, after: live.source, about: name, at_ms: to_whole(monotonic_ms()), by: by, texts: steps})
     live.redos = []
     live.is_unkept = true
 
@@ -161,6 +223,7 @@ define waited_for given game, parts (edit live: Bridge<game, parts>, w: TextWait
 
 # This version leaves for the next one, which may have been made before the file was written.
 define texts_go_over given game, parts (edit live: Bridge<game, parts>, version: text):
+    loop q in code_owed() + hear_code(live): tell(edit live, q.asker, error(asks_again))
     edit now = texts_now()
     choose now.waits:
         none then _ = 0
@@ -230,6 +293,37 @@ define test_a_text_is_read_and_written():
     require is_ok(redo_change(edit live)) and text_now("{at}/a.quests") is "quest b:\n    c = 1\n"
     _ = live_hand("{at}/a.quests", "quest mine:\n")
     require not is_ok(undo_change(edit live)) and text_now("{at}/a.quests") is "quest mine:\n"
+
+define test_what_is_proposed_is_heard():
+    edit live = texts_test_bridge("code_read")
+    require live.is_on
+    at = live.follow
+    _ = live_hand("{at}/sources", "main {at}/a.or\nown {at}/a.or\nelse /orbs/door.or\nend\n")
+    _ = live_hand("{at}/a.or", "use engine\n")
+    require texts_test_asks(edit live, "read {at}/a.or") is "use engine\n" and contains(texts_test_asks(edit live, "files or"), "{at}/a.or, 1 lines")
+    require contains(texts_test_asks(edit live, "write {at}/a.or x"), "no: The code is not written with `write`")
+    loop name in ["/orbs/door.or", "{at}/../a.or", "b.or"]: require starts_with(texts_test_asks(edit live, "read {name}"), "no: ")
+    # Until somebody listens nobody can say yes.
+    q = Question{asker: first_helper, text: "propose a.or x"}
+    require not asks_for_code(q) and length(hear_code(live)) is 0 and asks_for_code(q) and hear_code(live) is [q] and length(hear_code(live)) is 0
+    tell_asked(edit live, q, ok("seen"))
+    require texts_test_asks(edit live) is "seen"
+    # Nobody waits for a version that has left.
+    require asks_for_code(q) and length(hear_code(live)) is 1
+    texts_go_over(edit live, "2")
+    require texts_test_asks(edit live) is "no: {asks_again}"
+    tell_asked(edit live, q, ok(""))
+
+define test_several_files_are_one_change():
+    edit live = texts_test_bridge("several")
+    require live.is_on
+    at = live.follow
+    _ = delete_file("{at}/b.or")
+    _ = live_hand("{at}/a.or", "a\r\n")
+    steps = [TextStep{path: "{at}/a.or", before: "a\n", after: "a\nuse b\n"}, TextStep{path: "{at}/b.or", before: "", after: "b\n"}]
+    require write_texts(edit live, "both", steps) is ok("both") and (read_file("{at}/a.or") or "") is "a\r\nuse b\r\n" and text_now("{at}/b.or") is "b\n"
+    require not is_ok(write_texts(edit live, "again", steps))
+    require undo_change(edit live) is ok("undone: both") and text_now("{at}/a.or") is "a\n" and text_now("{at}/b.or") is ""
 
 define test_what_is_code_is_answered_when_it_is_built():
     edit live = texts_test_bridge("code")

@@ -87,7 +87,8 @@ fi
 sed -i.old 's/0.5, 0, 1/0.2, 0, 1/' boat.or
 until_said "ready 2" || wrong "new code does not reach the phone"
 
-rm -f kept/beat
+# On Windows it cannot be taken away in the moment that `orbit phone` reads it.
+for _i in $(seq 20); do rm -f kept/beat 2>/dev/null && break; sleep 0.1; done
 for _i in $(seq 50); do kill -0 "$orbit" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$orbit" 2>/dev/null && wrong "it goes on when nobody wants the page"
 [ "$fail" = 0 ] || cat said.txt
