@@ -150,7 +150,7 @@ them if it does different things to different ones
 
 | | |
 |---|---|
-| `when` | in a state: `begins`, `ends`, `every(0.5)`, `gets("fire")`, `loses("health")`, `empty("health")` |
+| `when` | in a state: `begins`, `ends`, `every(0.5)`, `gets("fire")`, `loses("health")`, `empty("health")`, `hits("blow")` when an ability of its own with that name or mark comes to somebody, and `blocks("fire")` when a state is kept out by `blocks` or an ability made less by `takes`. `who = them` is the other one |
 | `who` | `me`, `them` (whom it is aimed at, or who caused the state) or `near(3)`: everybody else within so many metres |
 | `side` | `friends`, `foes` or `anyone` |
 | `only`, `spares` | for those who have all of these marks, and none of those |

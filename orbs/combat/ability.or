@@ -24,7 +24,7 @@ use world
 public type Kind: number, state, ability, rule
 
 # When a rule in a state does what it does.
-public type Moment: begins, ends, every(f32), gets(text), loses(text), empty(text)
+public type Moment: begins, ends, every(f32), gets(text), loses(text), empty(text), hits(text), blocks(text)
 
 # Whom it does it to: the one who has the state or uses the ability, the one it is aimed
 # at or who caused it, or all within so many metres.
@@ -50,12 +50,12 @@ type State: lasts: f32, stacks: f32, marks: Span, mods: Span, takes: Span, block
 
 type Skill: cast_time: f32, charges: f32, look: text, move: text, wait: f32, reach: f32, flies: f32, wide: f32, side: Side, marks: Span, cost: Span, needs: Span, unless: Span, rules: Span
 
-type Trigger: when_used, at_first, at_last, ticks, gets_mark, loses_number, runs_empty
+type Trigger: when_used, at_first, at_last, ticks, gets_mark, loses_number, runs_empty, hits_with, blocks_mark
 
 type WhomSort: to_me, to_them, to_near
 
-# `on` is the state or the ability it stands in, `marks` are that one's.
-type Rule: trigger: Trigger, gap: f32, about: number, whom: WhomSort, far: f32, side: Side, chance: f32, by: number, marks: Span, needs: Span, unless: Span, only: Span, spares: Span, deeds: Span
+# `marks` are those of the state or the ability it stands in. `is_hit` is the one rule of an ability that tells `hits` and `blocks` whom it came to.
+type Rule: trigger: Trigger, gap: f32, about: number, whom: WhomSort, far: f32, side: Side, chance: f32, by: number, marks: Span, needs: Span, unless: Span, only: Span, spares: Span, deeds: Span, is_hit: truth = false
 
 type DeedSort: do_alter, do_give, do_take, do_push, do_cast, do_tell, do_spawn, do_destroy, do_note, do_move
 
@@ -99,6 +99,18 @@ public define no_book() -> Book:
 define empty_book() -> Book:
     Book{number_names: [], state_names: [], ability_names: [], mark_names: [], rule_names: [], words: [], counts: [], states: [], skills: [], rules: [], acts: [], mods: [], pairs: [], marks: []}
 
+# The rows of `.data` files as states: `sword fire like plain` is `sword_fire`, marked `sword`, which has the numbers of it that `files` know and the rules
+# that stand in it, those of `plain` too.
+public define states_of_rows(rows: list of DataRow, files: table of text) -> text:
+    example states_of_rows([DataRow{word: "sword", name: "b", like: "a", rules: "    remove hot\n", numbers: {"harm": 3, "price": 9}}], {"a.rules": "number harm\n"}) is "state sword_b like sword_a:\n    marks = [\"sword\"]\n    plus = \{\"harm\": 3\}\n    remove hot\n"
+    known = loop _file, said in files: collect loop line in split(said, "\n") where starts_with(line, "number "): collect trim(split(part(line, 7, length(line)), ":")[0])
+    edit numbers: list of text = []
+    loop some_of_it in known: numbers = numbers + some_of_it
+    each = loop r in rows:
+        plus = loop field, much in r.numbers where has(numbers, field) and much is not 0: collect "\"{field}\": {much}"
+        collect "state {r.word}_{r.name}{if r.like is "" then "" else " like {r.word}_{r.like}"}:\n    marks = [\"{r.word}\"]\n    plus = \{{join(plus, ", ")}\}\n{r.rules}"
+    join(each, "")
+
 define wrong(edit m: Maker, path: text, why: text):
     if m.why is "": m.why = "`{path}` - {why}"
 
@@ -137,6 +149,7 @@ public define book_of(scene: Scene<AbilityEntry>) -> result Book:
             _ = mark_number(edit m.book, t.path)
         else:
             m.book.ability_names = append(m.book.ability_names, t.path)
+            _ = mark_number(edit m.book, t.path)
     loop t in scene.things:
         loop name in listed(t.has.marks): _ = mark_number(edit m.book, name)
         loop x in numbers_in(t.has):
@@ -286,12 +299,17 @@ define add_takes(edit m: Maker, xs: maybe table of f32, path: text) -> Span:
 define add_entry(edit m: Maker, scene: Scene<AbilityEntry>, at: number):
     path = scene.things[at].path
     e = scene.things[at].has
-    marks = marks_of(edit m, (if e.sort is Kind.state then [path] else []) + listed(e.marks), path)
+    # An ability is known by its name as a state is, but where a state has that name already.
+    marks = marks_of(edit m, (if e.sort is Kind.state or not has(m.book.state_names, path) then [path] else []) + listed(e.marks), path)
     from = length(m.book.rules)
     if e.sort is Kind.ability and e.do is not none: add_rule(edit m, path, e, marks, true)
     loop t in scene.things:
         if t.under is at: add_rule(edit m, t.path, t.has, marks, e.sort is Kind.ability)
     rules = Span{from: from, upto: length(m.book.rules)}
+    if e.sort is Kind.ability:
+        loop i in from until length(m.book.rules) where m.book.rules[i].whom is not WhomSort.to_me:
+            m.book.rules[i].is_hit = true
+            break
     if e.sort is Kind.state:
         mods = add_mods(edit m, e, path)
         takes = add_takes(edit m, e.takes, path)
@@ -313,7 +331,7 @@ define add_rule(edit m: Maker, path: text, e: AbilityEntry, marks: Span, in_abil
     edit about = 0
     choose e.when:
         none then
-            if not in_ability: wrong(edit m, path, "a rule in a state says `when`: begins, ends, every(1), gets(\"wet\"), loses(\"health\") or empty(\"health\")")
+            if not in_ability: wrong(edit m, path, "a rule in a state says `when`: begins, ends, every(1), gets(\"wet\"), loses(\"health\"), empty(\"health\"), hits(\"blow\") or blocks(\"fire\")")
         some(found) then
             if in_ability: wrong(edit m, path, "a rule in an ability has no `when`: it is when the ability is used")
             choose found:
@@ -333,6 +351,14 @@ define add_rule(edit m: Maker, path: text, e: AbilityEntry, marks: Span, in_abil
                 empty(name) then
                     trigger = Trigger.runs_empty
                     about = find(edit m, m.book.number_names, name, path, "number")
+                hits(name) then
+                    trigger = Trigger.hits_with
+                    about = place_in(m.book.mark_names, name)
+                    if about < 0: wrong(edit m, path, "no ability is called or marked `{name}`")
+                blocks(name) then
+                    trigger = Trigger.blocks_mark
+                    about = place_in(m.book.mark_names, name)
+                    if about < 0: wrong(edit m, path, "nothing is called or marked `{name}`")
     # An ability is for whoever it is aimed at, a state for the one who has it.
     edit whom = if in_ability then WhomSort.to_them else WhomSort.to_me
     edit far: f32 = 0
@@ -751,7 +777,9 @@ define give_state(edit fx: AbilityEffects, book: Book, state: number, id: Id, by
         if a.state is state + 1: held = walk
         blocks = book.states[a.state - 1].blocks
         loop i in (s.marks.from as number) until (s.marks.upto as number):
-            if span_has(book.marks, blocks, book.marks[i] as number): return
+            if span_has(book.marks, blocks, book.marks[i] as number):
+                rouse(edit fx, book, id, Trigger.blocks_mark, book.marks[i] as number, by, at, because, depth, 0)
+                return
         walk = a.next as number
     loop i in (s.ends.from as number) until (s.ends.upto as number):
         take_mark(edit fx, book, book.marks[i] as number, id, at, rule, because, depth)
@@ -912,6 +940,7 @@ define do_rule(edit fx: AbilityEffects, book: Book, world: World, at: Column<Vec
         # With `near`, somebody is not near itself: `me` is for that. Aimed elsewhere, it may be.
         own = r.whom is WhomSort.to_near and id is due.me and distance(spot_of(at, world, id, middle), middle) < 0.01
         if taking_part(fx, world, id) and not own and is_on_side(fx, due.me, id.slot, r.side) and lacks(fx, book, id.slot, r.only) < 0 and not has_any(fx, book, id.slot, r.spares):
+            if r.is_hit and id is not due.me: tell_hit(edit fx, book, r, due, id, spot_of(at, world, id, middle))
             do_deeds(edit fx, book, r, due, id, at, world, middle, power, nobody_yet)
             nobody_yet = false
     # A word is told even when it hits nobody: the ground shows where it struck.
@@ -919,6 +948,13 @@ define do_rule(edit fx: AbilityEffects, book: Book, world: World, at: Column<Vec
         loop i in (r.deeds.from as number) until (r.deeds.upto as number):
             if book.acts[i].sort is DeedSort.do_tell: tell_word(edit fx, Sort.told, book.acts[i].what, due, nobody, middle)
             if book.acts[i].sort is DeedSort.do_spawn: tell_word(edit fx, Sort.spawned, book.acts[i].what, due, nobody, middle)
+
+# An ability came to somebody: the states of who used it hear of it, and those of who was hit when one of them makes it less.
+define tell_hit(edit fx: AbilityEffects, book: Book, r: Rule, due: Due, id: Id, at: Vec3):
+    less = takes_of(fx, book, id.slot, r.marks) < 1
+    loop i in (r.marks.from as number) until (r.marks.upto as number):
+        if is_part(fx, due.me): rouse(edit fx, book, due.me, Trigger.hits_with, book.marks[i] as number, id, at, due.because, due.depth, 0)
+        if less: rouse(edit fx, book, id, Trigger.blocks_mark, book.marks[i] as number, due.me, at, due.because, due.depth, 0)
 
 define tell_word(edit fx: AbilityEffects, sort: Sort, word: number, due: Due, on: Id, at: Vec3):
     _ = happen(edit fx, Happening{serial: 0, because: due.because, sort: sort, what: word, rule: due.rule, on: on, by: due.me, amount: due.stacks, at: at, way: vec3(0, 0, 0)})
@@ -1733,3 +1769,21 @@ define test_a_book_of_two_files():
         ok(_book) then ""
         error(said) then said
     require contains(why, "b.rules:2")
+
+# The fire sword of a game: who is struck burns, and a sword that keeps fire out takes it.
+define test_a_sword_has_rules_of_its_own():
+    rules = "number health:\n    start = 100\nnumber harm\nstate burning:\n    marks = [\"fire\"]\nstate flaming:\n    lasts = 6\nstate guard:\n    takes = \{\"blow\": 0.2\}\n    blocks = [\"fire\"]\nability blow:\n    by = \"harm\"\n    do = [alter(\"health\", -1)]\n"
+    rows = [DataRow{word: "sword", name: "plain", like: "", rules: "    rule catches:\n        when = blocks(\"fire\")\n        do = [give(\"flaming\")]\n    rule turns:\n        when = blocks(\"blow\")\n        who = them\n        do = [tell(\"clang\")]\n", numbers: {"harm": 10}},
+        DataRow{word: "sword", name: "fire", like: "plain", rules: "    rule burns:\n        when = hits(\"blow\")\n        who = them\n        do = [give(\"burning\")]\n", numbers: {"harm": 12}}]
+    edit t = AbilityTest{..test_line([0, 1]), book: must_read(rules + states_of_rows(rows, {"a.rules": rules})), fx: new_effects()}
+    loop i, id in t.ids: take_part(edit t.fx, t.book, t.who, id, i, [if i is 0 then "sword_fire" else "sword_plain"])
+    strikes = (edit t: AbilityTest):
+        require use_ability(edit t.fx, t.book, t.who, t.at, t.ids[0], "blow", at_one(t.ids[1])) is ready
+        go(edit t, 0.1)
+    strikes(edit t)
+    require health(t, 1) is 88 and is_in(t.fx, t.book, t.ids[1], "burning") and not is_in(t.fx, t.book, t.ids[1], "flaming")
+    take_off(edit t.fx, t.book, t.ids[1], "fire")
+    put_on(edit t.fx, t.book, t.who, t.ids[1], "guard", t.ids[1])
+    strikes(edit t)
+    require abs(health(t, 1) - 85.6) < 0.01 and not is_in(t.fx, t.book, t.ids[1], "burning") and is_in(t.fx, t.book, t.ids[1], "flaming")
+    require any(t.fx.happened, (h: Happening) -> truth: h.sort is told and t.book.words[h.what] is "clang")
