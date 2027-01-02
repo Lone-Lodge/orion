@@ -33,14 +33,16 @@ fi
 # On Windows a folder is held for a moment by a program that has just ended.
 away() { local _; for _ in 1 2 3 4 5; do rm -rf "$1" 2>/dev/null && return 0; sleep 1; done; echo "  left behind: $1"; }
 
-# `orbit run` stops the run before it, and nothing that only names it.
+# `orbit run` stops the run before it, which runs from the same file, and nothing that only names it.
 case "$(uname -s)" in
     Linux|Darwin)
         work=$(mktemp -d)
         mkdir "$work/src"
         printf 'name = "stopper"\n' > "$work/Orbit.toml"
         printf 'define main() -> number: 0\n' > "$work/src/main.or"
-        bash -c 'exec -a "build/stopper_cli.exe" sleep 60' & old=$!
+        mkdir "$work/build"
+        cp "$(command -v sleep)" "$work/build/stopper_cli.exe"
+        bash -c 'exec -a sleep "$0" 60' "$work/build/stopper_cli.exe" & old=$!
         bash -c 'exec -a "clang stopper_cli.o" sleep 60' & other=$!
         sleep 0.5
         ( cd "$work" && "$ORBIT" run >/dev/null 2>&1 ) || { echo "  FAIL  orbit run in a new project"; fail=$((fail + 1)); }
