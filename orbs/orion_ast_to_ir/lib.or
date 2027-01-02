@@ -9128,13 +9128,14 @@ define signatures_differ(a: text, b: text) -> truth:
 # The type of function `fn_name` used as a value; `skip` leaves out a lambda's env.
 define fn_value_type(fn_name: text, skip: number, ret: text, node: table) -> text:
     edit types = part([""], 0, 0)
-    edit nested = is_signed_fn(ret)
+    # What it answers with is in its type (`fn:r.w=fn:r.r`), what it takes is not.
+    edit nested = false
     loop i in skip until slot_int_or_zero("otir:arity:" + fn_name):
         param_type = slot_get("otir:paramtype:" + fn_name + ":{i}")
         types = append(types, param_type)
         nested = nested or is_signed_fn(param_type)
     if nested:
-        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a function that takes or answers a function of numbers with fractions cannot be handed on as a value; call it by name")
+        compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - a function that takes a function of numbers with fractions cannot be handed on as a value; call it by name")
     fn_type_text(types, ret)
 
 define is_ptr_ir_type(t: text) -> truth:
@@ -14953,6 +14954,12 @@ define num_fn_sites(node: table, fn_name: text) -> [table]:
             callee = num_callee(fn_name, get(one, "callee"))
             if slot_has(num_k_note("fnp", callee, "")):
                 out = append(out, num_name_site(callee, ""))
+            if slot_has(num_k_note("fnp", fn_name, get(one, "callee"))):
+                answer = num_answer_site(num_name_site(fn_name, get(one, "callee")))
+                if num_site_count(answer) > 0: out = append(out, answer)
+        if kind is "MethodCall" and slot_has(num_k_known("ffargs", "", get(one, "method"))):
+            answer = num_answer_site({"at": "field", "owner": "", "name": num_held_place(one, get(one, "method"))})
+            if num_site_count(answer) > 0: out = append(out, answer)
         if slot_has(num_k_note("keepsfns", "", "")):
             loop holder in num_taken_from(one):
                 kept = num_elem_site(holder, fn_name)
@@ -15082,6 +15089,30 @@ define num_join_elems(a: table, b: table, j: number):
                 num_mark(a_key)
             if num_keeps_tuples(): num_tuples_alike(num_tuple_at(a_key), num_tuple_at(b_key), num_lies_in(wrote, d + 1))
 
+# A function that answers with a function, `function(number) -> function(number) -> number`: where the one it answers with
+# is settled.
+define num_answer_site(site: table) -> table:
+    if get(site, "at") is "fn" then num_name_site(get(site, "name"), "") else num_kept_site(num_site_key(site, 0 - 1))
+
+# What is written of the type `t` of the function at `site` says what it answers with takes, when that is a function.
+define num_register_answer(site: table, t: table):
+    ret = get_map(t, "ret")
+    if get(ret, "kind") is not "FnType": return
+    home = num_answer_site(site)
+    num_mark(num_k_note("keepsfns", "", ""))
+    num_note_keeps(home)
+    num_site_takes(home, length(get_list(ret, "params")))
+    if num_is_declared_real(get_or(get_map(ret, "ret"), "name", "")): num_mark(num_site_key(home, 0 - 1))
+    loop j, p in get_list(ret, "params"):
+        if num_is_declared_real(get_or(p, "name", "")): num_mark(num_site_key(home, j))
+    num_register_answer(home, ret)
+
+# What `a` answers with and what `b` does is one function.
+define num_join_answers(a: table, b: table):
+    of_a = num_answer_site(a)
+    of_b = num_answer_site(b)
+    if num_site_count(of_a) > 0 or num_site_count(of_b) > 0: num_one_signature(of_a, of_b)
+
 # `name` of `owner` holds this value: a function there has one signature.
 define num_hold_fn(home: table, value: table, fn_name: text):
     loop site in num_fn_sites(value, fn_name):
@@ -15090,6 +15121,7 @@ define num_hold_fn(home: table, value: table, fn_name: text):
             num_mark(num_k_note("fnp", get(home, "owner"), get(home, "name")))
         num_site_takes(home, num_site_count(site))
         num_site_takes(site, num_site_count(home))
+        num_join_answers(home, site)
         loop j in 0 - 1 until num_site_count(home):
             num_join_elems(home, site, j)
             if num_lies_none(num_site_wrote(home, j), 0) or num_lies_none(num_site_wrote(site, j), 0): continue
@@ -15125,6 +15157,7 @@ define num_register_kept(t: table, site: text):
         if num_is_declared_real(get_or(get_map(held, "ret"), "name", "")): num_mark(num_site_key(home, 0 - 1))
         loop j, p in ps:
             if num_is_declared_real(get_or(p, "name", "")): num_mark(num_site_key(home, j))
+        num_register_answer(home, held)
     else if get(held, "kind") is "TupleType":
         num_mark("{site}:t:")
         loop j, one in get_list(held, "elems"):
@@ -15137,6 +15170,22 @@ define num_keep_fns(node: table, fn_name: text, site: text, depth: number):
     holders = num_holders_in(node, fn_name)
     num_keep_held(holders, num_sites(holders, fn_name), fn_name, site, depth)
 
+# `each(xs, adder)`, where `adder` answers with a function: the list at `site` holds what it answers with.
+define num_keep_made(call: table, fn_name: text, site: text, depth: number):
+    callee = get(call, "callee")
+    decl = declared_as("tdfn", callee)
+    if get(decl, "kind") is not "Fn" or not has(decl, "ret") or not has(decl, "generics"): return
+    home = num_kept_site(site)
+    loop tv in get_text_list(decl, "generics"):
+        if num_open_level(get_map(decl, "ret"), tv) is not depth + 1: continue
+        loop held in num_bound_at(callee, tv, get_list(call, "args")):
+            level = get_int(held, "level")
+            if level is 0 then num_hold_fn(home, get_map(held, "arg"), fn_name) else num_keep_fns(get_map(held, "arg"), fn_name, site, level - 1)
+        loop i, arg in get_list(call, "args"):
+            if num_told(num_k_note("answertv", callee, num_told(num_k_pname(callee, num_arg_slot(callee, arg, i))))) is tv:
+                loop one in num_fn_sites(num_arg_value(arg), fn_name):
+                    if num_site_count(num_answer_site(one)) > 0: num_one_signature(home, num_answer_site(one))
+
 define num_keep_held(holders: [table], sites: [text], fn_name: text, site: text, depth: number):
     home = num_kept_site(site)
     loop i, one in holders:
@@ -15145,6 +15194,7 @@ define num_keep_held(holders: [table], sites: [text], fn_name: text, site: text,
         loop inner in num_wrapped(one):
             at = depth + get_int(inner, "level")
             if at is 0 then num_hold_fn(home, get_map(inner, "arg"), fn_name) else num_keep_fns(get_map(inner, "arg"), fn_name, site, at - 1)
+        if get(one, "kind") is "Call" and slot_has(num_k_known("generic", get(one, "callee"), "")): num_keep_made(one, fn_name, site, depth)
         if sites[i] is not "":
             at = num_k_in(sites[i], depth)
             if at is not site and (num_keeps_fn(home) or num_keeps_fn(num_kept_site(at))): num_one_signature(home, num_kept_site(at))
@@ -15166,6 +15216,7 @@ define num_one_signature(a: table, b: table):
     num_note_keeps(b)
     num_site_takes(a, num_site_count(b))
     num_site_takes(b, num_site_count(a))
+    num_join_answers(a, b)
     loop j in 0 - 1 until num_site_count(a):
         num_join_elems(a, b, j)
         if num_site_real(a, j):
@@ -15180,6 +15231,7 @@ define num_register_fntype(t: table, owner: text, name: text):
     slot_set(num_k_note("fnp", owner, name), 1)
     if get(t, "kind") is "FnType":
         slot_set(num_k_note("wrotefn", owner, name), t)
+        num_register_answer(num_name_site(owner, name), t)
         if num_is_declared_real(get_or(get(t, "ret"), "name", "")):
             slot_set(num_k_ftret(owner, name), 1)
         ps = get_list(t, "params")
@@ -15235,6 +15287,7 @@ define num_join_handed(callee: text, at: number, handed: table, args: [table], f
     answer = num_k_ftret(callee, pname)
     loop site in num_fn_sites(handed, fn_name):
         num_site_takes(site, n_args)
+        if num_site_count(num_answer_site(num_name_site(callee, pname))) > 0: num_join_answers(num_name_site(callee, pname), site)
         # A generic one asks again for every call.
         loop j in 0 - 1 until (if slot_has(num_k_known("generic", callee, "")) then 0 - 1 else n_args):
             num_join_elems(num_name_site(callee, pname), site, j)
@@ -16359,6 +16412,7 @@ define num_scan_expr(given: table, fn_name: text):
                 num_real_lambda_param(node, fn_name, i)
         num_scan_expr(get(node, "body"), fn_name)
         num_agree(get_map(node, "body"), fn_name, num_k_in(num_k_lampar(node, fn_name, 0 - 1), 1), 0)
+        num_hold_fn(num_kept_site(num_k_lampar(node, fn_name, 0 - 1)), get_map(node, "body"), fn_name)
         num_join_tuple(get_map(node, "body"), fn_name, num_tuple_at(num_k_lampar(node, fn_name, 0 - 1)), 0)
     if kind is "Block":
         num_scan_block(node, fn_name)
@@ -16542,6 +16596,7 @@ define num_register(decls: [table]):
                     ffps = get_list(ffty, "params")
                     slot_set(num_k_known("ffargs", "", get(fd, "name")), length(ffps))
                     slot_set(num_k_known("ffof", get_or(d, "name", ""), get(fd, "name")), 1)
+                    num_register_answer({"at": "field", "owner": "", "name": "{get(d, "name")}.{get(fd, "name")}"}, ffty)
                     loop ffj in 0 until length(ffps):
                         if num_is_declared_real(get_or(ffps[ffj], "name", "")):
                             slot_set(num_k_ffpar("{get(d, "name")}.{get(fd, "name")}", ffj), 1)
@@ -16781,7 +16836,9 @@ define num_resolve_fntype(t: table, fn_name: text, pname: text, is_param: truth)
     set(set(t, "params", ps), "ret", num_resolve_part(get_map(t, "ret"), num_k_ftret(fn_name, pname)))
 
 define num_resolve_part(t: table, key: text) -> table:
-    if get(t, "kind") is "FnType" then t else num_resolve_site(t, key, num_k_in(key, 1))
+    if get(t, "kind") is not "FnType": return num_resolve_site(t, key, num_k_in(key, 1))
+    ps: [table] = loop j, p in get_list(t, "params"): collect num_resolve_part(p, "{key}:fn:{j}")
+    set(set(t, "params", ps), "ret", num_resolve_part(get_map(t, "ret"), "{key}:fn:-1"))
 
 define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
     kind = get(stmt, "kind")
