@@ -1,0 +1,120 @@
+# Numbers in the game's code that are seen in the game before anything is built. `orbit run` has the compiler tell where
+# each number stands (`live_key` in orbs/orion_ast_to_ir), and here the program is handed another for that place. The
+# new version comes as it always does, so what cannot be changed this way is right some seconds later.
+# What can not: a whole number that stays whole (a count, a place in a list), and what is reckoned once when the game begins.
+
+use files (read_file)
+
+external define live_number_set(place: i64, now: f64) -> i64
+
+# A number as it is written in a file, with its line and which it is there, counted from the right: 1 is the last.
+type CodeNumber: said: text, line: number, nth: number
+
+# What the program is told: which number, as it stood when the program was built, and what it is now.
+type NumberTold: at: CodeNumber, value: f64
+
+# What was written when this version was built, and what the program has been told since.
+type CodeMade: version: number = 0, made: table of text = {}, told: table of text = {}
+
+# The numbers in some code, and all that is not numbers, with a `#` where each was. Two texts where that is the same differ in numbers only.
+define numbers_apart(source: text) -> (text, list of CodeNumber):
+    edit rest: list of text = []
+    edit found: list of CodeNumber = []
+    loop at, line in split(source, "\n"):
+        edit kept = ""
+        edit from = 0
+        edit i = 0
+        size = length(line)
+        edit quoted = false
+        first = length(found)
+        loop while i < size:
+            c = part(line, i, i + 1)
+            if quoted and c is "\\":
+                i += 2
+                continue
+            if c is "\"": quoted = not quoted
+            # What is said about the code is no code, and changes nothing.
+            if c is "#" and not quoted: break
+            if quoted or not is_digit(c) or i > 0 and is_word_letter(part(line, i - 1, i)):
+                i += 1
+                continue
+            end = number_end(line, i)
+            found = append(found, CodeNumber{said: part(line, i, end), line: at + 1, nth: 1})
+            kept = "{kept}{part(line, from, i)}#"
+            from = end
+            i = end
+        loop k in first until length(found): found[k].nth = length(found) - k
+        rest = append(rest, trim_end(kept + part(line, from, min(i, size))))
+    (join(rest, "\n"), found)
+
+define is_digit(c: text) -> truth: c >= "0" and c <= "9"
+
+# Where the number ends that begins at `from`.
+define number_end(line: text, from: number) -> number:
+    example number_end("x = 1.25, 3", 4) is 8 and number_end("1 to 9", 0) is 1 and number_end("2.5e-3)", 0) is 6 and number_end("0xff", 0) is 4
+    size = length(line)
+    edit i = from
+    edit has_point = false
+    loop while i < size:
+        c = part(line, i, i + 1)
+        next = part(line, i + 1, min(i + 2, size))
+        if c is "." and not has_point and is_digit(next): has_point = true
+        else if (c is "-" or c is "+") and i > from and part(line, i - 1, i) is "e" and is_digit(next): _ = 0
+        else if not is_word_letter(c): break
+        i += 1
+    i
+
+define trim_end(line: text) -> text:
+    edit n = length(line)
+    loop while n > 0 and part(line, n - 1, n) is " ": n -= 1
+    part(line, 0, n)
+
+# As `live_key` in orbs/orion_ast_to_ir reckons it.
+define number_place(path: text, n: CodeNumber) -> i64: text_hash(path) * 4294967296 + n.line % 1048576 * 4096 + n.nth % 4096
+
+# What the program is to be told: the numbers that are other than it was told last. `none` when more than numbers is other.
+define numbers_to_tell(made: text, told: text, is_now: text) -> maybe list of NumberTold:
+    (rest, places) = numbers_apart(made)
+    (rest_now, now) = numbers_apart(is_now)
+    if rest is not rest_now or length(places) is not length(now): return none
+    (_, before) = numbers_apart(told)
+    edit out: list of NumberTold = []
+    loop i, n in now where n.said is not before[i].said:
+        said = replace(n.said, "_", "")
+        if not is_number(said): return none
+        # By 0 nothing can be divided, and a program that tries stops. This looks the same until the new version is there.
+        value: f64 = said as number
+        out = append(out, NumberTold{at: places[i], value: if value is 0 then 0.000000001 else value})
+    some(out)
+
+# The program is told what `written` makes of the file at `path`. True when all that is other is numbers.
+define tells_numbers(edit m: CodeMade, path: text, written: text) -> truth:
+    if not has(m.made, path): return false
+    told = get_or(m.told, path, m.made[path])
+    if told is written: return true
+    choose numbers_to_tell(m.made[path], told, written):
+        some(all) then
+            loop n in all: _ = live_number_set(number_place(path, n.at), n.value)
+            m.told[path] = written
+            true
+        none then false
+
+# The files that the version which runs was built from. The first has them where `orbit run` laid them when the game was started.
+define made_from(folder: text, version: number) -> CodeMade uses files:
+    made = texts_laid(trim(read_file("{folder}/code.{version}") or ""))
+    CodeMade{version: version, made: if length(keys(made)) is 0 then texts_laid("{folder}/was") else made}
+
+define test_numbers_are_told_apart():
+    was = "define pace(t: f64) -> f64: t * 1.5 + 2  # 3 steps\nname = \"a 7\"\n"
+    (rest, all) = numbers_apart(was)
+    require length(all) is 2 and all[0].said is "1.5" and all[0].nth is 2 and all[1].said is "2" and all[1].line is 1
+    require contains(rest, "a 7") and not contains(rest, "steps")
+    choose numbers_to_tell(was, was, replace(replace(was, "1.5", "12"), "# 3 steps", "# more")):
+        some(told) then require length(told) is 1 and told[0].value is 12 and told[0].at.nth is 2
+        none then require false
+    # Back again is told too, and more than numbers is not for this.
+    choose numbers_to_tell(was, replace(was, "1.5", "12"), was):
+        some(told) then require length(told) is 1 and told[0].value is 1.5
+        none then require false
+    require numbers_to_tell(was, was, replace(was, "+", "-")) is none
+    require numbers_to_tell(was, was, replace(was, "a 7", "a 8")) is none

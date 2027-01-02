@@ -17,8 +17,9 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself while it runs
 - **Stand on a line** and the things in the picture that it is about are marked: a component and its systems all that have it, a line in the scene its thing.
 - **The files of the game** stand to the left, and those that are open as tabs above the code. `+` makes a file; the right button on one
   renames or deletes it, and the `use` lines follow. The magnifying glass finds a file by its name, those of the orbs too: they can only be read.
-- **Hold Ctrl and pull a number** to the side, and it changes as you pull. In the scene that is open it is seen in the game all the while; in a
-  program it is made anew when you let go. Ctrl Z takes the whole pull back.
+- **Hold Ctrl and pull a number** to the side, and it changes as you pull, and the game with it: in the scene that is open and in the
+  game's own code. One that you type is seen as soon as you rest. Nothing is built for that, and the file is saved when you let go. What
+  is not seen until the new version is there is a count, a place in a list, and what is reckoned once when the game begins. Ctrl Z takes the whole pull back.
 - **What is other** than when the game was started has a stroke beside its lines, and its file a lighter sign in the tree. Stand there and it is told
   how the lines were; **Take these lines back** writes them so again.
 - **Ctrl F** while you write looks for words in all the files of the game, and for files by their names. **In all files** writes something else
