@@ -8,7 +8,7 @@ mkdir -p "$to/dist" "$to/vendor" "$to/tools" "$to/orbs" "$to/kits" "$to/packs"
 for exe in orbit orion orion-lsp; do [ ! -f "dist/$exe.exe" ] || cp "dist/$exe.exe" "$to/dist/"; done
 cp -r runtime templates "$to/"
 cp -r "$packages/outlines" "$to/outlines"
-cp vendor/vulkan_min.h "$to/vendor/"       # all that the runtime includes of it
+cp vendor/*.h "$to/vendor/"       # all that the runtime includes of it
 cp -r tools/launcher "$to/tools/launcher"
 # What `orbit package` makes an installer of a game with.
 cp tools/setup_stub.or tools/setup_ui.html "$to/tools/"

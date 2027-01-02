@@ -1022,6 +1022,14 @@ __attribute__((weak)) void orion_time_out(void) {}
 __attribute__((weak)) void orion_time_pass(const char *name, double ms) { (void)name; (void)ms; }
 __attribute__((weak)) void orion_time_card(double ms) { (void)ms; }
 
+/* Only a program that is worked on makes films of pictures: see film.c. */
+char *orion_text_alloc(long long len);
+__attribute__((weak)) long long film_can(void) { return 0; }
+__attribute__((weak)) long long film_begin(long long width, long long height, long long rate) { (void)width; (void)height; (void)rate; return 0; }
+__attribute__((weak)) long long film_picture(const void *pixels, long long wide) { (void)pixels; (void)wide; return 0; }
+__attribute__((weak)) long long film_sound(const void *samples) { (void)samples; return 0; }
+__attribute__((weak)) const char *film_end(void) { return orion_text_alloc(0); }
+
 /* Without `--nsight` no tool is told what the graphics card is given: see names.c. */
 __attribute__((weak)) long long orion_names_on(void) { return 0; }
 
