@@ -74,7 +74,7 @@ static void follow_turn(void) {
     static int is_up;
     if (!is_up) live_tell_waits(follow_hands);
     /* A game may have closed its own window in this turn. */
-    if (!live_on() || !still_open || !is_up && is_warming) return;
+    if (!live_on() || !still_open || (!is_up && is_warming)) return;
     FILE *f;
     window_place now = {0};
     if (!is_up) {
