@@ -30,6 +30,9 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself while it runs
 - **Ctrl R** gives the name one stands on another, wherever it is meant: in the code, in the scenes and on the screen. A name within a function
   stays there. The compiler is asked first, and no file is touched when something would be wrong; words in texts are left, and it says where.
 - **Take it back** undoes the last new, renamed or deleted file, the last words written anew in all files, or the last new name, with all the lines that went with it. It is refused when they have been written in since.
+- **Ask an AI** with the star beside Save: say what you want, and what is chosen, where its code stands and what you have marked go along. What it
+  wants to write is tried by the compiler and then shown before and after, in all the files it touches. **Yes** writes it and the game goes on with it,
+  **No** leaves every file as it was, and **Take it back** undoes the whole of it at once. Nothing is written before a yes.
 - When somebody else, as an AI, writes in a file that is open, it is shown as it became. When one has written in it oneself, both are kept until one presses **Take theirs** or saves.
 
 Tab and Shift Tab move lines in and out, and Ctrl / makes remarks of them. The field itself is `code_field` in [`ui`](../../ui/docs/ui.md).

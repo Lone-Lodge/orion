@@ -1,0 +1,175 @@
+# code_asked - what somebody else wants to be other in the code, as an AI does: what was asked for is read here, and shown before and after beside
+# each other. A part of the tool for code in `editor`, see docs/code_tool.md.
+#
+# Nothing here writes a file. The tool has the compiler try it first, and the person says yes or no.
+
+use data
+use live_link
+use ui
+
+# What is proposed is `<file> <lines>`, and a line `=== <file>` begins one more.
+define files_proposed(said: text) -> result list of (text, text):
+    example files_proposed("a.or x = 1\ny = 2\n=== b.or\n\nz = 3\n") is ok([("a.or", "x = 1\ny = 2\n"), ("b.or", "z = 3\n")])
+    example files_proposed("a.or") is error("say all that is to stand in `a.or` after its name") and files_proposed("") is error("say which file, and all that is to stand in it")
+    edit out: list of (text, text) = []
+    edit path = ""
+    edit lines: list of text = []
+    words = trim(said)
+    first = split(split(words, "\n")[0], " ")[0]
+    if first is "" or first is "===": return error("say which file, and all that is to stand in it")
+    loop line in ["=== {first}"] + split(part(words, length(first) + 1, length(words)), "\n") + ["==="]:
+        if line is not "===" and not starts_with(line, "=== "):
+            lines = append(lines, line)
+            continue
+        if path is not "":
+            whole = trim_lines(lines)
+            if whole is "": return error("say all that is to stand in `{path}` after its name")
+            if any(out, ((named, _whole)): named is path): return error("`{path}` is there twice")
+            out = append(out, (path, "{whole}\n"))
+        path = trim(part(line, 4, length(line)))
+        lines = []
+    ok(out)
+
+# Without the empty lines at both ends, and with what is farthest in on the first line left so.
+define trim_lines(lines: list of text) -> text:
+    example trim_lines(["", "  a", "", ""]) is "  a" and trim_lines(["", ""]) is ""
+    edit from = 0
+    edit to = length(lines)
+    loop while from < to and trim(lines[from]) is "": from += 1
+    loop while to > from and trim(lines[to - 1]) is "": to -= 1
+    join(part(lines, from, to), "\n")
+
+# Why a file may not be proposed, or "". `own` are those of the game, and `is_there` whether there is any file by that name.
+define proposal_refused(path: text, own: list of text, is_there: truth) -> text:
+    example proposal_refused("a.or", ["a.or"], true) is "" and proposal_refused("b.or", [], false) is ""
+    example proposal_refused("../b.or", [], false) is not "" and proposal_refused("b.or", [], true) is not "" and proposal_refused("Orbit.toml", ["Orbit.toml"], true) is not "" and proposal_refused("x/b.or", [], false) is not ""
+    is_kind = any([".or", ".scene", ".ui", ".config"], (ends: text) -> truth: ends_with(path, ends))
+    if has(own, path) then (if is_kind then "" else "`{path}` is for the person to write in, and not proposed")
+    else if is_there or use_name(path) is "" or code_file_name(path) is not path then "`{path}` is none of this game's files: `files` lists them, and a new one is called as `ghost.or`"
+    else ""
+
+# A new file that no other uses is not in the program, and the compiler would say nothing of it.
+define unused_file(new: list of text, all: list of (text, text)) -> text:
+    example unused_file(["b.or"], [("a.or", "use b\n"), ("b.or", "")]) is "" and unused_file(["b.or"], [("a.or", ""), ("b.or", "use b\n")]) is "b.or"
+    loop path in new:
+        is_used = any(all, ((other, source)): other is not path and any(split(source, "\n"), (line: text) -> truth: says_use(line, use_name(path))))
+        if not is_used: return path
+    ""
+
+# What was proposed before and not yet answered, with the new over it.
+define proposed_together(before: list of TextStep, new: list of TextStep) -> list of TextStep:
+    example (loop s in proposed_together([TextStep{path: "a", before: "", after: "1"}, TextStep{path: "b", before: "", after: "1"}], [TextStep{path: "a", before: "", after: "2"}]): "{s.path}{s.after}") is ["b1", "a2"]
+    keep(before, (s: TextStep) -> truth: not any(new, (n: TextStep) -> truth: n.path is s.path)) + new
+
+# --- Before and after ---
+
+# Lines as they stand beside each other. A number is that of the line in its file, and 0 where there is none. `gone` and `come` are rows, counted from 1.
+type CodeSides: before: text, after: text, before_lines: list of number, after_lines: list of number, other: list of number
+
+# So many lines that are the same are seen around one that is not.
+most_around = 3
+
+define sides_of(before: text, after: text) -> CodeSides:
+    example sides_of("a\nb\nc", "a\nx\ny\nc") is CodeSides{before: "a\nb\n\nc", after: "a\nx\ny\nc", before_lines: [1, 2, 0, 3], after_lines: [1, 2, 3, 4], other: [2, 3]}
+    a = split(without_end(before), "\n")
+    b = split(without_end(after), "\n")
+    changes = if before is "" then [CodeChange{line: 1, many: length(b), was: []}] else code_changes(without_end(before), without_end(after))
+    edit left: list of text = []
+    edit right: list of text = []
+    edit left_lines: list of number = []
+    edit right_lines: list of number = []
+    edit other: list of number = []
+    # Up to where each of them has been told.
+    edit i = 0
+    edit j = 0
+    loop n, c in changes:
+        to = c.line - 1
+        # The same lines up to this change: those right after the one before it, and those right before this.
+        from = if n is 0 then max(j, to - most_around) else if to - j > most_around * 2 then to - most_around else j
+        if n > 0 and from > j:
+            loop k in 0 until most_around:
+                left = append(left, a[i + k])
+                right = append(right, b[j + k])
+                left_lines = append(left_lines, i + k + 1)
+                right_lines = append(right_lines, j + k + 1)
+        if from > j:
+            left = append(left, "...")
+            right = append(right, "...")
+            left_lines = append(left_lines, 0)
+            right_lines = append(right_lines, 0)
+        i += from - j
+        j = from
+        loop while j < to:
+            left = append(left, a[i])
+            right = append(right, b[j])
+            i += 1
+            j += 1
+            left_lines = append(left_lines, i)
+            right_lines = append(right_lines, j)
+        loop k in 0 until max(length(c.was), c.many):
+            has_left = k < length(c.was)
+            has_right = k < c.many
+            left = append(left, if has_left then c.was[k] else "")
+            right = append(right, if has_right then b[j + k] else "")
+            left_lines = append(left_lines, if has_left then i + k + 1 else 0)
+            right_lines = append(right_lines, if has_right then j + k + 1 else 0)
+            other = append(other, length(left))
+        i += length(c.was)
+        j += c.many
+    loop k in 0 until min(most_around, if length(changes) is 0 then 0 else length(b) - j):
+        left = append(left, a[i + k])
+        right = append(right, b[j + k])
+        left_lines = append(left_lines, i + k + 1)
+        right_lines = append(right_lines, j + k + 1)
+    if length(changes) > 0 and length(b) - j > most_around:
+        left = append(left, "...")
+        right = append(right, "...")
+        left_lines = append(left_lines, 0)
+        right_lines = append(right_lines, 0)
+    CodeSides{before: join(left, "\n"), after: join(right, "\n"), before_lines: left_lines, after_lines: right_lines, other: other}
+
+define without_end(t: text) -> text: if ends_with(t, "\n") then part(t, 0, length(t) - 1) else t
+
+# The same in one column, for where there is no room for two: what goes stands over what comes.
+define sides_in_one(s: CodeSides) -> (text, list of number, list of number, list of number):
+    example sides_in_one(sides_of("a\nb\nc", "a\nx\nc")) is ("a\nb\nx\nc", [1, 0, 2, 3], [2], [3])
+    a = split(s.before, "\n")
+    b = split(s.after, "\n")
+    edit rows: list of text = []
+    edit numbers: list of number = []
+    edit gone: list of number = []
+    edit come: list of number = []
+    edit n = 0
+    loop while n < length(b):
+        if not has(s.other, n + 1):
+            rows = append(rows, b[n])
+            numbers = append(numbers, s.after_lines[n])
+            n += 1
+            continue
+        edit to = n
+        loop while to < length(b) and has(s.other, to + 1): to += 1
+        loop k in n until to where s.before_lines[k] > 0:
+            rows = append(rows, a[k])
+            numbers = append(numbers, 0)
+            gone = append(gone, length(rows))
+        loop k in n until to where s.after_lines[k] > 0:
+            rows = append(rows, b[k])
+            numbers = append(numbers, s.after_lines[k])
+            come = append(come, length(rows))
+        n = to
+    (join(rows, "\n"), numbers, gone, come)
+
+# ---- Tests ----
+
+define test_sides_show_only_what_is_other():
+    was = join(loop n in 1 until 41: collect "line {n}", "\n")
+    now = replace(replace(was, "line 10\n", "line ten\nand more\n"), "line 30\n", "")
+    s = sides_of(was, now)
+    rows = split(s.after, "\n")
+    require length(rows) is length(split(s.before, "\n")) and length(rows) is length(s.before_lines) and length(rows) is length(s.after_lines)
+    require rows[0] is "..." and rows[1] is "line 7" and rows[4] is "line ten" and rows[5] is "and more" and rows[length(rows) - 1] is "..."
+    require length(rows) < 24 and length(s.other) is 3
+    # Each row is the line that its number says.
+    loop i, row in rows where s.after_lines[i] > 0: require split(now, "\n")[s.after_lines[i] - 1] is row
+    loop i, row in split(s.before, "\n") where s.before_lines[i] > 0: require split(was, "\n")[s.before_lines[i] - 1] is row
+    require length(split(sides_of(was, was).after, "\n")) is 1 and length(sides_of("", "a\nb\n").other) is 2
