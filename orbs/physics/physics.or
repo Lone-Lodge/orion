@@ -1449,6 +1449,8 @@ define met_as(t: Touch, bodies: list of Body, solids: list of Solid, a: number, 
             normal = minus(normal)
     else:
         normal = pair_meets(edit spots, solids, a, b, forms, reach)
+        if spots[0].there + spots[1].there + spots[2].there + spots[3].there > 0 and trips(solids, a, b, forms, normal, sub(speed_at(bodies[two].speed, bodies[two].spin, bodies[two].at, solids[b].at), speed_at(bodies[one].speed, bodies[one].spin, bodies[one].at, solids[a].at))):
+            loop i in 0 until 4: spots[i] = no_mark
     if bodies[one].shape.parts > 0 and land is not 1: shift(edit spots, sub(solids[a].at, bodies[one].at))
     no_twins(edit spots, solids[a].flat or solids[b].flat)
     edit count = 0
@@ -1465,6 +1467,41 @@ define met_as(t: Touch, bodies: list of Body, solids: list of Solid, a: number, 
         x2: spots[2].x, y2: spots[2].y, z2: spots[2].z, gap2: spots[2].gap, push2: spots[2].there,
         x3: spots[3].x, y3: spots[3].y, z3: spots[3].z, gap3: spots[3].gap, push3: spots[3].there
     }
+
+# As far into a side counts as on it.
+seam = 0.01
+
+# Who slides over a floor of many pieces lies a little into the one and comes against the edge of the next, although
+# they are level. Nobody trips on that: the two are to meet along `normal`, and not when they come that way while
+# one of them has a side that the other is only a little into and does not come to.
+define trips(solids: list of Solid, a: number, b: number, forms: Forms, normal: Vec3, speed: Vec3) -> truth:
+    comes = 0 - dot(normal, speed)
+    if comes < 0.03: return false
+    low = least_of(seam, 0.5 * least_of(solids[a].inner, solids[b].inner))
+    lies_on(solids, a, b, forms, speed, comes, low) or lies_on(solids, b, a, forms, minus(speed), comes, low)
+
+define lies_on(solids: list of Solid, a: number, b: number, forms: Forms, speed: Vec3, comes: f32, low: f32) -> truth:
+    if solids[a].round > 0: return false
+    f = frame_of(solids[a].turned)
+    off = sub(solids[b].at, solids[a].at)
+    hull = forms.hulls[solids[a].hull]
+    loop s in hull.side until hull.side + hull.sides:
+        way = out_of(f, forms.sides[s].normal)
+        if size_of(dot(way, speed)) < 0.3 * comes:
+            gap = dot(way, off) - offset_of(forms, s, solids, a) - reaches_out(solids[b], forms, way)
+            if gap <= 0 and gap > 0 - low: return true
+    false
+
+# How far a form goes against a way, from its middle.
+define reaches_out(s: Solid, forms: Forms, way: Vec3) -> f32:
+    f = frame_of(s.turned)
+    if s.round > 0: return s.round + size_of(dot(f.y, way)) * s.size.y
+    w = into(f, way)
+    if s.hull is 0: return dot(sizes(w), s.size)
+    hull = forms.hulls[s.hull]
+    edit far: f32 = 0 - 3.0e30
+    loop c in hull.corner until hull.corner + hull.corners: far = most_of(far, 0 - dot(forms.corners[c], w))
+    far
 
 # Where two forms that are not ground meet, from the middle of `a`, and the way from it.
 define pair_meets(edit spots: list of Mark, solids: list of Solid, a: number, b: number, forms: Forms, reach: f32) -> Vec3:
@@ -2594,8 +2631,9 @@ define move_all(edit bodies: list of Body, edit space: Space, live: list of Link
     edit stood: list of u32 = loop slot, turn in turns: collect if went_far[slot] then 0 else turn
     edit ways: list of FarWay = []
     loop slot in far:
-        moved = done[all.job_of[slot]].paces[all.number_of[slot] - 1].moved
-        edit way = FarWay{slot: slot, from: sub(bodies[slot].at, moved), moved: moved, share: 1, aside: zero}
+        pace = done[all.job_of[slot]].paces[all.number_of[slot] - 1]
+        moved = pace.moved
+        edit way = FarWay{slot: slot, from: sub(bodies[slot].at, moved), moved: moved, turned: swung_by(bodies[slot].turned, minus(pace.swung)), swung: pace.swung, share: 1, aside: zero}
         if beside_some[slot] or not is_in_room(space, bodies[slot].at, slot): way = stopped_by(bodies, space, turns, stood, way)
         ways = append(ways, way)
     if length(far) > 1: stop_each_other(edit ways, bodies, space, turns)
@@ -2603,14 +2641,14 @@ define move_all(edit bodies: list of Body, edit space: Space, live: list of Link
     edit some_stopped = false
     loop w in ways:
         if w.share < 1:
-            bodies[w.slot] = Body{..bodies[w.slot], at: got_to(w)}
+            bodies[w.slot] = Body{..bodies[w.slot], at: got_to(w), turned: swung_by(w.turned, scale(w.swung, w.share))}
             stood[w.slot] = turns[w.slot]
             some_stopped = true
     if not some_stopped or length(far) is 1: return
     # And who went past where one of them was stopped.
     loop w in ways:
         again = stopped_by(bodies, space, turns, stood, FarWay{..w, moved: sub(bodies[w.slot].at, w.from), share: 1, aside: zero})
-        if again.share < 1: bodies[w.slot] = Body{..bodies[w.slot], at: got_to(again)}
+        if again.share < 1: bodies[w.slot] = Body{..bodies[w.slot], at: got_to(again), turned: swung_by(w.turned, scale(w.swung, w.share * again.share))}
 
 # Is it, all in one piece, still in the room it was given when its neighbours were looked for?
 define is_in_room(space: Space, at: Vec3, slot: number) -> truth:
@@ -2630,7 +2668,7 @@ no_pace = Pace{v: Vec3{x: 0, y: 0, z: 0}, w: Vec3{x: 0, y: 0, z: 0}, moved: Vec3
 define pace_of(b: Body) -> Pace: Pace{v: b.speed, w: b.spin, moved: zero, swung: zero}
 
 # `number_here` is the number each body of the job has in this crew, from 1.
-define crew_of(all: Jobs, j: number, who: list of u32, places: list of u32, number_here: list of u32, bodies: list of Body, touches: list of Touch) -> Crew:
+define crew_of(all: Jobs, j: number, who: list of u32, places: list of u32, number_here: list of u32, bodies: list of Body, touches: list of Touch, gravity: Vec3, dt: f32) -> Crew:
     first = all.slot_starts[j]
     first_touch = all.touch_starts[j]
     edit paces: list of Pace = []
@@ -2663,7 +2701,7 @@ define crew_of(all: Jobs, j: number, who: list of u32, places: list of u32, numb
     paces = append(paces, no_pace)
     eases = append(eases, no_ease)
     kins = append(kins, no_kin)
-    made = made_ready(touches, mine, paces, eases, kins, na, nb, length(who), length(paces) - 1)
+    made = made_ready(touches, mine, paces, eases, kins, na, nb, length(who), length(paces) - 1, gravity, dt / parts_of_step)
     Crew{who: who, places: places, ready: made.ready, paces: paces, eases: eases, grips: made.grips, pushes: made.pushes}
 
 # What each touch of a crew pushed with.
@@ -2700,7 +2738,7 @@ define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch
     first = all.slot_starts[j]
     n = all.slot_starts[j + 1] - first
     many = all.touch_starts[j + 1] - all.touch_starts[j]
-    crew = crew_of(all, j, loop k in 0 until n: collect k as u32, loop i in 0 until many: collect i as u32, loop k in 0 until n: collect (k + 1) as u32, bodies, touches)
+    crew = crew_of(all, j, loop k in 0 until n: collect k as u32, loop i in 0 until many: collect i as u32, loop k in 0 until n: collect (k + 1) as u32, bodies, touches, gravity, dt)
     ready = crew.ready
     edit paces = crew.paces
     edit eases = crew.eases
@@ -2730,7 +2768,7 @@ define worked(all: Jobs, j: number, bodies: list of Body, touches: list of Touch
         loop k in 0 until n: paces[k] = fallen(paces[k], bodies[all.slots[first + k]], gravity, h)
         begun = pulls
         pull_all(edit pulls, edit paces, bonds, eases, h, no_soft, true, let_go)
-        as_before(edit paces, ready, grips, pushes)
+        as_before(edit paces, edit grips, edit pushes, ready)
         pull_all(edit pulls, edit paces, bonds, eases, h, stiff_soft, false, 1)
         press(edit paces, edit grips, edit pushes, ready, 1 / h, loose_soft, stiff_soft)
         loop k in 0 until length(paces): paces[k] = gone_on(held_in(paces[k], h), h)
@@ -2869,7 +2907,7 @@ define worked_together(all: Jobs, j: number, bodies: list of Body, touches: list
             from = append(from, if c < slabs and left_here[k] > 0 then Post{crew: 2 * slabs - 1, place: left_here[k] - 1} else if c < slabs or c is 2 * slabs - 1 then at_seam else at_home)
         froms[c] = from
     edit crews: list of Crew = loop _c in 0 until 2 * slabs: collect no_crew()
-    loop parallel c in 0 until 2 * slabs: crews[c] = crew_of(all, j, whos[c], places[c], if c < slabs then home_here else if c < 2 * slabs - 1 then seam_here else left_here, bodies, touches)
+    loop parallel c in 0 until 2 * slabs: crews[c] = crew_of(all, j, whos[c], places[c], if c < slabs then home_here else if c < 2 * slabs - 1 then seam_here else left_here, bodies, touches, gravity, dt)
     edit homes: list of Now = loop c in 0 until slabs: collect Now{paces: crews[c].paces, grips: crews[c].grips, pushes: crews[c].pushes}
     edit betweens: list of Now = loop c in slabs until 2 * slabs: collect Now{paces: crews[c].paces, grips: crews[c].grips, pushes: crews[c].pushes}
     its_bodies: list of Falling = loop k in 0 until n: collect Falling{pull: bodies[all.slots[first + k]].pull, drag: bodies[all.slots[first + k]].drag}
@@ -2907,7 +2945,7 @@ define looked_at(edit now: Now, crew: Crew, from: list of Post, homes: list of N
     choose what:
         begun then
             if is_slab: fall_all(edit now.paces, crew.who, falls, gravity, h)
-            as_before(edit now.paces, crew.ready, now.grips, now.pushes)
+            as_before(edit now.paces, edit now.grips, edit now.pushes, crew.ready)
         pressed then press(edit now.paces, edit now.grips, edit now.pushes, crew.ready, 1 / h, soft_of(hard, h), soft_of(2 * hard, h))
         eased_off then
             # What is fixed may be on its way, as a lift is.
@@ -3012,10 +3050,10 @@ type Grips: su: Four, st: Four, twist: Four, total: Four
 type Ready: meets: list of Meets, holds: list of Holds, leans: list of Leans, levers: list of Levers, whose: list of u32, bounces: truth
 
 # What of a body its touches ask for, but for how it goes and how easily it turns.
-type Kin: at: Vec3, grip: f32, bounce: f32
-no_kin = Kin{at: Vec3{x: 0, y: 0, z: 0}, grip: 0, bounce: 0}
+type Kin: at: Vec3, grip: f32, bounce: f32, falls: f32
+no_kin = Kin{at: Vec3{x: 0, y: 0, z: 0}, grip: 0, bounce: 0, falls: 0}
 
-define kin_of(b: Body) -> Kin: Kin{at: b.at, grip: b.grip, bounce: b.bounce}
+define kin_of(b: Body) -> Kin: Kin{at: b.at, grip: b.grip, bounce: b.bounce, falls: if b.mass > 0 then b.pull else 0}
 
 # How easily each of four is moved and turned.
 type Eases: move: Four, xx: Four, yy: Four, zz: Four, xy: Four, xz: Four, yz: Four
@@ -3058,6 +3096,13 @@ define levers_of(p: Contact, q: Contact, r: Contact, s: Contact, there: Four, no
     came = plus4(dot4(normal, apart4(flow.vb, flow.va)), minus4(dot4(l.at_b, flow.wb), dot4(l.at_a, flow.wa)))
     Levers{at_a: l.at_a, at_b: l.at_b, turn_a: l.turn_a, turn_b: l.turn_b, mass: times4(l.mass, there), gap: Four{a: p.gap, b: q.gap, c: r.gap, d: s.gap}, came: came}
 
+# How fast they come when they are there: what they fall on the way is in it too. Without that each bounce is as
+# much lower as the way there was in the step where they met. `pull` is how fast they are pulled apart. Who falls in
+# parts of a step is half a `part` ahead of who rises in them, so a bounce is given that too.
+define came_down(l: Levers, pull: Four, part: f32) -> Four:
+    there = minus4(sqrt4(most4(minus4(times4(l.came, l.came), times4(times4(pull, l.gap), same4(2))), 0)), times4(pull, same4(part)))
+    above4(no_four, l.came, minus4(no_four, there), l.came)
+
 # Which of the four have more places than `k`.
 define more_than(p: Touch, q: Touch, r: Touch, s: Touch, k: number) -> Four: Four{a: if p.count > k then 1 else 0, b: if q.count > k then 1 else 0, c: if r.count > k then 1 else 0, d: if s.count > k then 1 else 0}
 
@@ -3073,7 +3118,7 @@ type Set: ready: Ready, grips: list of Grips, pushes: list of Four
 # The touches `mine` as fours. A touch goes in the first round where neither of its bodies is
 # moved by another, and each four are of one round and have as many levers. `na` and `nb` are
 # where its bodies are among the paces, and `nobody` is a place there that has no mass.
-define made_ready(touches: list of Touch, mine: list of u32, paces: list of Pace, eases: list of Ease, kins: list of Kin, na: list of u32, nb: list of u32, own: number, nobody: number) -> Set:
+define made_ready(touches: list of Touch, mine: list of u32, paces: list of Pace, eases: list of Ease, kins: list of Kin, na: list of u32, nb: list of u32, own: number, nobody: number, gravity: Vec3, part: f32) -> Set:
     many = length(mine)
     # A bit for each round a body is in. Who touches more than there are rounds has the last
     # one for itself: there each touch is four of its own.
@@ -3144,7 +3189,6 @@ define made_ready(touches: list of Touch, mine: list of u32, paces: list of Pace
         turn_a = turned4(ea, normal)
         turn_b = turned4(eb, normal)
         bounce = Four{a: most_of(kins[a0].bounce, kins[b0].bounce), b: most_of(kins[a1].bounce, kins[b1].bounce), c: most_of(kins[a2].bounce, kins[b2].bounce), d: most_of(kins[a3].bounce, kins[b3].bounce)}
-        if most_of(most_of(bounce.a, bounce.b), most_of(bounce.c, bounce.d)) > 0: bounces = true
         holds = append(holds, Holds{
             normal: normal, bounce: bounce, move_a: ea.move, move_b: eb.move, turn_a: turn_a, turn_b: turn_b, arm: times4(arm, each),
             grip: sqrt4(Four{a: kins[a0].grip * kins[b0].grip, b: kins[a1].grip * kins[b1].grip, c: kins[a2].grip * kins[b2].grip, d: kins[a3].grip * kins[b3].grip}),
@@ -3168,6 +3212,11 @@ define made_ready(touches: list of Touch, mine: list of u32, paces: list of Pace
             pushes = append(pushes, times4(has2, pushes_of(t0.p2, t1.p2, t2.p2, t3.p2)))
             levers = append(levers, levers_of(t0.p3, t1.p3, t2.p3, t3.p3, has3, normal, off, ea, eb, flow))
             pushes = append(pushes, times4(has3, pushes_of(t0.p3, t1.p3, t2.p3, t3.p3)))
+        if most_of(most_of(bounce.a, bounce.b), most_of(bounce.c, bounce.d)) > 0:
+            bounces = true
+            pull = dot4(normal, ways_of(gravity, gravity, gravity, gravity))
+            loop k in first until length(levers):
+                levers[k].came = came_down(levers[k], times4(pull, Four{a: kins[b0].falls - kins[a0].falls, b: kins[b1].falls - kins[a1].falls, c: kins[b2].falls - kins[a2].falls, d: kins[b3].falls - kins[a3].falls}), part)
         meets = append(meets, Meets{a0: a0, a1: a1, a2: a2, a3: a3, b0: b0, b1: b1, b2: b2, b3: b3, first: first, count: length(levers) - first})
     Set{ready: Ready{meets: meets, holds: holds, leans: leans, levers: levers, whose: whose, bounces: bounces}, grips: grips, pushes: pushes}
 
@@ -3188,7 +3237,7 @@ define no_flows() -> Flows:
     Flows{va: none, wa: none, vb: none, wb: none}
 
 # Each starts with what it had to push with the last time.
-define as_before(edit paces: list of Pace, ready: Ready, grips: list of Grips, pushes: list of Four):
+define as_before(edit paces: list of Pace, edit grips: list of Grips, edit pushes: list of Four, ready: Ready):
     # Written down as fours too: so the machine sees that they are.
     edit four: list of Flows = [no_flows()]
     meets = ready.meets
@@ -3206,6 +3255,13 @@ define as_before(edit paces: list of Pace, ready: Ready, grips: list of Grips, p
         b2 = paces[m.b2]
         b3 = paces[m.b3]
         h = holds[f]
+        # A hit is over when it has been given. What it pushed with would else be given again in each part of the step,
+        # and of four corners that hit at once some would have too much of it: a stick that meets a post would whirl.
+        came = levers[m.first].came
+        if least_of(least_of(came.a, came.b), least_of(came.c, came.d)) < 0 - hits_from:
+            had = grips[f]
+            grips[f] = Grips{su: unless_hit(came, had.su), st: unless_hit(came, had.st), twist: unless_hit(came, had.twist), total: had.total}
+            loop k in to_whole(m.first) until m.first + m.count: pushes[k] = unless_hit(came, pushes[k])
         g = grips[f]
         u = leans[f * 2]
         t = leans[f * 2 + 1]
@@ -3230,6 +3286,11 @@ define as_before(edit paces: list of Pace, ready: Ready, grips: list of Grips, p
         moved_by(edit paces[m.b2], vb, wb, 2)
         moved_by(edit paces[m.b3], vb, wb, 3)
         four[0] = Flows{va: va, wa: wa, vb: vb, wb: wb}
+
+# Who comes faster than this hits, in metres a second, and does not only lie there.
+hits_from = 1.0
+
+define unless_hit(came: Four, had: Four) -> Four: above4(same4(0 - hits_from), came, no_four, had)
 
 # How fast two places part along a lean.
 define parting(l: Leans, va: Ways, wa: Ways, vb: Ways, wb: Ways) -> Four:
@@ -3277,7 +3338,11 @@ define press(edit paces: list of Pace, edit grips: list of Grips, edit pushes: l
         # The grip first: that nobody goes into another matters most, and so comes last.
         edit pushed_by = pushes[first]
         loop k in first + 1 until upto: pushed_by = plus4(pushed_by, pushes[k])
-        limit = times4(h.grip, pushed_by)
+        presses = times4(h.grip, pushed_by)
+        # The last look comes when what rests has been let in a little and weighs too little for it: the grip that
+        # was found to hold before that still does. What slides would else go too far.
+        held = sqrt4(plus4(times4(g.su, g.su), times4(g.st, g.st)))
+        limit = if last then above4(pushed_by, no_four, above4(held, presses, held, presses), no_four) else presses
         u = leans[f * 2]
         t = leans[f * 2 + 1]
         su = minus4(g.su, times4(u.mass, parting(u, va, wa, vb, wb)))
@@ -3292,7 +3357,7 @@ define press(edit paces: list of Pace, edit grips: list of Grips, edit pushes: l
         wa = less4(less4(wa, u.turn_a, du), t.turn_a, dt)
         vb = more4(more4(vb, u.way, times4(h.move_b, du)), t.way, times4(h.move_b, dt))
         wb = more4(more4(wb, u.turn_b, du), t.turn_b, dt)
-        turns = times4(limit, h.arm)
+        turns = times4(presses, h.arm)
         turned_by = minus4(g.twist, times4(h.mass, dot4(h.normal, apart4(wb, wa))))
         low = minus4(no_four, turns)
         twist = above4(low, turned_by, low, above4(turned_by, turns, turns, turned_by))
@@ -3418,7 +3483,39 @@ define settled(b: Body, p: Pace, awake: truth, dt: f32) -> Body:
     slow = dot(p.v, p.v) < still_speed * still_speed and dot(p.w, p.w) * wide * wide < still_speed * still_speed
     still = if awake and slow then b.still + dt else 0.0
     goes = if still >= rest_after then 0.0 else 1.0
+    # Not who turns too far in a step for that, nor who was hit in the middle of it.
+    fast = dot(p.w, p.w)
+    missed = sub(p.swung, scale(p.w, dt))
+    if awake and fast > 1 and fast * dt * dt < 0.64 and dot(missed, missed) < 0.01 * fast * dt * dt and is_uneven(b):
+        f = frame_of(b.turned)
+        spin = into(f, p.w)
+        halfway = spin_halfway(b.shape.spread, spin, dt)
+        turned = swung_by(b.turned, add(p.swung, scale(sub(out_of(f, halfway), p.w), dt)))
+        return Body{..b, at: add(b.at, p.moved), turned: turned, speed: p.v, spin: out_of(frame_of(turned), sub(scale(halfway, 2), spin)), still: still}
     Body{..b, at: add(b.at, p.moved), turned: swung_by(b.turned, p.swung), speed: scale(p.v, goes), spin: scale(p.w, goes), still: still}
+
+# Is it harder to turn about one axis than another?
+define is_uneven(b: Body) -> truth:
+    s = b.shape.spread
+    b.turns and not b.shape.flat and b.mass > 0 and size_of(s.xx - s.yy) + size_of(s.yy - s.zz) + size_of(s.xy) + size_of(s.xz) + size_of(s.yz) > 0.001 * s.xx
+
+# The spin of something thrown halfway through a step, all as the body sees it. What goes on as it was is how hard it
+# turns, and not about which axis: so a plank or an axe tumbles. Counted from halfway it neither
+# gets faster nor slower by that. Newton's way, which is there in three looks.
+define spin_halfway(s: Spread, spin: Vec3, dt: f32) -> Vec3:
+    edit w = spin
+    by = 0.5 * dt
+    loop _look in 0 until 3:
+        hard = spread_times(s, w)
+        off = add(spread_times(s, sub(w, spin)), scale(cross(w, hard), by))
+        # How `off` changes with each part of `w`.
+        x = add(Vec3{x: s.xx, y: s.xy, z: s.xz}, scale(add(cross(vec3(1, 0, 0), hard), cross(w, Vec3{x: s.xx, y: s.xy, z: s.xz})), by))
+        y = add(Vec3{x: s.xy, y: s.yy, z: s.yz}, scale(add(cross(vec3(0, 1, 0), hard), cross(w, Vec3{x: s.xy, y: s.yy, z: s.yz})), by))
+        z = add(Vec3{x: s.xz, y: s.yz, z: s.zz}, scale(add(cross(vec3(0, 0, 1), hard), cross(w, Vec3{x: s.xz, y: s.yz, z: s.zz})), by))
+        whole = dot(x, cross(y, z))
+        if size_of(whole) < 1.0e-30: return spin
+        w = sub(w, scale(vec3(dot(off, cross(y, z)), dot(x, cross(off, z)), dot(x, cross(y, off))), 1 / whole))
+    w
 
 # --- What joints pull with ---
 
@@ -3644,22 +3741,31 @@ define keep_pulls(edit space: Space, all: Jobs, done: list of Done, awake: list 
 # --- What is that way ---
 
 # How one that is fast went in this step: `share` of it until it first met somebody, and `aside` is out from there.
-type FarWay: slot: u32, from: Vec3, moved: Vec3, share: f32, aside: Vec3
+type FarWay: slot: u32, from: Vec3, moved: Vec3, turned: Quat, swung: Vec3, share: f32, aside: Vec3
 
 define got_to(w: FarWay) -> Vec3: add(add(w.from, scale(w.moved, w.share)), w.aside)
 
 # A fast body might have gone through somebody: it goes back to where its middle part
-# first met them, and the next step does the rest. Only those who have their turn in `stood` are asked.
+# or any of its parts first met them, turned as it began, and the next step does the rest. Only those who have their turn in `stood` are asked.
 define stopped_by(bodies: list of Body, space: Space, turns: list of u32, stood: list of u32, w: FarWay) -> FarWay:
     slot = to_whole(w.slot)
     b = bodies[slot]
     far = magnitude(w.moved)
     if far < 0.000001: return w
-    hit = first_that_way(bodies, space, turns, stood, w.from, scale(w.moved, 1 / far), far, b.shape.inner * 0.7, slot, 0 - 1, b.group, b.meets)
+    hit = first_that_way(bodies, space, turns, stood, w.from, scale(w.moved, 1 / far), far, b.shape.inner - spare_of(b.shape.inner), slot, 0 - 1, b.group, b.meets, goers_of(b, w, space.forms))
     if hit.slot < 0: return w
     # Out from there until its outside is by them, not in them. Back along the way would be
     # far when it only grazes them.
-    FarWay{..w, share: hit.far / far, aside: scale(hit.normal, 0.3 * b.shape.inner)}
+    FarWay{..w, share: hit.far / far, aside: scale(hit.normal, spare_of(b.shape.inner))}
+
+# How far in something may be and still be past it: who lies on a floor does not stop at the next piece of it.
+define spare_of(inner: f32) -> f32: least_of(0.3 * inner, 0.05)
+
+# The parts of one that is fast, as they stood when the step began. None for a ball: its middle says it all.
+define goers_of(b: Body, w: FarWay, forms: Forms) -> list of Solid:
+    if (b.shape.round > 0 and b.shape.size.y <= 0) or is_land(b.shape.parts, forms): return []
+    stood = [Body{..b, at: w.from, turned: w.turned}]
+    loop k in 0 until parts_in(b.shape, forms): collect solid_of(stood, 0, k, forms)
 
 # Two that are fast may have changed places. The one is followed as the other sees it: from where it was beside
 # the other, as far as they moved against each other. Both are stopped where they first met.
@@ -3706,9 +3812,12 @@ define first_met(ways: list of FarWay, i: number, number_of: list of u32, length
 type Hit: slot: number, far: f32, normal: Vec3, part: number
 
 # Who is there has the same turn in both lists.
-define first_that_way(bodies: list of Body, space: Space, turns: list of u32, theirs: list of u32, from: Vec3, way: Vec3, far: f32, wide: f32, self: number, skips: number, group: u32, meets: u32) -> Hit:
+define first_that_way(bodies: list of Body, space: Space, turns: list of u32, theirs: list of u32, from: Vec3, way: Vec3, far: f32, wide: f32, self: number, skips: number, group: u32, meets: u32, goers: list of Solid) -> Hit:
     to = add(from, scale(way, far))
-    room = vec3(wide, wide, wide)
+    edit room = vec3(wide, wide, wide)
+    loop g in goers:
+        c = cover_of(g, zero)
+        room = most(room, most(sub(from, c.low), sub(c.high, from)))
     edit found: list of u32 = []
     edit todo = no_nodes()
     edit best = Hit{slot: 0 - 1, far: far, normal: zero, part: 0}
@@ -3733,12 +3842,12 @@ define first_that_way(bodies: list of Body, space: Space, turns: list of u32, th
                     of_pieces = stands(bodies[slot].shape.parts, space.forms)
                     loop t in threes:
                         target = if of_pieces then stone_of(bodies, slot, to_whole(t), space.forms) else Solid{..solid, three: space.forms.groups[bodies[slot].shape.parts - 1].first + t + 1}
-                        one = way_into([target], space.forms, from, way, best.far, wide)
+                        one = if of_pieces and length(goers) > 0 then goers_into(goers, target, space.forms, way, best.far) else way_into([target], space.forms, from, way, best.far, wide)
                         if one.far >= 0 and (hit.far < 0 or one.far < hit.far):
                             hit = one
                             if of_pieces: part_hit = to_whole(t)
                 else:
-                    hit = way_into([solid], space.forms, from, way, best.far, wide)
+                    hit = if length(goers) > 0 then goers_into(goers, solid, space.forms, way, best.far) else way_into([solid], space.forms, from, way, best.far, wide)
                 if hit.far >= 0 and (hit.far < best.far or (hit.far is best.far and (best.slot < 0 or slot < best.slot))): best = Hit{slot: slot, far: hit.far, normal: out(hit), part: part_hit}
         if best.slot >= 0 and best.far <= far * (piece + 1) / pieces: break
     best
@@ -3767,6 +3876,46 @@ define way_into(solid: list of Solid, forms: Forms, from: Vec3, way: Vec3, far: 
         if t > far: return past
     past
 
+# The same for forms: how far the first of them goes before it is a little into another, or -1. They are as far apart
+# as the way they are furthest apart, so it is safe to go that far.
+define goers_into(goers: list of Solid, solid: Solid, forms: Forms, way: Vec3, far: f32) -> Way:
+    edit best = Way{far: 0 - 1, x: 0, y: 0, z: 0}
+    loop g in goers:
+        edit two = [g, solid]
+        edit t: f32 = 0
+        spare = spare_of(g.inner)
+        loop step in 0 until 64:
+            off = way_between(two, forms)
+            gap = off.far + spare
+            towards = 0 - dot(out(off), way)
+            if towards <= 0.000001 or (step is 0 and gap < 0.0005): break
+            if gap < 0.0005:
+                if best.far < 0 or t < best.far: best = Way{..off, far: t}
+                break
+            t += gap / towards
+            if t > far: break
+            two[0].at = add(g.at, scale(way, t))
+    best
+
+# How far the first of two is from the second, and which way out from that.
+define way_between(two: list of Solid, forms: Forms) -> Way:
+    if two[0].round > 0: return way_from_line(two, 0, 1, forms)
+    if two[1].round > 0:
+        back = way_from_line(two, 1, 0, forms)
+        return Way{far: back.far, x: 0 - back.x, y: 0 - back.y, z: 0 - back.z}
+    apart = if two[0].hull is 0 and two[1].hull is 0 then boxes_apart(two, 0, 1, 3.0e30) else hulls_apart(two, 0, 1, forms, 3.0e30)
+    way_out(apart.gap, out_of(frame_of(two[0].turned), Vec3{x: apart.x, y: apart.y, z: apart.z}), 0 - 1)
+
+# The same when `a` is a ball or a capsule.
+define way_from_line(two: list of Solid, a: number, b: number, forms: Forms) -> Way:
+    f = frame_of(two[b].turned)
+    at = into(f, sub(two[a].at, two[b].at))
+    half = two[a].size.y
+    line = into(f, turn(two[a].turned, up))
+    t = if half > 0 then flat_end(two, b, forms, at, line, 0 - half, half, 0) else 0.0
+    near_it = way_to(two, b, forms, add(at, scale(line, t)))
+    way_out(near_it.far - two[a].round, out_of(f, out(near_it)), 1)
+
 # The first body that way, as the last step left them. `wide` makes the ray as thick as
 # a ball. It does not see what it starts in, nor ghosts. `group` and `meets` are those of a
 # body: it goes past whoever a body with them would go past. `past` is one more it does not see.
@@ -3777,7 +3926,7 @@ public define ray(bodies: Column<Body>, space: Space, world: World, from: Vec3, 
     skips = choose past:
         some(id) then to_whole(id.slot)
         none then 0 - 1
-    hit = first_that_way(bodies.items, space, bodies.turns, world.turns, from, line, far, wide, 0 - 1, skips, group, meets)
+    hit = first_that_way(bodies.items, space, bodies.turns, world.turns, from, line, far, wide, 0 - 1, skips, group, meets, [])
     if hit.slot < 0 then none else some(Struck{id: Id{slot: hit.slot, turn: world.turns[hit.slot]}, at: sub(add(from, scale(line, hit.far)), scale(hit.normal, wide)), normal: hit.normal, far: hit.far, part: hit.part})
 
 # Those that have something in the room between two corners, or nearly.
@@ -3922,6 +4071,24 @@ define test_it_bounces_as_high_as_it_should():
     # Half the speed is a fourth of the height.
     require close_to(top, 1.5, 0.1)
 
+define test_it_bounces_as_high_after_a_while():
+    edit s = scene()
+    id = added(edit s, Body{..body(ball(0.5), vec3(0, 2.5, 0)), bounce: 1, drag: 0})
+    run_for(edit s, 1200)
+    edit top: f32 = 0
+    loop _i in 0 until 120:
+        run_for(edit s, 1)
+        top = most_of(top, now_is(s, id).at.y)
+    require top > 2.3 and top < 2.6
+
+define test_who_slides_goes_as_far_as_its_grip_lets_it():
+    edit s = scene()
+    id = added(edit s, Body{..body(box(vec3(1, 1, 1)), vec3(0, 0.5, 0)), speed: vec3(8, 0, 0), grip: 0.6, drag: 0})
+    edit ground_grip: f32 = 0
+    loop b in s.bodies.items: if b.mass <= 0: ground_grip = b.grip
+    run_for(edit s, 60)
+    require close_to(now_is(s, id).speed.x, 8 - 9.8 * sqrt(0.6 * ground_grip), 0.05)
+
 define test_grip_holds_on_a_slope_and_ice_does_not():
     edit s = PhysicsTestScene{..scene(), who: new_world(), bodies: new_column()}
     leans = quat_about(vec3(0, 0, 1), 0.4)
@@ -3940,6 +4107,54 @@ define test_a_bullet_does_not_go_through_a_wall():
     box_id = added(edit s, Body{..body(box(vec3(0.2, 0.2, 0.2)), vec3(0, 6, 1)), speed: vec3(200, 0, 0), spin: vec3(3, 4, 5)})
     run_for(edit s, 60)
     require now_is(s, ball_id).at.x < 5 and now_is(s, box_id).at.x < 5
+
+# Not only its middle is stopped, and it is turned aside as hard as it was hit.
+define test_a_long_one_does_not_pass_a_post():
+    loop speed in [10, 40, 100, 300]:
+        loop aside in [0.5, 1, 1.9]:
+            edit s = bare(zero)
+            _ = added(edit s, fixed(box(vec3(0.1, 10, 0.1)), vec3(0, 0, 0)))
+            id = added(edit s, Body{..body(box(vec3(0.1, 0.1, 4)), vec3(-3.03, 0, aside)), speed: vec3(speed, 0, 0), drag: 0})
+            had = 0.5 * speed * speed
+            run_for(edit s, to_whole(4 / speed * 60) + 3)
+            b = now_is(s, id)
+            turns = magnitude(b.spin)
+            require b.speed.x < speed * 0.9 and turns > 0.1 * speed
+            require 0.5 * dot(b.speed, b.speed) + 0.5 * b.shape.spread.zz * turns * turns < had
+
+define test_nobody_trips_between_level_stones():
+    loop speed in [1, 4, 15]:
+        loop which in 0 until 4:
+            edit s = bare(vec3(0, -9.8, 0))
+            loop i in 0 until 40: _ = added(edit s, fixed(box(vec3(1, 1, 3)), vec3(i, -0.5, 0)))
+            shape = if which is 0 then box(vec3(0.5, 0.5, 0.5)) else if which is 1 then ball(0.25) else if which is 2 then capsule(0.25, 0.5) else shape_or_ball(hull(edit s.space, [vec3(0, 0, 0), vec3(1, 0, 0), vec3(0, 0, 1), vec3(1, 0, 1), vec3(0.5, 0.5, 0.5)]))
+            id = added(edit s, Body{..body(shape, vec3(2, if which is 3 then 0 else 0.25, 0)), turned: if which is 2 then quat_about(vec3(0, 0, 1), 1.5707963) else quat_none(), speed: vec3(speed, 0, 0), grip: 0, drag: 0})
+            from = now_is(s, id).at
+            run_for(edit s, 120)
+            b = now_is(s, id)
+            require close_to(b.speed.x, speed, 0.02 * speed) and close_to(b.at.y, from.y, 0.01)
+    # A wall still stops who comes along such a floor.
+    edit s = bare(vec3(0, -9.8, 0))
+    loop i in 0 until 10: _ = added(edit s, fixed(box(vec3(1, 1, 3)), vec3(i, -0.5, 0)))
+    _ = added(edit s, fixed(box(vec3(1, 1, 3)), vec3(6, 0.5, 0)))
+    id = added(edit s, Body{..body(box(vec3(0.5, 0.5, 0.5)), vec3(1, 0.25, 0)), speed: vec3(4, 0, 0), grip: 0})
+    run_for(edit s, 120)
+    require now_is(s, id).at.x < 5.3
+
+# With more weight the one way than the other: it turns over and back, and what turns it is neither more nor less.
+define test_what_is_thrown_tumbles():
+    edit s = bare(zero)
+    id = added(edit s, Body{..body(box(vec3(0.2, 1, 2)), vec3(0, 0, 0)), spin: vec3(0.05, 8, 0.05), drag: 0})
+    first = now_is(s, id)
+    edit over = false
+    loop _i in 0 until 600:
+        run_for(edit s, 1)
+        b = now_is(s, id)
+        if turn(b.turned, up).y < -0.9: over = true
+        hard = spread_times(spread_turned(b.shape.spread, frame_of(b.turned)), b.spin)
+        was = spread_times(b.shape.spread, first.spin)
+        require distance(hard, was) < 0.05 * magnitude(was) and close_to(dot(hard, b.spin) / dot(was, first.spin), 1, 0.02)
+    require over
 
 define test_a_capsule_lies_along_a_box():
     edit s = scene()
