@@ -269,6 +269,7 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 | `game.or` | a line of `use` for each part of the game; called what the game is called |
 | `coins.or` `heroes.or` ... | the parts, each with its components, events and systems |
 | `beasts.rules` `beasts.minds` | health, states and abilities, and what figures want, with `use ai`; `.goods`, `.quests`, `.talents` and `.talks` in the same way. All files of a sort are read together, and again when they are saved while the game runs |
+| `swords.data` | the swords there are, when the code says `data Sword: harm: f32 = 10`. Every file `.data` is read, and the editor shows them as tables under **Data** ([more](../orbs/world/docs/data_files.md)) |
 | `scenes/` | places, as `.scene` |
 | `ui/` | what is on the screen, as `.ui`. `ui/coins.ui` goes with `coins.or`: without `use coins` neither is there |
 | `models/` | `model = "lantern"` in a scene looks like `models/lantern.glb`. A `.gltf` or an `.obj` that is put there is made into one, and with Blender on the computer a `.blend`, `.fbx`, `.stl` or `.ply` |

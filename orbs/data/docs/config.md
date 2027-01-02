@@ -60,6 +60,19 @@ thing house:                      # made from nothing
     lamp by_window
 ```
 
+A thing can be like another thing as well, and then it follows when that one is changed:
+
+```
+sword plain:
+    harm = 10
+    model = "plain"
+
+sword fire like plain:            # a plain sword that burns
+    burns = 4
+```
+
+In a game such files are made with one line of code: see [`data_files`](../../world/docs/data_files.md).
+
 ## JSON
 
 A text that begins as JSON does is read as JSON, against the same types: `(read_file("save.json") or "") as result Save`.
@@ -82,6 +95,8 @@ every other line as it was, comments too. What comes from a template is written 
 `change`. `add_to_config` and `remove_from_config` do the same for a thing,
 `piece_of_config` gives one as it is written, with all in it, `add_before_in_config` puts that right
 before another thing, `rename_in_config` gives a thing another name, and
+`unsay_in_config(source, "fire", "harm")` takes one value away, so that it is as in what it is like,
+`entries_of_config(source)` gives the things as they are written, not read against a type,
 `write_value(value)` gives a value as it stands after `=`,
 and `write_config(value)` a whole file.
 
