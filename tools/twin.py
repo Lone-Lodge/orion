@@ -107,7 +107,7 @@ class Part:
         self.r, self.n = random.Random("%s" % seed), n
         self.skip, self.step, self.dead = skip, 0, set()   # what `shorter` leaves out
         self.ours, self.py = [], []          # lines at the edge of the file
-        self.recs, self.cases, self.funs, self.edits, self.kept = {}, {}, [], [], []
+        self.recs, self.cases, self.funs, self.edits, self.kept, self.besides = {}, {}, [], [], [], []
         self.count, self.depth = 0, 0
         self.types()
         self.ours.append("define twice%d given item (x: item, f: function(item) -> item) -> item: f(f(x))" % n)
@@ -124,7 +124,7 @@ class Part:
             "define lay# given T (edit b: Box#<T>, x: T):", "    b.items = part(append(b.items, b.it), 0, 5)", "    b.it = x",
             "type Act#<T, U>: f: function(T) -> T, g: function(T, T) -> U, all: list of function(T) -> T, x: T",
             "define acted# given T, U (a: Act#<T, U>) -> U:", "    edit now = a.f(a.x)", "    loop f in a.all: now = f(now)", "    a.g(now, a.x)")]
-        for make, n_of in ((self.state, (0, 2)), (self.function, (1, 3)), (self.changer, (0, 2))):
+        for make, n_of in ((self.state, (0, 2)), (self.function, (1, 3)), (self.beside, (0, 2) if "beside" not in WITHOUT else (0, 0)), (self.changer, (0, 2))):
             for _ in range(self.r.randint(*n_of)):
                 self.step += 1; gone = self.step in self.skip; at = len(self.ours), len(self.py), len(self.kept)
                 make()
@@ -432,7 +432,7 @@ class Part:
     def statement(self, out, scope, loop=False):
         deep = self.depth < 4
         k = self.pick(["let", "let", "set", "set", "set", "grow", "if", "range", "list", "table", "choose", "change", "collect",
-                       "parallel", "fun", "swap", "apart", "while", "state", "file", "number", "taken", "iflet", "inside", "pop", "lay", "task"] + (["leave"] if loop else []))
+                       "parallel", "fun", "swap", "apart", "while", "state", "file", "number", "taken", "iflet", "inside", "pop", "lay", "task", "beside", "beside"] + (["leave"] if loop else []))
         edits = [v for v in scope if v[2] and v[1][0] != "F"]
         if k == "state" and self.kept:
             edits = [v for v in scope if v[0] in [q[0] for q in self.kept]]; k = "set"
@@ -590,6 +590,17 @@ class Part:
                 self.line(out, "if %s:" % " and ".join(g[0] for g in guard), "if %s:" % " and ".join(g[1] for g in guard)); self.depth += 1
                 self.line(out, "_ = %s(edit %s%s)" % (f[0], name, "".join(", " + a[0] for a in args)), ["_r, _v = %s(cp(%s)%s)" % (f[0], py, "".join(", cp(%s)" % a[1] for a in args)), "%s = _v" % py])
                 self.depth -= 1; return
+        if k == "beside" and self.besides:
+            # A copy made before, or the whole that it lies in, is not to know of it.
+            f = self.pick(self.besides); t = self.pick([f[1], ("R", f[5])]); vs = [v for v in edits if v[1] == t and v[0] not in [q[0] for q in self.kept]]
+            if not vs: vs = [self.let(out, scope, t, True)]
+            v, n = self.pick(vs), self.name(); (n1, p1, _), (n2, p2, _) = f[2], f[3]; whole = self.chance(0.4)
+            self.line(out, "%s = %s" % (n, "[%s]" % v[0] if whole else v[0]), "%s = cp(%s)" % (n, "[%s]" % v[3] if whole else v[3]))
+            if t != f[1]:
+                if self.chance(0.5): self.line(out, "%s.s = append(%s.s, 1)" % (v[0], v[0]), "%s.f['s'].append(1)" % v[3])
+                self.line(out, "%s(edit %s.m)" % (f[4], v[0]), "%s.f['m'] = %s(cp(%s.f['m']))" % (v[3], f[4], v[3]))
+            else: self.line(out, "%s(edit %s%s, edit %s%s)" % (f[0], v[0], n1, v[0], n2), "%s%s, %s%s = %s(cp(%s%s), cp(%s%s))" % (v[3], p1, v[3], p2, f[0], v[3], p1, v[3], p2))
+            new = (n, ("L", t) if whole else t, False, n); self.tell(out, scope, only=[new, v]); scope.append(new); return
         if k == "change" and self.edits:
             f = self.pick(self.edits); vs = [v for v in edits if v[1] == f[3]]
             if vs:
@@ -656,6 +667,31 @@ class Part:
         n, what, t = self.name("h"), self.type(2), self.type(1); p = self.name("e"); ps = [(self.name("a"), self.type(1)) for _ in range(self.r.randint(0, 2))]
         self.body_of(n, [(p, what, True, p)] + [(a, q, False, a) for a, q in ps], t, self.r.randint(1, 4))
         self.edits.append((n, [q for _, q in ps], t, what))
+
+    def ways_in(self, t, deep=2):
+        """Every place in a record that is always there: `.a`, `.a.xs`."""
+        out = []
+        for f, t2 in self.fields(t).items() if t[0] in "RGD" else []:
+            out.append((".%s" % f, ".f['%s']" % f, t2))
+            if deep > 1: out += [(".%s%s" % (f, o), ".f['%s']%s" % (f, q), t3) for o, q, t3 in self.ways_in(t2, deep - 1)]
+        return out
+
+    def beside(self):
+        """One that changes two places of one record in the same call."""
+        t = ("R", self.pick(list(self.recs))); ways = self.ways_in(t)
+        two = [(a, b) for a in ways for b in ways if a[0] != b[0] and not (a[0] + ".").startswith(b[0] + ".") and not (b[0] + ".").startswith(a[0] + ".")]
+        if not two: return
+        a, b = self.pick(two); n, p, q = self.name("h"), self.name("e"), self.name("e")
+        self.body_of(n, [(p, a[2], True, p), (q, b[2], True, q)], None, self.r.randint(1, 4)); self.py.append("    return %s, %s" % (p, q))
+        # Another part of it is written first, in a call of its own.
+        c = self.pick([w for w in ways if w[2] not in ("W", "N", "B", "T")] or ways); first, p = self.name("h"), self.name("e")
+        self.body_of(first, [(p, c[2], True, p)], None, self.r.randint(1, 2)); self.py.append("    return %s" % p)
+        on = self.name("h"); self.ours += ["define %s(edit y: %s):" % (on, said(t)), "    %s(edit y%s)" % (first, c[0]), "    %s(edit y%s, edit y%s)" % (n, a[0], b[0])]
+        self.py += ["def %s(y):" % on, "    y%s = %s(cp(y%s))" % (c[1], first, c[1]), "    y%s, y%s = %s(cp(y%s), cp(y%s))" % (a[1], b[1], n, a[1], b[1]), "    return y"]
+        # The record it is done to lies in another, beside what has a list of its own.
+        k = self.name("Rec"); self.recs[k] = {"m": t, "s": ("L", "W"), "o": self.type(1)}
+        self.ours.append("type %s: %s" % (k, ", ".join("%s: %s" % (f, said(q)) for f, q in self.recs[k].items())))
+        self.besides.append((n, t, a, b, on, k))
 
     def body_of(self, n, params, answers, size):
         out, scope, self.depth = ([], []), list(params) + self.kept, 1
