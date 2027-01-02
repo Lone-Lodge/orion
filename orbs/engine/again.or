@@ -2,11 +2,11 @@
 # game go through it again and again. Whatever is changed meanwhile, a number, the code or the scene, is seen in the very moment it is for.
 # A new version of the code goes on with it. When it is turned off the game is where it was before.
 
-use engine (Around, Turn)
+use engine (Around, System, TravelClock, Turn, run_systems, system)
 use editor
 use files (delete_file, mkdir_all, read_file, remove_tree, write_file)
 use input (Steer)
-use live_link (Bridge, open_bridge, waits_to_take_over)
+use live_link (Bridge, hands_over_to, has_handed_over, open_bridge, waits_to_take_over)
 use log (log_warn)
 use math
 use save
@@ -21,12 +21,12 @@ most_pieces = 10
 type ReplayPiece given game, wish: was: game, turns: list of Turn<wish>, edits: number
 
 # What is played again: from `start`, with `turns`. `left` is the game that waits meanwhile.
-type Replayed given game, wish: start: game, left: game, turns: list of Turn<wish>, edits: number, was_paused: truth, path: text, first: list of Vec3
+type Replayed given game, wish: start: game, left: game, turns: list of Turn<wish>, edits: number, was_paused: truth, path: text, first: list of Vec3, version: number
 
 # `plays` is what is played again, or nothing, and `at` how far that has come. `way` is where the chosen thing has been in it this time.
-type Replay given game, wish: pieces: list of ReplayPiece<game, wish>, plays: list of Replayed<game, wish>, at: number, way: list of Vec3, seen: list of Vec3
+type Replay given game, wish: pieces: list of ReplayPiece<game, wish>, plays: list of Replayed<game, wish>, at: number, way: list of Vec3, seen: list of Vec3, was_open: truth
 
-define no_replay given game, wish (_g: game, _t: list of Turn<wish>) -> Replay<game, wish>: Replay{pieces: [], plays: [], at: 0, way: [], seen: []}
+define no_replay given game, wish (_g: game, _t: list of Turn<wish>) -> Replay<game, wish>: Replay{pieces: [], plays: [], at: 0, way: [], seen: [], was_open: false}
 
 define is_replay_kept() -> truth: slot_get("engine:again is kept", 0) is 1
 
@@ -81,21 +81,33 @@ public define with_replay given game, parts, more, wish (was: Around<game, parts
         bytes = if was.live.version > 1 then read_file(file) or "" else ""
         if bytes is "": _ = delete_file(file)
         else:
-            choose carried_over(bytes, Replayed{start: was.now, left: was.now, turns: none_of, edits: 0, was_paused: false, path: "", first: []}):
+            choose carried_over(bytes, Replayed{start: was.now, left: was.now, turns: none_of, edits: 0, was_paused: false, path: "", first: [], version: 0}):
                 ok(it) then:
                     r.plays = [it]
                     out.now = it.start
                     out.is_other = true
+                    out.live.is_paused = false
                     slot_set("code:replay", 1)
                 error(why) then log_warn("what was played again cannot be read by this version: {why}")
+        # And what was done before it took over may be played again too.
+        done = if was.live.version > 1 then read_file("{file}.done") or "" else ""
+        _ = delete_file("{file}.done")
+        none_done = [ReplayPiece{was: was.now, turns: none_of, edits: 0}]
+        if done is not "": if let ok(all) = carried_over(done, none_done): r.pieces = all
+    next = hands_over_to()
+    if next is not "":
+        _ = write_file("{file}.done", saved_bytes(r.pieces))
+        has_handed_over(next)
     slot_set("engine:again edits", was.live.edits)
-    asks = is_open and asks_replay()
+    # In its first pictures a new version has not opened the editor yet, and that is not to shut it.
+    asks = asks_replay() and (is_open or length(r.plays) > 0 and not r.was_open)
+    r.was_open = is_open
     if not asks: slot_set("code:replay", 0)
     if asks and length(r.plays) is 0:
         if length(r.pieces) is 0: slot_set("code:replay", 0)
         else:
             turns = loop p in r.pieces: loop t in p.turns: collect t
-            it = Replayed{start: r.pieces[0].was, left: was.now, turns: flat(turns), edits: r.pieces[0].edits, was_paused: was.live.is_paused, path: "", first: []}
+            it = Replayed{start: r.pieces[0].was, left: was.now, turns: flat(turns), edits: r.pieces[0].edits, was_paused: was.live.is_paused, path: "", first: [], version: was.live.version}
             _ = write_file(file, saved_bytes(it))
             r.plays = [it]
             begins_again(edit out, edit r)
@@ -105,10 +117,11 @@ public define with_replay given game, parts, more, wish (was: Around<game, parts
         out.is_other = true
         out.live.is_paused = r.plays[0].was_paused
         out.live.is_new = length(out.live.scene.things) > 0
-        r = no_replay(was.now, none_of)
+        r = Replay{..no_replay(was.now, none_of), pieces: r.pieces}
         _ = delete_file(file)
     else if length(r.plays) > 0:
-        if r.plays[0].path is not chosen:
+        # A new version has nothing chosen in its first pictures.
+        if chosen is not "" and r.plays[0].path is not chosen:
             r.plays[0].path = chosen
             r.plays[0].first = []
             r.way = []
@@ -117,14 +130,75 @@ public define with_replay given game, parts, more, wish (was: Around<game, parts
             some(has) then r.way = r.way + place_told(has)
             none then _ = 0
         if r.at >= length(r.plays[0].turns):
-            if length(r.plays[0].first) is 0 and length(r.way) > 0:
-                r.plays[0].first = r.way
-                _ = write_file(file, saved_bytes(r.plays[0]))
             r.seen = r.way
             begins_again(edit out, edit r)
     slot_set("engine:again", r)
     slot_set("engine:again is kept", 1)
     out
+
+# Where the chosen thing went the first time is gone through at once, a little in each picture, so that it is known before any other code comes.
+type FirstWay given game: path: text, now: list of game, steps: number, points: list of Vec3
+
+# no example: needs a whole game - proven by test_the_first_way_is_known_soon
+public define find_first_way given game, parts, art, wish (systems: list of System<game, art, wish>, g: game, live: Bridge<game, parts>, has_now: function(game, text) -> maybe parts, none_of: list of Turn<wish>):
+    if not is_replay_kept(): return
+    edit r = no_replay(g, none_of)
+    r = slot_get("engine:again")
+    slot_set("code:first way is known", if length(r.plays) > 0 and (r.plays[0].path is not "" and length(r.plays[0].first) is 0) then 0 else 1)
+    if length(r.plays) is 0:
+        slot_set("engine:finds first", 0)
+        return
+    # Another version would only find its own way.
+    if r.plays[0].path is "" or length(r.plays[0].first) > 0 or r.plays[0].version is not live.version: return
+    edit f = FirstWay{path: "", now: [g], steps: 0, points: []}
+    if slot_get("engine:finds first", 0) is 1: f = slot_get("engine:first way")
+    if f.path is not r.plays[0].path: f = FirstWay{path: r.plays[0].path, now: [r.plays[0].start], steps: 0, points: []}
+    slot_set("engine:finds first", 1)
+    begun = monotonic_ms()
+    clock = begins_aside()
+    loop while f.steps < length(r.plays[0].turns) and monotonic_ms() - begun < ahead_ms:
+        if f.steps % ahead_each is 0: choose has_now(f.now[0], f.path):
+            some(has) then f.points = f.points + place_told(has)
+            none then _ = 0
+        f.now[0] = run_systems(systems, f.now[0], r.plays[0].turns[f.steps])
+        f.steps += 1
+    ends_aside(clock)
+    slot_set("engine:first way", f)
+    if f.steps < length(r.plays[0].turns): return
+    r.plays[0].first = f.points
+    slot_set("engine:finds first", 0)
+    slot_set("engine:again", r)
+    _ = write_file("{live.follow}/again", saved_bytes(r.plays[0]))
+
+# How many steps back the recording reaches.
+# no example: needs a whole game - proven by test_the_game_as_it_was_is_asked_for
+public define steps_recorded given game, wish (g: game, none_of: list of Turn<wish>) -> number:
+    if not is_replay_kept(): return 0
+    edit r = no_replay(g, none_of)
+    r = slot_get("engine:again")
+    edit many = 0
+    loop p in r.pieces: many += length(p.turns)
+    many
+
+# The game as it was so many steps ago, while the one that is played stays as it is. `none` when that is longer ago than the recording.
+# It goes at most `piece_steps` steps from the nearest game that was kept, and nothing is told of them.
+# no example: needs a whole game - proven by test_the_game_as_it_was_is_asked_for
+public define game_steps_ago given game, art, wish (systems: list of System<game, art, wish>, g: game, back: number, none_of: list of Turn<wish>) -> maybe game:
+    if back < 1: return some(g)
+    if not is_replay_kept(): return none
+    edit r = no_replay(g, none_of)
+    r = slot_get("engine:again")
+    edit left = back
+    edit i = length(r.pieces) - 1
+    loop while i >= 0 and length(r.pieces[i].turns) < left:
+        left -= length(r.pieces[i].turns)
+        i -= 1
+    if i < 0: return none
+    clock = begins_aside()
+    edit now = r.pieces[i].was
+    loop n in 0 until length(r.pieces[i].turns) - left: now = run_systems(systems, now, r.pieces[i].turns[n])
+    ends_aside(clock)
+    some(now)
 
 define flat given item (all: list of list of item) -> list of item:
     example flat([[1, 2], [3]]) is [1, 2, 3]
@@ -185,6 +259,8 @@ define test_a_moment_is_played_again():
     require a.now is left
     a = with_replay(Around{..a, is_other: false}, true, "ball", sees, none_of)
     require a.now.steps is begun and a.is_other
+    slot_set("bridge:leaves for", "2")
+    a = with_replay(a, true, "ball", sees, none_of)
     # The next version of the code goes on with it, and when it is turned off the game is where it was.
     slot_set("engine:again is kept", 0)
     slot_set("code:replay", 0)
@@ -194,6 +270,13 @@ define test_a_moment_is_played_again():
     slot_set("code:replay", 0)
     next = with_replay(next, true, "ball", sees, none_of)
     require next.now is left and (read_file("again_test.tmp/again") or "") is ""
+    # And what was done before it came can be played again in it.
+    slot_set("code:replay", 1)
+    next = with_replay(next, true, "ball", sees, none_of)
+    require next.now.steps is begun
+    slot_set("code:replay", 0)
+    _ = with_replay(next, true, "ball", sees, none_of)
+    slot_set("bridge:hands over", 0)
     _ = remove_tree("again_test.tmp")
     slot_set("engine:again is kept", 0)
 
@@ -218,3 +301,41 @@ define test_it_stops_for_what_was_asked():
     _ = why_stops("", "")
     why_step(none)
     why_watch("")
+
+define test_the_game_as_it_was_is_asked_for():
+    _ = mkdir_all("again_back.tmp")
+    none_of: list of Turn<AgainWish> = []
+    sees: function(AgainGame, text) -> maybe AgainHas = (g: AgainGame, _path: text): some(AgainHas{at: some(vec3(g.at, 0, 0))})
+    goes: System<AgainGame, truth, AgainWish> = system("goes", (g: AgainGame, t: Turn<AgainWish>) -> AgainGame: AgainGame{at: g.at + t.hands.go.x, steps: g.steps + 1})
+    edit live: Bridge<AgainGame, AgainHas> = open_bridge("", 0)
+    live.follow = "again_back.tmp"
+    edit a = Around{now: AgainGame{at: 0, steps: 0}, kept: 0, live: live, left: again_turn(0).screen, stepped: 0, still: false, is_other: false}
+    a = with_replay(a, false, "", sees, none_of)
+    loop i in 0 until 150: a.now = again_step(a.now, i)
+    require steps_recorded(a.now, none_of) is 150
+    loop back in [0, 1, 30, 31, 90, 150]: require (game_steps_ago([goes], a.now, back, none_of) or AgainGame{at: 0, steps: -1}).steps is 150 - back
+    require game_steps_ago([goes], a.now, 150, none_of) is some(AgainGame{at: 0, steps: 0}) and game_steps_ago([goes], a.now, 151, none_of) is none
+    slot_set("engine:again is kept", 0)
+    _ = remove_tree("again_back.tmp")
+
+define test_the_first_way_is_known_soon():
+    _ = mkdir_all("again_way.tmp")
+    none_of: list of Turn<AgainWish> = []
+    sees: function(AgainGame, text) -> maybe AgainHas = (g: AgainGame, _path: text): some(AgainHas{at: some(vec3(g.at, 0, 0))})
+    goes: System<AgainGame, truth, AgainWish> = system("goes", (g: AgainGame, t: Turn<AgainWish>) -> AgainGame: AgainGame{at: g.at + t.hands.go.x, steps: g.steps + 1})
+    edit live: Bridge<AgainGame, AgainHas> = open_bridge("", 0)
+    live.follow = "again_way.tmp"
+    edit a = Around{now: AgainGame{at: 0, steps: 0}, kept: 0, live: live, left: again_turn(0).screen, stepped: 0, still: false, is_other: false}
+    a = with_replay(a, true, "ball", sees, none_of)
+    loop _ in 0 until 120: a.now = again_step(a.now, 1)
+    slot_set("code:replay", 1)
+    loop _ in 0 until 50:
+        a = with_replay(a, true, "ball", sees, none_of)
+        find_first_way([goes], a.now, a.live, sees, none_of)
+    edit r = no_replay(a.now, none_of)
+    r = slot_get("engine:again")
+    require length(r.plays[0].first) is 30 and r.plays[0].first[29].x is 116
+    slot_set("code:replay", 0)
+    _ = with_replay(a, true, "ball", sees, none_of)
+    slot_set("engine:again is kept", 0)
+    _ = remove_tree("again_way.tmp")
