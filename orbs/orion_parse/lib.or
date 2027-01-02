@@ -921,6 +921,20 @@ define psr_parse_cond_match(tokens: [table], position: number) -> table:
         cm_chain = {"kind": "If", "cond": cm_cond_list[cm_idx], "then": cm_body_list[cm_idx], "else": cm_chain, "line": psr_peek_line(tokens, position), "col": psr_peek_col(tokens, position)}
     {"node": cm_chain, "next": cursor}
 
+# Past the names `(a, (b, c))` that begin at `position`, or 0 when that is not what stands there.
+define psr_pattern_end(tokens: [table], position: number) -> number:
+    if not psr_is_symbol(tokens, position, "("): return 0
+    edit at = position + 1
+    edit places = 0
+    loop:
+        at = if psr_peek_kind(tokens, at) is "ident" then at + 1 else psr_pattern_end(tokens, at)
+        if at is 0: return 0
+        places += 1
+        if psr_is_symbol(tokens, at, ")"): return if places > 1 then at + 1 else 0
+        if not psr_is_symbol(tokens, at, ","): return 0
+        at += 1
+    0
+
 # What stands between `loop` and `in`: `x`, `i, x`, `(a, b)` or `i, (a, b)`. A pair is taken
 # apart first in the body, `takes`.
 define psr_loop_names(tokens: [table], position: number) -> table:
@@ -938,6 +952,16 @@ define psr_loop_names(tokens: [table], position: number) -> table:
     edit place = 0
     cursor += 1
     loop:
+        inner_end = psr_pattern_end(tokens, cursor)
+        if inner_end > 0:
+            # `(k, (x, y))`: the pair within gets a name, and is taken apart after it.
+            inner = psr_loop_names(tokens, cursor)
+            held = {"kind": "Field", "object": {"kind": "Ident", "name": whole, "line": line, "col": col}, "field": "_{place}", "line": line, "col": psr_peek_col(tokens, cursor)}
+            takes = append(takes, {"kind": "LetOrAssign", "name": get(inner, "var"), "value": held, "line": line, "col": psr_peek_col(tokens, cursor)}) + get_list(inner, "takes")
+            place += 1
+            cursor = inner_end
+            if psr_is_symbol(tokens, cursor, ","): cursor += 1
+            continue
         if psr_peek_kind(tokens, cursor) is not "ident": break
         name = psr_peek_value(tokens, cursor)
         if name is not "_":
@@ -1614,7 +1638,7 @@ define psr_parse_primary(tokens: [table], position: number) -> table:
             lv = psr_peek_value(tokens, ll_scan)
             if lk is "symbol" and lv is ")":
                 break
-            is_pair = lk is "symbol" and lv is "(" and psr_peek_kind(tokens, ll_scan + 1) is "ident" and psr_is_symbol(tokens, ll_scan + 2, ",")
+            is_pair = lk is "symbol" and lv is "(" and (psr_pattern_end(tokens, ll_scan) > 0 or psr_peek_kind(tokens, ll_scan + 1) is "ident" and psr_is_symbol(tokens, ll_scan + 2, ","))
             if lk is "ident" and lv is "edit" and psr_peek_kind(tokens, ll_scan + 1) is "ident":
                 ll_edits = append(ll_edits, psr_peek_value(tokens, ll_scan + 1))
                 ll_scan = ll_scan + 1
@@ -3456,14 +3480,21 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
         # `(a, b) = expr` is the same, written as the pair is.
         # So is `xs[i], p.x = expr`, where what is written to has a place in something.
         de_first = if kind_here is "ident" and value_here is "edit" then cursor + 1 else cursor
-        de_wrapped = psr_is_symbol(tokens, de_first, "(") and psr_peek_kind(tokens, de_first + 1) is "ident" and psr_is_symbol(tokens, psr_target_end(tokens, de_first + 1), ",")
+        # `(a, b), c = expr` begins with a pair within the pair.
+        de_end = psr_pattern_end(tokens, de_first)
+        de_opens = de_end > 0 and psr_is_symbol(tokens, de_end, ",")
+        de_wrapped = not de_opens and psr_is_symbol(tokens, de_first, "(") and (de_end > 0 and psr_is_symbol(tokens, de_end, "=") or psr_peek_kind(tokens, de_first + 1) is "ident" and psr_is_symbol(tokens, psr_target_end(tokens, de_first + 1), ","))
         de_placed = kind_here is "ident" and (psr_is_symbol(tokens, cursor + 1, "[") or psr_is_symbol(tokens, cursor + 1, ".")) and psr_is_symbol(tokens, psr_target_end(tokens, cursor), ",")
-        de_edits = value_here is "edit" and (de_wrapped or psr_peek_kind(tokens, cursor + 1) is "ident" and psr_is_symbol(tokens, cursor + 2, ","))
-        if de_wrapped or de_edits or de_placed or ((not is_let_or_assign) and kind_here is "ident" and psr_peek_kind(tokens, cursor + 1) is "symbol" and psr_peek_value(tokens, cursor + 1) is ","):
+        de_edits = value_here is "edit" and (de_wrapped or de_opens or psr_peek_kind(tokens, cursor + 1) is "ident" and psr_is_symbol(tokens, cursor + 2, ","))
+        if de_wrapped or de_opens or de_edits or de_placed or ((not is_let_or_assign) and kind_here is "ident" and psr_peek_kind(tokens, cursor + 1) is "symbol" and psr_peek_value(tokens, cursor + 1) is ","):
             edit de_ok = true
             edit de_sc = if de_wrapped then de_first + 1 else if de_edits then cursor + 1 else cursor
             loop:
-                if psr_peek_kind(tokens, de_sc) is "ident":
+                de_inner = psr_pattern_end(tokens, de_sc)
+                if de_inner > 0:
+                    de_pos_list = append(de_pos_list, de_sc)
+                    de_sc = de_inner
+                else if psr_peek_kind(tokens, de_sc) is "ident":
                     de_pos_list = append(de_pos_list, de_sc)
                     de_sc = if de_edits then de_sc + 1 else psr_target_end(tokens, de_sc)
                 else:
@@ -3657,7 +3688,9 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
             de_rhs_r = psr_parse_values(tokens, de_rhs_at)
             de_temp = "__td_{cursor}"
             edit de_names: [text] = []
-            loop de_at in de_pos_list: de_names = append(de_names, psr_peek_value(tokens, de_at))
+            loop de_at in de_pos_list:
+                loop de_part in de_at until max(de_at + 1, psr_pattern_end(tokens, de_at)):
+                    if psr_peek_kind(tokens, de_part) is "ident": de_names = append(de_names, psr_peek_value(tokens, de_part))
             statements = append(statements, {"kind": "MutLet", "name": de_temp, "value": get_map(de_rhs_r, "node"), "names": de_names})
             de_count = length(de_pos_list)
             loop de_i in 0 until de_count:
@@ -3666,6 +3699,11 @@ define psr_parse_body_at(tokens: [table], position: number, min_col: number) -> 
                 de_col = psr_peek_col(tokens, de_pos_list[de_i])
                 de_read = {"kind": "Field", "object": {"kind": "Ident", "name": de_temp}, "field": "_{de_i}", "line": de_line, "col": de_col}
                 if de_nm is "_": continue
+                if de_nm is "(":
+                    de_within = psr_loop_names(tokens, de_pos_list[de_i])
+                    statements = append(statements, {"kind": "MutLet", "name": get(de_within, "var"), "value": de_read, "line": de_line, "col": de_col})
+                    loop de_take in get_list(de_within, "takes"): statements = append(statements, if de_edits then set(de_take, "kind", "MutLet") else de_take)
+                    continue
                 de_ends = psr_target_end(tokens, de_pos_list[de_i])
                 if de_ends > de_pos_list[de_i] + 1:
                     statements = append(statements, psr_write_place(tokens, de_pos_list[de_i], de_ends, de_temp, "_{de_i}"))
