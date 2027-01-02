@@ -56,10 +56,12 @@ if [ "$(uname -s)" = Linux ]; then
     said=$(timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/$port; printf 'POST / HTTP/1.1\r\n\r\norion bridge 5\nstate' >&3; cat <&3" 2>/dev/null)
     [ "$said" = "" ] || wrong "a web page was answered"
 fi
-# The version after one that was too busy to leave finds the port taken, and is let in when it is free.
+# The version after one that was too busy to leave waits half a minute for its state (`state_comes_ms`), finds the
+# port taken, and is let in when it is free.
 mkdir follow
 ORION_FOLLOW="follow|2" "$exe" > next.txt 2>&1 & next=$!
-for _i in $(seq 100); do [ -f follow/took.2 ] && break; sleep 0.1; done
+for _i in $(seq 450); do [ -f follow/took.2 ] && break; sleep 0.1; done
+[ -f follow/took.2 ] || wrong "the next version waits for ever for the one before it"
 [ "$(ask stop)" = "the boats are in" ] || wrong "the game's own question"
 wait "$game" || wrong "it did not end well"
 until_said "going" state || { kill "$next"; wrong "the next version does not answer though the port is free"; }
