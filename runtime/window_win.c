@@ -287,12 +287,12 @@ static LRESULT CALLBACK on_message(HWND w, UINT message, WPARAM wp, LPARAM l) {
     case WM_DISPLAYCHANGE: PostMessageW(w, WM_SCREENS, 0, 0); break;
     case WM_SCREENS: screens_changed(); return 0;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
-        if (!(l & (1 << 30))) event_add(EV_KEY_DOWN, key_of(l), 0, 0);
+        if (!(l & (1 << 30))) event_add(EV_KEY_DOWN, key_pressed_as(key_of(l), GetKeyState(VK_CONTROL) < 0 && GetKeyState(VK_MENU) >= 0, MapVirtualKeyW((UINT)wp, MAPVK_VK_TO_CHAR) & 0x7FFF), 0, 0);
         /* Alt+F4 and the like are for the system. */
         if (message == WM_SYSKEYDOWN) break;
         return 0;
     case WM_KEYUP: case WM_SYSKEYUP:
-        event_add(EV_KEY_UP, key_of(l), 0, 0);
+        event_add(EV_KEY_UP, key_let_go(key_of(l)), 0, 0);
         return 0;
     /* Alt alone would open a menu there is none of, and take the next key with it. */
     case WM_SYSCOMMAND:
@@ -645,21 +645,27 @@ static void window_put(const window_place *p) {
 }
 
 static void window_appear(const window_place *p) {
-    /* Somebody types in another program: right behind the old one, which is about to leave. */
-    HWND leaves = (HWND)(intptr_t)p->which;
+    /* Somebody types in another program: right behind the old one, which is about to leave. Is it gone already, then right behind the one that is typed in. */
+    HWND leaves = (HWND)(intptr_t)p->which, front = GetForegroundWindow();
     UINT quietly = SWP_NOACTIVATE | SWP_SHOWWINDOW;
     /* One that is still busy beginning has not told that somebody went to another program. */
-    int typed_in = IsWindow(leaves) ? GetForegroundWindow() == leaves : p->typed_in;
-    if (!typed_in && !p->filled && SetWindowPos(window, leaves, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | quietly)) return;
+    int stands = IsWindow(leaves), typed_in = stands ? front == leaves : p->typed_in && !front;
+    HWND before = stands ? leaves : front ? front : HWND_BOTTOM;
+    if (!typed_in && !p->filled && SetWindowPos(window, before, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | quietly)) return;
     /* Windows has no way to maximise a window without going to it, so it is made one, as large as the old one. */
     RECT r;
-    if (!typed_in && p->filled && IsZoomed(leaves) && GetWindowRect(leaves, &r)) {
+    if (!typed_in && p->filled) {
         WINDOWPLACEMENT back = {.length = sizeof back};
+        if (!stands || !IsZoomed(leaves) || !GetWindowRect(leaves, &r)) {
+            MONITORINFO on = {.cbSize = sizeof on};
+            GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &on);
+            r = on.rcWork;
+        }
         GetWindowPlacement(window, &back);
         back.showCmd = SW_HIDE;
         SetWindowPlacement(window, &back);
         SetWindowLongPtrW(window, GWL_STYLE, GetWindowLongPtrW(window, GWL_STYLE) | WS_MAXIMIZE);
-        if (SetWindowPos(window, leaves, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | quietly)) return;
+        if (SetWindowPos(window, before, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_FRAMECHANGED | quietly)) return;
     }
     if (p->filled) ShowWindow(window, SW_SHOWMAXIMIZED);
     else ShowWindow(window, typed_in ? SW_SHOW : SW_SHOWNOACTIVATE);

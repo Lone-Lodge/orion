@@ -124,6 +124,8 @@ double wnd_clock(void) { return page_clock(); }
 i64 wnd_side(i64 which, i64 what) { return which ? 0 : what == 0 ? 1 : what == 3 ? page_window_width() : what == 4 ? page_window_height() : 0; }
 i64 wnd_side_open(const char *title, i64 x, i64 y, i64 wide, i64 high) { (void)title, (void)x, (void)y, (void)wide, (void)high; return 0; }
 i64 wnd_side_shut(i64 which) { (void)which; return 0; }
+i64 wnd_letters(i64 on) { (void)on; return 0; }
+i64 wnd_warms(i64 on) { (void)on; return 0; }
 i64 wnd_side_carries(i64 on) { (void)on; return 0; }
 i64 gpu_show_beside(i64 which, i64 picture) { (void)which, (void)picture; return 0; }
 /* The browser has the frame. */

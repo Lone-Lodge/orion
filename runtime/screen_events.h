@@ -62,6 +62,10 @@ static void follow_place(int opens) {
     fclose(f);
 }
 
+/* A version that gets itself ready stays hidden, and the old one goes on, until it has taken over and has a picture of that. */
+static int is_warming;
+i64 wnd_warms(i64 on) { is_warming = on != 0; return 0; }
+
 static void follow_hears(void);
 static void follow_hands(long long leaves);
 
@@ -70,7 +74,7 @@ static void follow_turn(void) {
     static int is_up;
     if (!is_up) live_tell_waits(follow_hands);
     /* A game may have closed its own window in this turn. */
-    if (!live_on() || !still_open) return;
+    if (!live_on() || !still_open || (!is_up && is_warming)) return;
     FILE *f;
     window_place now = {0};
     if (!is_up) {
@@ -222,6 +226,24 @@ static __attribute__((unused)) void event_paste(const char *text, size_t n) {
     memcpy(pasted, text, n);
     pasted[n] = 0;
     event_add(EV_PASTE, 0, 0, 0);
+}
+
+/* A key is named after where it sits. But one that is pressed with ctrl, as Ctrl and Z, is known by what it writes, and while tools are open it is told
+ * as that: on a Swedish keyboard the minus sits where an American one has its slash. `sign` is what it writes alone, and `place` the key where it sits.
+ * It is let go as what it was pressed as. */
+static int by_letter;
+i64 wnd_letters(i64 on) { by_letter = on != 0; return 0; }
+static int pressed_as[KEY_COUNT];
+static __attribute__((unused)) int key_pressed_as(int place, int is_command, unsigned sign) {
+    int key = by_letter && is_command ? key_as_written(place, sign) : place;
+    if (place > 0 && place < KEY_COUNT) pressed_as[place] = key;
+    return key;
+}
+static __attribute__((unused)) int key_let_go(int place) {
+    int key = place > 0 && place < KEY_COUNT ? pressed_as[place] : 0;
+    if (!key) return place;
+    pressed_as[place] = 0;
+    return key;
 }
 
 /* The signs that ctrl and a letter write: 1 for A, 3 for C, 24 for X. */
