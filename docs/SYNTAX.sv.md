@@ -262,7 +262,7 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
   och läser bara `out[i]` och `length(out)` ur en lista som loopen skriver; behövs de gamla
   värdena, skriv `before = out` före loopen. Ett varv kan ha en egen sträcka: `loop i in varv * k until (varv + 1) * k:` skriver `out[i]`. Allt annat som når utanför varvet vägras,
   också när det är en funktion som varvet anropar som skriver.
-  `continue` hoppar över ett varv, och `break` går inte.
+  `continue` hoppar över ett varv, `by 2` tar vartannat, och `break` går inte.
 - `choose x:` med `pattern then body`-armar. `then:` går lika bra. `true` och `false` är mönster som andra.
   `1 | 2 then` och `ball(r) | box(r) then` tar flera, `1 to 9 then` och `1 until 10 then` ett spann, och
   `n if n > 50 then` frågar en sak till. Ett värde får stå inne i ett mönster: `wolf(3) then`,
@@ -400,11 +400,12 @@ define work() -> text:
     perform log.msg("starting")         # "ok"
 ```
 
+- `public effect log:` når andra filer: de ber med `perform log.msg(..)`, och vilken fil som helst i programmet får ha `handle`.
 - `resume(v)` går tillbaka till den som bad. En rad efter den skulle aldrig köras och vägras: skriv den
   före, eller med `defer`.
 - Uppgifter: `t = spawn(load, "karta.txt", 2)` sätter igång vilken funktion som helst med det den tar, och `await(t)` ger svaret,
   en gång. `yield_now` och `run_all` låter de andra gå. En timer är en uppgift:
-  `every(200, tick)`, `after(1000, f)`. Ingen update-loop matar dem.
+  `every(200, tick)`, `after(1000, f)`. Ingen update-loop matar dem. På en webbsida går en uppgift från början till slut när någon väntar på den.
 - `deterministic` - ren och reproducerbar, bit-exakt: fixed-point för bråktal.
 
 ## Builtins (ingen `use`)

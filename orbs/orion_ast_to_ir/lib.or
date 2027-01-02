@@ -493,7 +493,10 @@ define scope_lookup_fn_ret_loc(scope: Scope, fn_name: text, node: table) -> text
         # decide. Naming the candidates is what makes `use` answerable - and
         # answering WHICH is now the only job `use` has left.
         amb = if slot_has("expby:{fn_name}") then slot_get("expby:{fn_name}") else ""
-        if contains(amb, " "):
+        if contains(fn_name, "__handler_"):
+            words = split(part(fn_name, index_of(fn_name, "__handler_") + 10, length(fn_name)), "_")
+            compile_error("orion: ERROR at {otir_where(line, col)} - nothing here handles `{words[0]}.{join(part(words, 1, length(words)), "_")}`; write `handle {words[0]}.{join(part(words, 1, length(words)), "_")}(..)`, or `public effect {words[0]}:` in the file that does")
+        else if contains(amb, " "):
             first_orb = part(amb, 0, index_of(amb, " "))
             compile_error("orion: ERROR at {otir_where(line, col)} - more than one orb exports `{fn_name}` ({amb}). Say which: `{first_orb}.{fn_name}(..)`, or `use {first_orb} ({fn_name})` above")
         else:
@@ -4841,6 +4844,8 @@ define otir_resolve(name: text) -> text:
     if hits > 1:
         compile_error("orion: ERROR at {otir_here()} - `{name}` is exported by more than one orb you import ({listed} ); say which in the call, `orb.{name}(..)`, or once with `use orb ({name})`")
         return name
+    # An effect is asked where it is known, and answered by the one that handles it, whoever that is.
+    if n_def is 1 and starts_with(name, "__handler_"): return slot_get(otir_k2("pub", slot_get(otir_k1("defo", name) + ":0") as text, name))
     # Not visible from here. Do not print yet: the CALLER knows line/col, and
     # the located consumer (unknown fn / unknown ident) prints ONE merged
     # error instead of this locationless line plus its own.
@@ -14346,11 +14351,13 @@ define par_scan(node: table, far: [text], near: [text], mine: [text], places: [t
         walk = get_list(get_map(node, "body"), "stmts")[0]
         body = get_map(walk, "body")
         par_leaves(body, false)
-        var = get(walk, "var")
+        # With `by 2` the name of the turn is worked out first in the body, and no two turns have the same.
+        var = if has(walk, "named") then get(walk, "named") else get(walk, "var")
+        written = if has(walk, "named") then set(body, "stmts", part(get_list(body, "stmts"), 1, length(get_list(body, "stmts")))) else body
         # The values of a list do not number the turns: two of them can be equal.
-        own_places = if get(walk, "kind") is "ForIn" or own_gives(body, var) then part([var], 0, 0) else ["{var}|"]
+        own_places = if get(walk, "kind") is "ForIn" or own_gives(written, var) then part([var], 0, 0) else ["{var}|"]
         edit at: table of text = {}
-        loop one in par_scan(body, own_join(far, near), own_join(mine, [var]), [], own_places):
+        loop one in par_scan(body, own_join(far, near), own_join(mine, [get(walk, "var")]), if has(walk, "named") then [var] else [], own_places):
             name = split(one, "|")[0]
             place = part(one, length(name) + 1, length(one))
             if has(at, name):
@@ -18072,7 +18079,10 @@ define owner_wants(callee: text, given: [table], names: table) -> [table]:
     if callee is "append" or callee is "push" or callee is "__push_inplace" or callee is "has": return [none_told, held]
     if callee is "set" or callee is "__set_inplace" or callee is "get_or": return [none_told, none_told, held]
     if is_builtin_name(callee): return part([none_told], 0, 0)
-    owner_payload(declared_as("variantof", spoken_declared(callee)), spoken_declared(callee))
+    # `a(B{v: "x", f: (x): ..})`: what the case holds is a `B<T>` of the choice, and no type called `T`.
+    choice = declared_as("variantof", spoken_declared(callee))
+    holds = owner_payload(choice, spoken_declared(callee))
+    if get(choice, "kind") is "Enum" and length(owner_gens(choice)) > 0 then owner_put_all(holds, owner_gens(choice), owner_solved(choice, holds, given)) else holds
 
 define owner_all(nodes: [table], names: table) -> list of Placed:
     edit out: list of Placed = []
@@ -18538,7 +18548,9 @@ define owner_in(node: table, names: table) -> Placed:
         given = if slot_has("either:any") then meant_all(owner_nodes(args), owner_wants(get(node, "callee"), told, names)) else owner_nodes(args)
         return Placed{n: set(node, "args", given), t: owner_answer(get(node, "callee"), told, names)}
     if kind is "MethodCall" or kind is "Perform":
-        if kind is "Perform": return Placed{n: set(node, "args", owner_nodes(owner_all(get_list(node, "args"), names))), t: untold_type()}
+        if kind is "Perform":
+            handed = owner_all(get_list(node, "args"), names)
+            return Placed{n: set(node, "args", owner_nodes(handed)), t: owner_answer(get(num_as_call(node), "callee"), owner_told(handed), names)}
         from = owner_in(get_map(node, "receiver"), names)
         call = num_as_call(node)
         args = owner_handed(get_list(node, "args"), if get(call, "kind") is "Call" then get(call, "callee") else "", [from.t], names)
@@ -18660,13 +18672,17 @@ define owner_cons(node: table, names: table) -> Placed:
     # `Tool{..blank(), view: (w): ..}` is what the place it lands in says, when `blank()` cannot tell.
     if has(node, "wanted") and get_or(owner_decl(t), "name", "") is get_or(owner_decl(get_map(node, "wanted")), "name", ""):
         if not has(t, "args") or tells_half(t): t = get_map(node, "wanted")
-    edit fields: [table] = []
-    edit given: [table] = []
-    loop f in get_list(node, "fields"):
-        known = if holds_unsaid(get_map(f, "value")) or get(get_map(f, "value"), "kind") is "Call" and get_or(t, "name", "") is not "" then owner_field(if get(t, "kind") is "" or get_or(t, "name", "") is "" then plain_type(owner_name(untold_type(), get(f, "name"))) else t, get(f, "name")) else untold_type()
-        value = owner_in(said(get_map(f, "value"), known), names)
-        fields = append(fields, set(f, "value", value.n))
-        given = append(given, value.t)
+    edit fields = get_list(node, "fields")
+    edit given: [table] = loop _f in fields: collect untold_type()
+    # `B{v: "x", f: (x): "{x}{x}"}`: it is `v` that tells what `x` is, so the functions go last.
+    loop later in [false, true]:
+        loop i, f in fields:
+            if holds_unsaid(get_map(f, "value")) is not later: continue
+            bare = if get(t, "kind") is "" or get_or(t, "name", "") is "" then plain_type(owner_name(untold_type(), get(f, "name"))) else t
+            known = if later or get(get_map(f, "value"), "kind") is "Call" and get_or(t, "name", "") is not "" then owner_field(if later then owner_filled(bare, fields, given) else bare, get(f, "name")) else untold_type()
+            value = owner_in(said(get_map(f, "value"), known), names)
+            fields[i] = set(f, "value", value.n)
+            given[i] = value.t
     out = set(out, "fields", fields)
     first = if length(fields) > 0 then get(fields[0], "name") else ""
     of_type = owner_name(t, first)
@@ -18684,14 +18700,17 @@ define owner_cons(node: table, names: table) -> Placed:
 # `Box{held: v}` is a `Box` of what `v` is.
 define owner_filled(t: table, fields: [table], given: [table]) -> table:
     decl = owner_decl(t)
-    if has(t, "args") or length(owner_gens(decl)) is 0: return t
+    if has(t, "args") and not tells_half(t) or length(owner_gens(decl)) is 0: return t
     edit wanted: [table] = []
     loop f in fields:
         edit one = untold_type()
         loop d in get_list(decl, "fields"):
             if get(d, "name") is get(f, "name"): one = get_map(d, "type")
         wanted = append(wanted, one)
-    owner_as(get(decl, "name"), owner_solved(decl, wanted, given))
+    edit known = owner_solved(decl, wanted, given)
+    loop i, one in (if has(t, "args") then get_list(t, "args") else []):
+        if i < length(known) and get(one, "kind") is not "": known[i] = one
+    owner_as(get(decl, "name"), known)
 
 define owner_fn(d: table) -> table:
     nothing: table of table = {}

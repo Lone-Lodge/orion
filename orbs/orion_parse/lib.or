@@ -1236,6 +1236,9 @@ define psr_parse_par_loop(tokens: [table], position: number) -> table:
         pl_high_r = psr_parse_expr(tokens, cursor)
         pl_high = get_map(pl_high_r, "node")
         cursor = get_int(pl_high_r, "next")
+    pl_by = cursor
+    if pl_is_range: cursor = psr_past_step(tokens, cursor)
+    pl_has_step = cursor > pl_by
     if psr_peek_kind(tokens, cursor) is "symbol" and psr_peek_value(tokens, cursor) is ":":
         cursor = cursor + 1
     pl_body_col = psr_peek_col(tokens, cursor)
@@ -1252,16 +1255,25 @@ define psr_parse_par_loop(tokens: [table], position: number) -> table:
     edit pl_strip = {"kind": "ForIn", "var": pl_var, "index_var": "", "iter": {"kind": "Ident", "name": pl_name, "line": pl_line, "col": pl_col}, "body": pl_body, "strip": 1, "line": pl_line, "col": pl_col}
     if pl_is_range:
         pl_strip = {"kind": "ForRange", "var": pl_var, "low": pl_zero, "high": pl_zero, "inclusive": 0, "body": pl_body, "strip": 1, "line": pl_line, "col": pl_col}
+    pl_to_end = pl_range_op is "..=" or pl_range_op is "to"
+    edit pl_stmts: list of table = []
+    if pl_has_step:
+        # `by 2`: the turns are counted, and the name is worked out from which turn it is.
+        pl_steps = get_list(psr_steps(tokens, pl_by, set(set(set(pl_strip, "low", pl_low), "high", pl_high), "inclusive", if pl_to_end then 1 else 0)), "stmts")
+        pl_counted = pl_steps[length(pl_steps) - 1]
+        pl_stmts = part(pl_steps, 0, length(pl_steps) - 1)
+        pl_low = pl_zero
+        pl_high = get_map(pl_counted, "high")
+        pl_strip = set(set(set(pl_counted, "high", pl_zero), "named", pl_var), "strip", 1)
     # `par`: what the body writes is written where it stands, for the caller to see.
     # The position is what an unknown name in the body is reported at.
     pl_block = {"kind": "Block", "stmts": append(append([], pl_strip), {"kind": "ExprStmt", "expr": pl_zero})}
     pl_lambda = {"kind": "Lambda", "par": 1, "params": [], "param_types": [], "body": pl_block, "line": pl_line, "col": pl_col}
-    edit pl_stmts: list of table = []
     if not pl_is_range:
         pl_stmts = append(pl_stmts, {"kind": "LetOrAssign", "name": pl_name, "value": pl_low, "line": pl_line, "col": pl_col})
         pl_low = pl_zero
         pl_high = {"kind": "Call", "callee": "length", "args": [{"kind": "Ident", "name": pl_name, "line": pl_line, "col": pl_col}]}
-    else if pl_range_op is "..=" or pl_range_op is "to":
+    else if pl_to_end and not pl_has_step:
         pl_high = {"kind": "Binary", "op": "+", "left": pl_high, "right": {"kind": "Int", "value": "1"}, "line": pl_line, "col": pl_col}
     pl_stmts = append(pl_stmts, {"kind": "ExprStmt", "expr": {"kind": "Call", "callee": "__par_range", "args": [pl_low, pl_high, pl_lambda], "line": pl_line, "col": pl_col}})
     {"node": {"kind": "Block", "stmts": pl_stmts}, "next": cursor}
@@ -5025,10 +5037,13 @@ public define self_parse(all_tokens: [table]) -> table:
             decls = append(decls, {"kind": "Const", "name": value_here, "value": get_map(tc_val, "node"), "line": psr_peek_line(tokens, cursor), "col": psr_peek_col(tokens, cursor)})
             cursor = get_int(tc_val, "next")
         if is_effect:
-            cursor = psr_skip_effect(tokens, cursor)
+            # What answers an effect is asked from other files too, unless the effect is this file's own.
+            if not is_pub: slot_set("psr:owneffect:{psr_turn()}:{psr_peek_value(tokens, cursor + 1)}", 1)
+            cursor = psr_skip_effect(tokens, if is_pub then cursor - 1 else cursor)
         if is_handle:
             handle_result = psr_parse_handle(tokens, cursor)
-            decls = append(decls, set(get_map(handle_result, "node"), "pub", if is_pub then 1 else 0))
+            handle_open = is_pub or not slot_has("psr:owneffect:{psr_turn()}:{psr_peek_value(tokens, cursor + 1)}")
+            decls = append(decls, set(get_map(handle_result, "node"), "pub", if handle_open then 1 else 0))
             cursor = get_int(handle_result, "next")
         not_recognized = not (is_fn or is_fn_retired or is_data or is_enum or is_unsupported_decl or is_extern or is_use or is_orbmark or is_type_decl or is_const or is_top_const or is_held or is_effect or is_handle)
         if not_recognized:
