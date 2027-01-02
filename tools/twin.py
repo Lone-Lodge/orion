@@ -15,7 +15,7 @@ does not see. Every program is a right one, so a refusal is a finding too.
 Each has parts that do not know of each other. One that goes wrong is run by itself, and both are
 kept in dist/.twin: a part that is right alone and wrong in company is a fault of its own kind.
 """
-import os, random, re, shutil, subprocess, sys
+import os, random, re, shutil, struct, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -32,6 +32,14 @@ class Rec:
 class Case:
     def __init__(self, name, *v): self.name, self.v = name, list(v)
     def __eq__(self, o): return isinstance(o, Case) and self.name == o.name and self.v == o.v
+
+class Single(float):
+    """An `f32`: every step is rounded to what 32 bits hold. A written number beside one goes along."""
+    def __new__(cls, x): return float.__new__(cls, struct.unpack("f", struct.pack("f", x))[0])
+    def __repr__(self): return next(w for w in ("%.*g" % (n, self) for n in range(1, 10)) if Single(float(w)) == self)
+    def __hash__(self): return float.__hash__(self)
+for _n in ("add", "sub", "mul", "mod", "truediv"):
+    setattr(Single, "__%s__" % _n, lambda a, b, f=getattr(float, "__%s__" % _n): Single(f(a, Single(b))))
 
 def cp(v):
     if isinstance(v, list): return [cp(x) for x in v]
@@ -80,7 +88,7 @@ def unique(xs):
         if x not in out: out.append(x)
     return out
 
-MEANS = dict(Rec=Rec, Case=Case, cp=cp, show=show, span=span, rounded=rounded, floored=floored, fold=fold,
+MEANS = dict(Single=Single, Rec=Rec, Case=Case, cp=cp, show=show, span=span, rounded=rounded, floored=floored, fold=fold,
              by_key=by_key, some_or=some_or, places=places, unique=unique)
 
 # --- Programs by lot ---
@@ -88,6 +96,8 @@ MEANS = dict(Rec=Rec, Case=Case, cp=cp, show=show, span=span, rounded=rounded, f
 def said(t):
     """A type as Orion writes it."""
     if t in ("W", "N"): return "number"
+    if t == "S": return "f32"
+    if t == "U": return "u8"
     if t == "T": return "text"
     if t == "B": return "truth"
     k = t[0]
@@ -150,7 +160,7 @@ class Part:
             self.ours.append("type %s: %s" % (k, ", ".join(c + ("(%s)" % ", ".join(map(said, ts)) if ts else "") for c, ts in cs.items())))
 
     def type(self, deep=2):
-        flat = ["W"] + ["N", "N"] * ("fractions" not in WITHOUT) + ["T", "B"] + [("R", k) for k in self.recs] + [("C", k) for k in self.cases]
+        flat = ["W"] + ["N", "N"] * ("fractions" not in WITHOUT) + ["S"] * ("singles" not in WITHOUT) + ["U"] * ("bytes" not in WITHOUT) + ["T", "B"] + [("R", k) for k in self.recs] + [("C", k) for k in self.cases]
         if deep <= 0 or self.chance(0.55): return self.pick(flat)
         k = self.pick("LLLMMOP" + "GDE" * ("generic" not in WITHOUT))
         if k in "PDE": return (k, self.type(deep - 1), self.type(deep - 1)) + ((self.n,) if k != "P" else ())
@@ -176,7 +186,8 @@ class Part:
         return out
 
     def whole(self, scope, d):
-        r = self.pick(["lit", "var", "var", "len", "add", "sub", "mul", "div", "mod", "if", "call", "round", "get"] if d > 0 else ["lit", "var"])
+        r = self.pick(["lit", "var", "var", "len", "add", "sub", "mul", "div", "mod", "if", "call", "round", "get"] + ["byte"] * ("bytes" not in WITHOUT) if d > 0 else ["lit", "var"])
+        if r == "byte": a = self.expr("U", scope, d - 1); return "(%s as number)" % a[0], a[1]
         if r == "var":
             vs = [(v[0], v[3]) for v in self.have("W", scope)] + self.reach("W", scope)
             if vs: return self.pick(vs)
@@ -217,7 +228,7 @@ class Part:
         ways += [("at", v) for v in scope if v[1] == ("L", t)] if plain else []
         ways += [("key", v) for v in scope if v[1] == ("M", t)] if plain else []
         ways += [("or", v) for v in scope if v[1] == ("O", t)] if plain else []
-        ways += [("fold", v) for v in scope if v[1][0] == "L"] if t in ("W", "N") else []
+        ways += [("fold", v) for v in scope if v[1][0] == "L"] if t in ("W", "N", "S") else []
         if not ways: return None
         how, v = self.pick(ways)
         if how == "call":
@@ -258,10 +269,25 @@ class Part:
         if d > 0 and self.chance(0.3):
             x = self.found(t, scope, d)
             if x: return x
+        if t == "U": a = self.whole(scope, d - 1); return "((%s %% 200) as u8)" % a[0], "(%s %% 200)" % a[1]
+        if t == "S":
+            if d <= 0 or self.chance(0.3):
+                k = self.pick(["0.1", "0.7", "3", "0", "1.3", "7.75"]); return "(%s as f32)" % k, "Single(%s)" % k
+            k = self.pick(["add", "sub", "mul", "plus", "times", "half", "mod", "from", "from"])
+            if k == "from": a = self.expr(self.pick("W" if "fractions" in WITHOUT else "WN"), scope, d - 1); return "(%s as f32)" % a[0], "Single(%s)" % a[1]
+            a = self.expr("S", scope, d - 1)
+            if k in ("plus", "times", "half", "mod"):
+                s, n = {"plus": "+", "times": "*", "half": "/", "mod": "%"}[k], self.pick(["0.3", "3", "2.5", "7"])
+                return "(%s %s %s)" % (a[0], s, n), "(%s %s %s)" % (a[1], s, n)
+            b = self.expr("S", scope, d - 1)
+            if k == "mul": return "(%s * %s %% 101)" % (a[0], b[0]), "(%s * %s %% 101)" % (a[1], b[1])
+            s = "+" if k == "add" else "-"
+            return "(%s %s %s)" % (a[0], s, b[0]), "(%s %s %s)" % (a[1], s, b[1])
         if t == "N":
             if d <= 0 or self.chance(0.3):
                 k = self.pick(["0.5", "1.25", "3", "0", "2.0", "7.75", "1"]); return k, k
-            k = self.pick(["add", "sub", "mul", "half", "mod", "min", "max", "abs", "whole", "fdiv"])
+            k = self.pick(["add", "sub", "mul", "half", "mod", "min", "max", "abs", "whole", "fdiv"] + ["single"] * ("singles" not in WITHOUT))
+            if k == "single": a = self.expr("S", scope, d - 1); return "(%s as number)" % a[0], "float(%s)" % a[1]
             if k == "whole": return self.whole(scope, d - 1)
             a = self.expr("N", scope, d - 1)
             if k == "half": n = self.pick([2, 4, 8]); return "(%s / %d)" % (a[0], n), "(%s / %d)" % (a[1], n)
@@ -304,7 +330,7 @@ class Part:
                     a = self.expr(v[1][1], scope, d - 1) if v[1][0] == "L" else ('"%s"' % self.key(),) * 2
                     return "has(%s, %s)" % (v[0], a[0]), "(%s in %s)" % (a[1], v[3])
             if k == "less":
-                u = self.pick("WN"); s = self.pick(["<", "<=", ">", ">="])
+                u = self.pick("WN" if "singles" in WITHOUT else "WNS"); s = self.pick(["<", "<=", ">", ">="])
                 a, b = self.expr(u, scope, d - 1), self.expr(u, scope, d - 1)
                 return "(%s %s %s)" % (a[0], s, b[0]), "(%s %s %s)" % (a[1], s, b[1])
             vs = [v for v in scope if v[1][0] != "F"]
@@ -380,7 +406,7 @@ class Part:
 
     def tame(self, t, e):
         """A number that is kept stays small, so that no loop makes it too large."""
-        return ("(%s) %% 1009" % e[0], "(%s) %% 1009" % e[1]) if t in ("W", "N") else e
+        return ("(%s) %% 1009" % e[0], "(%s) %% 1009" % e[1]) if t in ("W", "N", "S") else e
 
     # Lines. Both languages get the same depth.
 
@@ -441,7 +467,7 @@ class Part:
             e = self.tame(t, self.expr(t, scope, 2))
             if guard:
                 self.line(out, "if %s:" % " and ".join(g[0] for g in guard), "if %s:" % " and ".join(g[1] for g in guard)); self.depth += 1
-            if t in ("W", "N") and self.chance(0.4):
+            if t in ("W", "N", "S") and self.chance(0.4):
                 s, q = self.pick(["+", "-"]), self.expr(t, scope, 1)
                 self.line(out, "%s %s= (%s) %% 64" % (name, s, q[0]), "%s %s= (%s) %% 64" % (py, s, q[1]))
             else: self.line(out, "%s = %s" % (name, e[0]), "%s = cp(%s)" % (py, e[1]))
@@ -684,7 +710,7 @@ class Part:
         a, b = self.pick(two); n, p, q = self.name("h"), self.name("e"), self.name("e")
         self.body_of(n, [(p, a[2], True, p), (q, b[2], True, q)], None, self.r.randint(1, 4)); self.py.append("    return %s, %s" % (p, q))
         # Another part of it is written first, in a call of its own.
-        c = self.pick([w for w in ways if w[2] not in ("W", "N", "B", "T")] or ways); first, p = self.name("h"), self.name("e")
+        c = self.pick([w for w in ways if w[2] not in ("W", "N", "S", "B", "T")] or ways); first, p = self.name("h"), self.name("e")
         self.body_of(first, [(p, c[2], True, p)], None, self.r.randint(1, 2)); self.py.append("    return %s" % p)
         on = self.name("h"); self.ours += ["define %s(edit y: %s):" % (on, said(t)), "    %s(edit y%s)" % (first, c[0]), "    %s(edit y%s, edit y%s)" % (n, a[0], b[0])]
         self.py += ["def %s(y):" % on, "    y%s = %s(cp(y%s))" % (c[1], first, c[1]), "    y%s, y%s = %s(cp(y%s), cp(y%s))" % (a[1], b[1], n, a[1], b[1]), "    return y"]
