@@ -30,7 +30,8 @@ ORION_FAULT=fault-1.save orbit run island.or
 
 **A game made with `engine` needs none of this.** `start_game`, and so every game without a `main`, keeps watch by itself: when it stops, the report is in
 the player's folder of saved games, as `Island-faults/last.save`, and the next start says so once, beside the menu's button and in the menu, with where the
-file is. It says why, the way there and what was pressed in the menus, but has nothing of the game itself in it, so it cannot be played again.
+file is. It says why, the way there and what was pressed, and has the last seconds in it: *Copy the fault* in the menu copies them, and they are seen again
+as [`moment`](../../engine/docs/moment.md) says.
 
 `orbit way fault-1.save` says where in the code it was, function by function, when it was asked for beside the `dist` that
 the game was packaged in: the report has only addresses, and `orbit package` keeps what they mean in `dist/kept`.

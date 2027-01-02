@@ -80,6 +80,7 @@ title fallen:
 - **Not everything is done in every step**: `every 0.5 seconds` spreads the things over the steps, and `when life changes` waits for it.
 - **Facts** are numbers by name that all parts of a game share: `send(edit world, Note{name: "bell rung"})` adds one, and `fact(facts, "bell rung")` with `facts: Facts`
   reads it. Rules, quests, talks and bags go by the same ones, so they need not know of each other.
+- **F8 copies the last seconds** as a text. Whoever pastes it in the same game sees them again, step for step: [`moment`](../orbs/engine/docs/moment.md).
 - **Each system is measured** under its own name, `system burn`: F12 and `orbit worst` say which of them takes the time.
 - **What comes and goes is heard**: `when life is added` runs once for each thing that gets a life, born with it or given it later, and
   `when life is removed` once for each that had one, with what it had, also when the thing itself is gone. That one reads `life` and no other component.
