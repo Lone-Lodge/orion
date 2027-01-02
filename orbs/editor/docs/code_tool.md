@@ -20,6 +20,9 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself while it runs
 - **Hold Ctrl and pull a number** to the side, and it changes as you pull, and the game with it: in the scene that is open and in the
   game's own code. One that you type is seen as soon as you rest. Nothing is built for that, and the file is saved when you let go. What
   is not seen until the new version is there is a count, a place in a list, and what is reckoned once when the game begins. Ctrl Z takes the whole pull back.
+- **How long it takes** stands to the right of each system and each `measure`, in milliseconds of a picture. It is orange from 1 ms.
+- **Why?** is there when something is chosen that the game has changed. It tells, for each thing it has, which system changed it last, when, and what
+  it was before. Press a row, and you stand on the line that did it.
 - **What is other** than when the game was started has a stroke beside its lines, and its file a lighter sign in the tree. Stand there and it is told
   how the lines were; **Take these lines back** writes them so again.
 - **Ctrl F** while you write looks for words in all the files of the game, and for files by their names. **In all files** writes something else
