@@ -568,6 +568,21 @@ Ett system körs för varje sak som har det som står inom parentesen, och ser b
 Efter parentesen kan det stå `every 0.5 seconds`, `when life changes`, `when life is added`, `when life is removed`, `after other`, `on server`, eller `-> list of Copies` och liknande för
 det som bara visar något. Efter en komponents typ kan det stå `only owner` eller `only server`.
 
+`data` är en sort som det finns många av i filer, som svärd och fiender:
+
+```orion
+data Sword:
+    harm: f32 = 10
+    model: text
+    burns: maybe f32
+
+component wields: Sword                     # i scenen: wields = "fire"
+```
+
+De står i `.data`-filer bredvid programmet, och ändras medan det går: `sword fire like plain:` är `plain`, utom det som står under.
+Ett system får svärdet självt av `wields`, och alla av `swords: all(Sword)`: `swords["fire"].harm`. Mer i
+[`data_files`](../orbs/world/docs/data_files.md).
+
 Det som står på skärmen skrivs i egna filer, som `ui/score.ui` bredvid spelet. De är med för att de ligger där:
 
 ```

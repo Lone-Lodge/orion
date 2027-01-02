@@ -6,6 +6,7 @@
 #     system hurt(it: Hurt, edit life):           for ONE thing; the parameters say which things it is for
 #         life -= it.much
 #     component gold: number only owner           known by who has it and the server; `only server` by nobody else
+#     data Sword: harm: f32 = 10                  a sort of thing that is written in the game's `.data` files, asked for with `all(Sword)`
 #     system falls(edit life, me) on server:      does not run where a game is only guessed ahead
 #
 # And what is on the screen, in `ui/purse.ui` beside the program, becomes `system ui_purse(...) -> list of Part`:
@@ -21,9 +22,10 @@
 public type Source: name: text, path: text, src: text
 
 # `mode` is "edit", "maybe" or "". `kind` is "component", "me", "now", "world", "event", "singleton", "all",
-# "who" for the world itself, or "column" for all there is of one component.
+# "data" for all of a sort in the `.data` files, "who" for the world itself, or "column" for all there is of one component.
 # `shown` is the name in the system itself: `_shade` for a component that is only asked for and not read.
-type SysParam: mode: text, name: text, shown: text, kind: text, type_text: text, fields: list of text
+# `data` is the sort, for a component that names one of those in the `.data` files: the system gets what the file says of it.
+type SysParam: mode: text, name: text, shown: text, kind: text, type_text: text, fields: list of text, data: text = ""
 
 type Sys:
     name: text
@@ -45,20 +47,20 @@ type Sys:
     reads: list of text
 
 # `only` is "owner", "server" or "" for a component that all may know of.
-type SysComponent: name: text, type_text: text, file: number, only: text, at: number
+type SysComponent: name: text, type_text: text, file: number, only: text, at: number, data: text = ""
 type SysEvent: name: text, has_to: truth, told: list of text
 
-type SysAll: components: list of SysComponent, events: list of SysEvent, singletons: list of text, systems: list of Sys
+type SysAll: components: list of SysComponent, events: list of SysEvent, singletons: list of text, datas: list of text, systems: list of Sys
 
 SYS_NAME = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"
 
-# Does a line say one of the four words where a declaration begins?
+# Does a line say one of the five words where a declaration begins?
 define sys_word(line: text) -> text:
-    loop word in ["component ", "event ", "singleton ", "system "]:
+    loop word in ["component ", "event ", "singleton ", "system ", "data "]:
         if starts_with(line, word) and sys_name_at(line, bytes_count(word)) is not "": return word
     ""
 
-public define has_systems(src: text) -> truth: any(split(src, "\n"), (line: text) -> truth: sys_word(line) is not "")
+public define has_systems(src: text) -> truth: any(split(src, "\n"), (line: text) -> truth: not has(["", "data "], sys_word(line)))
 
 define sys_name_at(line: text, from: number) -> text:
     edit upto = from
@@ -72,8 +74,11 @@ define sys_apart(said: text) -> list of text:
     edit out: list of text = []
     edit deep = 0
     edit from = 0
+    edit in_text = false
     loop i in 0 until bytes_count(said):
         one = part(said, i, i + 1)
+        if one is "\"" and (i is 0 or part(said, i - 1, i) is not "\\"): in_text = not in_text
+        if in_text: continue
         if contains("([<\{", one): deep += 1
         if contains(")]>\}", one): deep -= 1
         if one is "," and deep is 0:
@@ -100,9 +105,10 @@ define sys_after_word(said: text, word: text) -> text:
 # --- What the files say ---
 
 define sys_gathered(files: list of Source) -> SysAll:
-    edit known = SysAll{components: [], events: [], singletons: [], systems: []}
+    edit known = SysAll{components: [], events: [], singletons: [], datas: [], systems: []}
     # What the scene says of a thing already is no name for a component.
     edit taken: list of text = []
+    loop from in files: loop line in split(from.src, "\n") where starts_with(line, "singleton DataOf"): known.datas = append(known.datas, sys_name_at(line, 16))
     loop from in files:
         loop line in split(from.src, "\n") where starts_with(line, "scene_words = "): taken = split(line, "\"")
     loop f, from in files:
@@ -118,7 +124,7 @@ define sys_gathered(files: list of Source) -> SysAll:
                 if not starts_with(said, ":") or trim(part(said, 1, bytes_count(said))) is "": sys_wrong(from, i + 1, "a component says its type, `component {name}: f32`")
                 else if has(taken, name) and only is "": sys_wrong(from, i + 1, "`{name}` is something a scene says of all things already; give the component another name")
                 else if length(before) > 0: sys_wrong(from, i + 1, "`{name}` is a component in {files[before[0].file].path} too; use that one, or give this one another name")
-                else: known.components = append(known.components, SysComponent{name: name, type_text: trim(part(said, 1, bytes_count(said))), file: f, only: only, at: i + 1})
+                else: known.components = append(known.components, sys_component_of(known, from, name, trim(part(said, 1, bytes_count(said))), f, only, i + 1))
             if word is "event ": known.events = append(known.events, SysEvent{name: name, has_to: any(sys_apart(part(said, 1, bytes_count(said))), (field: text) -> truth: starts_with(field, "to: Id")), told: sys_told(part(said, 1, bytes_count(said)))})
             if word is "singleton ": known.singletons = append(known.singletons, name)
     # Both are fields of the game, where the singleton is called what it is in small letters.
@@ -128,6 +134,14 @@ define sys_gathered(files: list of Source) -> SysAll:
         loop i, line in split(from.src, "\n"):
             if sys_word(line) is "system ": known.systems = append(known.systems, sys_read(known, files, f, i + 1, line))
     known
+
+# One that is of a sort in the `.data` files has the name of it.
+define sys_component_of(known: SysAll, from: Source, name: text, type_text: text, file: number, only: text, at: number) -> SysComponent:
+    loop sort in known.datas where type_text is not sort and has(sys_type_words(type_text), sort): sys_wrong(from, at, "a component can be one `{sort}`, `component {name}: {sort}`; write `{replace(type_text, sort, "text")}` and look them up in `all({sort})`")
+    is_data = has(known.datas, type_text)
+    SysComponent{name: name, type_text: if is_data then "text" else type_text, file: file, only: only, at: at, data: if is_data then type_text else ""}
+
+define sys_type_words(said: text) -> list of text: sys_words(replace(replace(replace(replace(replace(said, "<", " "), ">", " "), "(", " "), ")", " "), ",", " "))
 
 # What a slider, a switch, a choice and a field of the screen say to an event that has a place for it.
 sys_tellers = ["value: f32", "on: truth", "pick: number", "written: text", "dragged: text"]
@@ -168,7 +182,7 @@ define sys_read(known: SysAll, files: list of Source, f: number, at: number, lin
     loop one in sys_apart(part(line, opens + 1, closes)):
         p = sys_param(known, from, at, name, one)
         made.params = append(made.params, p)
-        names = if p.kind is "component" then [p.name] else if p.kind is "singleton" then [p.type_text] else p.fields
+        names = if p.kind is "component" then (if p.data is "" then [p.name] else [p.name, sys_data_kept(p.data)]) else if p.kind is "singleton" or p.kind is "data" then [p.type_text] else p.fields
         if p.mode is "edit" and p.kind is not "world": made.changes = made.changes + names
         else: made.reads = made.reads + names
     heard = keep(made.params, (p: SysParam) -> truth: p.kind is "event")
@@ -212,8 +226,10 @@ define sys_param(known: SysAll, from: Source, at: number, system: text, said: te
         if name is "world":
             if mode is not "edit": sys_wrong(from, at, "write `edit world`: it is what a system sends, spawns and destroys with")
             return SysParam{..made, kind: "world"}
-        loop p in known.components: if p.name is name: return SysParam{..made, kind: "component", type_text: p.type_text}
-        loop p in known.components: if "_" + p.name is name and mode is "": return SysParam{..made, name: p.name, kind: "component", type_text: p.type_text}
+        loop p in known.components where p.name is name:
+            if p.data is not "" and mode is "edit": sys_wrong(from, at, "`{name}` is a `{p.data}` in the `.data` files and is only read; give the thing another with `add_components(edit world, me, Entity\{{name}: some(\"name\")\})`")
+            return SysParam{..made, kind: "component", type_text: p.type_text, data: p.data}
+        loop p in known.components: if "_" + p.name is name and mode is "": return SysParam{..made, name: p.name, kind: "component", type_text: p.type_text, data: p.data}
         sys_no_component(known, from, at, system, name)
         return SysParam{..made, kind: "component", type_text: "number"}
     if any(known.events, (n: SysEvent) -> truth: n.name is type_text): return SysParam{..made, kind: "event"}
@@ -223,10 +239,14 @@ define sys_param(known: SysAll, from: Source, at: number, system: text, said: te
         field = trim(part(type_text, 7, max(7, bytes_count(type_text) - 1)))
         if mode is not "": sys_wrong(from, at, "`{name}` is only read; a system changes its own thing")
         if not any(known.components, (p: SysComponent) -> truth: p.name is field): sys_no_component(known, from, at, system, field)
+        if any(known.components, (p: SysComponent) -> truth: p.name is field and p.data is not "" and not starts_with(system, "orion_data_")): sys_wrong(from, at, "`{field}` names one in the `.data` files; ask for `all({field})`")
         return SysParam{..made, kind: "column", type_text: sys_component(known, field), fields: [field]}
     if starts_with(type_text, "all ") or starts_with(type_text, "all("):
         opens = bytes_count(split(type_text, "(")[0])
         fields = sys_apart(part(type_text, opens + 1, max(opens + 1, bytes_count(type_text) - 1)))
+        if length(fields) is 1 and has(known.datas, fields[0]):
+            if mode is not "": sys_wrong(from, at, "`{name}` is what the `.data` files say, and is only read")
+            return SysParam{..made, kind: "data", type_text: sys_data_kept(fields[0]), data: fields[0]}
         if length(fields) is 0: sys_wrong(from, at, "say which components, `{name}: all(at, team)`")
         loop field in fields:
             if not any(known.components, (p: SysComponent) -> truth: p.name is field): sys_no_component(known, from, at, system, field)
@@ -316,9 +336,9 @@ define sys_goes_after(before: list of list of number, a: number, b: number) -> t
 
 # The files as plain Orion, in the same order. The last is the program itself.
 # `pictures` are the names of those that lie in `ui/`. With `follows` the program looks at its `.ui` files while it runs, and takes what
-# is plainly written in them, as `margin = 12`, at once.
-public define without_systems(given: list of Source, pictures: list of text = [], follows = false) -> list of Source:
-    files = ui_as_systems(given, pictures, follows)
+# is plainly written in them, as `margin = 12`, at once. `data` are the `.data` files that lie in the folder `beside` the program.
+public define without_systems(given: list of Source, pictures: list of text = [], follows = false, data: list of text = [], beside: text = "") -> list of Source:
+    files = ui_as_systems(data_as_systems(given, data, if follows then beside else ""), pictures, follows)
     known = sys_gathered(files)
     order = sys_order(known, files)
     loop s in known.systems where s.gives is "Setting": sys_settings_are(known, files, s)
@@ -390,6 +410,8 @@ define sys_type(p: SysParam) -> text:
     if p.kind is "world": return "Commands"
     if p.kind is "all": return "Rows<{sys_row(p)}>"
     if p.kind is "column": return "Column<{p.type_text}>"
+    if p.kind is "data": return "table of {p.data}"
+    if p.data is not "": return (if p.mode is "maybe" then "maybe " else "") + p.data
     (if p.mode is "maybe" then "maybe " else "") + p.type_text
 
 # Two systems that ask for the same components get the same rows, whatever each of them calls them.
@@ -536,6 +558,7 @@ define sys_round(known: SysAll, s: Sys) -> list of text:
         if p.kind is "component": takes = takes + ["{if s.turns is "is removed" then "_" else lead}{p.name}: list of {p.type_text}", "{p.name}_turns: list of u32"]
         else if p.kind is "event": takes = takes + ["heard_all: list of {p.type_text}", "heard_from: number", "heard_until: number"]
         else if p.kind is not "me": takes = append(takes, "{lead}{p.name}: {sys_type(p)}")
+    loop sort in sys_datas(s): takes = append(takes, "{sys_data_kept(sort)}_all: table of {sort}")
     if s.every is not "" and length(own) > 0: takes = takes + ["beats: number", "beat: number"]
     if s.when is not "": takes = takes + ["{if s.turns is "is added" then "_was" else "was"}: list of {sys_component(known, s.when)}", "was_turns: list of u32", "{if s.turns is "is removed" then "was_who" else "_was_who"}: list of u32"]
     edit out: list of text = [""]
@@ -548,12 +571,14 @@ define sys_round(known: SysAll, s: Sys) -> list of text:
     lead = "{first[0].name}_turns"
     edit asks = "{lead}[slot] is who_turns[slot] and (slot >= length(ghosts) or ghosts[slot] is not who_turns[slot])"
     loop p in part(first, 1, length(first)): asks = asks + " and slot < length({p.name}_turns) and {p.name}_turns[slot] is {lead}[slot]"
+    # Who names something that no file has is passed by, and told of by `orion_data_read`.
+    loop p in first where p.data is not "" and s.turns is not "is removed": asks = asks + " and has({sys_data_kept(p.data)}_all, {p.name}[slot])"
     # Another thing in the place of one that is gone is new, also when it has the same.
     is_new = "slot >= length(was_turns) or was_turns[slot] is not {s.when}_turns[slot]"
     if s.when is not "": asks = asks + " and ({is_new}{if s.turns is "is added" then "" else " or was[slot] is not {s.when}[slot]"})"
     if s.turns is "is removed":
         return out + ["    loop slot in 0 until length(was_turns):", "        turn = was_turns[slot]",
-            "        if turn is was_who[slot] and turn % 2 is 1 and (slot >= length(ghosts) or ghosts[slot] is not turn) and (turn is not who_turns[slot] or turn is not {s.when}_turns[slot]):",
+            "        if turn is was_who[slot] and turn % 2 is 1 and (slot >= length(ghosts) or ghosts[slot] is not turn) and (turn is not who_turns[slot] or turn is not {s.when}_turns[slot]){join(loop p in first where p.data is not "": collect " and has({sys_data_kept(p.data)}_all, was[slot])", "")}:",
             "            {call}"] + last
     turn = if any(s.params, (p: SysParam) -> truth: p.kind is "me" or p.mode is "maybe") then ["            turn = {lead}[slot]"] else []
     if length(heard) > 0:
@@ -575,7 +600,7 @@ define sys_round(known: SysAll, s: Sys) -> list of text:
     held = loop p in first: collect "held_{p.name}"
     loop p in first: out = append(out, "        held_{p.name} = {if p.name is first[0].name then "" else "if held_{first[0].name} is 0 then 0 else "}held_in({p.name}_turns, who_turns, stretch * 256, (stretch + 1) * 256)")
     out = append(out, "        if {join(loop one in held: collect "{one} is 0", " or ")}: continue")
-    if s.every is "" and s.when is "":
+    if s.every is "" and s.when is "" and length(sys_datas(s)) is 0:
         out = out + ["        if length(ghosts) is 0 and {join(loop one in held: collect "{one} is 2", " and ")}:",
             "            loop slot in stretch * 256 until (stretch + 1) * 256:"] + (loop one in turn: collect "    " + one) + ["                {call}"]
         if length(sends) > 0: out = append(out, "            stretches[stretch] = world")
@@ -593,11 +618,19 @@ define sys_by_itself(s: Sys) -> truth: s.gives is "" and s.turns is not "is remo
 define sys_asks_all(s: Sys) -> truth: any(s.params, (p: SysParam) -> truth: p.kind is "all")
 
 define sys_given(s: Sys, p: SysParam) -> text:
-    if s.turns is "is removed" and p.kind is "component": return "was[slot]"
+    its = if p.data is "" then "" else "{sys_data_kept(p.data)}_all"
+    if s.turns is "is removed" and p.kind is "component": return if p.data is "" then "was[slot]" else "{its}[was[slot]]"
     if p.kind is "me": return "Id\{slot: slot, turn: turn\}"
     if p.kind is not "component": return (if p.mode is "edit" then "edit " else "") + p.name
+    if p.data is not "" and p.mode is "maybe": return "(if slot < length({p.name}_turns) and {p.name}_turns[slot] is turn and has({its}, {p.name}[slot]) then some({its}[{p.name}[slot]]) else none)"
+    if p.data is not "": return "{its}[{p.name}[slot]]"
     if p.mode is "maybe": return "(if slot < length({p.name}_turns) and {p.name}_turns[slot] is turn then some({p.name}[slot]) else none)"
     (if p.mode is "edit" then "edit " else "") + "{p.name}[slot]"
+
+# What a row of `all(..)` has of a component.
+define sys_seen_type(known: SysAll, name: text) -> text:
+    loop p in known.components: if p.name is name and p.data is not "": return p.data
+    sys_component(known, name)
 
 define sys_component(known: SysAll, name: text) -> text:
     loop p in known.components: if p.name is name: return p.type_text
@@ -734,7 +767,7 @@ define sys_game(known: SysAll, files: list of Source, order: list of number) -> 
 define sys_known(known: SysAll) -> list of text:
     alls = sys_alls(known)
     edit out: list of text = []
-    loop p in alls: out = append(out, "public type {sys_row(p)}: id: Id, {join(loop field in p.fields: collect "{field}: {sys_component(known, field)}", ", ")}")
+    loop p in alls: out = append(out, "public type {sys_row(p)}: id: Id, {join(loop field in p.fields: collect "{field}: {sys_seen_type(known, field)}", ", ")}")
     out = out + ["type Known: {if length(alls) is 0 then "nothing: truth" else join(loop p in alls: collect "{sys_row_key(p)}: maybe Rows<{sys_row(p)}>", ", ")}",
         "define nothing_known() -> Known: Known\{{if length(alls) is 0 then "nothing: true" else join(loop p in alls: collect "{sys_row_key(p)}: none", ", ")}\}"]
     loop p in alls:
@@ -875,10 +908,12 @@ define sys_run(known: SysAll, s: Sys) -> list of text:
         if p.kind is "component": gives = gives + ["{lead}g.{p.name}.items", "g.{p.name}.turns"]
         if p.kind is "singleton": gives = append(gives, "{lead}g.{lower(p.type_text)}")
         if p.kind is "all" or p.kind is "now": gives = append(gives, p.name)
+        if p.kind is "data": gives = append(gives, "g.{lower(p.type_text)}.all")
         if p.kind is "event": gives = gives + ["heard", "from", "upto"]
         if p.kind is "who": gives = append(gives, "g.who")
         if p.kind is "column": gives = append(gives, "g.{p.fields[0]}")
         if p.kind is "world": gives = append(gives, "edit g.commands")
+    loop sort in sys_datas(s): gives = append(gives, "g.{lower(sys_data_kept(sort))}.all")
     if s.every is not "" and has_own: gives = gives + ["beats", "g.now.step % beats"]
     if s.when is not "": gives = gives + ["g.was_{s.name}", "g.was_turns_{s.name}", "g.was_who_{s.name}"]
     told = keep(sys_alls(known), (p: SysParam) -> truth: any(p.fields, (field: text) -> truth: has(s.changes, field)))
@@ -907,13 +942,215 @@ define sys_rows(known: SysAll, p: SysParam) -> list of text:
     is_placed = where is "Vec3" or where is "Vec2"
     edit asks = "turn is g.who.turns[slot]"
     loop field in part(p.fields, 1, length(p.fields)): asks = asks + " and slot < length(g.{field}.turns) and g.{field}.turns[slot] is turn"
+    sort_of = (field: text) -> text: if sys_seen_type(known, field) is sys_component(known, field) then "" else "g.{lower(sys_data_kept(sys_seen_type(known, field)))}.all"
+    loop field in p.fields where sort_of(field) is not "": asks = asks + " and has({sort_of(field)}, g.{field}.items[slot])"
     edit out = ["define rows_{sys_row_key(p)}(g: Game) -> Rows<{row}>:", "    edit rows: list of {row} = []"]
     if is_placed: out = append(out, "    edit spots: list of Vec3 = []")
     out = out + ["    loop slot in 0 until length(g.{lead}.items):", "        turn = g.{lead}.turns[slot]", "        if {asks}:"]
-    out = append(out, "            rows = append(rows, {row}\{id: Id\{slot: slot, turn: turn\}, {join(loop field in p.fields: collect "{field}: g.{field}.items[slot]", ", ")}\})")
+    out = append(out, "            rows = append(rows, {row}\{id: Id\{slot: slot, turn: turn\}, {join(loop field in p.fields: collect "{field}: {if sort_of(field) is "" then "g.{field}.items[slot]" else "{sort_of(field)}[g.{field}.items[slot]]"}", ", ")}\})")
     if where is "Vec3": out = append(out, "            spots = append(spots, g.at.items[slot])")
     if where is "Vec2": out = append(out, "            spots = append(spots, vec3(g.at.items[slot].x, 0, g.at.items[slot].y))")
     append(out, "    new_rows(rows, {if is_placed then "spots" else "[]"})")
+
+# --- Sorts of things that are written in files beside the program ---
+#
+#     data Sword: harm: f32 = 10, model: text      in the program
+#
+#     sword plain:                                 in `swords.data`, or any other `.data` beside the program
+#         model = "plain_sword"
+#     sword fire like plain:                       all of `plain`, but for what is said here
+#         harm = 14
+#
+# becomes a type, one where each field may be left out, a function that reads the files as that, and a singleton with all of them by name. They
+# are read by the build, and again when one is saved while the game runs: if something is wrong in it, all is as it was.
+
+# `name` is "Sword", `word` what the files call one, "sword".
+type DataSort: name: text, word: text, file: number, at: number, upto: number, fields: list of DataField, after: list of text
+# `sort` is the name of another sort, when what the file says is the name of one of those, and `whole` is "", "maybe" or "list".
+type DataField: name: text, type_text: text, usual: text, sort: text, whole: text
+
+# The singleton that has them all.
+define sys_data_kept(name: text) -> text: "DataOf{name}"
+
+# The sorts that the components of a system name.
+define sys_datas(s: Sys) -> list of text:
+    edit out: list of text = []
+    loop p in s.params where p.kind is "component" and p.data is not "" and not has(out, p.data): out = append(out, p.data)
+    out
+
+# `FireSword` is `fire_sword` in a file.
+define data_word(name: text) -> text:
+    edit out = ""
+    loop i in 0 until bytes_count(name):
+        one = part(name, i, i + 1)
+        out = out + (if i > 0 and one is not lower(one) then "_" else "") + lower(one)
+    out
+
+define data_sorts(files: list of Source) -> list of DataSort:
+    edit out: list of DataSort = []
+    names = join(loop from in files: collect join((loop line in split(from.src, "\n") where sys_word(line) is "data ": collect sys_name_at(line, 5)), "\n"), "\n")
+    loop f, from in files:
+        lines = split(from.src, "\n")
+        loop i, line in lines where sys_word(line) is "data ":
+            name = sys_name_at(line, 5)
+            edit said = ui_said(line)
+            edit upto = i + 1
+            loop while upto < length(lines) and (starts_with(lines[upto], " ") or trim(lines[upto]) is ""):
+                inner = trim(ui_said(lines[upto]))
+                if inner is not "": said = said + (if ends_with(trim(said), ":") then " " else ", ") + inner
+                upto += 1
+            edit made = DataSort{name: name, word: data_word(name), file: f, at: i + 1, upto: upto, fields: [], after: []}
+            if any(out, (d: DataSort) -> truth: d.name is name): sys_wrong(from, i + 1, "there is a `data {name}` already")
+            if lower(part(name, 0, 1)) is part(name, 0, 1): sys_wrong(from, i + 1, "a sort of data is called as a type is, `data {upper(part(name, 0, 1))}{part(name, 1, bytes_count(name))}:`")
+            else if has(["Template", "Thing", "Change", "Remove", "Use"], name): sys_wrong(from, i + 1, "`{lower(name)}` is a word of its own in a file; give this sort another name")
+            head = trim(part(said, 5 + bytes_count(name), bytes_count(said)))
+            body = if starts_with(head, ":") then sys_apart(part(head, 1, bytes_count(head))) else []
+            if length(body) is 0: sys_wrong(from, i + 1, "say what each has, `data {name}: weight: f32 = 1`")
+            loop one in body:
+                field = sys_name_at(one, 0)
+                rest = trim(part(one, bytes_count(field), bytes_count(one)))
+                if field is "" or not starts_with(rest, ":"):
+                    sys_wrong(from, i + 1, "`{one}` is no field; write `weight: f32 = 1`, or `weight: f32` when each has to say it")
+                    continue
+                if field is "name": sys_wrong(from, i + 1, "each has its `name` already: what it is called in the file")
+                halves = data_halves(trim(part(rest, 1, bytes_count(rest))))
+                of = sys_words(halves[0])
+                last = if length(of) > 0 then of[length(of) - 1] else ""
+                is_sort = has(split(names, "\n"), last) and last is not ""
+                whole = if length(of) is 1 then "" else if of[0] is "maybe" and length(of) is 2 then "maybe" else if length(of) is 3 and of[0] is "list" then "list" else "other"
+                if is_sort and whole is "other": sys_wrong(from, i + 1, "`{field}` can be `{last}`, `maybe {last}` or `list of {last}`")
+                if is_sort and last is name: sys_wrong(from, i + 1, "a `{name}` cannot hold another `{name}`, for they might go round; write `{field}: text` and look it up in `all({name})`")
+                if is_sort and last is not name: made.after = append(made.after, last)
+                made.fields = append(made.fields, DataField{name: field, type_text: halves[0], usual: halves[1], sort: if is_sort then last else "", whole: if starts_with(halves[0], "maybe ") then "maybe" else if is_sort then whole else ""})
+            out = append(out, made)
+    out
+
+# `f32 = 10` as its type and what it is when nobody says it, or "".
+define data_halves(said: text) -> list of text:
+    at = index_of(said, "=")
+    if at < 0 then [trim(said), ""] else [trim(part(said, 0, at)), trim(part(said, at + 1, length(said)))]
+
+# A sort that holds another is read after it.
+define data_in_order(sorts: list of DataSort, files: list of Source) -> list of DataSort:
+    edit out: list of DataSort = []
+    loop while length(out) < length(sorts):
+        ready = loop d in sorts where not any(out, (o: DataSort) -> truth: o.name is d.name) and all(d.after, (name: text) -> truth: any(out, (o: DataSort) -> truth: o.name is name)): collect d
+        if length(ready) is 0:
+            left = keep(sorts, (d: DataSort) -> truth: not any(out, (o: DataSort) -> truth: o.name is d.name))
+            sys_wrong(files[left[0].file], left[0].at, "`{left[0].name}` and `{left[0].after[0]}` hold each other; let one of them have the name as `text`")
+            return out + left
+        out = out + ready
+    out
+
+define data_as_systems(files: list of Source, data: list of text, beside: text) -> list of Source:
+    if not any(files, (from: Source) -> truth: contains("\n" + from.src, "\ndata ")): return files
+    sorts = data_in_order(data_sorts(files), files)
+    if length(sorts) is 0: return files
+    edit out = files
+    last = length(files) - 1
+    loop f, from in files:
+        mine = keep(sorts, (d: DataSort) -> truth: d.file is f)
+        if length(mine) is 0 and f is not last: continue
+        edit lines = split(from.src, "\n")
+        loop d in mine:
+            loop i in d.at until d.upto: lines[i] = ""
+            lines[d.at - 1] = "public type {d.name}: {join(["name: text = \"\""] + loop it in d.fields: collect "{it.name}: {it.type_text}" + (if it.usual is "" then "" else " = {it.usual}"), ", ")}"
+        if f is last: lines = lines + data_read_lines(sorts, files, data, beside)
+        out[f] = Source{..from, src: join(lines, "\n") + "\n"}
+    out
+
+define data_read_lines(sorts: list of DataSort, files: list of Source, data: list of text, beside: text) -> list of text:
+    known_all = join(loop d in sorts: collect "\"{d.word}\"", ", ")
+    edit out = ["",
+        "singleton DataFiles: files: table of text = data_files(), fault: text = \"\", looked: number = 0, lacks: text = \"\"",
+        "define data_files() -> table of text:",
+        "    edit all: table of text = \{\}"]
+    loop file in data: out = append(out, "    all[\"{file}\"] = embed \"{file}\"")
+    out = append(out, "    data_followed(\"{ui_as_text(beside)}\", all)")
+    loop d in sorts:
+        others = join(loop name in data_once(d.after): collect ", {sys_data_kept(name)}_all: table of {name}", "")
+        out = out + ["singleton {sys_data_kept(d.name)}: all: table of {d.name} = {data_first(d)}",
+            "type {d.name}_said: {join(loop it in d.fields: collect "{it.name}: {data_said_type(it)}", ", ")}",
+            "define data_read_{d.word}(files: table of text{others}) -> result table of {d.name}:",
+            "    choose data_text(files, \"{d.word}\") as result Scene<{d.name}_said>:",
+            "        error(why) then return error(why)",
+            "        ok(scene) then:",
+            "            edit all: table of {d.name} = \{\}",
+            "            loop t in scene.things:",
+            "                its = t.has",
+            "                if t.under >= 0: return error(\"`\{t.path\}` - nothing stands in something else here\")"]
+        loop it in d.fields:
+            # A list of another sort with a usual value has that written as names.
+            if it.whole is "maybe" and it.sort is "": out = append(out, "                its_{it.name} = {if it.usual is "" or it.usual is "none" then "its.{it.name}" else "if its.{it.name} is none then {it.usual} else its.{it.name}"}")
+            else if it.whole is "maybe": out = append(out, "                its_{it.name}: maybe {it.sort} = if let some(x) = its.{it.name} then some(try data_named({sys_data_kept(it.sort)}_all, x, \"{d.word} \{t.path\}\", \"{data_word(it.sort)}\")) else none")
+            else:
+                said = if it.sort is "" then "x" else if it.whole is "list" then "loop one in x: collect try data_named({sys_data_kept(it.sort)}_all, one, \"{d.word} \{t.path\}\", \"{data_word(it.sort)}\")" else "try data_named({sys_data_kept(it.sort)}_all, x, \"{d.word} \{t.path\}\", \"{data_word(it.sort)}\")"
+                none_said = if it.usual is "" then "return error(\"`{d.word} \{t.path\}` says no `{it.name}`, which each of them has to\")" else it.usual
+                out = out + ["                its_{it.name} = choose its.{it.name}:", "                    some(x) then {said}", "                    none then {none_said}"]
+        out = out + ["                all[t.path] = {d.name}\{{join(["name: t.path"] + loop it in d.fields: collect "{it.name}: its_{it.name}", ", ")}\}",
+            "            ok(all)",
+            "define data_first_{d.word}() -> table of {d.name}:",
+            "    choose data_read_{d.word}(data_files(){join(loop name in data_once(d.after): collect ", data_first_{data_word(name)}()", "")}):",
+            "        ok(all) then all",
+            "        error(why) then:",
+            "            log_error(\"the data: \{why\}\")",
+            "            \{\}"]
+    named = loop from in files: collect loop line in split(from.src, "\n") where sys_word(line) is "component ": collect line
+    edit wears: list of SysComponent = []
+    loop lines in named:
+        loop line in lines:
+            said = sys_words(ui_said(line))
+            loop d in sorts where length(said) > 2 and said[2] is d.name and ends_with(said[1], ":"): wears = append(wears, SysComponent{name: part(said[1], 0, bytes_count(said[1]) - 1), type_text: "text", file: 0, only: "", at: 0, data: d.name})
+    out = out + ["define data_wrong_in(files: table of text) -> text:",
+        "    strange = data_strangers(files, [{known_all}])",
+        "    if strange is not \"\": return strange"]
+    loop d in sorts:
+        out = out + ["    new_{d.word} = data_read_{d.word}(files{join(loop name in data_once(d.after): collect ", data_or(new_{data_word(name)}, \{\})", "")})",
+            "    if data_fault(new_{d.word}) is not \"\": return data_fault(new_{d.word})"]
+    out = append(out, "    \"\"")
+    if any(files, (from: Source) -> truth: contains(from.src, "\nsystem orion_screen_texts(")): out = out + data_told_lines(sorts, wears, beside)
+    edits = join(loop d in sorts: collect ", edit its_{d.word}: {sys_data_kept(d.name)}", "")
+    # All of them are read before any is taken, so that a fault in one leaves all as they were.
+    out = out + ["system orion_data_read(edit datafiles: DataFiles{edits}, now):",
+        "    if now.step % 6 is not 0 and now.step > 0: return",
+        "    files = data_files()",
+        "    if datafiles.looked > 0 and files is datafiles.files: return",
+        "    datafiles.looked += 1",
+        "    datafiles.files = files",
+        "    datafiles.lacks = \"\"",
+        "    datafiles.fault = data_wrong_in(files)"]
+    out = out + ["    if datafiles.fault is not \"\":", "        log_error(\"the data: \{datafiles.fault\}\")", "        return"]
+    loop d in sorts: out = append(out, "    its_{d.word}.all = data_or(data_read_{d.word}(files{join(loop name in data_once(d.after): collect ", its_{data_word(name)}.all", "")}), its_{d.word}.all)")
+    # A name in the scene that no file has is told once.
+    loop p in wears:
+        out = out + ["system orion_data_{p.name}({p.name}_named: column({p.name}), who: World, all_of: all({p.data}), edit datafiles: DataFiles) every 1 seconds:",
+            "    loop slot, name in {p.name}_named.items where slot < length(who.turns) and {p.name}_named.turns[slot] is who.turns[slot] and not has(all_of, name) and not contains(datafiles.lacks, \"`{p.name} \{name\}`\"):",
+            "        datafiles.lacks = \"\{datafiles.lacks\}`{p.name} \{name\}`\"",
+            "        log_error(\"something in the scene has `{p.name} = \\\"\{name\}\\\"`, and \{data_lacks(map_keys(all_of), \"{data_word(p.data)}\", name)\}\")"]
+    out
+
+# What the editor and an AI are told of them: how one is written, whether a file can be read, and what each sort has.
+define data_told_lines(sorts: list of DataSort, wears: list of SysComponent, beside: text) -> list of text:
+    shown = loop d in sorts: collect "{d.word} plain:\n" + join(loop it in d.fields: collect "    # {it.name}: {it.type_text}" + (if it.usual is "" then "" else " = {it.usual}") + (if it.sort is "" then "" else ", said by its name as a text"), "\n") + "\n{d.word} other like plain:\n    # all of `plain`, but for what is said here"
+    edit out = ["system orion_data_texts(_place: Place) -> list of TextSort:",
+        "    [TextSort\{ends: \"data\", folder: \"{ui_as_text(beside)}\", told: \"{ui_as_text(join(shown, "\n"))}\", wrong: (all_of: function(text) -> table of text) -> text: data_wrong_in(all_of(\"data\")), in_code: (_said: text) -> text: \"\", is_table: true, kinds: ["]
+    loop i, d in sorts:
+        fields = loop it in d.fields: collect "TextField\{name: \"{it.name}\", type_text: \"{it.type_text}\", usual: \"{ui_as_text(it.usual)}\", sort: \"{if it.sort is "" then "" else data_word(it.sort)}\"\}"
+        named = loop p in wears where p.data is d.name: collect "\"{p.name}\""
+        out = append(out, "        TextKind\{word: \"{d.word}\", fields: [{join(fields, ", ")}], named_by: [{join(named, ", ")}]\}{if i < length(sorts) - 1 then "," else "]\}]"}")
+    out
+
+define data_once(names: list of text) -> list of text:
+    edit out: list of text = []
+    loop name in names where not has(out, name): out = append(out, name)
+    out
+
+define data_first(d: DataSort) -> text: "data_first_{d.word}()"
+
+# What the file says of a field, which may always be left out there: it is told by name when it has to be said.
+define data_said_type(it: DataField) -> text:
+    if it.sort is not "": return if it.whole is "list" then "maybe list of text" else "maybe text"
+    if it.whole is "maybe" then it.type_text else "maybe {it.type_text}"
 
 # --- What is on the screen, as a file of its own ---
 #

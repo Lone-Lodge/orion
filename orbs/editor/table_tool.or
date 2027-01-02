@@ -1,0 +1,386 @@
+# table_tool - all things of a sort beside each other: the swords of a game, its foes, its goods, each a row that is changed while the game runs.
+#
+#   table_tool   the tool "Data"
+#
+# What it shows are the files of text whose `TextSort` says `is_table`. See docs/table_tool.md.
+
+use data
+use live_link
+use math
+use ui
+
+# --- What the files say ---
+
+# `own` is what is written of it, and `all` that and what it has from those it is like, each as it is written in a file. `deep` is how many it goes through to one that is like none.
+type TableRow: name: text, like: text, file: text, own: table of text, all: table of text, deep: number
+
+# `shows` is how a column is changed: "number", "whole", "truth", "text", "one of" for the name of another thing, or "written" as it stands in the file.
+type TableColumn: name: text, shows: text, usual: text, sort: text, step: f32, wide: f32
+
+# All of a kind. `names_of` has the names of every kind, for a column that is one of them.
+type TableSheet: word: text, sort: number, rows: list of TableRow, columns: list of TableColumn, named_by: list of text
+
+type TableBook: files: list of table of text, sheets: list of TableSheet, faults: list of text
+
+define value_in(said: table of text, field: text) -> text: get_or(said, field, "")
+
+define kind_told(sort: TextSort, word: text) -> TextKind:
+    loop k in sort.kinds where k.word is word: return k
+    TextKind{word: word, fields: []}
+
+define read_book_of(sorts: list of TextSort) -> TableBook:
+    edit book = TableBook{files: [], sheets: [], faults: []}
+    loop s, sort in sorts:
+        files = texts_there(sort)
+        book.files = append(book.files, files)
+        edit entries: list of (text, ConfigEntry) = []
+        loop file, said in files:
+            choose entries_of_config(said):
+                ok(all) then entries = entries + loop e in all: collect (file, e)
+                error(why) then book.faults = append(book.faults, "{file}: {why}")
+        edit words = loop k in sort.kinds: collect k.word
+        loop (_, e) in entries: if not has(words, e.kind): words = append(words, e.kind)
+        loop word in words: book.sheets = append(book.sheets, sheet_of(s, kind_told(sort, word), keep(entries, ((_, e)): e.kind is word)))
+    book
+
+define sheet_of(sort: number, kind: TextKind, entries: list of (text, ConfigEntry)) -> TableSheet:
+    edit rows: list of TableRow = []
+    edit own: table of TableRow = {}
+    loop (file, e) in entries:
+        edit says: table of text = {}
+        loop line in e.says: says[line.where] = line.value
+        own[e.name] = TableRow{name: e.name, like: e.like, file: file, own: says, all: says, deep: 0}
+    # Each right under the one it is like, as a tree that is read from above.
+    loop (_, e) in entries: if e.like is "" or not has(own, e.like): put_row(edit rows, own, entries, own[e.name])
+    edit columns = loop f in kind.fields: collect column_told(f, rows)
+    loop r in rows: loop field, _ in r.own: if not any(columns, (c: TableColumn) -> truth: c.name is field): columns = append(columns, column_met(field, rows))
+    TableSheet{word: kind.word, sort: sort, rows: rows, columns: columns, named_by: kind.named_by}
+
+define put_row(edit rows: list of TableRow, own: table of TableRow, entries: list of (text, ConfigEntry), row: TableRow):
+    if row.deep > 40: return
+    rows = append(rows, row)
+    loop (_, e) in entries where e.like is row.name:
+        edit next = own[e.name]
+        edit all = row.all
+        loop field, value in next.own: all[field] = value
+        next.all = all
+        next.deep = row.deep + 1
+        put_row(edit rows, own, entries, next)
+
+define column_told(f: TextField, rows: list of TableRow) -> TableColumn:
+    type_text = trim(replace(f.type_text, "maybe ", ""))
+    shows = if f.sort is not "" and not starts_with(type_text, "list") then "one of" else if has(["f32", "f64"], type_text) then "number" else if has(["number", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"], type_text) then "whole" else if type_text is "truth" then "truth" else if type_text is "text" then "text" else "written"
+    column_as(f.name, shows, rows, usual: if f.usual is "none" then "" else f.usual, sort: f.sort)
+
+# Of one that only the files tell of: what it is, by how it is written.
+define column_met(field: text, rows: list of TableRow) -> TableColumn:
+    there = loop r in rows where has(r.own, field): collect r.own[field]
+    shows = if all(there, is_number) then (if any(there, (v: text) -> truth: contains(v, ".")) then "number" else "whole") else if all(there, (v: text) -> truth: v is "true" or v is "false") then "truth" else if all(there, is_plain_words) then "text" else "written"
+    column_as(field, shows, rows)
+
+define is_plain_words(v: text) -> truth: starts_with(v, "\"") and not contains(v, "\\") and length(split(v, "\"")) is 3
+
+define column_as(name: text, shows: text, rows: list of TableRow, usual: text = "", sort: text = "") -> TableColumn:
+    edit most: f32 = if is_number(usual) then abs(usual as number) else 0
+    edit long = length(name)
+    loop r in rows:
+        value = value_in(r.own, name)
+        if is_number(value): most = max(most, abs(value as number))
+        long = max(long, length(value))
+    step = if shows is "whole" then 1 else if most <= 1 then 0.01 else if most <= 20 then 0.1 else 1
+    wide = if shows is "number" or shows is "whole" then 92 else if shows is "truth" then 70 else clamp(long * 7 + 34, 110, 190)
+    TableColumn{name: name, shows: shows, usual: usual, sort: sort, step: step, wide: max(wide, length(name) * 7 + 24)}
+
+define sheet_called(book: TableBook, word: text) -> maybe TableSheet:
+    loop s in book.sheets where s.word is word: return some(s)
+    if length(book.sheets) > 0 then some(book.sheets[0]) else none
+
+define row_called(sheet: TableSheet, name: text) -> maybe TableRow:
+    loop r in sheet.rows where r.name is name: return some(r)
+    none
+
+# The rows by what a column says, the last first with `down`. Without a column they stand as a tree.
+define rows_by(sheet: TableSheet, by: text, down: truth) -> list of TableRow:
+    if by is "": return sheet.rows
+    less = (a: text, b: text) -> truth: if is_number(a) and is_number(b) then (a as number) < (b as number) else a < b
+    usual = join(loop c in sheet.columns where c.name is by: collect c.usual, "")
+    value = (r: TableRow) -> text: if by is "name" then r.name else get_or(r.all, by, usual)
+    sort_by(sheet.rows, (a: TableRow, b: TableRow) -> truth: if down then less(value(b), value(a)) else less(value(a), value(b)))
+
+# --- Where one is used ---
+
+# `path` is the thing of the scene, or "" for another row, which `says` tells of.
+type TableUse: path: text, says: text
+
+# What the scene says of `name`, when its text is `scene`, and what the other rows do.
+define uses_of(book: TableBook, sheet: TableSheet, name: text, scene: text) -> list of TableUse:
+    edit out: list of TableUse = []
+    quoted = "\"{name}\""
+    lines = choose config_lines(scene):
+        ok(all) then all
+        error(_why) then []
+    loop line in lines where contains(line.value, quoted):
+        field = last_name_of(line.where)
+        # A program that says which components name one knows better than a word that is alike.
+        if length(sheet.named_by) > 0 and not has(sheet.named_by, field): continue
+        path = thing_in(line.where)
+        if path is not "" and not any(out, (u: TableUse) -> truth: u.path is path): out = append(out, TableUse{path: path, says: path})
+    is_told = any(book.sheets, (s: TableSheet) -> truth: any(s.columns, (c: TableColumn) -> truth: c.sort is sheet.word))
+    loop s in book.sheets:
+        loop r in s.rows:
+            if r.like is name and s.word is sheet.word: out = append(out, TableUse{path: "", says: "{r.name} is like it"})
+            loop c in s.columns:
+                if c.sort is not sheet.word and (is_told or length(sheet.named_by) > 0 or c.shows is not "written"): continue
+                if contains(value_in(r.own, c.name), quoted): out = append(out, TableUse{path: "", says: "{s.word} {r.name}"})
+    out
+
+# `hero.wields` is of the thing `hero`.
+define thing_in(where: text) -> text:
+    names = split(where, ".")
+    join(part(names, 0, length(names) - 1), ".")
+
+# --- What one sees ---
+
+type TableWish: see_sheet(text), sort_rows(number), choose_row(text), set_cell(text, text), as_before(text, text), name_new, make_one(text), drop_row, go_to(text)
+
+type TableSeen: book: TableBook, looked: number
+
+no_table_seen = TableSeen{book: TableBook{files: [], sheets: [], faults: []}, looked: -1000}
+
+define tables_of(all: list of TextSort) -> list of TextSort: keep(all, (s: TextSort) -> truth: s.is_table and s.folder is not "")
+
+# The files are looked at ten times a second, and read when one is another.
+define book_now(sorts: list of TextSort) -> TableBook:
+    was: TableSeen = slot_get("table:seen", no_table_seen)
+    now_ms = to_whole(monotonic_ms())
+    if was.looked >= 0 and now_ms - was.looked < 100: return was.book
+    files = loop s in sorts: collect texts_there(s)
+    book = if was.looked >= 0 and files is was.book.files then was.book else read_book_of(sorts)
+    slot_set("table:seen", TableSeen{book: book, looked: now_ms})
+    book
+
+# The values panel chooses the sword of a thing among the swords there are.
+public define tell_tables(texts: list of TextSort):
+    # no example: is kept aside - proven by test_rows_have_what_they_are_like
+    loop s in book_now(tables_of(texts)).sheets: loop field in s.named_by: tell_choices(field, "", loop r in s.rows: collect r.name)
+
+# All of the sorts that the game and its orbs tell of, as `texts` gives them.
+public define table_tool given game, parts (_live: Bridge<game, parts>, texts: function(Worked<game, parts>) -> list of TextSort) -> Tool<game, parts>:
+    # no example: needs a running game - proven by test_a_sword_is_pulled_in_its_file
+    made: Tool<game, parts> = tool("Data", ToolSide.under_side, (w: Worked<game, parts>, room: Vec2) -> list of Part<TableWish>: table_looked_at(w, tables_of(texts(w)), room), (w: Worked<game, parts>, did: Did<TableWish>) -> Worked<game, parts>: table_did(w, tables_of(texts(w)), did), sign: "library")
+    made
+
+define table_looked_at given game, parts (w: Worked<game, parts>, sorts: list of TextSort, room: Vec2) -> list of Part<TableWish>:
+    book = book_now(sorts)
+    choose sheet_called(book, kept_note(w.desk, "table sheet")):
+        none then [empty_box("No data yet", "Write `data Sword: harm: f32 = 10` in the game's code, and the swords stand here beside each other.", [])]
+        some(sheet) then table_shown(w.desk, book, sheet, bridge_text(w.live), room)
+
+define table_shown(desk: Desk, book: TableBook, sheet: TableSheet, scene: text, room: Vec2) -> list of Part<TableWish>:
+    tops = loop s in book.sheets: collect tab_of(s, s.word is sheet.word)
+    chosen = kept_note(desk, "table row")
+    by = kept_note(desk, "table by")
+    down = kept_note(desk, "table down") is "yes"
+    rows = rows_by(sheet, by, down)
+    new_name = kept_note(desk, "table new")
+    says_like = if row_called(sheet, chosen) is none then "New {sheet.word}" else "New like {chosen}"
+    make = row([broad(hinted(field("", new_name, name_new, most: 40), "its name"), 130), off(button(says_like, make_one(chosen)), new_name is "")], gap: 4)
+    edit out: list of Part<TableWish> = [row(tops + [gap(12), make], gap: 2)]
+    wrong = if desk.inside.said_wrong is not "" then desk.inside.said_wrong else join(book.faults, "\n")
+    if wrong is not "": out = append(out, small(toned(words(wrong), bad_tint)))
+    headings = [heading("name", wide: 170)] + loop c in sheet.columns: collect heading(c.name, wide: c.wide)
+    edit sorted_by = if by is "name" then 0 else -1
+    loop i, c in sheet.columns: if c.name is by: sorted_by = i + 1
+    edit at = -1
+    loop i, r in rows: if r.name is chosen: at = i
+    cell = (r: number, c: number) -> Part<TableWish>: if c is 0 then name_cell(rows[r], by is "") else value_cell(book, rows[r], sheet.columns[c - 1])
+    used = if at < 0 then [] else [used_row(uses_of(book, sheet, chosen, scene))]
+    out = append(out, data_table(desk.inside.ui, "table {sheet.word}", headings, length(rows), cell, (c: number) -> TableWish: sort_rows(c), (r: number) -> TableWish: choose_row(rows[r].name), sorted: sorted_by, down: down, chosen: at, tall: max(72, room.y - 110), step: 34))
+    out + used
+
+define tab_of(s: TableSheet, on: truth) -> Part<TableWish>: Part{..quiet(card([small(words("{s.word}  {length(s.rows)}"))], see_sheet(s.word), on: on)), pad: 6}
+
+define name_cell(r: TableRow, is_tree: truth) -> Part<TableWish>:
+    inside = [gap(if is_tree then r.deep * 14 else 0), grow(cut_after(words(r.name), 1), least: 20)]
+    named: Part<TableWish> = row(if r.deep > 0 and is_tree then [inside[0], toned(icon("chevron right", 12), quiet_tint), inside[1]] else inside, gap: 2)
+    if r.like is "" then named else tip(named, "Like {r.like}, but for what is bright")
+
+# What a row says itself is bright, and can be as the one it is like again. What it has from there is faint.
+define value_cell(book: TableBook, r: TableRow, c: TableColumn) -> Part<TableWish>:
+    is_own = has(r.own, c.name)
+    value = get_or(r.all, c.name, c.usual)
+    back = is_own and (r.like is not "" or c.usual is not "")
+    does = set_cell(r.name, c.name)
+    wide = c.wide - (if back then 22 else 0)
+    control = choose c.shows:
+        "truth" then toggle("", value is "true", does)
+        "one of" then
+            names = table_names(book, c.sort)
+            dropdown("", names, max(0, find_index(names, (n: text) -> truth: "\"{n}\"" is value)), does)
+        "text" then field("", plain_of(value), does, most: 400)
+        "written" then field("", value, does, most: 400)
+        _ then if is_number(value) then amount("", value as number, does, step: c.step, wide: wide) else field("", value, does, most: 20)
+    seen = broad(lent(control, not is_own), wide)
+    if not back: return seen
+    row([seen, tip(quiet(Part{..card([toned(icon("revert", 12), accent_tint)], as_before(r.name, c.name)), pad: 2}), if r.like is "" then "As it is when nobody says it" else "As in {r.like}")], gap: 2)
+
+define table_names(book: TableBook, word: text) -> list of text:
+    loop s in book.sheets where s.word is word: return loop r in s.rows: collect r.name
+    []
+
+define plain_of(value: text) -> text:
+    choose value as result text:
+        ok(said) then said
+        error(_why) then value
+
+define used_row(uses: list of TableUse) -> Part<TableWish>:
+    if length(uses) is 0: return row([small(toned(words("Nothing in this scene uses it."), quiet_tint)), button("Take it away", drop_row)], gap: 8)
+    there = loop i, u in uses where i < 8: collect if u.path is "" then small(toned(words(u.says), quiet_tint)) else Part{..quiet(card([small(words(u.says))], go_to(u.path))), pad: 4}
+    row([small(toned(words("Used by"), quiet_tint))] + there + (if length(uses) > 8 then [small(toned(words("and {length(uses) - 8} more"), quiet_tint))] else []), gap: 6)
+
+# --- What one does ---
+
+# A cell as it is written in the file.
+define written_from(book: TableBook, c: TableColumn, did: Did<TableWish>, value: text) -> text:
+    choose c.shows:
+        "truth" then if did.on then "true" else "false"
+        "one of" then
+            names = table_names(book, c.sort)
+            if did.pick < length(names) then write_value(names[did.pick]) else value
+        "text" then write_value(did.written)
+        "written" then did.written
+        _ then if is_number(value) then "{round(did.value * 1000) / 1000}" else did.written
+
+define table_did given game, parts (w: Worked<game, parts>, sorts: list of TextSort, did: Did<TableWish>) -> Worked<game, parts>:
+    book = book_now(sorts)
+    sheet = choose sheet_called(book, kept_note(w.desk, "table sheet")):
+        some(s) then s
+        none then return w
+    chosen = kept_note(w.desk, "table row")
+    choose did.what:
+        see_sheet(word) then with_note(with_note(with_note(w, "table sheet", word), "table row", ""), "table by", "")
+        # Once up, once down, and then as a tree again.
+        sort_rows(c) then
+            name = if c is 0 then "name" else sheet.columns[c - 1].name
+            if kept_note(w.desk, "table by") is not name then with_note(with_note(w, "table by", name), "table down", "") else if kept_note(w.desk, "table down") is "" then with_note(w, "table down", "yes") else with_note(with_note(w, "table by", ""), "table down", "")
+        choose_row(name) then with_note(w, "table row", if chosen is name then "" else name)
+        name_new then with_note(w, "table new", replace(trim(did.written), " ", "_"))
+        go_to(path) then
+            edit out = w
+            edit desk = w.desk
+            desk.inside.chosen = path
+            out.desk = desk
+            out
+        set_cell(name, field) then:
+            loop r in sheet.rows where r.name is name:
+                loop c in sheet.columns where c.name is field:
+                    value = written_from(book, c, did, get_or(r.all, field, c.usual))
+                    about = "{sheet.word} {name} {field}"
+                    return table_written(w, sorts[sheet.sort], r.file, about, if trim(value) is "" then unsay_in_config(book.files[sheet.sort][r.file], name, field) else change_config(book.files[sheet.sort][r.file], name, field, value))
+            w
+        as_before(name, field) then:
+            loop r in sheet.rows where r.name is name: return table_written(w, sorts[sheet.sort], r.file, "{sheet.word} {name} {field} again", unsay_in_config(book.files[sheet.sort][r.file], name, field))
+            w
+        make_one(like) then:
+            name = kept_note(w.desk, "table new")
+            if row_called(sheet, name) is not none: return table_says(w, "there is a {sheet.word} called `{name}` already")
+            file = file_for(book, sheet, like)
+            edit lines = "{sheet.word} {name}{if row_called(sheet, like) is none then "" else " like {like}"}"
+            # One that is like none says what each of them has to.
+            needs = if row_called(sheet, like) is not none then [] else loop c in sheet.columns where c.usual is "" and is_needed(sorts[sheet.sort], sheet.word, c.name): collect "    {c.name} = {table_begins(book, c)}"
+            if length(needs) > 0: lines = "{lines}:\n{join(needs, "\n")}"
+            source = get_or(book.files[sheet.sort], file, "")
+            out = table_written(w, sorts[sheet.sort], file, "new {sheet.word} {name}", add_to_config(source, "", if source is "" then lines else "\n{lines}"))
+            if out.desk.inside.said_wrong is not "" then out else with_note(with_note(out, "table row", name), "table new", "")
+        drop_row then:
+            loop r in sheet.rows where r.name is chosen: return with_note(table_written(w, sorts[sheet.sort], r.file, "{sheet.word} {chosen} away", remove_from_config(book.files[sheet.sort][r.file], chosen)), "table row", "")
+            w
+
+# The file that the one it is like stands in, and else the first of its kind, or a new one.
+define file_for(book: TableBook, sheet: TableSheet, like: text) -> text:
+    loop r in sheet.rows where r.name is like: return r.file
+    if length(sheet.rows) > 0: return sheet.rows[0].file
+    loop file, _ in book.files[sheet.sort]: return file
+    "{sheet.word}s.data"
+
+define is_needed(sort: TextSort, word: text, field: text) -> truth: any(kind_told(sort, word).fields, (f: TextField) -> truth: f.name is field and f.usual is "" and not starts_with(f.type_text, "maybe "))
+
+define table_begins(book: TableBook, c: TableColumn) -> text:
+    names = table_names(book, c.sort)
+    if c.sort is not "" and c.shows is "one of": return if length(names) > 0 then "\"{names[0]}\"" else "\"\""
+    if c.shows is "number" or c.shows is "whole" then "1" else if c.shows is "truth" then "false" else if c.shows is "text" then "\"\"" else "[]"
+
+define table_written given game, parts (w: Worked<game, parts>, sort: TextSort, file: text, about: text, new: result text) -> Worked<game, parts>:
+    edit live = w.live
+    said = choose new:
+        ok(source) then write_text_by_hand(edit live, about, sort, file, source)
+        error(why) then error(why)
+    slot_set("table:seen", no_table_seen)
+    edit out = w
+    out.live = live
+    choose said:
+        ok(_) then table_says(out, "")
+        error(why) then table_says(out, why)
+
+define table_says given game, parts (w: Worked<game, parts>, wrong: text) -> Worked<game, parts>:
+    edit out = w
+    edit desk = w.desk
+    desk.inside.said_wrong = wrong
+    out.desk = desk
+    out
+
+# --- Tests ---
+
+define table_test_sort(ends: text) -> TextSort:
+    TextSort{ends: ends, folder: "build", told: "", wrong: (all_of: function(text) -> table of text) -> text: if contains(join(loop _, said in all_of(ends): collect said, ""), "nobody") then "there is no sword `nobody`" else "", in_code: (_said: text) -> text: "", is_table: true,
+        kinds: [TextKind{word: "sword", fields: [TextField{name: "harm", type_text: "f32", usual: "10"}, TextField{name: "model", type_text: "text"}, TextField{name: "burns", type_text: "maybe f32"}], named_by: ["wields"]}, TextKind{word: "foe", fields: [TextField{name: "wields", type_text: "text", sort: "sword"}]}]}
+
+type TableTestHas: wields: maybe text
+type TableTestGame: scene: Scene<TableTestHas>
+
+define table_test_begun(ends: text, said: text) -> Worked<TableTestGame, TableTestHas>:
+    edit live: Bridge<TableTestGame, TableTestHas> = open_bridge("", 0)
+    give_text(edit live, "thing hero:\n    wields = \"fire\"\n")
+    _ = live_hand("build/a.{ends}", said)
+    slot_set("table:seen", no_table_seen)
+    Worked{game: TableTestGame{scene: Scene{things: []}}, live: live, desk: new_desk("nobody has this title")}
+
+define table_test_did(edit w: Worked<TableTestGame, TableTestHas>, ends: text, what: TableWish, value: f32 = 0, written: text = "", pick = 0):
+    w = table_did(w, [table_test_sort(ends)], Did{what: what, name: "", value: value, on: false, pick: pick, written: written, carried: [], place: vec2(0, 0)})
+
+table_test_swords = "sword plain:\n    model = \"a\"\n\nsword fire like plain:\n    burns = 4\n\nfoe wolf:\n    wields = \"fire\"\n"
+
+define test_rows_have_what_they_are_like():
+    _ = live_hand("build/a.tt1", table_test_swords)
+    book = read_book_of([table_test_sort("tt1")])
+    require (loop s in book.sheets: collect s.word) is ["sword", "foe"] and book.faults is []
+    fire = book.sheets[0].rows[1]
+    require fire.name is "fire" and fire.deep is 1 and fire.all["model"] is "\"a\"" and not has(fire.own, "model")
+    require (loop c in book.sheets[0].columns: collect c.shows) is ["number", "text", "number"] and book.sheets[1].columns[0].shows is "one of"
+    require uses_of(book, book.sheets[0], "fire", "thing hero:\n    wields = \"fire\"\n    says = \"fire\"\n") is [TableUse{path: "hero", says: "hero"}, TableUse{path: "", says: "foe wolf"}]
+    require (loop r in rows_by(book.sheets[0], "burns", true): collect r.name) is ["fire", "plain"]
+    slot_set("table:seen", no_table_seen)
+    tell_tables([table_test_sort("tt1")])
+    require choices_told("wields") is ["plain", "fire"]
+    tell_choices("wields", "", [])
+
+define test_a_sword_is_pulled_in_its_file():
+    edit w = table_test_begun("tt2", table_test_swords)
+    table_test_did(edit w, "tt2", set_cell("fire", "harm"), value: 14.5)
+    require w.desk.inside.said_wrong is ""
+    require (read_file("build/a.tt2") or "") is replace(table_test_swords, "    burns = 4\n", "    burns = 4\n    harm = 14.5\n")
+    table_test_did(edit w, "tt2", as_before("fire", "harm"))
+    require (read_file("build/a.tt2") or "") is table_test_swords
+    # What the game cannot read is not written.
+    table_test_did(edit w, "tt2", set_cell("plain", "model"), written: "nobody")
+    require contains(w.desk.inside.said_wrong, "nobody") and (read_file("build/a.tt2") or "") is table_test_swords
+
+define test_a_sword_is_made_like_another_and_taken_away():
+    edit w = table_test_begun("tt3", table_test_swords)
+    table_test_did(edit w, "tt3", name_new, written: "ice sword")
+    table_test_did(edit w, "tt3", make_one("fire"))
+    require w.desk.inside.said_wrong is "" and contains(read_file("build/a.tt3") or "", "sword ice_sword like fire")
+    table_test_did(edit w, "tt3", drop_row)
+    table_test_did(edit w, "tt3", name_new, written: "ice")
+    table_test_did(edit w, "tt3", make_one(""))
+    require contains(read_file("build/a.tt3") or "", "sword ice:\n    model = \"\"\n") and not contains(read_file("build/a.tt3") or "", "ice_sword")
