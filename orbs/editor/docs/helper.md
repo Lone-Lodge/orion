@@ -6,15 +6,19 @@ and the scene changes while you watch.
 A game on [`engine`](../../engine/docs/engine.md) has it by itself while it is worked on.
 
 - **In a page that is shown in Claude** it is Claude that is asked, for whoever looks at the page: it asks for their leave the first time, and what it
-  costs is theirs. The page has to be declared as one that may ask (`sample`). Anywhere else the tool says that Claude is not there.
+  costs is theirs. The page has to be declared as one that may ask (`sample`), and with
+  `sample: {images: true}` Claude sees the game as it is when the wish is made. Anywhere else the tool says that Claude is not there.
 - **In a program** the wish waits for an AI on the same computer, as Claude Code in a terminal. `orbit ask wish` gives it the wish with all it
-  needs to know, it changes the scene with `orbit ask add ..` and the others, and `orbit ask wished <words>` says that it is done. No key is
+  needs to know, it sees the game with `orbit ask picture`, changes the scene with `orbit ask add ..` and the others, and `orbit ask wished <words>` says that it is done. No key is
   kept and nothing is sent anywhere.
 
 What is chosen is what "this" means in a wish. The AI is told the scene, what the game builds with, and the last wishes.
 
-It may look, add, change, remove and turn dials, and nothing else: not agree to anything, save, or stop time. What it did stands
-with a star in **Changes**, one by one, and **Put it all back** takes the whole wish back in one step, as undo does.
+It builds more than the scene: with `files`, `read` and `write` it writes what is on the screen (`ui/*.ui`) and the quests, talks, goods, minds,
+rules and talents of the game, see [`live_link`](../../live_link/docs/live_link.md). That needs a program under `orbit run`, and not a page.
+
+It may look, add, change, remove, write and turn dials, and nothing else: not agree to anything, save, or stop time. What it did stands
+with a star in **Changes**, one by one, and **Put it all back** takes the whole wish back in one step, the files too, as undo does. A wish goes on when a new version of the code takes over.
 
 A game that does not run on `engine` puts `helper_tool(live)` among its tools, and calls `helper_turn(edit live, about)` once a picture, where
 `about()` tells in words what is true of the game.

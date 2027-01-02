@@ -1,0 +1,263 @@
+# texts - the files of text that a game has beside its scene, read and written from outside: what is on the screen in `ui`, and its
+# quests, talks, goods, minds and rules.
+#
+#   TextSort     a sort of file, and how the game tells whether one can be read
+#   hear_texts   answers `files`, `read` and `write`, once a picture
+#
+# A file is written only when the game can read it. Whether a `.ui` can is for the compiler to say, so it is written, the next version of the
+# game is waited for, and if none comes the file is put back. Each write is a change to undo, as one in the scene is.
+
+use files (delete_file, list_dir)
+
+# `ends` is "quests", `folder` where the files lie and `within` the folder in that, as "ui". `told` says how one is written, with an example.
+# `wrong` tells what is wrong, or "": it is given a function that has all files of a sort by name, the new one among them.
+# `in_code` is what of a file waits for the next version of the program, "" when the game reads all of it while it runs.
+public type TextSort: ends: text, folder: text, within: text = "", told: text, wrong: function(function(text) -> table of text) -> text, in_code: function(text) -> text
+
+# One file, before and after it was written. "" is one that is not there.
+type TextStep: path: text, before: text, after: text
+
+# A file that the next version of the program is made of: `knew` is what was wrong with the code already, and with `why` it has been put back.
+type TextWait: asker: number, name: text, step: TextStep, since: number, knew: text, why: text
+
+type TextsNow: asks: list of Question, waits: maybe TextWait
+
+# Who asks gives up after a minute.
+most_waited = 45000
+
+define texts_now() -> TextsNow: slot_get("live_link:texts", TextsNow{asks: [], waits: none})
+
+define text_now(path: text) -> text: if file_stamp(path) is 0 then "" else replace(file_read(path), "\r", "")
+
+define put_text(path: text, said: text) -> truth:
+    if said is "": return delete_file(path) is 0
+    live_hand(path, said) is 1
+
+define place_of_sort(s: TextSort) -> text: if s.within is "" then s.folder else "{s.folder}/{s.within}"
+
+define names_of_sort(s: TextSort) -> list of text:
+    loop file in sorted(list_dir(place_of_sort(s))) where ends_with(file, ".{s.ends}"): collect if s.within is "" then file else "{s.within}/{file}"
+
+# The sort of a file by its name. Only names that the game itself would look for, so that nobody who asks gets at another folder.
+define sort_of_text(sorts: list of TextSort, name: text) -> result TextSort:
+    loop s in sorts where ends_with(name, ".{s.ends}"):
+        own = part(name, if s.within is "" then 0 else length(s.within) + 1, length(name) - length(s.ends) - 1)
+        if own is not "" and is_file_word(own) and name is "{if s.within is "" then "" else "{s.within}/"}{own}.{s.ends}": return ok(s)
+    error("`{name}` is no text of this game's: it has {join(loop s in sorts: collect "`{if s.within is "" then "" else "{s.within}/"}<name>.{s.ends}`", ", ")}")
+
+# All files of a sort by name, with `said` as what stands in the one called `name`.
+define texts_of(sorts: list of TextSort, ends: text, name: text, said: text) -> table of text:
+    edit all: table of text = {}
+    loop s in sorts where s.ends is ends:
+        loop file in names_of_sort(s): all[file] = text_now("{s.folder}/{file}")
+        if ends_with(name, ".{ends}"): all[name] = said
+    all
+
+# Is it about these files, in a program that answers such? It is kept for the next picture, which may be several steps away.
+define asks_for_text(q: Question) -> truth:
+    if not slot_has("live_link:texts") or not has(["files", "read", "write"], split_first(q.text)[0]): return false
+    edit now = texts_now()
+    now.asks = append(now.asks, q)
+    slot_set("live_link:texts", now)
+    true
+
+# Once a picture. `sorts` are asked for only when somebody wants something.
+public define hear_texts given game, parts (edit live: Bridge<game, parts>, sorts: function() -> list of TextSort):
+    # no example: needs a running game - proven by test_a_text_is_read_and_written
+    edit now = texts_now()
+    if not slot_has("live_link:texts"): slot_set("live_link:texts", now)
+    if length(now.asks) is 0 and now.waits is none: return
+    choose now.waits:
+        some(w) then: now.waits = waited_for(edit live, w)
+        none then _ = 0
+    # One at a time, since what is wrong with the code is told of all of it.
+    loop while now.waits is none and length(now.asks) > 0:
+        q = now.asks[0]
+        now.asks = part(now.asks, 1, length(now.asks))
+        now.waits = text_asked(edit live, q, sorts())
+    slot_set("live_link:texts", now)
+
+define text_asked given game, parts (edit live: Bridge<game, parts>, q: Question, all: list of TextSort) -> maybe TextWait:
+    sorts = keep(all, (s: TextSort) -> truth: s.folder is not "")
+    line = split_first(q.text)
+    if length(sorts) is 0:
+        tell(edit live, q.asker, error("the files of this program are read and written only while `orbit run` follows it"))
+        return none
+    if line[0] is "files":
+        tell(edit live, q.asker, ok(files_told(sorts, line[1])))
+        return none
+    asked_for = split_first(line[1])
+    choose sort_of_text(sorts, asked_for[0]):
+        error(why) then:
+            tell(edit live, q.asker, error(why))
+            none
+        ok(s) then:
+            if line[0] is "write": return text_written(edit live, q.asker, sorts, s, asked_for[0], replace(asked_for[1], "\r", ""))
+            said = text_now("{s.folder}/{asked_for[0]}")
+            tell(edit live, q.asker, if said is "" then error("there is no `{asked_for[0]}`; `files` lists those there are") else ok(said))
+            none
+
+# With a sort, as `files quests`, how that one is written, and without one how all of them are.
+define files_told(sorts: list of TextSort, only: text) -> text:
+    edit out = ""
+    loop s in sorts where only is "" or only is s.ends: loop name in names_of_sort(s): out = "{out}{name}, {length(split(trim(text_now("{s.folder}/{name}")), "\n"))} lines\n"
+    if out is "": out = "there are none yet\n"
+    loop s in sorts where only is "" or only is s.ends: out = "{out}\nHOW `{if s.within is "" then "" else "{s.within}/"}<name>.{s.ends}` IS WRITTEN\n{trim(s.told)}\n"
+    out
+
+define text_written given game, parts (edit live: Bridge<game, parts>, asker: number, sorts: list of TextSort, s: TextSort, name: text, lines: text) -> maybe TextWait:
+    path = "{s.folder}/{name}"
+    step = TextStep{path: path, before: text_now(path), after: "{lines}\n"}
+    wrong = if lines is "" then "say all that is to stand in `{name}` after its name" else s.wrong((ends: text) -> table of text: texts_of(sorts, ends, name, step.after))
+    if wrong is not "":
+        tell(edit live, asker, error(wrong))
+        return none
+    if step.before is step.after:
+        tell(edit live, asker, ok("`{name}` says so already"))
+        return none
+    if s.within is not "": _ = mkdir_all(place_of_sort(s))
+    knew = code_is_wrong(live)
+    read_again(edit live)
+    if not put_text(path, step.after):
+        tell(edit live, asker, error("`{name}` cannot be written"))
+        return none
+    remember_text(edit live, name, step, if asker is own_program then "here" else "asked")
+    # A new file is not in the program yet, whatever sort it is.
+    if live.follow is not "" and (step.before is "" or s.in_code(step.before) is not s.in_code(step.after)):
+        return some(TextWait{asker: asker, name: name, step: step, since: to_whole(monotonic_ms()), knew: knew, why: ""})
+    tell(edit live, asker, ok("`{name}` is written, and the game has it"))
+    none
+
+define remember_text given game, parts (edit live: Bridge<game, parts>, name: text, step: TextStep, by: text):
+    kept = part(live.undos, max(0, length(live.undos) - most_undos + 1), length(live.undos))
+    live.undos = append(kept, BridgeUndo{before: live.source, after: live.source, about: name, at_ms: to_whole(monotonic_ms()), by: by, texts: [step]})
+    live.redos = []
+    live.is_unkept = true
+
+# What `orbit run` says of the code when it does not build, or "".
+define code_is_wrong given game, parts (live: Bridge<game, parts>) -> text:
+    if live.follow is not "" and is_written("{live.follow}/wrong") then trim(file_read("{live.follow}/wrong")) else ""
+
+# The next version takes over when the file is right, and then this one is asked to leave. So here only what is wrong is seen.
+define waited_for given game, parts (edit live: Bridge<game, parts>, w: TextWait) -> maybe TextWait:
+    wrong = code_is_wrong(live)
+    is_late = to_whole(monotonic_ms()) - w.since > most_waited
+    if w.why is not "":
+        # It is told when the code is as it was, so that the next that is written is not blamed for this one.
+        if wrong is w.why and not is_late: return some(w)
+        tell(edit live, w.asker, put_back_told(w))
+        return none
+    if is_late:
+        tell(edit live, w.asker, ok(if wrong is "" then still_built(w) else "`{w.name}` is written. The code does not build:\n{wrong}"))
+        return none
+    if wrong is "" or wrong is w.knew: return some(w)
+    # It was wrong before this, and may be for another reason.
+    if w.knew is not "":
+        tell(edit live, w.asker, ok("`{w.name}` is written. The code still does not build:\n{wrong}"))
+        return none
+    if text_now(w.step.path) is w.step.after: _ = put_text(w.step.path, w.step.before)
+    live.undos = keep(live.undos, (u: BridgeUndo) -> truth: u.texts is not [w.step])
+    some(TextWait{..w, since: to_whole(monotonic_ms()), why: wrong})
+
+# This version leaves for the next one, which may have been made before the file was written.
+define texts_go_over given game, parts (edit live: Bridge<game, parts>, version: text):
+    edit now = texts_now()
+    choose now.waits:
+        none then _ = 0
+        some(w) then:
+            since = file_read("{live.follow}/since.{version}")
+            has_it = is_number(since) and since as number >= w.since
+            tell(edit live, w.asker, if w.why is not "" then put_back_told(w) else ok(if has_it then "`{w.name}` is written, and the game is built with it" else still_built(w)))
+    now.waits = none
+    slot_set("live_link:texts", now)
+
+define put_back_told(w: TextWait) -> result text: error("`{w.name}` is as it was, for the game does not build with that:\n{w.why}")
+define still_built(w: TextWait) -> text: "`{w.name}` is written. The game is still being built with it, and `state` tells if that goes wrong"
+
+# What several changes came to for each file: as it was before the first of them, and after the last.
+define texts_together(all: list of list of TextStep) -> list of TextStep:
+    example texts_together([[TextStep{path: "a", before: "1", after: "2"}], [TextStep{path: "a", before: "2", after: "3"}]]) is [TextStep{path: "a", before: "1", after: "3"}]
+    example texts_together([[TextStep{path: "a", before: "", after: "2"}], [TextStep{path: "a", before: "2", after: ""}]]) is []
+    edit out: list of TextStep = []
+    loop steps in all:
+        loop step in steps:
+            edit at = -1
+            loop i, one in out where one.path is step.path: at = i
+            if at < 0: out = append(out, step)
+            else: out[at].after = step.after
+    keep(out, (one: TextStep) -> truth: one.before is not one.after)
+
+# --- Tests ---
+
+define texts_test_sorts(at: text) -> list of TextSort:
+    # Quests are read while the game runs, and cannot be read when they say `bad`. What is on the screen is code.
+    quests = (all_of: function(text) -> table of text) -> text:
+        loop name, said in all_of("quests") where contains(said, "bad"): return "{name}:1 - that is bad"
+        ""
+    [TextSort{ends: "quests", folder: at, told: "quest a:", wrong: quests, in_code: (_said: text) -> text: ""},
+        TextSort{ends: "ui", folder: at, within: "ui", told: "title a:", wrong: (_all_of: function(text) -> table of text) -> text: "", in_code: (said: text) -> text: said}]
+
+define texts_test_bridge(name: text) -> Bridge<BridgeTestGame, BridgeTestHas>:
+    at = "build/texts_test_{name}"
+    _ = mkdir_all("{at}/ui")
+    loop file in ["a.quests", "ui/a.ui", "wrong", "since.2"]: _ = delete_file("{at}/{file}")
+    slot_set("live_link:texts", TextsNow{asks: [], waits: none})
+    edit live: Bridge<BridgeTestGame, BridgeTestHas> = open_bridge("", 0)
+    live.follow = at
+    live.version = 1
+    live.source = bridge_test_text()
+    live
+
+# Asked as an AI does. "" is no answer yet.
+define texts_test_asks(edit live: Bridge<BridgeTestGame, BridgeTestHas>, asks: text = "") -> text:
+    if asks is not "": require asks_for_text(Question{asker: first_helper, text: asks})
+    at = live.follow
+    hear_texts(edit live, () -> list of TextSort: texts_test_sorts(at))
+    join(loop a in helper_answers(edit live): collect if a.went_well then a.says else "no: {a.says}", "|")
+
+define test_a_text_is_read_and_written():
+    edit live = texts_test_bridge("read")
+    require live.is_on
+    at = live.follow
+    require contains(texts_test_asks(edit live, "files"), "there are none yet") and contains(texts_test_asks(edit live, "files ui"), "title a:")
+    _ = live_hand("{at}/a.quests", "quest a:\n")
+    require texts_test_asks(edit live, "write a.quests quest b:\n    c = 1") is "`a.quests` is written, and the game has it"
+    require texts_test_asks(edit live, "read a.quests") is "quest b:\n    c = 1\n" and contains(texts_test_asks(edit live, "files"), "a.quests, 2 lines")
+    require texts_test_asks(edit live, "write a.quests bad") is "no: a.quests:1 - that is bad" and text_now("{at}/a.quests") is "quest b:\n    c = 1\n"
+    loop name in ["../a.quests", "ui/a.quests", "a.ui", "a.or", ".quests", "x/a.quests", "ui/../a.ui"]: require starts_with(texts_test_asks(edit live, "write {name} x"), "no: `{name}` is no text of this game's")
+    # As one in the scene it is undone, done again, and left alone when somebody else has written since.
+    require undo_change(edit live) is ok("undone: a.quests") and text_now("{at}/a.quests") is "quest a:\n"
+    require is_ok(redo_change(edit live)) and text_now("{at}/a.quests") is "quest b:\n    c = 1\n"
+    _ = live_hand("{at}/a.quests", "quest mine:\n")
+    require not is_ok(undo_change(edit live)) and text_now("{at}/a.quests") is "quest mine:\n"
+
+define test_what_is_code_is_answered_when_it_is_built():
+    edit live = texts_test_bridge("code")
+    require live.is_on
+    at = live.follow
+    require texts_test_asks(edit live, "write ui/a.ui title one:") is "" and text_now("{at}/ui/a.ui") is "title one:\n"
+    # Who asks meanwhile waits for its turn.
+    require texts_test_asks(edit live, "read ui/a.ui") is ""
+    _ = live_hand("{at}/wrong", "no such thing")
+    require texts_test_asks(edit live) is "" and text_now("{at}/ui/a.ui") is "" and length(live.undos) is 0
+    _ = delete_file("{at}/wrong")
+    said = texts_test_asks(edit live)
+    require starts_with(said, "no: `ui/a.ui` is as it was") and contains(said, "no such thing") and contains(said, "there is no `ui/a.ui`")
+    # A version that was made before it was written does not have it.
+    loop made, says in {"1": "still being built", "99999999999999": "is built with it"}:
+        _ = delete_file("{at}/ui/a.ui")
+        require texts_test_asks(edit live, "write ui/a.ui title two:") is ""
+        _ = live_hand("{at}/since.2", made)
+        texts_go_over(edit live, "2")
+        require contains(texts_test_asks(edit live), says) and texts_now().waits is none
+
+define test_a_wish_that_wrote_texts_is_one_change():
+    edit live = texts_test_bridge("wish")
+    require live.is_on
+    at = live.follow
+    _ = live_hand("{at}/a.quests", "quest a:\n")
+    _ = texts_test_asks(edit live, "write a.quests quest before:")
+    live.undos[0].at_ms = -5000
+    loop n in ["one", "two"]: _ = texts_test_asks(edit live, "write a.quests quest {n}:")
+    require as_one_change(edit live, live.source, "a wish", since: 0) and length(live.undos) is 2
+    require undo_change(edit live) is ok("undone: a wish") and text_now("{at}/a.quests") is "quest before:\n"

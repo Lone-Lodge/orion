@@ -17,6 +17,8 @@ component pickup: table of number
 # A chest, a drawer, a body: `holds = {"coin": 5}`, or what `find beach` in the `.goods` gives with `finds = "beach"`. The key for `grab` opens it.
 component holds_goods: table of number
 component finds: text
+# A chest that gives nothing until whoever opens it has this in the bag: `opens_with = "key"`.
+component opens_with: text
 
 # So many are put in the bag, or taken out with a number below 0. `NoRoom` tells of those that had no room.
 event PutGoods: to: Id, name: text, count: number = 1
@@ -31,6 +33,8 @@ event Worn: to: Id, states_were: list of text, states_are: list of text
 # Something came into the bag of the one who plays, for a sound or a line.
 event Got: to: Id, name: text, count: number
 event OpenChest: to: Id, by: Id
+# It was asked for and would not open: `name` is what it takes.
+event Locked: to: Id, name: text
 
 singleton Wares: book: GoodsBook = no_goods(), files: table of text = {}, fault: text = "", is_read: truth = false
 
@@ -89,13 +93,18 @@ system chests_opened(at, _bag, hands, me, chests: all(at, holds_goods), drawers:
         send(edit world, OpenChest{to: one.id, by: me})
         return
 
-system chest_gives(it: OpenChest, edit holds_goods, edit world):
+system chest_gives(it: OpenChest, edit holds_goods, maybe opens_with, bags: all(bag), edit world):
+    needs = unwrap_or(opens_with, "")
+    if not any(rows_in(bags), (one): one.id is it.by and count_goods(one.bag, needs) > 0) and needs is not "":
+        send(edit world, Locked{to: it.by, name: needs})
+        return
     loop name, count in holds_goods: send(edit world, PutGoods{to: it.by, name: name, count: count})
     holds_goods = {}
 
 # The same place gives the same, in every game that is begun anew.
-system chest_is_searched(it: OpenChest, edit finds, me, goods: Wares, edit world):
-    if finds is "": return
+system chest_is_searched(it: OpenChest, edit finds, maybe opens_with, me, bags: all(bag), goods: Wares, edit world):
+    needs = unwrap_or(opens_with, "")
+    if finds is "" or needs is not "" and not any(rows_in(bags), (one): one.id is it.by and count_goods(one.bag, needs) > 0): return
     loop name, count in found_goods(goods.book, finds, to_whole(me.slot) * 7919 + 1): send(edit world, PutGoods{to: it.by, name: name, count: count})
     finds = ""
 
@@ -126,3 +135,20 @@ system orion_reward(it: Reward, who: all(player, bag), goods: Wares, edit world)
 system goods_deeds(wares: Wares) -> list of PlayDeed:
     there = loop it in wares.book.goods: collect it
     (loop it in there: collect PlayDeed{name: it.says, kind: "Picked up as", values: {"pickup": "\{\"{it.name}\": 1\}"}, sign: "pull"}) + loop it in there: collect PlayDeed{name: it.says, kind: "Holds", values: {"holds_goods": "\{\"{it.name}\": 1\}"}, sign: "chest"}
+
+# How one is written, for an AI that is to write one.
+define goods_is_written() -> text:
+    join([
+        "goods oil:",
+        "    says = \"Lamp oil\"",
+        "    # So many in one place of the bag.",
+        "    stack = 5",
+        "goods torch:",
+        "    says = \"Torch\"",
+        "recipe make_torch:",
+        "    needs = \{\"oil\": 1}",
+        "    makes = \{\"torch\": 1}",
+        "# In the scene a thing with `pickup = \{\"oil\": 1}` lies there to be taken, and one with `holds_goods = \{\"oil\": 2}` is a chest."], "\n")
+
+system goods_texts(_place: Place) -> list of TextSort:
+    [TextSort{ends: "goods", folder: "FOLLOWED_FROM", told: goods_is_written(), wrong: (all_of: function(text) -> table of text) -> text: fault_told(read_goods(texts_as_one(all_of("goods")))), in_code: (_said: text) -> text: ""}]
