@@ -253,6 +253,7 @@ itself goes before what stands there.
 orbit new mygame        # empty: a window, a camera and a scene with nothing in it
 orbit new mygame 3d     # a course over the hills, with stars to take and somebody who runs and jumps
 orbit new mygame 2d     # a course in the plane, somebody who runs and jumps, stars to take and a ring to reach
+orbit new mygame adventure    # a yard with somebody to talk to, two quests, a bag and a chest
 orbit new mygame windowless   # a program without a window, with a `main`
 cd mygame && orbit run  # or: orbit run --page
 ```

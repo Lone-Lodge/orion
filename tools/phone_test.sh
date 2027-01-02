@@ -68,7 +68,7 @@ asked.on('error', (e) => console.log(e.message));
 asked.end();
 END
     # It is wanted all the while: a slow machine takes more than its 15 seconds for all of these.
-    is() { local got; beats=$((beats + 1)); echo "$beats" > kept/beat; got=$(node ask.js "$1" "$2" | cut -c1-3); [ "$got" = "$3" ] || wrong "$1 $2 gives $got, not $3"; }
+    is() { local got; beats=$((beats + 1)); echo "$beats" > kept/beat; got=$(node ask.js "$1" "$2"); [ "${got:0:3}" = "$3" ] || wrong "$1 $2 gives $got, not $3$(kill -0 "$orbit" 2>/dev/null || echo ', for orbit phone has ended')"; }
     is GET "$address" 200
     is GET "${address}boat.wasm" 200
     is GET "$door/" 404
@@ -89,6 +89,7 @@ until_said "ready 2" || wrong "new code does not reach the phone"
 rm -f kept/beat
 for _i in $(seq 50); do kill -0 "$orbit" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$orbit" 2>/dev/null && wrong "it goes on when nobody wants the page"
+[ "$fail" = 0 ] || cat said.txt
 
 wait "$launcher" || { cat launcher.txt; wrong "the launcher does not build"; }
 [ "$fail" = 0 ] && echo "  phone: the page is served, kept to who has its address, follows the code and ends"
