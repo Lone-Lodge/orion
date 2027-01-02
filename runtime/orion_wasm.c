@@ -241,6 +241,22 @@ static int fclose(FILE *f) {
 /* A page's files have no folders to stand in. */
 long long mkdir_all(const char *path) { (void)path; return 1; }
 long long fs_remove_tree(const char *path) { (void)path; return -1; }
+long long fs_rename(const char *from, const char *to) { (void)from; (void)to; return -1; }
+long long file_exists(const char *path) {
+    for (Stored *at = stored; at; at = at->next)
+        if (strcmp(at->name, path) == 0) return 1;
+    return 0;
+}
+long long file_mtime(const char *path) {
+    for (Stored *at = stored; at; at = at->next)
+        if (strcmp(at->name, path) == 0) return at->stamp;
+    return -1;
+}
+/* Nor is there another program to start: what starts one is told that it did not come. */
+long long proc_start_to_file(const char *command, const char *path) { (void)command; (void)path; return -1; }
+long long proc_stop(long long id) { (void)id; return 0; }
+long long proc_wait_ready(long long id, long long ms) { (void)id; (void)ms; return 1; }
+long long host_cpus(void) { return 1; }
 long long remove_file(const char *path) {
     for (Stored **at = &stored; *at; at = &(*at)->next) {
         Stored *file = *at;
@@ -442,6 +458,7 @@ const char *page_wire_next(long long line) {
 long long wire_door(long long port) { (void)port; return -1; }
 long long wire_accept(long long door) { (void)door; return -1; }
 long long wire_say(long long sock, const char *data) { (void)sock; (void)data; return -1; }
+const char *exe_path(void) { return orion_text_empty(); }
 const char *wire_hear(long long sock, long long most) { (void)sock; (void)most; return orion_text_empty(); }
 long long wire_close(long long sock) { (void)sock; return 0; }
 long long wire_patience(long long sock, long long ms) { (void)sock; (void)ms; return -1; }
