@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORBIT = os.path.join(ROOT, "dist/orbit.exe")
 WORK = os.path.join(ROOT, "dist/.twin")
-# What is known and not mended yet, so that it does not hide the rest: WITHOUT="spans kept_pairs truth_lambdas files fractions singles bytes wide kept_or"
+# What is known and not mended yet, so that it does not hide the rest: WITHOUT="spans kept_pairs truth_lambdas files fractions singles bytes wide effects defers kept_or"
 WITHOUT = os.environ.get("WITHOUT", "").split()
 
 # --- What Orion means, said in Python ---
@@ -121,7 +121,7 @@ class Part:
         self.r, self.n = random.Random("%s" % seed), n
         self.skip, self.step, self.dead = skip, 0, set()   # what `shorter` leaves out
         self.ours, self.py = [], []          # lines at the edge of the file
-        self.recs, self.cases, self.funs, self.edits, self.kept, self.besides = {}, {}, [], [], [], []
+        self.recs, self.cases, self.funs, self.edits, self.kept, self.besides, self.effects = {}, {}, [], [], [], [], []
         self.count, self.depth = 0, 0
         self.types()
         self.ours.append("define twice%d given item (x: item, f: function(item) -> item) -> item: f(f(x))" % n)
@@ -138,7 +138,7 @@ class Part:
             "define lay# given T (edit b: Box#<T>, x: T):", "    b.items = part(append(b.items, b.it), 0, 5)", "    b.it = x",
             "type Act#<T, U>: f: function(T) -> T, g: function(T, T) -> U, all: list of function(T) -> T, x: T",
             "define acted# given T, U (a: Act#<T, U>) -> U:", "    edit now = a.f(a.x)", "    loop f in a.all: now = f(now)", "    a.g(now, a.x)")]
-        for make, n_of in ((self.state, (0, 2)), (self.function, (1, 3)), (self.beside, (0, 2) if "beside" not in WITHOUT else (0, 0)), (self.changer, (0, 2))):
+        for make, n_of in ((self.state, (0, 2)), (self.function, (1, 3)), (self.effect, (0, 2) if "effects" not in WITHOUT else (0, 0)), (self.beside, (0, 2) if "beside" not in WITHOUT else (0, 0)), (self.changer, (0, 2))):
             for _ in range(self.r.randint(*n_of)):
                 self.step += 1; gone = self.step in self.skip; at = len(self.ours), len(self.py), len(self.kept)
                 make()
@@ -234,7 +234,7 @@ class Part:
         # `or` after a truth or a `maybe` asks that, and not whether the place is there.
         ways, plain = [], t != "B" and t[0] != "O"
         if "kept_or" in WITHOUT: scope = [v for v in scope if v[0][:4] != "kept"]
-        ways += [("call", f) for f in self.funs if f[2] == t] * 2
+        ways += [("call", f) for f in self.funs + self.effects if f[2] == t] * 2
         ways += [("acts", None)] if d > 1 and "'Q'" not in repr((t,)) and not {"generic", "acts"} & set(WITHOUT) else []
         ways += [("at", v) for v in scope if v[1] == ("L", t)] if plain else []
         ways += [("key", v) for v in scope if v[1] == ("M", t)] if plain else []
@@ -244,6 +244,7 @@ class Part:
         how, v = self.pick(ways)
         if how == "call":
             args = [self.given(a, scope, d - 1) for a in v[1]]
+            if v in self.effects: return "(perform %s(%s))" % (v[3], ", ".join(a[0] for a in args)), "%s(%s)" % (v[0], ", ".join("cp(%s)" % a[1] for a in args))
             return "%s(%s)" % (v[0], ", ".join(a[0] for a in args)), "%s(%s)" % (v[0], ", ".join("cp(%s)" % a[1] for a in args))
         if how == "acts":
             # A type of its own that holds functions of what it is of.
@@ -378,7 +379,7 @@ class Part:
                 if inner_uses(b[0], x): return "every%d(%s, (%s): %s)" % (self.n, v[0], x, b[0]), "[%s for %s in %s.f['items'] + [%s.f['it']]]" % (b[1], x, v[3], v[3])
             if self.chance(0.15):
                 a, m = self.expr(t[1], scope, d - 1), self.r.randint(1, 3)
-                return "filled(%d, %s)" % (m, a[0]), "[cp(%s) for _ in range(%d)]" % (a[1], m)
+                return "filled(%d, %s)" % (m, a[0]), "(lambda q: [cp(q) for _ in range(%d)])(%s)" % (m, a[1])
             xs = [self.expr(t[1], scope, d - 1) for _ in range(self.r.randint(1, 3))]
             return "[%s]" % ", ".join(x[0] for x in xs), "[%s]" % ", ".join("cp(%s)" % x[1] for x in xs)
         if k == "M":
@@ -392,10 +393,10 @@ class Part:
             return "(%s, %s)" % (a[0], b[0]), "(cp(%s), cp(%s))" % (a[1], b[1])
         if k in "GD" and self.chance(0.6):
             a = self.expr(t[1], scope, d - 1)
-            if k == "G": return "boxed%d(%s)" % (self.n, a[0]), "Rec('Box%d', items=[cp(%s)], it=cp(%s))" % (self.n, a[1], a[1])
+            if k == "G": return "boxed%d(%s)" % (self.n, a[0]), "(lambda q: Rec('Box%d', items=[cp(q)], it=cp(q)))(%s)" % (self.n, a[1])
             b = self.expr(t[2], scope, d - 1); both = "Rec('Two%d', a=cp(%s), b=cp(%s))" % (self.n, a[1], b[1])
             if self.chance(0.5): return "two%d(%s, %s)" % (self.n, a[0], b[0]), both
-            return "turned%d(two%d(%s, %s))" % (self.n, self.n, b[0], a[0]), both
+            return "turned%d(two%d(%s, %s))" % (self.n, self.n, b[0], a[0]), "(lambda b, a: Rec('Two%d', a=cp(a), b=cp(b)))(%s, %s)" % (self.n, b[1], a[1])
         if k == "E":
             n = self.n; side = self.pick([1, 1, 2, 2, 3]) if d > 0 else self.pick([1, 2])
             if side == 3:
@@ -471,7 +472,7 @@ class Part:
     def statement(self, out, scope, loop=False):
         deep = self.depth < 4
         k = self.pick(["let", "let", "set", "set", "set", "grow", "if", "range", "list", "table", "choose", "change", "collect",
-                       "parallel", "fun", "swap", "apart", "while", "state", "file", "number", "taken", "iflet", "inside", "pop", "lay", "task", "beside", "beside"] + (["leave"] if loop else []))
+                       "parallel", "fun", "swap", "apart", "while", "state", "file", "number", "taken", "iflet", "inside", "pop", "lay", "task", "beside", "beside"] + ["defer"] * (2 * ("defers" not in WITHOUT)) + (["leave"] if loop else []))
         edits = [v for v in scope if v[2] and v[1][0] != "F"]
         if k == "state" and self.kept:
             edits = [v for v in scope if v[0] in [q[0] for q in self.kept]]; k = "set"
@@ -524,6 +525,15 @@ class Part:
             v = self.name("n"); m = self.r.randint(1, 4)
             self.line(out, "edit %s = 0" % v, "%s = 0" % v); self.line(out, "loop while %s < %d:" % (v, m), "while %s < %d:" % (v, m))
             self.depth += 1; self.line(out, "%s += 1" % v, "%s += 1" % v); self.block(out, scope + [(v, "W", False, v)], self.r.randint(1, 2), True); self.depth -= 1; return
+        if k == "defer" and deep and edits:
+            # What is put off is done on every way out of the turn, the last first, and reads what the names hold then.
+            i, n, inner, late = self.name("i"), self.r.randint(1, 3), ([], []), [self.pick(edits) for _ in range(self.r.randint(1, 2))]
+            self.line(out, "loop %s in 0 until %d:" % (i, n), "for %s in range(%d):" % (i, n)); self.depth += 1
+            for v in late: self.line(out, 'defer print_line("late %s {%s}")' % (v[0], v[0]), [])
+            self.block(inner, scope + [(i, "W", False, i)], self.r.randint(1, 3), True); self.depth -= 1
+            pad = "    " * (self.depth + 1); out[0].extend(inner[0]); body = inner[1]
+            for v in reversed(late): body = [pad + "try:"] + ["    " + q for q in body] + [pad + "finally: print('late %s ' + show(%s))" % (v[0], v[3])]
+            out[1].extend(body); return
         if k == "choose" and deep:
             vs = [v for v in scope if v[1][0] in ("C", "O", "E")]
             if vs: return self.choose(out, scope, self.pick(vs), loop)
@@ -572,7 +582,7 @@ class Part:
                 caught = [v for v in scope if inner_uses(e[1], v[3])]
                 # A lambda has the names as they were when it was written, and the file's own as they are.
                 caught = [v for v in caught if v[0] not in [q[0] for q in self.kept]]
-                self.line(out, "%s = (%s: %s): %s" % (n, x, said(a), e[0]), "%s = lambda %s: %s" % (n, ", ".join([x] + ["%s=cp(%s)" % (v[3], v[3]) for v in caught]), e[1]))
+                self.line(out, "%s = (%s: %s)%s: %s" % (n, x, said(a), " -> " + said(t) if open_ended(e[0]) else "", e[0]), "%s = lambda %s: %s" % (n, ", ".join([x] + ["%s=cp(%s)" % (v[3], v[3]) for v in caught]), e[1]))
                 arg = self.expr(a, scope, 1); self.line(out, "%s = %s(%s)" % (n + "a", n, arg[0]), "%s = cp(%s(%s))" % (n + "a", n, arg[1]))
                 scope.append((n + "a", t, False, n + "a")); self.later = (n, a); return
         if k == "swap":
@@ -700,6 +710,16 @@ class Part:
         self.ours += out[0][:-1] + ["    _ = %s" % v for v in idle] + out[0][-1:]
         self.py += ["def %s(%s):" % (n, ", ".join(p for p, _ in ps))] + out[1]
         self.funs.append((n, [q for _, q in ps], t)); self.depth = 0
+
+    def effect(self):
+        """What a part may ask for, and the handler that answers and counts how often it was asked."""
+        self.function(); n, ps, t = self.funs.pop()
+        names = [self.name("p") for _ in ps]; E, many = self.name("E"), self.name("kept")
+        self.ours += ["effect %s:" % E, "    ask: function(%s) -> %s" % (", ".join("%s: %s" % (p, said(q)) for p, q in zip(names, ps)), said(t)), "edit %s: number = 0" % many,
+                      "handle %s.ask(%s) -> %s:" % (E, ", ".join("%s: %s" % (p, said(q)) for p, q in zip(names, ps)), said(t)),
+                      "    %s += 1" % many, "    resume(%s(%s))" % (n, ", ".join(names))]
+        self.py += ["%s = 0" % many, "def %s(%s):" % (E, ", ".join(names)), "    global %s" % many, "    %s += 1" % many, "    return %s(%s)" % (n, ", ".join("cp(%s)" % p for p in names))]
+        self.kept.append((many, "W", True, many)); self.effects.append((E, ps, t, E + ".ask"))
 
     def changer(self):
         """One that changes what it is handed, and the file's own."""
