@@ -1,0 +1,246 @@
+# The editor asks for something to be so, as `at.y < 3`, and here the game is gone through some seconds ahead with other numbers in its code
+# until it is (orbs/editor/code_goal.or has the words, and what to try next). The game that is played knows nothing of it: it is a value, and the
+# numbers are back before its next step. Each number is tried by itself, so that what is offered is one small change in one place.
+
+use engine (System)
+use editor
+use live_link (Bridge)
+use math
+use window (Screen)
+
+# Milliseconds of a picture that it may take while it looks.
+goal_ms = 10.0
+
+# `way` is the run that goes now, with `value` for the number `at`, or with the numbers as they are when `at` is -1. `first` is what was seen then.
+type Seeks given game: number: number, start: list of game, way: Ahead<game>, seen: list of f64, first: list of f64, at: number, value: f64, tries: list of GoalTry, found: list of GoalFound
+
+define no_seeks given game (g: game) -> Seeks<game>: Seeks{number: 0, start: [], way: no_ahead_for(g), seen: [], first: [], at: -1, value: 0, tries: [], found: []}
+
+# Once a picture.
+# no example: needs a whole game - proven by test_a_number_is_found_for_a_goal
+public define seek_goal given game, parts, art, wish (systems: list of System<game, art, wish>, g: game, has_now: function(game, text) -> maybe parts, s: Screen):
+    a = goal_asked()
+    if a.number is 0:
+        if slot_get("engine:seeks", 0) is 1: slot_set("engine:seeks for", no_seeks(g))
+        slot_set("engine:seeks", 0)
+        return
+    if a.sign is "way":
+        pull_way(systems, g, a, has_now, s)
+        return
+    if goal_answer().number is a.number and goal_answer().is_done: return
+    slot_set("engine:seeks", 1)
+    edit k = slot_get("engine:seeks for", no_seeks(g))
+    if k.number is not a.number:
+        k = Seeks{..no_seeks(g), number: a.number, start: [g]}
+        k.way.now = [g]
+    begun = monotonic_ms()
+    loop while monotonic_ms() - begun < goal_ms and not (goal_answer().number is a.number and goal_answer().is_done): seeks_on(systems, edit k, a, has_now, s)
+    slot_set("engine:seeks for", k)
+
+define seeks_on given game, parts, art, wish (systems: list of System<game, art, wish>, edit k: Seeks<game>, a: GoalAsk, has_now: function(game, text) -> maybe parts, s: Screen):
+    sees = (now: game) -> maybe f64: choose has_now(now, a.path):
+        some(has) then part_value(has, a)
+        none then none
+    if k.at >= 0: set_goal_dial(a.dials[k.at], k.value)
+    clock = begins_aside()
+    begun = monotonic_ms()
+    loop while k.way.steps <= ahead_steps and monotonic_ms() - begun < ahead_ms:
+        if k.way.steps % ahead_each is 0: if let some(v) = sees(k.way.now[0]): k.seen = append(k.seen, v)
+        k.way.now[0] = run_systems(systems, k.way.now[0], quiet_turn(s))
+        k.way.steps += 1
+    ends_aside(clock)
+    if k.at >= 0: set_goal_dial(a.dials[k.at], a.dials[k.at].said)
+    if k.way.steps > ahead_steps: way_is_seen(edit k, a)
+
+# One way has been gone to its end: what is to be tried next, or what was found.
+define way_is_seen given game (edit k: Seeks<game>, a: GoalAsk):
+    edit says = ""
+    if k.at < 0:
+        k.first = k.seen
+        if length(k.first) is 0: says = "It has no number called that"
+        else if goal_lacks(a, k.first, k.first) <= 0: says = "It is so already, for the next {ahead_steps // 60} seconds"
+        k.at = 0
+        k.tries = []
+    else: k.tries = append(k.tries, GoalTry{value: k.value, lacks: goal_lacks(a, k.seen, k.first)})
+    if says is "":
+        small = 0.02 * max(0.1, max(abs(a.value), most_far(k.first)))
+        loop while k.at < length(a.dials):
+            if length(k.tries) is 0: k.tries = [GoalTry{value: a.dials[k.at].said, lacks: goal_lacks(a, k.first, k.first)}]
+            choose next_try(k.tries, small):
+                some(v) then k.value = v
+                none then:
+                    if let some(v) = best_try(k.tries): k.found = append(k.found, GoalFound{dials: [k.at], values: [v]})
+                    k.at += 1
+                    k.tries = []
+                    continue
+            k.way = Ahead{..k.way, now: k.start, steps: 0}
+            k.seen = []
+            return
+    change = (f: GoalFound) -> f64: abs(f.values[0] - a.dials[f.dials[0]].said) / max(0.1, abs(a.dials[f.dials[0]].said))
+    if says is "" and length(k.found) is 0: says = "No number in {a.dials[0].system} makes it so by itself"
+    tell_goal(GoalAnswer{number: a.number, found: sort_by(k.found, (one: GoalFound, other: GoalFound): change(one) < change(other)), says: says, is_done: true, turn: goal_answer().turn + 1})
+    k = Seeks{..k, start: [], way: Ahead{..k.way, now: []}}
+
+# --- A way that is pulled ---
+
+# While the hand holds the way the game stands still, so that it is the same way until one lets go.
+# no example: needs a whole game - proven by test_the_game_rests_while_its_way_is_held
+public define rests_while_held given game, parts (edit live: Bridge<game, parts>, desk: Desk):
+    is_held = desk.is_open and desk.inside.way_at >= 0
+    if is_held and not live.is_paused:
+        live.is_paused = true
+        slot_set("engine:rests for way", 1)
+    else if not is_held and slot_get("engine:rests for way", 0) is 1:
+        live.is_paused = false
+        slot_set("engine:rests for way", 0)
+
+# First the thing is found where it is after so many steps, `place`, and then once more for each number a little larger: that gives `slopes`. From then on what
+# the hand asks for is reckoned at once, and looked up in the game: `aim` is that and what it lacked. `by` is what was asked for when it was reckoned.
+type PullsWay given game: number: number, start: list of game, now: list of game, steps: number, at: number, place: Vec3, slopes: list of Vec3, by: Vec3, aim: Vec3, tries: number
+
+define no_way_pulled given game (_g: game) -> PullsWay<game>: PullsWay{number: 0, start: [], now: [], steps: 0, at: -1, place: vec3(0, 0, 0), slopes: [], by: vec3(0, 0, 0), aim: vec3(0, 0, 0), tries: 0}
+
+define a_little_more(d: GoalDial) -> f64: 0.03 * max(0.1, abs(d.said))
+
+define pull_way given game, parts, art, wish (systems: list of System<game, art, wish>, g: game, a: GoalAsk, has_now: function(game, text) -> maybe parts, s: Screen):
+    edit k = slot_get("engine:pulls way", no_way_pulled(g))
+    if k.number is not a.number: k = PullsWay{..no_way_pulled(g), number: a.number, start: [g], now: [g]}
+    begun = monotonic_ms()
+    loop while monotonic_ms() - begun < goal_ms:
+        # Nothing goes on, and the hand has asked for something else than what was found.
+        if length(k.now) is 0:
+            if a.by is k.by: break
+            k.by = a.by
+            k.aim = a.by
+            k.tries = 0
+            tells_way(edit k, a, false)
+        pulls_on(systems, edit k, a, has_now, s)
+    slot_set("engine:pulls way", k)
+
+define tells_way given game (edit k: PullsWay<game>, a: GoalAsk, is_done: truth):
+    found = way_numbers(a.dials, k.slopes, k.aim)
+    tell_goal(GoalAnswer{number: a.number, found: found, says: if length(found) is 0 and is_done then "No number in {a.dials[0].system} takes it there" else "", is_done: is_done, turn: goal_answer().turn + 1})
+    k.now = if is_done or length(found) is 0 then [] else k.start
+    k.steps = 0
+
+define pulls_on given game, parts, art, wish (systems: list of System<game, art, wish>, edit k: PullsWay<game>, a: GoalAsk, has_now: function(game, text) -> maybe parts, s: Screen):
+    if length(k.now) is 0: return
+    found = goal_answer().found
+    is_known = length(k.slopes) is length(a.dials)
+    # The numbers that this run is gone through with. What is found already is in the program too, so all of them are said.
+    loop i, d in a.dials: set_goal_dial(d, if not is_known and i is k.at then d.said + a_little_more(d) else d.said)
+    if is_known: loop n, i in found[0].dials: set_goal_dial(a.dials[i], found[0].values[n])
+    clock = begins_aside()
+    begun = monotonic_ms()
+    loop while k.steps <= to_whole(a.at) * ahead_each and monotonic_ms() - begun < ahead_ms:
+        k.now[0] = run_systems(systems, k.now[0], quiet_turn(s))
+        k.steps += 1
+    ends_aside(clock)
+    loop d in a.dials: set_goal_dial(d, d.said)
+    if length(found) > 0 and goal_answer().number is a.number: loop n, i in found[0].dials: set_goal_dial(a.dials[i], found[0].values[n])
+    if k.steps <= to_whole(a.at) * ahead_each: return
+    at = choose has_now(k.now[0], a.path):
+        some(has) then place_told(has)
+        none then []
+    here = if length(at) > 0 then at[0] else k.place
+    if not is_known:
+        if k.at < 0: k.place = here
+        else: k.slopes = append(k.slopes, as_seen(a, scale(sub(here, k.place), 1 / a_little_more(a.dials[k.at]))))
+        k.at += 1
+        k.steps = 0
+        k.now = if length(k.slopes) is length(a.dials) then [] else k.start
+        return
+    # What no number can mend, as a little to the side, is not asked for harder and harder.
+    far = max(0.000001, dot(k.by, k.by))
+    lacks = scale(k.by, dot(as_seen(a, sub(add(k.place, k.by), here)), k.by) / far)
+    k.tries += 1
+    is_there = distance(lacks, vec3(0, 0, 0)) < 0.03 * distance(k.by, vec3(0, 0, 0)) or k.tries > 4
+    if not is_there: k.aim = add(k.aim, lacks)
+    tells_way(edit k, a, is_there)
+
+define part_value given parts (has: parts, a: GoalAsk) -> maybe f64:
+    loop v in values_of(has) where v.field is a.part: return goal_value(v.value, a.field)
+    none
+
+define most_far(all: list of f64) -> f64:
+    example most_far([1.0, 4.0, 2.0]) is 3
+    edit least = all[0]
+    edit most = all[0]
+    loop v in all:
+        least = min(least, v)
+        most = max(most, v)
+    most - least
+
+# --- Tests ---
+
+external define orion_live_number(place: i64, written: f64) -> f64
+
+type GoalGame: high: f64, steps: number
+type GoalHas: at: maybe Vec3, star: number
+
+define test_a_number_is_found_for_a_goal():
+    # As `at.y = 2.5 + 0.9 * sin(clock * 2)` in a system would be, built so that its numbers can be others.
+    lifts: System<GoalGame, truth, truth> = system("lift", (g: GoalGame, _t: Turn<truth>) -> GoalGame: GoalGame{high: orion_live_number(11, 2.5) + orion_live_number(12, 0.9) * sin(g.steps / 30), steps: g.steps + 1})
+    s = Screen{width: 100, height: 100, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    g = GoalGame{high: 2.5, steps: 0}
+    sees = (now: GoalGame, _path: text) -> maybe GoalHas: some(GoalHas{at: some(vec3(0, now.high, 0)), star: 1})
+    dial = (place: i64, said: f64) -> GoalDial: GoalDial{place: place, said: said, path: "a.or", line: 1, nth: 1, system: "lift"}
+    ask = GoalAsk{path: "star", part: "at", field: "y", sign: "<", value: 3, at: -1, dials: [dial(11, 2.5), dial(12, 0.9), dial(13, 4)], number: 71}
+    answer = (a: GoalAsk) -> GoalAnswer:
+        ask_goal(a)
+        loop _i in 0 until 4000 where goal_answer().number is not a.number: seek_goal([lifts], g, sees, s)
+        goal_answer()
+    low = answer(ask)
+    require low.is_done and length(low.found) is 2
+    require low.found[0].dials is [0] and low.found[0].values[0] > 2 and low.found[0].values[0] <= 2.1
+    require low.found[1].dials is [1] and low.found[1].values[0] > 0.45 and low.found[1].values[0] <= 0.5
+    # The program has its own numbers again, and the game that is played was not touched.
+    require orion_live_number(11, 7) is 2.5 and orion_live_number(12, 7) is 0.9 and g.steps is 0
+    high = answer(GoalAsk{..ask, sign: "is", value: 5, number: 72})
+    require length(high.found) is 2 and high.found[0].values[0] >= 4.1 and high.found[0].values[0] < 4.3
+    require answer(GoalAsk{..ask, value: 9, number: 73}).says is not "" and length(answer(GoalAsk{..ask, part: "life", field: "", number: 74}).found) is 0
+    ask_goal(GoalAsk{..ask, number: 0})
+    seek_goal([lifts], g, sees, s)
+
+define test_a_way_is_pulled_in_the_picture():
+    # It swings faster with a larger number, and that is no straight line: what was reckoned is looked up and mended.
+    lifts: System<GoalGame, truth, truth> = system("lift", (g: GoalGame, _t: Turn<truth>) -> GoalGame: GoalGame{high: 4 * sin(orion_live_number(21, 1.5) * (g.steps + 1) / 60), steps: g.steps + 1})
+    s = Screen{width: 100, height: 100, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    g = GoalGame{high: 0, steps: 0}
+    sees = (now: GoalGame, _path: text) -> maybe GoalHas: some(GoalHas{at: some(vec3(0, now.high, 0)), star: 1})
+    edit a = GoalAsk{path: "star", part: "at", field: "", sign: "way", value: 0, at: 8, dials: [GoalDial{place: 21, said: 1.5, path: "a.or", line: 1, nth: 1, system: "lift"}], number: 81}
+    turns = (now: GoalAsk) -> number:
+        ask_goal(now)
+        loop _i in 0 until 400: seek_goal([lifts], g, sees, s)
+        0
+    _ = turns(a)
+    a.by = vec3(0, 1, 0)
+    _ = turns(a)
+    wanted = 4 * sin(1.5 * 33 / 60) + 1
+    is_so = goal_answer().found[0].values[0]
+    require goal_answer().is_done and abs(4 * sin(is_so * 33 / 60) - wanted) < 0.06
+    # And back to where it was.
+    a.by = vec3(0, 0, 0)
+    _ = turns(a)
+    require length(goal_answer().found) is 0
+    ask_goal(GoalAsk{..a, number: 0})
+    seek_goal([lifts], g, sees, s)
+    set_goal_dial(a.dials[0], 1.5)
+
+define test_the_game_rests_while_its_way_is_held():
+    edit live: Bridge<GoalGame, GoalHas> = open_bridge("", 0)
+    edit desk = new_desk("")
+    show_editor(edit desk, true)
+    desk.inside.way_at = 3
+    rests_while_held(edit live, desk)
+    require live.is_paused
+    desk.inside.way_at = -1
+    rests_while_held(edit live, desk)
+    require not live.is_paused
+    # One that was paused already stays so.
+    live.is_paused = true
+    desk.inside.way_at = 3
+    rests_while_held(edit live, desk)
+    desk.inside.way_at = -1
+    rests_while_held(edit live, desk)
+    require live.is_paused
