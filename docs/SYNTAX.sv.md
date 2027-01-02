@@ -378,7 +378,8 @@ define work() -> text:
 
 - `resume(v)` går tillbaka till den som bad. En rad efter den skulle aldrig köras och vägras: skriv den
   före, eller med `defer`.
-- Uppgifter: `spawn` / `await` / `yield_now` / `run_all`. En timer är en uppgift:
+- Uppgifter: `t = spawn(load, "karta.txt", 2)` sätter igång vilken funktion som helst med det den tar, och `await(t)` ger svaret,
+  en gång. `yield_now` och `run_all` låter de andra gå. En timer är en uppgift:
   `every(200, tick)`, `after(1000, f)`. Ingen update-loop matar dem.
 - `deterministic` - ren och reproducerbar, bit-exakt: fixed-point för bråktal.
 

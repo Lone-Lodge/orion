@@ -5244,7 +5244,8 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         map_node = args[0]
         key_node = args[1]
         map_r = ast_expr_to_ir(fn_value, scope, map_node)
-        if is_sure_list(map_r):
+        # `get_text_list(d, "names")` is believed to be a list, and is asked as one.
+        if is_sure_list(map_r) or get(map_node, "kind") is "Call" and has(["get_list", "get_text_list", "get_int_list"], get(map_node, "callee")):
             return list_has_to_ir(map_r, ast_expr_to_ir(map_r.function, map_r.scope, key_node), node)
         refuse_no_table(map_r, callee, node)
         key_r = as_key(ast_expr_to_ir(map_r.function, map_r.scope, key_node), node)
@@ -7780,6 +7781,7 @@ define otir_instance(fn_value: IRFn, scope: Scope, callee: text, arg_ids: [numbe
     binds = with_bare_empties(callee, fn_value, arg_ids, gens, binds)
     if has(node, "lands") and length(gens) > 0: binds = landed_binds(decl, ast_type_to_ir_with_scope(get_map(node, "lands"), scope), gens, binds)
     refuse_open_lambda(fn_value, callee, gens, binds, node)
+    if length(gens) > 0: refuse_other_than_taken(fn_value, callee, arg_ids, gens, node)
     binds = follow_binds(gens, binds)
     edit given = if key is "" then "" else "numbers with fractions"
     loop gi in 0 until length(gens):
@@ -7845,6 +7847,25 @@ define taken_binds(want: table, handed: text, gens: [text], binds: [text]) -> [t
         if get(t, "kind") is not "" and (env is 0 or has(t, "told") or not is_unsaid_param(t)):
             out = tv_unify(type_src_text(one), slot_get("otir:paramtype:" + name + ":{at}"), gens, out)
     out
+
+# `go(shout, 5)`, where `define go<A, T>(work: function(A) -> T, given: A)` and `shout` takes a text: `work` has said what `A` is.
+# Two that are given for one `A` are held against each other in `otir_call_ret_generic`.
+define refuse_other_than_taken(fn_value: IRFn, callee: text, arg_ids: [number], gens: [text], node: table):
+    params = get_list(slot_get(otir_k1("decl", callee)), "params")
+    edit taken: [text] = loop _g in gens: collect ""
+    loop i, id in arg_ids:
+        if is_fn_type(slot_get("otir:paramtype:" + callee + ":{i}")) and known_fn(fn_value, id) is not "":
+            taken = taken_binds(get_map(params[i], "type"), known_fn(fn_value, id), gens, taken)
+    loop i, id in arg_ids:
+        t: table = if has(params[i], "type") then get_map(params[i], "type") else untold_type()
+        if get(t, "kind") is not "Named" or has(t, "args"): continue
+        loop gi, g in gens:
+            want = taken[gi]
+            if get(t, "name") is not g or not is_ptr_ir_type(want) or contains(want, "_") and not starts_text(want, "struct:") or contains(text_after(want, 4), ":") and not starts_text(want, "struct:"): continue
+            if value_clashes(fn_value, id, want, true):
+                at = argument_at(node, i)
+                got = get_value_type(fn_value, id)
+                compile_error("orion: ERROR at {otir_where(dfv_line(at), dfv_col(at))} - argument {i + 1} to `{friendly_fn_name(callee)}` is a `{friendly_beside(got, want)}`, and the function it goes to takes a `{friendly_beside(want, got)}`")
 
 # What no argument told of the type variables, the type wanted where the answer lands does.
 define landed_binds(decl: table, landed: text, gens: [text], binds: [text]) -> [text]:
@@ -10061,10 +10082,55 @@ define subst_arms(arms: [table], names: [text], exprs: [table]) -> [table]:
     out
 
 # Rewrite one expression node: substitute fact idents, recurse into children.
+# `define spawn<A, T>(work: function(A) -> T, given: A)` hands on to `work` what it is given. Such a function is called
+# with a function and all that one takes, `spawn(work, a, b)`, and is handed the lot together.
+define hands_on(d: table) -> truth:
+    params: [table] = get_list(d, "params")
+    if length(params) is not 2 or not has(params[0], "type") or not has(params[1], "type") or get_int(d, "edits") is 1: return false
+    work = get_map(params[0], "type")
+    given = get_or(get_map(params[1], "type"), "name", "")
+    if get(work, "kind") is not "FnType" or not any(get_text_list(d, "generics"), (one: text): one is given): return false
+    takes: [table] = get_list(work, "params")
+    length(takes) is 1 and get_or(takes[0], "name", "") is given
+
+define handed_together(node: table) -> table:
+    args: [table] = get_list(node, "args")
+    line = dfv_line(node)
+    col = dfv_col(node)
+    given = part(args, 1, length(args))
+    work = if length(args) > 0 then args[0] else node
+    if get(work, "kind") is not "Ident" and get(work, "kind") is not "Lambda" or any(given, (one: table): get(one, "kind") is "NamedArg"): return node
+    slot_set("psr:lambdas", slot_get_number("psr:lambdas") + 1)
+    slot_set("psr:tuples", 1)
+    number = slot_get_number("psr:lambdas")
+    whole = "__lp_{number}"
+    parts: [table] = loop i in 0 until length(given):
+        collect {"kind": "Field", "object": {"kind": "Ident", "name": whole, "line": line, "col": col}, "field": "_{i}", "line": line, "col": col}
+    edit made: table = {"kind": "Lambda", "nr": number, "params": [whole], "param_types": [{"kind": "Named", "name": "int"}], "ret": {"kind": "Named", "name": ""}, "line": line, "col": col}
+    if get(work, "kind") is "Ident": made = set(made, "body", {"kind": "Call", "callee": get(work, "name"), "args": parts, "line": line, "col": col})
+    else:
+        own = get_text_list(work, "params")
+        if length(own) is not length(given) or has(work, "edited"): return node
+        edit stmts: [table] = loop i, one in own:
+            collect {"kind": "LetOrAssign", "name": one, "value": parts[i], "line": line, "col": col}
+        body = get_map(work, "body")
+        stmts = defer_concat(stmts, if get(body, "kind") is "Block" then get_list(body, "stmts") else [{"kind": "ExprStmt", "expr": body, "line": line, "col": col}])
+        made = set(set(made, "body", {"kind": "Block", "stmts": stmts}), "ret", get_map(work, "ret"))
+    all: table = if length(given) is 0 then {"kind": "Int", "value": "0", "line": line, "col": col} else {"kind": "Tuple", "items": given, "line": line, "col": col}
+    set(node, "args", [made, all])
+
+# Is `name` no name of its own in the function that is walked now?
+define is_others_name(name: text) -> truth:
+    slot_has("subst:owner") and slot_get("subst:owner") is not "" and not slot_has(otir_k2("bound", slot_get("subst:owner"), name))
+
 define subst_expr(node: table, names: [text], exprs: [table]) -> table:
     kind = get(node, "kind")
     if kind is "Int" or kind is "Str":
         return node
+    if kind is "Call" and length(get_list(node, "args")) is not 2 and slot_has(otir_k1("handson", get(node, "callee"))) and is_others_name(get(node, "callee")):
+        # Not a name of one's own that is spelled like it.
+        together = handed_together(node)
+        if length(get_list(together, "args")) is 2: return subst_expr(together, names, exprs)
     edit out = node
     if kind is "Ident":
         idx = if has(node, "is_fn") then -1 else subst_find(names, get(node, "name"))
@@ -17759,7 +17825,9 @@ define num_pass(program: table) -> table:
                 if length(get_list(v, "payload")) is 0: slot_set(otir_k1("caseword", get(v, "name")), 1)
     each_way = edits_pass(get_list(program, "decls"))
     loop d in each_way:
-        if get(d, "kind") is "Fn" and has(d, "generics") and length(get_list(d, "generics")) > 0: note_declared("opens", get(d, "name"), d)
+        if get(d, "kind") is "Fn" and has(d, "generics") and length(get_list(d, "generics")) > 0:
+            note_declared("opens", get(d, "name"), d)
+            if hands_on(d): slot_set(otir_k1("handson", get(d, "name")), 1)
     decls = each_at_once("own names", each_way, (d: table): by_its_maker(d, num_own_names))
     made_by("")
     if slot_has("edits:handed"):
@@ -18306,7 +18374,7 @@ define register_fn(decl: table, orb_of: text, edit sig_scope: Scope):
         # so it cannot say WHICH type var a parameter carries.
         if has(fp, "type"):
             slot_set("otir:psrc:" + fn_name + ":{fp_i}", type_src_text(get(fp, "type")))
-        fp_known = has(fp, "type") and get(get(fp, "type"), "kind") is not "Unknown" and (gen_csv is "" or gen_csv is follow_word())
+        fp_known = has(fp, "type") and get(get(fp, "type"), "kind") is not "Unknown" and not any(split_csv(gen_csv), (one: text): one is not follow_word() and names_type(get(fp, "type"), one))
         slot_set("otir:pknown:" + fn_name + ":{fp_i}", if fp_known then 1 else 0)
     # Generic fns record their type-var names + the source form of the
     # return type. A call site binds the vars from its actual argument
