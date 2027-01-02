@@ -411,7 +411,7 @@ class Part:
         if k == "range" and deep:
             x = self.name("i"); whole = self.chance(0.6) or "spans" in WITHOUT
             if whole: a, b, s = self.r.randint(0, 3), self.r.randint(0, 6), self.pick([1, 1, 2])
-            else: a, b, s = self.pick([0, 0.25, 0.5, 1]), self.pick([1, 2, 2.5]), self.pick([1, 0.5, 0.75])
+            else: a, b, s = self.pick([0, 0.25, 0.5, 1]), self.pick([1, 2] + [2.5] * ("ends" not in WITHOUT)), self.pick([1, 0.5, 0.75])
             if self.chance(0.2): a, b, s = b, a, -s
             last = self.chance(0.4)
             self.line(out, "loop %s in %s %s %s%s:" % (x, a, "to" if last else "until", b, "" if s == 1 else " by %s" % s),
