@@ -38,18 +38,19 @@ trap 'kill "$orbit" "$launcher" 2>/dev/null; wait 2>/dev/null; cd /; rm -rf "$wo
 for _i in $(seq 200); do [ -f build/live/boat_phone/v1.said ] && break; sleep 0.05; done
 [ -d build/live/boat_phone ] && : > build/live/boat_phone/v1.made
 beats=1
+# The first page is built from nothing, beside whatever else the machine does: it gets longer than what comes after it.
 until_said() {
     local _i
-    for _i in $(seq 90); do
+    for _i in $(seq "${2:-90}"); do
         grep -q "$1" said.txt && return 0
         kill -0 "$orbit" 2>/dev/null || return 1
         beats=$((beats + 1)); echo "$beats" > kept/beat; sleep 1
     done
     return 1
 }
-if ! until_said "ready 1"; then
+if ! until_said "ready 1" 300; then
     if grep -q "on no network" said.txt; then echo "  phone: SKIP this computer is on no network"; exit 0; fi
-    cat said.txt; echo "  FAIL  no page for a phone"; exit 1
+    cat said.txt build/live/boat_phone/v1.said; echo "  FAIL  no page for a phone"; exit 1
 fi
 address=$(grep -o 'https://[^ ]*' said.txt | head -1 | tr -d '\r' | sed 's#//[0-9.]*:#//127.0.0.1:#')
 door=$(echo "$address" | sed 's#^\(https://[^/]*\)/.*#\1#')

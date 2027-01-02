@@ -43,8 +43,9 @@ const NATIVE_ONLY = [
   'test_42_udp_loopback.or',
   'test_42_watch_core.or',
   'test_44_async_sleep.or',
+  'test_42_tasks_of_any_kind.or',
   'test_49_timers_are_tasks.or',
-  'test_70_par_task_in_a_turn.or',
+  'test_70_a_task_awaited_twice.or',
   'test_70_tasks_wait_in_a_ring.or',
   'test_70_too_deep_in_a_task.or',
 ];

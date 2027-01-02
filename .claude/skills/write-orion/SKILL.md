@@ -84,4 +84,4 @@ No `main`: components, events and systems (`docs/ENGINE.md`), the world in `scen
 - An exit code is a byte: keep the number in a test name under 256.
 - A library orb may not `print_line`; use `log` (gate: `orb_console`).
 - `bytes_of` copies each byte into eight. Read text with `byte_at` / `bytes_count`.
-- A bare `table` refuses `t[k]`. Declare `table of T`.
+- A bare `table` refuses `t[k]`. Declare `table of T`; its keys are texts. Other keys are said: `table of Hero by HeroId`, `table of T by number`.

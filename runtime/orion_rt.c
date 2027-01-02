@@ -3216,6 +3216,7 @@ typedef struct {
     int wait_ok;
     int state;
     int begun;          /* its function has started, so its stack holds values */
+    long long turn;     /* how many tasks have had this place before */
 } orion_task_slot;
 
 static orion_task_slot orion_tasks[ORION_MAX_TASKS];
@@ -3264,12 +3265,21 @@ static int orion_task_alloc(void *clos, long long arg) {
             return i;
         }
     }
+    orion_task_stuck("1024 tasks are under way already; `await` some of them before the next is started");
     return -1;
+}
+
+/* A task's number tells which one it is of all that have had its place. */
+static long long task_number(int idx) { return orion_tasks[idx].turn * ORION_MAX_TASKS + idx; }
+static int task_at(long long number) {
+    int idx = number < 0 ? 0 : (int)(number % ORION_MAX_TASKS);
+    return number >= 0 && orion_tasks[idx].state != 0 && orion_tasks[idx].turn == number / ORION_MAX_TASKS ? idx : -1;
 }
 
 /* The slot is free again, and holds nothing. */
 static void orion_task_clear(int idx) {
     orion_tasks[idx].state = 0;
+    orion_tasks[idx].turn++;
     orion_task_live--;
     orion_drop((long long)(uintptr_t)orion_tasks[idx].clos);
     orion_drop(orion_tasks[idx].held);
@@ -3850,13 +3860,12 @@ long long orion_task_spawn(void *clos, long long arg) {
         if (!orion_sched_fiber) orion_sched_fiber = GetCurrentFiber();
     }
     int idx = orion_task_alloc(clos, arg);
-    if (idx < 0) return -1;
     orion_tasks[idx].stack_ctx = CreateFiber(ORION_TASK_STACK, orion_task_entry, (void *)(long long)idx);
     if (!orion_tasks[idx].stack_ctx) {
         orion_task_clear(idx);
-        return -1;
+        orion_task_stuck("there is no memory for one more task");
     }
-    return idx;
+    return task_number(idx);
 }
 
 long long orion_task_yield(void) {
@@ -3999,14 +4008,13 @@ static void orion_task_entry(int idx) {
 
 long long orion_task_spawn(void *clos, long long arg) {
     int idx = orion_task_alloc(clos, arg);
-    if (idx < 0) return -1;
     orion_task_stack[idx] = task_stack_new(ORION_TASK_STACK);
     if (!orion_task_stack[idx]) {
         orion_task_clear(idx);
-        return -1;
+        orion_task_stuck("there is no memory for one more task");
     }
     task_ready(&orion_task_ctx[idx], orion_task_stack[idx] + ORION_TASK_STACK, TASK_STACK_TOP, orion_task_entry, idx);
-    return idx;
+    return task_number(idx);
 }
 
 long long orion_task_yield(void) {
@@ -4124,13 +4132,11 @@ static void orion_task_release(int idx) {
 #endif
 
 /* Drive until this task finishes, then take its result. A task is awaited
- * exactly once; awaiting a finished or unknown id yields 0 rather than
- * corrupting the table. */
+ * exactly once. */
 long long orion_task_await(long long id) {
     task_not_in_turn();
-    if (id < 0 || id >= ORION_MAX_TASKS) return 0;
-    int idx = (int)id;
-    if (orion_tasks[idx].state == 0) return 0;
+    int idx = task_at(id);
+    if (idx < 0) orion_task_stuck("this task has been awaited before, and its answer is given once; keep the answer in a name");
     int me = task_here();
     if (me < 0) {
         orion_sched_drive(idx);
@@ -4150,6 +4156,13 @@ long long orion_task_await(long long id) {
     orion_tasks[idx].result = orion_tasks[idx].result_held = 0;
     orion_task_release(idx);
     return r;
+}
+
+/* The same, and the answer lies in a slot, where `await` in orbs/tasks/async.or takes it as what it is. */
+static struct { long long hash, size; char bytes[16]; } task_key = {0, 11, "task:answer"};
+long long task_take(long long id) {
+    orion_slot_store(task_key.bytes, orion_task_await(id), SLOT_POINTER);
+    return 0;
 }
 
 /* Run every ready task to completion; returns how many finished. Results are
@@ -4196,8 +4209,8 @@ long long orion_task_pump(void) {
 }
 
 long long orion_task_state(long long id) {
-    if (id < 0 || id >= ORION_MAX_TASKS) return 0;
-    return orion_tasks[(int)id].state;
+    int idx = task_at(id);
+    return idx < 0 ? 0 : orion_tasks[idx].state;
 }
 
 /* Release every finished task nobody has awaited - the serve loop's
@@ -4285,6 +4298,14 @@ static char *orion_task_base[ORION_MAX_TASKS];
 static int orion_ms_serving = -1;   /* which task the running handler serves */
 
 #if defined(_WIN32)
+/* `spawn` in orbs/tasks/async.or has a task answer with a list of one, so that it may answer with anything. Here
+ * the one in it is a number, which is all a handler knows of. */
+static long long *orion_ms_answer(int idx) {
+    long long *one = (long long *)(uintptr_t)orion_tasks[idx].result + 2;
+    if (orion_held(*one)) orion_task_stuck("a task that asks a handler answers with a number");
+    return one;
+}
+
 static void __stdcall orion_ms_handler_entry(void *param) {
     int idx = (int)(long long)param;
     orion_ms_serving = idx;
@@ -4306,9 +4327,7 @@ static void __stdcall orion_ms_handler_entry(void *param) {
          * a delimited handler the HANDLER's value is the value of the handled
          * computation, so it replaces the continuation's own result: the
          * handler is the outer expression, not a callback. */
-        orion_drop(orion_tasks[idx].result_held);
-        orion_tasks[idx].result = orion_ms[idx].handler_result;
-        orion_tasks[idx].result_held = orion_ms[idx].handler_held;
+        *orion_ms_answer(idx) = orion_ms[idx].handler_result;
     }
     for (;;) SwitchToFiber(orion_sched_fiber);
 }
@@ -4377,7 +4396,7 @@ long long orion_ms_resume(long long v) {
     orion_tasks[idx].state = 2;
     SwitchToFiber(orion_tasks[idx].stack_ctx);
     orion_ms_serving = idx;
-    return orion_tasks[idx].result;
+    return *orion_ms_answer(idx);
 }
 
 long long orion_ms_supported(void) { return 1; }
