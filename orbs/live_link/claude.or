@@ -1,0 +1,290 @@
+# claude - Claude Code on this computer, which answers what is wished for in the game that runs under `orbit run`.
+#
+#   claude_wanted, claude_wishes, claude_stops, claude_told   in the game, when somebody presses a button
+#   claude_turn                                                in `orbit run`, which starts the program `claude` and talks with it
+#   claude_over                                                when the game is over
+#
+# The two meet through small files in the folder where versions of the game meet: `ai.on` and `ai.off`, `ai.wish`, `ai.stop`, and
+# `ai.told` the other way. It is the person's own Claude Code, with the account they have signed in to there. Nothing of it is
+# begun before they ask for it, and it can do no more than the tools of `orbit mcp` that stand in `claude_may`.
+
+use data
+use files
+
+external define env_put(name: text, value: text) -> int
+
+# `is_beginning` is before it is known whether it can answer.
+public type ClaudeState: is_off, is_beginning, is_ready
+
+# `wish` is the number of the wish that `steps`, `says` and `why` are about. `steps` are what it has done, in the words of `orbit ask`.
+public type ClaudeTold: state: ClaudeState, wish: number = 0, steps: list of text = [], says: text = "", why: text = "", is_over: truth = false
+
+# `job` is the program, or -1, and `looks` is the one that says whether somebody is signed in. `at` is how far what it has said is
+# read, and `rest` the line that had not ended then. `owed` are the answers that nobody waits for any more, since `owed_ms`.
+public type ClaudeDesk: program: text = "", port: text = "", job: number = -1, looks: number = -1, looks_ms: number = 0, at: number = 0, rest: text = "", owed: number = 0, owed_ms: number = 0, told: ClaudeTold = ClaudeTold{state: is_off}, has_told: truth = false, last: ClaudeTold = ClaudeTold{state: is_off}
+
+# --- In the game ---
+
+# no example: writes a file - proven by tools/claude_test.sh
+public define claude_wanted(folder: text, port: number):
+    # What was told of the one before is not taken for this one's.
+    if is_written("{folder}/ai.told"): _ = delete_file("{folder}/ai.told")
+    _ = write_file("{folder}/ai.on", "{port}\nend\n")
+
+# no example: writes a file - proven by tools/claude_test.sh
+public define claude_unwanted(folder: text): _ = write_file("{folder}/ai.off", "end\n")
+
+# `number` comes back with what is told of it.
+# no example: writes a file - proven by tools/claude_test.sh
+public define claude_wishes(folder: text, number: number, wish: text): _ = write_file("{folder}/ai.wish", "{number}\n{wish}\nend\n")
+
+# no example: writes a file - proven by tools/claude_test.sh
+public define claude_stops(folder: text):
+    if is_written("{folder}/ai.wish"): _ = delete_file("{folder}/ai.wish")
+    _ = write_file("{folder}/ai.stop", "end\n")
+
+# no example: reads a file - proven by tools/claude_test.sh
+public define claude_told(folder: text) -> maybe ClaudeTold:
+    said = whole_file("{folder}/ai.told")
+    if said is "": return none
+    choose json_read(trim(said)):
+        error(_why) then none
+        ok(all) then
+            edit state = ClaudeState.is_off
+            loop one in [ClaudeState.is_off, is_beginning, is_ready] where "{one}" is json_words(json_in(all, "state"), ""): state = one
+            some(ClaudeTold{state: state, wish: json_whole(json_in(all, "wish"), 0), steps: (loop step in json_items(json_in(all, "steps")): collect json_words(step, "")), says: json_words(json_in(all, "says"), ""), why: json_words(json_in(all, "why"), ""), is_over: json_truth(json_in(all, "is_over"), false)})
+
+# For a test that plays `orbit run` too.
+# no example: writes a file - proven by tools/claude_test.sh
+public define claude_tells(folder: text, told: ClaudeTold):
+    steps = jarr(loop step in told.steps: collect jstr(step))
+    _ = write_file("{folder}/ai.told", "{json_stringify(jobj(["state", "wish", "steps", "says", "why", "is_over"], [jstr("{told.state}"), jnum(told.wish), steps, jstr(told.says), jstr(told.why), jbool(told.is_over)]))}\nend\n")
+
+# One that is still being written is read the next time.
+define whole_file(path: text) -> text:
+    said = read_file(path) or ""
+    if ends_with(said, "end\n") then part(said, 0, length(said) - 4) else ""
+
+define taken_file(path: text) -> text:
+    said = whole_file(path)
+    if said is not "": _ = delete_file(path)
+    said
+
+# --- In `orbit run` ---
+
+# What it may do, of the tools of `orbit mcp`. Not to say yes for the person, stop the game or start another.
+claude_may = ["state", "things", "see", "picture", "files", "read", "change", "add", "remove", "undo", "write", "propose", "dials"]
+claude_may_not = ["start", "watch", "time", "ask"]
+
+claude_is = "You build in a running game together with the person who plays it, through the tools of the server orion. They watch the game and not a chat: do what is wished for at once, without asking first, and then say in one or two short sentences what you did, in the language of the wish."
+
+not_here = "Claude Code is not on this computer. Get it at claude.com/claude-code, and press again."
+not_signed_in = "Claude Code is not signed in. Write `claude` in a terminal, sign in there once, and press again."
+
+# So long it may take to say whether somebody is signed in, and to end an answer that was stopped.
+looks_most = 15000
+stops_most = 4000
+
+# Once in a while, as often as `orbit run` looks at the rest. `orbit` is the program that `claude` starts for its tools.
+# no example: starts a program - proven by tools/claude_test.sh
+public define claude_turn(edit c: ClaudeDesk, folder: text, orbit: text):
+    if c.job < 0 and c.looks < 0 and not is_file("{folder}/ai.on"): return
+    if is_file("{folder}/ai.off"):
+        _ = delete_file("{folder}/ai.off")
+        claude_over(edit c)
+        c.told = ClaudeTold{state: is_off}
+    if c.job < 0 and c.looks < 0:
+        port = trim(split(taken_file("{folder}/ai.on"), "\n")[0])
+        if port is not "": claude_looked_for(edit c, folder, port)
+    else if is_file("{folder}/ai.on"): _ = delete_file("{folder}/ai.on")
+    if c.looks >= 0: claude_is_signed_in(edit c, folder, orbit)
+    if c.job >= 0:
+        claude_heard(edit c, folder)
+        if is_file("{folder}/ai.stop"):
+            _ = delete_file("{folder}/ai.stop")
+            claude_is_stopped(edit c)
+        if c.owed > 0 and monotonic_ms() - c.owed_ms > stops_most:
+            # It goes on though it was asked not to.
+            claude_over(edit c)
+            claude_begins(edit c, folder, orbit)
+    if c.job >= 0 and c.owed is 0 and (c.told.wish is 0 or c.told.is_over):
+        wish = taken_file("{folder}/ai.wish")
+        if wish is not "":
+            number = split(wish, "\n")[0]
+            c.told = ClaudeTold{state: is_ready, wish: if is_number(number) then number as number else 0}
+            _ = command_write(c.job, claude_message(text_past(wish, length(number) + 1)))
+    if c.has_told and c.told is c.last: return
+    c.has_told = true
+    c.last = c.told
+    claude_tells(folder, c.told)
+
+# It ends when nobody speaks to it any more. In the middle of an answer it is asked to stop first.
+# no example: ends a program - proven by tools/claude_test.sh
+public define claude_over(edit c: ClaudeDesk):
+    if c.looks >= 0: _ = stop_command(c.looks)
+    c.looks = -1
+    if c.job < 0: return
+    _ = command_write(c.job, claude_stop_message())
+    _ = command_stdin_close(c.job)
+    if not finished_within(c.job, 1500): _ = stop_command(c.job)
+    _ = finished_within(c.job, 500)
+    _ = command_result(c.job)
+    c.job = -1
+
+define text_past(all: text, from: number) -> text: if from >= length(all) then "" else part(all, from, length(all))
+
+define claude_looked_for(edit c: ClaudeDesk, folder: text, port: text):
+    # What was wished of one that is gone is not done by the next.
+    loop old in ["ai.stop", "ai.off"]: if is_file("{folder}/{old}"): _ = delete_file("{folder}/{old}")
+    c.has_told = false
+    c.port = port
+    c.program = claude_at()
+    c.told = ClaudeTold{state: is_off, why: not_here}
+    if c.program is "": return
+    c.told = ClaudeTold{state: is_beginning}
+    c.looks = start_command_to_file_in(".", c.program, ["auth", "status"], "{folder}/ai.signed")
+    c.looks_ms = to_whole(monotonic_ms())
+    if c.looks < 0: c.told = ClaudeTold{state: is_off, why: "Claude Code could not be started"}
+
+# An older one has no such question, and then it is seen when it answers.
+define claude_is_signed_in(edit c: ClaudeDesk, folder: text, orbit: text):
+    if not finished_within(c.looks, 0):
+        if monotonic_ms() - c.looks_ms < looks_most: return
+        _ = stop_command(c.looks)
+    else: _ = command_result(c.looks)
+    c.looks = -1
+    if is_signed_out(read_file("{folder}/ai.signed") or ""):
+        c.told = ClaudeTold{state: is_off, why: not_signed_in}
+        return
+    claude_begins(edit c, folder, orbit)
+
+define is_signed_out(said: text) -> truth:
+    example is_signed_out("\{\"loggedIn\": false\}") and not is_signed_out("\{\"loggedIn\": true\}") and not is_signed_out("error: unknown command 'auth'")
+    from = index_of(said, "\{")
+    if from < 0: return false
+    choose json_read(trim(text_past(said, from))):
+        ok(all) then not json_truth(json_in(all, "loggedIn"), true)
+        error(_why) then false
+
+define claude_begins(edit c: ClaudeDesk, folder: text, orbit: text):
+    server = jobj(["command", "args"], [jstr(orbit), jarr([jstr("mcp"), jstr(c.port)])])
+    _ = write_file("{folder}/ai.json", json_stringify(jobj(["mcpServers"], [jobj(["orion"], [server])])))
+    named = (all: list of text) -> text: join(loop t in all: collect "mcp__orion__{t}", ",")
+    args = ["-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--no-session-persistence", "--setting-sources", "", "--tools", "", "--strict-mcp-config", "--mcp-config", "{folder}/ai.json", "--allowedTools", named(claude_may), "--disallowedTools", named(claude_may_not), "--system-prompt", claude_is]
+    # With a key in the surroundings it would be paid for by that, and not by the account that is signed in.
+    keys_there = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
+    had = loop key in keys_there: collect env(key)
+    loop key in keys_there: _ = env_put(key, "")
+    c.job = start_command_pipe_env_in(".", if os_kind() is 0 then "" else "exec ", c.program, args, "{folder}/ai.said")
+    loop i, key in keys_there where had[i] is not "": _ = env_put(key, had[i])
+    c.at = 0
+    c.rest = ""
+    c.owed = 0
+    c.told = if c.job < 0 then ClaudeTold{state: is_off, why: "Claude Code could not be started"} else ClaudeTold{state: is_ready}
+
+define claude_is_stopped(edit c: ClaudeDesk):
+    if c.told.wish is 0 or c.told.is_over: return
+    _ = command_write(c.job, claude_stop_message())
+    c.owed += 1
+    c.owed_ms = to_whole(monotonic_ms())
+    c.told = ClaudeTold{state: is_ready}
+
+define claude_message(wish: text) -> text: "{json_stringify(jobj(["type", "message"], [jstr("user"), jobj(["role", "content"], [jstr("user"), jstr(wish)])]))}\n"
+
+define claude_stop_message() -> text: "{json_stringify(jobj(["type", "request_id", "request"], [jstr("control_request"), jstr("stop"), jobj(["subtype"], [jstr("interrupt")])]))}\n"
+
+define claude_heard(edit c: ClaudeDesk, folder: text):
+    is_gone = finished_within(c.job, 0)
+    path = "{folder}/ai.said"
+    if size_of(path) > c.at:
+        file = open_read(path)
+        _ = seek(file, c.at)
+        edit all = c.rest
+        loop:
+            more = read_chunk(file, 65536)
+            if is_end(more): break
+            c.at += bytes_count(more)
+            all = "{all}{more}"
+        _ = close(file)
+        lines = split(all, "\n")
+        c.rest = lines[length(lines) - 1]
+        loop line in part(lines, 0, length(lines) - 1): claude_said(edit c, trim(line))
+    if not is_gone: return
+    _ = command_result(c.job)
+    c.job = -1
+    c.told = ClaudeTold{..c.told, state: is_off, is_over: c.told.wish > 0, why: if c.told.why is not "" then c.told.why else "Claude Code stopped"}
+
+# A line of what it says is JSON. What is not is from the system, as when it cannot run.
+define claude_said(edit c: ClaudeDesk, line: text):
+    # These may hold a picture, and are its own.
+    if line is "" or contains(line, "\"type\":\"tool_result\""): return
+    choose json_read(line):
+        error(_why) then c.told.why = line
+        ok(all) then
+            kind = json_words(json_in(all, "type"), "")
+            if kind is "result" and c.owed > 0:
+                c.owed -= 1
+                return
+            if c.owed > 0 or c.told.wish is 0 or c.told.is_over: return
+            if kind is "result":
+                said = trim(json_words(json_in(all, "result"), ""))
+                is_wrong = json_truth(json_in(all, "is_error"), false)
+                c.told.is_over = true
+                if is_wrong: c.told.why = if said is "" then "Claude Code could not answer" else said
+                else: c.told.says = said
+            if kind is "assistant":
+                loop part_of in json_items(json_in(json_in(all, "message"), "content")) where json_words(json_in(part_of, "type"), "") is "tool_use":
+                    c.told.steps = append(c.told.steps, claude_step(json_words(json_in(part_of, "name"), ""), json_in(part_of, "input")))
+
+# What it does with a tool, as `orbit ask` has it.
+define claude_step(name: text, input: Json) -> text:
+    tool = replace(name, "mcp__orion__", "")
+    given = (field: text) -> text: json_words(json_in(input, field), "")
+    trim(choose tool:
+        "add" then "add {if given("under") is "" then "." else given("under")} {given("lines")}"
+        "write" | "propose" then "{tool} {given("file")}"
+        "dials" then if given("name") is "" then "dials" else "dial {given("name")} {given("value")}"
+        _ then "{tool} {given("path")}{given("file")} {given("field")} {given("value")}")
+
+# Where the program is, or "". It may have been put there after the terminal was opened, and then it is not in PATH.
+define claude_at() -> text:
+    is_windows = os_kind() is 0
+    homes = if is_windows then ["{env("USERPROFILE")}\\.local\\bin", "{env("APPDATA")}\\npm"] else ["{env("HOME")}/.local/bin", "{env("HOME")}/.claude/local", "/opt/homebrew/bin", "/usr/local/bin"]
+    loop folder in split(env("PATH"), if is_windows then ";" else ":") + homes where trim(folder) is not "":
+        loop name in (if is_windows then ["claude.exe", "claude.cmd"] else ["claude"]):
+            path = if is_windows then replace(trim(folder), "\"", "") + "\\" + name else "{folder}/{name}"
+            if is_file(path): return path
+    ""
+
+# --- Tests ---
+
+define claude_test_hears(edit c: ClaudeDesk, lines: list of text): loop line in lines: claude_said(edit c, line)
+
+test_change = "\{\"type\":\"assistant\",\"message\":\{\"content\":[\{\"type\":\"text\",\"text\":\"I will\"\},\{\"type\":\"tool_use\",\"name\":\"mcp__orion__change\",\"input\":\{\"path\":\"gate\",\"field\":\"at\",\"value\":\"(1, 2)\"\}\}]\}\}"
+test_answer = "\{\"is_error\":false,\"result\":\"The gate opens.\",\"type\":\"result\"\}"
+
+define test_what_claude_does_is_told():
+    edit c = ClaudeDesk{told: ClaudeTold{state: is_ready, wish: 7}}
+    claude_test_hears(edit c, ["\{\"type\":\"system\",\"subtype\":\"init\"\}", test_change, test_answer])
+    require c.told is ClaudeTold{state: is_ready, wish: 7, steps: ["change gate at (1, 2)"], says: "The gate opens.", is_over: true}
+    claude_tells(".", c.told)
+    same = claude_told(".")
+    _ = delete_file("./ai.told")
+    require same is some(c.told)
+
+define test_what_went_wrong_is_told_in_its_words():
+    edit c = ClaudeDesk{told: ClaudeTold{state: is_ready, wish: 7}}
+    claude_test_hears(edit c, [replace(replace(test_answer, "false", "true"), "The gate opens.", "You have hit your limit")])
+    require c.told.why is "You have hit your limit" and c.told.says is "" and c.told.is_over
+
+define test_an_answer_that_was_stopped_is_not_the_next_ones():
+    edit c = ClaudeDesk{told: ClaudeTold{state: is_ready, wish: 7}, owed: 1}
+    claude_test_hears(edit c, [test_change, test_answer])
+    require c.owed is 0 and c.told.steps is [] and not c.told.is_over
+    claude_test_hears(edit c, [test_answer])
+    require c.told.says is "The gate opens."
+
+define test_steps_are_in_the_words_of_the_game():
+    input = jobj(["lines", "file", "name", "value"], [jstr("thing barn:"), jstr("a.or"), jstr("wind"), jstr("3")])
+    require claude_step("mcp__orion__add", input) is "add . thing barn:" and claude_step("mcp__orion__propose", input) is "propose a.or"
+    require claude_step("mcp__orion__dials", input) is "dial wind 3" and claude_step("mcp__orion__undo", jobj([], [])) is "undo"

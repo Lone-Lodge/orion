@@ -30,6 +30,10 @@ define works(edit h: House, at: text):
 
 define pick<T>(xs: list of T, at: number) -> T: xs[at]
 
+define hold<T>(f: function() -> T) -> T: f()
+define four() -> number: 4
+define held_four() -> number: hold(four)
+
 define main():
     edit xs = [1, 2, 3]
     grow(edit xs, FIRST)
@@ -38,7 +42,7 @@ define main():
     edit h = House{jobs: {"hall": [(x: number) -> number: x]}}
     works(edit h, "hall")
     print_line("{h.jobs["hall"][0](1)}")
-    print_line("{embed "said.txt"} {help_me(4)} {xs[0]} {add(3)} {pick(["a", "b"], 1)} {half(4)} {p.x + p.y}")
+    print_line("{embed "said.txt"} {help_me(4)} {xs[0]} {add(3)} {pick(["a", "b"], 1)} {half(4)} {p.x + p.y} {held_four()}")
 P
 printf '%b\n' 'public define help_me(x: number) -> number: x * 3' > helpers.or
 printf 'name = "a"\n' > Orbit.toml
@@ -77,6 +81,10 @@ put() { sed "$1" "$2" > new.txt; grep -qF "$3" new.txt || wrong "the test itself
 
 put 's|x / 2|x / 4|' a.or "x / 4";                   same "a function"
 put 's|FIRST = 3|FIRST = 5|' a.or "FIRST = 5";       same "a constant"
+# `hold` is handed a function by one that gets another name, and then the old one back.
+put 's|hold(four)|hold(four) + 0|' a.or "hold(four) + 0"; same "a function that hands one on"
+put 's|held_four|kept_four|g' a.or "kept_four";      same "it gets another name"
+put 's|kept_four|held_four|g' a.or "held_four";      same "it gets its old name back"
 put 's|x \* 3|x * 7|' helpers.or "x * 7";            same "another file"
 put 's|x / 4|x / 4 + drawn|' a.or "x / 4 + drawn";     same "a function that reads what the file keeps"
 printf '\ndefine draws(): drawn += 1\n' >> a.or;       same "a new one that changes it"

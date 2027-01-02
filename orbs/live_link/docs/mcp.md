@@ -39,6 +39,9 @@ can ask. A picture is made smaller until it can be sent, at most 1200 pixels wid
 |---|---|
 | for `orbit` | `mcp_serve(port, orbit)` answers what comes in until there is no more, `mcp_answer(edit desk, line)` one line, `McpDesk` |
 
+In the game itself the button **Start Claude Code** under [Ask AI](../../editor/docs/helper.md) does all of this alone: `orbit run` starts `claude` and hands it each wish
+(`claude.or`: `claude_wanted` `claude_wishes` `claude_told` in the game, `claude_turn` in `orbit run`).
+
 It answers the version of the protocol from 2026-07-28, and those before it that begin with `initialize`.
 
 ## Watch out for

@@ -233,7 +233,7 @@ An orb or a kit can bring components and systems of its own, in a file in its fo
 `use ai` brings all that `ai` has. `use ai (walk_speed)` brings only the part with that component, the way to go and not the minds, and hides no name of the orb: a game pays for what it asks for.
 
 With these orbs the ring of the editor has the states, minds, goods and talks of the game for the thing one points at, and F3 shows what the nearest figure is, wants and has
-just been through (F4: the next). A finished game has neither. A game and an orb of your own put theirs there with one system, of any name:
+just been through (F9: the next). A finished game has neither. A game and an orb of your own put theirs there with one system, of any name:
 
 ```orion
 system moods() -> list of PlayDeed: [PlayDeed{name: "Angry", kind: "Mood", values: {"mood": "\"angry\""}, sign: "fire"}]
