@@ -1950,6 +1950,15 @@ const orionSends = {
       fail(e);
     }
   },
+  // What the canvas shows, as a JPEG, or null where nothing is drawn within ten seconds or another is being fetched.
+  still(wide) {
+    if (this.looks) return null;
+    const asked = { wide };
+    const url = new Promise((done, fail) => { Object.assign(asked, { done, fail }); });
+    this.looks = asked;
+    const late = new Promise((done) => setTimeout(() => { if (this.looks === asked) this.looks = null; done(null); }, 10000));
+    return Promise.race([url, late]).then((it) => it && new Blob([Uint8Array.from(atob(it.split(',')[1]), (c) => c.charCodeAt(0))], { type: 'image/jpeg' })).catch(() => null);
+  },
   // What went wrong, also when nothing was ever drawn: that is when nobody can be asked.
   faults: [],
   async fault(text, anew = false) {
@@ -2657,6 +2666,7 @@ async function screenProgram(canvas, wasm, write, carrier, version = 0) {
       if (isShown) hasPicture = true;
       if (open && first) first(guarded, host.give);
       if (open) await firstPicture;
+      if (card) globalThis.orionStill = (wide) => orionSends.still(wide);
       if (card && canvas.dataset.meter !== undefined) orionSends.begin(orionMeter, guarded);
       return { exports: guarded, code, give: host.give, waited };
     },

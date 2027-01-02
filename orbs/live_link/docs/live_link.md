@@ -47,6 +47,7 @@ harbour.mole: wall.height = 5
 |---|---|
 | look | `state` `folder` `things [path]` `see <path>` `help` |
 | change the file, and so the game | `change <path> <field> <value>` `add <path or .> <lines>` `remove <path>` `save <path>` `undo` `redo` |
+| the game's other texts | `files [sort]` `read <file>` `write <file> <lines>` |
 | go through what has changed | `changes` `agree [path [field]]` `put_back <path> [field]` `before on` |
 | see it | `picture [name]` |
 | turn and compare | `dials` `dial <name> <value>` `compare <name>` `compared`, see [`dial`](dial.md) |
@@ -57,6 +58,9 @@ harbour.mole: wall.height = 5
 
 - **Nothing wrong gets in.** A change is checked against the types before it is written. If
   it does not read, the answer says why, and the file is as it was.
+- **Nor in the other texts.** `write` takes `ui/*.ui` and the files that the game's orbs read, as `.quests`, in a game on `engine` under `orbit run`. What the
+  game cannot read is refused with its line. A `.ui` is code: the answer comes when the game is built with it, and if it does not build the file is
+  put back. An orb that reads files of its own says so with a `system -> list of TextSort`.
 - **A change can be undone**, `orbit ask undo`, a hundred of them, but not over what somebody
   has written in the file since.
 - **`changes` lists what is another** than when the program began, with who did it. `agree` takes a change off the list,
@@ -100,6 +104,7 @@ can ask, and web pages that try are hung up on.
 | questions | `asked` `answer` `ask_game` `last_answer` `ask_bridge` |
 | an AI let in by the program | `ask_for_helper` `helper_answers` `as_one_change` |
 | pictures | `picture_asked` `give_picture` |
+| files of text | `TextSort` `hear_texts` |
 | how it is | `bridge_step` `bridge_why` |
 | no file, as in a page | `has_file` `give_scene` `write_scene` `settle_scene` `give_text` `bridge_text` |
 
