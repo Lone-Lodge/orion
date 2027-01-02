@@ -34,7 +34,7 @@ light:
 | `(1, 0.8, 0.5)`, `(x: 1, y: 2)` | the same on one line: all the fields in order, or by name |
 | `"text"` `6` `-1.5` `true` `[1, 2]` `{"oak": 3}` | as in a program |
 | `oak`, `door(3)` | a choice, `type Tile: oak, door(number)` |
-| `none` | nothing; a `maybe` that is not said is `none`, any other field has to be |
+| `none` | nothing; a `maybe` that is not said is `none`, a field with a value of its own in the type (`hp: number = 100`) has that, any other field has to be said |
 
 A text with `{x}` in it, a sum or a call is refused, so a file from anybody is safe to
 read. How much it can make is limited too: a small text cannot fill the memory.

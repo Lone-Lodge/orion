@@ -272,6 +272,30 @@ static void digits_text(char *out, int minus, long long digits, int decimals) {
     *out = 0;
 }
 
+static int is_power_of_two(double v) {
+    unsigned long long bits;
+    memcpy(&bits, &v, sizeof bits);
+    return (bits & 0xfffffffffffffull) == 0;
+}
+
+/* `1.29e-08` becomes `1.30e-08`. No where all are nines. */
+static int one_digit_up(char *buf, int prec) {
+    int end = (int)strcspn(buf, "e"), count = 0;
+    for (int i = 0; i < end; i++) count += buf[i] >= '0' && buf[i] <= '9' && (count > 0 || buf[i] != '0');
+    /* The zeros at the end that `%g` leaves out. */
+    if (count < prec && !memchr(buf, '.', (size_t)end)) return 0;
+    for (; count < prec; count++, end++) {
+        memmove(buf + end + 1, buf + end, strlen(buf + end) + 1);
+        buf[end] = '0';
+    }
+    for (int i = end - 1; i >= 0; i--) {
+        if (buf[i] < '0' || buf[i] > '9') continue;
+        if (buf[i] < '9') { buf[i]++; return 1; }
+        buf[i] = '0';
+    }
+    return 0;
+}
+
 static void shortest_text(char *out, double v, int most, int narrow) {
     char buf[40];
     /* Most are whole. Their digits are the answer, as long as they are kept exactly. */
@@ -302,6 +326,8 @@ static void shortest_text(char *out, double v, int most, int narrow) {
     for (int prec = 1; prec <= most; prec++) {
         snprintf(buf, sizeof buf, "%.*g", prec, v);
         double back = strtod(buf, NULL);
+        /* Under a power of two the numbers lie closer than over it: the nearest decimal may be another number, and the one above it this. */
+        if ((narrow ? (float)back != (float)v : back != v) && is_power_of_two(v) && one_digit_up(buf, prec)) back = strtod(buf, NULL);
         if (narrow ? (float)back != (float)v : back != v) continue;
         if (out[0] == 0 || strlen(buf) < strlen(out)) {
             memcpy(out, buf, strlen(buf) + 1);

@@ -532,6 +532,7 @@ frågar om, och inget för de andra.
 
 `text as result T` läser också JSON: `choose (read_file("save.json") or "") as result Save:`, och `write_json(värde)` skriver
 vilket värde som helst så. Ett objekt får säga mer än typen frågar efter, `null` är `none` och `"red"` är valet `red`.
+Ett fält som texten inte säger får sitt standardvärde ur typen (`hp: number = 100`), så en äldre sparfil går att läsa.
 
 `text as result T` läser både text och det som `pack(värde)` ger. En fil kan ha mallar och saker
 i saker (`template lamp:`, `lamp by_door:`, `change`, `remove`); `world`-orben ställer dem i en

@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORBIT = os.path.join(ROOT, "dist/orbit.exe")
 WORK = os.path.join(ROOT, "dist/.twin")
-# What is known and not mended yet, so that it does not hide the rest: WITHOUT="spans kept_pairs truth_lambdas files fractions singles bytes kept_or"
+# What is known and not mended yet, so that it does not hide the rest: WITHOUT="spans kept_pairs truth_lambdas files fractions singles bytes wide kept_or"
 WITHOUT = os.environ.get("WITHOUT", "").split()
 
 # --- What Orion means, said in Python ---
@@ -94,7 +94,8 @@ MEANS = dict(Single=Single, Rec=Rec, Case=Case, cp=cp, show=show, span=span, rou
 # --- Programs by lot ---
 
 # Whole numbers of fewer bits: the name, and how a number is made to fit.
-NARROW = {"U": ("u8", "% 200"), "I": ("i16", "% 50000 - 25000"), "J": ("u32", "% 4000000000")}
+NARROW = {"U": ("u8", "% 200"), "I": ("i16", "% 50000 - 25000"), "J": ("u32", "% 4000000000"),
+          "K": ("i32", "% 4000000000 - 2000000000"), "Q": ("i64", "* 1")}
 
 def said(t):
     """A type as Orion writes it."""
@@ -162,13 +163,14 @@ class Part:
             self.cases[k] = cs
             self.ours.append("type %s: %s" % (k, ", ".join(c + ("(%s)" % ", ".join(map(said, ts)) if ts else "") for c, ts in cs.items())))
 
-    def type(self, deep=2):
-        flat = ["W"] + ["N", "N"] * ("fractions" not in WITHOUT) + ["S"] * ("singles" not in WITHOUT) + list("UUIJ") * ("bytes" not in WITHOUT) + ["T", "B"] + [("R", k) for k in self.recs] + [("C", k) for k in self.cases]
+    def type(self, deep=2, wide=True):
+        # `i64` in a type that holds fractions elsewhere is refused, so it stands only where nothing is generic.
+        flat = ["W"] + ["N", "N"] * ("fractions" not in WITHOUT) + ["S"] * ("singles" not in WITHOUT) + list("UUIJ") * ("bytes" not in WITHOUT) + list("KQ" if wide else "K") * ("wide" not in WITHOUT) + ["T", "B"] + [("R", k) for k in self.recs] + [("C", k) for k in self.cases]
         if deep <= 0 or self.chance(0.55): return self.pick(flat)
         k = self.pick("LLLMMOP" + "GDE" * ("generic" not in WITHOUT))
-        if k in "PDE": return (k, self.type(deep - 1), self.type(deep - 1)) + ((self.n,) if k != "P" else ())
-        if k == "G": return (k, self.type(deep - 1), self.n)
-        return (k, self.type(deep - 1))
+        if k in "PDE": return (k, self.type(deep - 1, False), self.type(deep - 1, False)) + ((self.n,) if k != "P" else ())
+        if k == "G": return (k, self.type(deep - 1, False), self.n)
+        return (k, self.type(deep - 1, wide and k != "O"))
 
     def fields(self, t):
         """What lies in a record, `Box` and `Two` among them."""
@@ -189,8 +191,10 @@ class Part:
         return out
 
     def whole(self, scope, d):
-        r = self.pick(["lit", "var", "var", "len", "add", "sub", "mul", "div", "mod", "if", "call", "round", "get"] + ["byte"] * ("bytes" not in WITHOUT) if d > 0 else ["lit", "var"])
+        r = self.pick(["lit", "var", "var", "len", "add", "sub", "mul", "div", "mod", "if", "call", "round", "get"] + ["byte"] * ("bytes" not in WITHOUT) + ["wide"] * ("wide" not in WITHOUT) if d > 0 else ["lit", "var"])
         if r == "byte": a = self.expr(self.pick("UUIJ"), scope, d - 1); return "(%s as number)" % a[0], a[1]
+        # More than 32 bits hold, and then back among the small ones.
+        if r == "wide": a = self.expr("Q", scope, d - 1); return "((%s + 3000000000) %% 1009 as number)" % a[0], "((%s + 3000000000) %% 1009)" % a[1]
         if r == "var":
             vs = [(v[0], v[3]) for v in self.have("W", scope)] + self.reach("W", scope)
             if vs: return self.pick(vs)
@@ -217,6 +221,10 @@ class Part:
         k = self.r.randint(0, 12)
         return str(k), str(k)
 
+    def given(self, t, scope, d):
+        """What is put where its type is written: an `i32` may be put where an `i64` is to be."""
+        return self.expr("K", scope, d) if t == "Q" and self.chance(0.5) else self.expr(t, scope, d)
+
     def either(self, t, scope, d):
         c, a, b = self.expr("B", scope, d - 1), self.expr(t, scope, d - 1), self.expr(t, scope, d - 1)
         return "(if %s then %s else %s)" % (c[0], a[0], b[0]), "(%s if %s else %s)" % (a[1], c[1], b[1])
@@ -227,7 +235,7 @@ class Part:
         ways, plain = [], t != "B" and t[0] != "O"
         if "kept_or" in WITHOUT: scope = [v for v in scope if v[0][:4] != "kept"]
         ways += [("call", f) for f in self.funs if f[2] == t] * 2
-        ways += [("acts", None)] if d > 1 and not {"generic", "acts"} & set(WITHOUT) else []
+        ways += [("acts", None)] if d > 1 and "'Q'" not in repr((t,)) and not {"generic", "acts"} & set(WITHOUT) else []
         ways += [("at", v) for v in scope if v[1] == ("L", t)] if plain else []
         ways += [("key", v) for v in scope if v[1] == ("M", t)] if plain else []
         ways += [("or", v) for v in scope if v[1] == ("O", t)] if plain else []
@@ -235,11 +243,11 @@ class Part:
         if not ways: return None
         how, v = self.pick(ways)
         if how == "call":
-            args = [self.expr(a, scope, d - 1) for a in v[1]]
+            args = [self.given(a, scope, d - 1) for a in v[1]]
             return "%s(%s)" % (v[0], ", ".join(a[0] for a in args)), "%s(%s)" % (v[0], ", ".join("cp(%s)" % a[1] for a in args))
         if how == "acts":
             # A type of its own that holds functions of what it is of.
-            T, x, y = self.type(1), self.name("x"), self.name("y")
+            T, x, y = self.type(1, False), self.name("x"), self.name("y")
             def taking(of, *names):
                 e = self.expr(of, [(n, T, False, n) for n in names] + scope, 1)
                 e = self.tame(of, e)
@@ -272,6 +280,7 @@ class Part:
         if d > 0 and self.chance(0.3):
             x = self.found(t, scope, d)
             if x: return x
+        if t == "K" and d > 0 and self.chance(0.3): a = self.expr("Q", scope, d - 1); return "((%s %% 2000000000) as i32)" % a[0], "(%s %% 2000000000)" % a[1]
         if t in NARROW: a = self.whole(scope, d - 1); k, fit = NARROW[t]; return "((%s "  % a[0] + fit + ") as %s)" % k, "(%s " % a[1] + fit + ")"
         if t == "S":
             if d <= 0 or self.chance(0.3):
@@ -397,7 +406,7 @@ class Part:
             return "other_way%d(%s%d(%s))" % (n, ("other", "one")[side - 1], n, a[0]), made
         if k in "RGD":
             kind = t[1] if k == "R" else "%s%d" % ("Box" if k == "G" else "Two", self.n)
-            fs = [(f, self.expr(ft, scope, d - 1)) for f, ft in self.fields(t).items()]
+            fs = [(f, self.given(ft, scope, d - 1)) for f, ft in self.fields(t).items()]
             if k != "R": return "%s{%s}" % (kind, ", ".join("%s: %s" % (f, x[0]) for f, x in fs)), "Rec('%s', %s)" % (kind, ", ".join("%s=cp(%s)" % (f, x[1]) for f, x in fs))
             if vs and len(fs) > 1 and self.chance(0.5):
                 v, f = self.pick(vs), self.pick(fs)
@@ -425,8 +434,9 @@ class Part:
     def let(self, out, scope, t=None, edit=None):
         t, n = t or self.type(3), self.name()
         edit = self.chance(0.6) if edit is None else edit
-        e = self.tame(t, self.expr(t, scope, 2))
-        word = "%s: %s" % (n, said(t)) if self.chance(0.3) or open_ended(e[0]) else n
+        wide = t == "Q"
+        e = self.tame(t, (self.given if wide else self.expr)(t, scope, 2))
+        word = "%s: %s" % (n, said(t)) if wide or self.chance(0.3) or open_ended(e[0]) else n
         self.line(out, "%s%s = %s" % ("edit " if edit else "", word, e[0]), "%s = cp(%s)" % (n, e[1]))
         v = (n, t, edit, n); scope.append(v); return v
 
@@ -467,7 +477,7 @@ class Part:
             edits = [v for v in scope if v[0] in [q[0] for q in self.kept]]; k = "set"
         if k == "set" and edits:
             v = self.pick(edits); name, t, py, guard = self.place(v, scope)
-            e = self.tame(t, self.expr(t, scope, 2))
+            e = self.tame(t, self.given(t, scope, 2))
             if guard:
                 self.line(out, "if %s:" % " and ".join(g[0] for g in guard), "if %s:" % " and ".join(g[1] for g in guard)); self.depth += 1
             if t in ("W", "N", "S") and self.chance(0.4):
