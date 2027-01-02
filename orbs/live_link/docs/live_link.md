@@ -61,8 +61,8 @@ harbour.mole: wall.height = 5
 - **Nor in the other texts.** `write` takes `ui/*.ui` and the files that the game's orbs read, as `.quests`, in a game on `engine` under `orbit run`. What the
   game cannot read is refused with its line. A `.ui` is code: the answer comes when the game is built with it, and if it does not build the file is
   put back. An orb that reads files of its own says so with a `system -> list of TextSort`.
-- **A change can be undone**, `orbit ask undo`, a hundred of them, but not over what somebody
-  has written in the file since.
+- **A change can be undone**, `orbit ask undo`, a hundred of them. What somebody else
+  has written in the file since stays; only the very same value is theirs, and the answer says so.
 - **`changes` lists what is another** than when the program began, with who did it. `agree` takes a change off the list,
   `put_back` puts the scene back there and leaves the others. `before on` shows the game without them, so an AI takes a
   picture before and one after: `before on`, `picture before`, `before off`, `picture after`.

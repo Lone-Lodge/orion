@@ -237,7 +237,7 @@ draw_ui(edit g.ui, s)
 | that open | `menu_button` `opens_menu` `menu_bar` `foldout` `popup` `toast` |
 | to look at | `title` `words` `flowing` `copyable` `spelled` `icon` `bar` `ring` `spinner` `image` `patch` `trace` `divider` |
 | to place | `menu` `panel` `column` `row` `grid` `tiles` `side_by_side` `split_view` `sideways` `padded` `in_shape` `screen` `pinned` `over` `gap` `space` `pane` `popup` `round_menu` `layers` `stands` `long_list` `branch` `region` |
-| the same, a little different | `off` `tip` `aligned` `spread_out` `in_bold` `right_sided` `cut_after` `toned` `tinted` `over_picture` `small` `centred` `sized` `grow` `broad` `also` `drag` `drop_on` `drop_beside` `ready_to_write` `pointed` `keyed` `hold_for` `when_read` `ranked` `badged` `recharging` `arriving` `quiet` `starred` `shows` |
+| the same, a little different | `off` `tip` `aligned` `spread_out` `in_bold` `right_sided` `cut_after` `toned` `tinted` `over_picture` `small` `centred` `sized` `grow` `broad` `also` `drag` `drop_on` `drop_beside` `ready_to_write` `pointed` `keyed` `hold_for` `when_read` `ranked` `badged` `recharging` `arriving` `quiet` `circular` `starred` `shows` |
 
 The orb [`controls`](controls.md) has what programs and tools need made out of these: tables that sort, trees,
 pages, dialogs, notes. The orb `ui` has what most games need made out of these: a bag, a talk, meters, tasks,
@@ -346,7 +346,7 @@ add_icons(edit ui, embed "game.icons" as Icons)                   # icon("sword"
 
 **Tools have a look of their own**, `tool_theme()`, and `for_finger(tool_theme())` where they are touched: grey surfaces, and
 thin controls with nothing behind them (`controls: thin_controls` in any theme). `branch(head, inside)` draws what belongs
-together as a constellation, `starred` lights the star of one, `quiet` is a button that is seen when it is pointed at, `region`
+together as a constellation, `starred` lights the star of one, `quiet` is a button that is seen when it is pointed at, `circular` a round one, `region`
 a surface with a place of its own, and `icon` has `"=star"`, `"=undo"`, `"=pause"`, `"=go"`, `"=step"`, `"=back"`, `"=pin"`,
 `"=compare"`, `"=cross"`, `"=tick"`, `"=more"`, `"=less"`, `"=stop"`, `"=camera"`, `"=fog"`, `"=held"`, `"=free"`, `"=sun"` and `"=compass"` from the start. Parts whose words are of different types stand in
 one view with `heard_as`; the orb [`editor`](../../editor/docs/editor.md) is made so.

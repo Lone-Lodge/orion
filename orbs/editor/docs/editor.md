@@ -63,7 +63,7 @@ ring, how long a side is to be. Esc puts it back. With several chosen the ring i
 
 **Space** opens a ring round the mouse, in every game: point at what you want, or **write what it is called** and press Enter. Over a thing it has what is done with that, and over the ground all
 there is to take: the empty hand, the pens of what the game builds with, the brush, things to put right there, and the editor's own. "Everything" goes from the one to the other, and what is written is looked for in both,
-among the things of the scene, the dials and the tools. The key that does the same by itself stands beside each name. **F2**, **Ctrl F** and **Ctrl K** open it too. What is taken is in the hand whether its tool is on the desk or not, and Esc puts it down.
+among the things of the scene, the dials and the tools. What other programs call it is found too, as `cube`, `rotate` and `light`: the words are in [`words.told`](../words.told). The key that does the same by itself stands beside each name. **F2**, **Ctrl F** and **Ctrl K** open it too. What is taken is in the hand whether its tool is on the desk or not, and Esc puts it down.
 
 **Template** in the ring makes a template of the thing, so that many can be made from it. When one of them is changed, **Change all** gives the change to every other;
 where each stands is its own. Both are in the menu of the tree too.

@@ -927,22 +927,30 @@ public define as_one_change given game, parts (edit live: Bridge<game, parts>, b
     true
 
 # Takes back the last change that was made in the file with any of these functions, or by
-# `orbit ask`. Not when somebody has written in the file since then: that is not ours to take.
+# `orbit ask`. What somebody else has written in the file since then stays as they have it. Did they change the very same value, it is
+# theirs: then the answer says so, and the next undo is of the change before.
 # no example: writes a file - proven by test_a_change_is_undone
 public define undo_change given game, parts (edit live: Bridge<game, parts>) -> result text:
     read_again(edit live)
     count = length(live.undos)
     if count is 0: return error("there is no change to undo")
     last = live.undos[count - 1]
-    if last.after is not live.source: return error("the file has been written in since the last change, so it is not undone")
     loop t in last.texts where text_now(t.path) is not t.after: return error("`{t.path}` has been written in since the last change, so it is not undone")
+    now = live.source
+    back = turned_back(now, last.after, last.before)
+    if back.clashes > 0:
+        live.undos = part(live.undos, 0, count - 1)
+        return error("{if last.about is "" then "it" else last.about} has been changed in the file since then, so that is not undone")
     said = if last.about is "" then "undone" else "undone: {last.about}"
-    done = if last.before is live.source then ok(said) else write_plan(edit live, ok(BridgeWrite{text: last.before, said: said, about: "undo"}))
+    done = if back.text is now then ok(said) else write_plan(edit live, ok(BridgeWrite{text: back.text, said: said, about: "undo"}))
     if done is ok(said):
         loop t in last.texts: _ = put_text(t.path, t.before)
         live.undos = part(live.undos, 0, count - 1)
-        live.redos = append(live.redos, last)
+        live.redos = append(live.redos, if now is last.after then last else BridgeUndo{..last, before: back.text, after: now, step: none})
     done
+
+# The scene as it is `now`, with what made `to` of `from` in it too.
+define turned_back(now: text, from: text, to: text) -> Merged: if now is from then Merged{text: to, clashes: 0} else merge_text(from, now, to)
 
 # Does again what `undo_change` took back last, until something else is changed.
 # no example: writes a file - proven by test_a_change_is_undone
@@ -951,14 +959,18 @@ public define redo_change given game, parts (edit live: Bridge<game, parts>) -> 
     count = length(live.redos)
     if count is 0: return error("there is nothing to do again")
     last = live.redos[count - 1]
-    if last.before is not live.source: return error("the file has been written in since then, so it is not done again")
     loop t in last.texts where text_now(t.path) is not t.before: return error("`{t.path}` has been written in since then, so it is not done again")
+    now = live.source
+    again = turned_back(now, last.before, last.after)
+    if again.clashes > 0:
+        live.redos = part(live.redos, 0, count - 1)
+        return error("{if last.about is "" then "it" else last.about} has been changed in the file since then, so that is not done again")
     said = if last.about is "" then "done again" else "done again: {last.about}"
-    done = if last.after is live.source then ok(said) else write_plan(edit live, ok(BridgeWrite{text: last.after, said: said, about: "undo"}))
+    done = if again.text is now then ok(said) else write_plan(edit live, ok(BridgeWrite{text: again.text, said: said, about: "undo"}))
     if done is ok(said):
         loop t in last.texts: _ = put_text(t.path, t.after)
         live.redos = part(live.redos, 0, count - 1)
-        live.undos = append(live.undos, last)
+        live.undos = append(live.undos, if now is last.before then last else BridgeUndo{..last, before: now, after: again.text, step: none})
     done
 
 # Writes a new thing last in the file, or last in the thing `under`. If there is one with
@@ -1828,6 +1840,12 @@ define where_we_are given game, parts (live: Bridge<game, parts>) -> text:
 # no example: needs a bridge of a type - proven by test_time_goes_back
 public define bridge_step given game, parts (live: Bridge<game, parts>) -> number: live.at_step
 
+# What is wrong in the scene's file, or else in the program's code under `orbit run`, or "". The game goes on with what it had before that.
+# no example: needs a bridge of a type - proven by test_a_file_is_followed
+public define bridge_fault given game, parts (live: Bridge<game, parts>) -> text:
+    if live.why is not "" or live.follow is "" or not is_written("{live.follow}/wrong"): return live.why
+    trim(file_read("{live.follow}/wrong"))
+
 # What is wrong with the file, or with the port, or "".
 # no example: needs a bridge of a type - proven by test_a_file_is_followed
 public define bridge_why given game, parts (live: Bridge<game, parts>) -> text:
@@ -2537,10 +2555,18 @@ define test_a_change_is_undone():
     # Something else in between, and there is nothing to do again.
     require is_ok(change_thing(edit live, "hall", "at", "3")) and not is_ok(redo_change(edit live))
     require is_ok(undo_change(edit live))
-    # What a person has written after it stands.
-    _ = remove_thing(edit live, "hall.lamp")
-    give_text(edit live, bridge_test_text() + "thing yard\n")
-    require not is_ok(undo_change(edit live))
+    # What somebody writes in the file meanwhile stands, and ours is undone and done again beside it.
+    require is_ok(change_thing(edit live, "hall", "at", "3")) and is_ok(change_thing(edit live, "hall.lamp", "light.reach", "9"))
+    give_text(edit live, bridge_text(live) + "thing yard:\n    at = 7\n")
+    with_yard = bridge_text(live)
+    require undo_change(edit live) is ok("undone: hall.lamp light.reach") and undo_change(edit live) is ok("undone: hall at")
+    require bridge_text(live) is bridge_test_text() + "thing yard:\n    at = 7\n"
+    require is_ok(redo_change(edit live)) and is_ok(redo_change(edit live)) and bridge_text(live) is with_yard
+    # The very same value is theirs. It is said, and the next undo is of the one before.
+    give_text(edit live, replace(with_yard, "reach: 9", "reach: 2"))
+    require undo_change(edit live) is error("hall.lamp light.reach has been changed in the file since then, so that is not undone")
+    require undo_change(edit live) is ok("undone: hall at") and contains(bridge_text(live), "reach: 2")
+    give_text(edit live, bridge_test_text())
     # Not what is wrong: it is not written, so there is nothing to undo.
     require not is_ok(change_thing(edit live, "hall", "at", "\"no\""))
 
@@ -2737,7 +2763,7 @@ define test_a_file_is_followed():
         _ = meet(edit live, edit g, bridge_test_stand, bridge_test_now)
         if bridge_why(live) is not "": break
         sleep_ms(5)
-    require contains(bridge_why(live), "bridge_test.tmp:2:9 - ") and bridge_test_place(g, "hall") is 1
+    require bridge_fault(live) is bridge_why(live) and contains(bridge_why(live), "bridge_test.tmp:2:9 - ") and bridge_test_place(g, "hall") is 1
     require file_write(path, "") is 1
 
 define test_undo_is_there_after_the_program_has_stopped():
