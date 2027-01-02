@@ -14,22 +14,34 @@ use math
 public type CodeFault: line: number, why: text
 
 # What a field of code has beside its text. `asked` is another number each time one is to come to `line`, and it `enters` when one is to write there too.
-type CodeLook: faults: list of CodeFault, line: number, asked: number, enters: truth
+type CodeLook: faults: list of CodeFault, line: number, asked: number, enters: truth, offers: list of CodeOffer = [], begun: text = "", marked: list of number = []
+
+# What may be meant by what one has begun to write, and what is said beside it.
+public type CodeOffer: says: text, about: text
 
 # A line as it is painted: the letters, and the colour of each by its number in `code_colours`.
 type CodeLine: letters: list of number, colours: list of number
 
 # What a `Ui` knows of the code it shows. `font` is which of its fonts the letters are from, and `step` how wide each is for a size of 1.
-type CodeSeen: written: text, rows: list of Row, widest: number, font: number, step: f32, lines: table of CodeLine, asked: text
+type CodeSeen: written: text, rows: list of Row, widest: number, font: number, step: f32, lines: table of CodeLine, asked: table of number, control: truth = false, pull: CodePull = no_pull, offer: number = 0, offer_for: text = "", unwanted: number = -1, wants: text = "", also: list of CodeCaret = [], also_for: text = ""
 
-no_code_seen = CodeSeen{written: "", rows: [], widest: 0, font: 0, step: 0.6, lines: {}, asked: ""}
+# One more place to write in, beside the one that every field has, and from where it is marked.
+type CodeCaret: caret: number, mark: number
+
+# A number that is pulled with the mouse: where it begins, what it was, and what it is now. Nothing is pulled when `was` is "".
+type CodePull: from: number, was: text, now: text
+no_pull = CodePull{from: 0, was: "", now: ""}
+
+no_code_seen = CodeSeen{written: "", rows: [], widest: 0, font: 0, step: 0.6, lines: {}, asked: {}}
 
 # Many lines of code to write in, `rows` of them seen at once. Enter goes on as far in as the line before, tab and shift tab move lines in and out,
 # and control and / makes remarks of them. Each time `asked` is another number the field is at `line`, and with `enters` one writes there.
-public define code_field given wish (written: text, does: wish, rows: number = 20, faults: list of CodeFault = [], line: number = 0, asked: number = 0, enters = true) -> Part<wish>:
+# `offers` are names that may be meant by `begun`, the letters before the caret: they are shown under it while one writes.
+# The lines that are `marked` have a stroke beside them, as those that are other than they were.
+public define code_field given wish (written: text, does: wish, rows: number = 20, faults: list of CodeFault = [], line: number = 0, asked: number = 0, enters = true, offers: list of CodeOffer = [], begun: text = "", marked: list of number = []) -> Part<wish>:
     # no example: needs a type for its words - proven by test_code_is_written
     require rows > 0
-    Part{..plain(a_field, "", []), hint: written, pick: most_code, does: [does], more: [Extra{..no_extra, rows: rows, code: [CodeLook{faults: faults, line: line, asked: asked, enters: enters}]}]}
+    Part{..plain(a_field, "", []), hint: written, pick: most_code, does: [does], more: [Extra{..no_extra, rows: rows, code: [CodeLook{faults: faults, line: line, asked: asked, enters: enters, offers: offers, begun: begun, marked: marked}]}]}
 
 most_code = 4000000
 
@@ -89,12 +101,12 @@ define line_begins(rows: list of Row, line: number) -> number: rows[max(0, min(l
 define code_goes given wish (edit ui: Ui, laid: Laid<wish>):
     loop i in laid.items where is_code(i.p):
         look = extra(i.p).code[0]
-        said = "{i.name} {look.asked}"
-        if look.asked is 0 or ui.code.asked is said: continue
-        ui.code.asked = said
+        if look.asked is 0 or get_or(ui.code.asked, i.name, 0) is look.asked: continue
+        ui.code.asked[i.name] = look.asked
         rows = field_run(edit ui, i.p, i.p.hint).rows
         from = line_begins(rows, look.line)
-        if look.enters:
+        # One who stands in it already goes along, or the field comes back to where that one was.
+        if look.enters or ui.focus is i.name:
             ui.focus = i.name
             ui.caret = from + code_inset(part(i.p.hint, from, rows[row_with(rows, from)].to))
             ui.mark = ui.caret
@@ -127,10 +139,10 @@ define code_next_line(line: text) -> text:
 # A line one step in or out, or as a remark or not.
 define code_moved(line: text, how: text, all_are: truth) -> text:
     example code_moved("a", "in", false) is "    a" and code_moved("", "in", false) is ""
-    example code_moved("      a", "out", false) is "    a" and code_moved("a", "out", false) is "a"
+    example code_moved("      a", "out", false) is "    a" and code_moved("a", "out", false) is "a" and code_moved("    ", "out", false) is ""
     example code_moved("    a", "remark", false) is "    # a" and code_moved("    # a", "remark", true) is "    a"
     inset = code_inset(line)
-    if trim(line) is "": return line
+    if trim(line) is "" and how is not "out": return line
     choose how:
         "in" then "{repeat(" ", 4 - inset % 4)}{line}"
         "out" then part(line, if inset is 0 then 0 else (inset - 1) % 4 + 1, length(line))
@@ -168,6 +180,13 @@ define key_in_code given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Pla
     row = rows[row_with(rows, at)]
     before = part(written, row.from, at)
     if control:
+        wants = get_or({"g": "goes", "u": "uses", "r": "renames", "minus": "back", "period": "mends"}, key, "")
+        if wants is not "":
+            ui.code.wants = wants
+            return true
+        if key is "d":
+            adds_caret(edit ui, i, written, shift)
+            return true
         if key is "slash":
             move_code_lines(edit ui, edit dids, i, rows, "remark")
             return true
@@ -196,6 +215,262 @@ define key_in_code given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Pla
         show_caret(edit ui, i, written)
         return true
     false
+
+# --- Several carets ---
+
+# The others hold only as long as nothing else has moved the first one or written.
+define carets_for(ui: Ui, name: text, written: text) -> text: "{name} {ui.caret} {ui.mark} {bytes_count(written)}"
+
+define has_carets given wish (ui: Ui, i: Placed<wish>, written: text) -> truth: is_code(i.p) and length(ui.code.also) > 0 and ui.code.also_for is carets_for(ui, i.name, written)
+
+# Marks the word one stands in, and after that the next place where the same is written, or with `all` every one.
+define adds_caret given wish (edit ui: Ui, i: Placed<wish>, written: text, all: truth):
+    if not has_carets(ui, i, written): ui.code.also = []
+    if ui.caret is ui.mark:
+        mark_code_word(edit ui, written)
+        if not all: return
+    m = marked_of(ui, length(written))
+    wanted = part(written, m.from, m.to)
+    if trim(wanted) is "": return
+    # A whole word is not met as a part of another.
+    is_word = stands_alone(written, m.from, m.to)
+    edit places: list of number = []
+    edit at = 0
+    loop n, piece in split(written, wanted):
+        if n > 0:
+            if not is_word or stands_alone(written, at, at + length(wanted)): places = append(places, at)
+            at += length(wanted)
+        at += length(piece)
+    taken = loop c in ui.code.also: collect min(c.caret, c.mark)
+    # From the last one on, and then from the top.
+    loop place in keep(places, (p: number) -> truth: p > m.from) + keep(places, (p: number) -> truth: p < m.from) where not has(taken, place):
+        ui.code.also = append(ui.code.also, CodeCaret{caret: ui.caret, mark: ui.mark})
+        ui.mark = place
+        ui.caret = place + length(wanted)
+        if not all: break
+    ui.code.also_for = carets_for(ui, i.name, written)
+    show_caret(edit ui, i, written)
+
+define stands_alone(written: text, from: number, to: number) -> truth:
+    example stands_alone("a star", 2, 6) and not stands_alone("stars", 0, 4) and not stands_alone("_a", 1, 2)
+    sides = [if from > 0 then part(written, from - 1, from) else " ", part(written, to, to + 1)]
+    all(sides, (c: text) -> truth: c is "" or not is_name_sign(byte_at(c, 0)))
+
+# Does the same at each caret, from the top, as one step to take back. Answers whether there were several.
+define at_carets given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Placed<wish>, what: text, value: text, shift: truth, control: truth) -> truth:
+    was = written_of(dids, i)
+    if extra(i.p).locked or not has_carets(ui, i, was): return false
+    if what is "key" and not has(["backspace", "delete", "enter", "tab", "left", "right", "up", "down", "home", "end"], value): return false
+    first = CodeCaret{caret: ui.caret, mark: ui.mark}
+    past = ui.past
+    is_new_step = what is "key" or length(value) is not 1 or value is " " or ui.past_age > 0.7
+    edit left = append(ui.code.also, first)
+    edit done: list of CodeCaret = []
+    edit at_first = first
+    edit moved = 0
+    loop while length(left) > 0:
+        edit next = 0
+        loop n, c in left where min(c.caret, c.mark) < min(left[next].caret, left[next].mark): next = n
+        now = left[next]
+        left = part(left, 0, next) + part(left, next + 1, length(left))
+        before = length(written_of(dids, i))
+        ui.caret = now.caret + moved
+        ui.mark = now.mark + moved
+        ui.goal = -1
+        if what is "key": key_in_field(edit ui, edit dids, i, value, shift, control)
+        else: write_in(edit ui, edit dids, i, value)
+        moved += length(written_of(dids, i)) - before
+        stands = CodeCaret{caret: ui.caret, mark: ui.mark}
+        if now is first: at_first = stands
+        else if not has(done, stands): done = append(done, stands)
+    written = written_of(dids, i)
+    if written is not was: ui.past = if is_new_step or length(past) is 0 then append(past, Before{written: was, caret: first.caret}) else past
+    ui.caret = at_first.caret
+    ui.mark = at_first.mark
+    ui.past_at = ui.caret
+    ui.code.also = keep(done, (c: CodeCaret) -> truth: c is not at_first)
+    ui.code.also_for = carets_for(ui, i.name, written)
+    show_caret(edit ui, i, written)
+    true
+
+# --- Names that are offered ---
+
+# What one has asked of the code with a key or a press, once: "goes" to where the name at the caret is made, "uses", "renames" and "back", or "".
+public define code_wants(edit ui: Ui) -> text:
+    # no example: hangs on what was done - proven by test_a_name_is_offered_and_taken
+    wants = ui.code.wants
+    ui.code.wants = ""
+    wants
+
+# Whether names are shown now: only right after a letter was written, and not when one has said no to them for this word.
+define shows_offers given wish (ui: Ui, i: Placed<wish>, written: text) -> truth:
+    if not is_code(i.p) or extra(i.p).locked or ui.focus is not i.name: return false
+    look = extra(i.p).code[0]
+    from = ui.caret - length(look.begun)
+    length(look.offers) > 0 and look.begun is not "" and ui.mark is ui.caret and ui.past_at is ui.caret and from >= 0 and from is not ui.code.unwanted and ui.caret <= length(written) and part(written, from, ui.caret) is look.begun
+
+define offer_now(ui: Ui, look: CodeLook) -> number: if ui.code.offer_for is look.begun then max(0, min(length(look.offers) - 1, ui.code.offer)) else 0
+
+define take_offer given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Placed<wish>, n: number):
+    look = extra(i.p).code[0]
+    from = ui.caret - length(look.begun)
+    ui.mark = from
+    write_in(edit ui, edit dids, i, look.offers[n].says)
+    ui.code.unwanted = from
+
+# The keys that the names take while they are shown. Enter takes one only when it has been chosen with an arrow: else who ends a line with `Id` would get `ids`.
+define key_on_offers given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Placed<wish>, key: text, control: truth) -> truth:
+    if control or not has(["up", "down", "enter", "tab", "escape"], key) or not shows_offers(ui, i, written_of(dids, i)): return false
+    look = extra(i.p).code[0]
+    if key is "enter" and ui.code.offer_for is not look.begun: return false
+    now = offer_now(ui, look)
+    count = length(look.offers)
+    if key is "up" or key is "down":
+        ui.code.offer = if ui.code.offer_for is look.begun then (now + (if key is "up" then count - 1 else 1)) % count else if key is "up" then count - 1 else 0
+        ui.code.offer_for = look.begun
+    else if key is "escape": ui.code.unwanted = ui.caret - length(look.begun)
+    else: take_offer(edit ui, edit dids, i, now)
+    true
+
+# Where they stand: under the line one writes on, or over it when there is more room there.
+define offers_box given wish (edit ui: Ui, i: Placed<wish>, written: text) -> Box:
+    look = extra(i.p).code[0]
+    run = field_run(edit ui, i.p, written)
+    room = field_room(ui, i)
+    high = i.p.size * line_high
+    here = row_with(run.rows, min(ui.caret, length(written)))
+    edit about = 0
+    loop o in look.offers: about = max(about, min(44, length(o.about)))
+    wide = min(room.wide, (widest_offer(look) + about + 3) * ui.code.step * i.p.size + 16)
+    tall = length(look.offers) * high + 8
+    x = room.x - code_aside(ui, i) + caret_in(run, run.rows[here], ui.caret - length(look.begun)) * i.p.size - 8
+    y = room.y + high * here - field_down(ui, i, length(run.rows))
+    under = y + high + 2
+    Box{x: max(room.x, min(x, room.x + room.wide - wide)), y: if under + tall > room.y + room.tall and y - tall - 2 >= room.y - 4 then y - tall - 2 else under, wide: wide, tall: tall}
+
+# A press on one of them takes it.
+define press_on_offers given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Placed<wish>) -> truth:
+    written = written_of(dids, i)
+    if not shows_offers(ui, i, written): return false
+    b = offers_box(edit ui, i, written)
+    if ui.mouse.x < b.x or ui.mouse.x > b.x + b.wide or ui.mouse.y < b.y or ui.mouse.y > b.y + b.tall: return false
+    n = to_whole(floor((ui.mouse.y - b.y - 4) / (i.p.size * line_high)))
+    take_offer(edit ui, edit dids, i, max(0, min(length(extra(i.p).code[0].offers) - 1, n)))
+    true
+
+define widest_offer(look: CodeLook) -> number:
+    edit widest = 0
+    loop o in look.offers: widest = max(widest, length(o.says))
+    widest
+
+define paint_offers given wish (edit ui: Ui, k: Brush, i: Placed<wish>):
+    look = extra(i.p).code[0]
+    t = ui.theme
+    size = i.p.size
+    high = size * line_high
+    b = offers_box(edit ui, i, i.p.hint)
+    now = offer_now(ui, look)
+    names = widest_offer(look) + 3
+    left = to_whole(floor((b.wide - 16) / (ui.code.step * size))) - names
+    fill(edit ui, k, b, Vec4{..t.panel, w: 1}, Vec4{..t.panel, w: 1}, 0, t.edge, 1)
+    loop n, o in look.offers:
+        y = b.y + 4 + n * high
+        if n is now and ui.code.offer_for is look.begun: fill(edit ui, k, Box{x: b.x + 1, y: y, wide: b.wide - 2, tall: high}, faded(t.accent, 0.16), faded(t.accent, 0.16), 0)
+        foot = y + foot_of(ui.body, size, high)
+        set_code(edit ui, k, code_line(edit ui, o.says), b.x + 8, foot, size, [t.ink])
+        if left > 3 and o.about is not "": set_code(edit ui, k, code_line(edit ui, if length(o.about) > left then "{part(o.about, 0, left - 1)}…" else o.about), b.x + 8 + names * ui.code.step * size, foot, size, [t.faint])
+
+# --- Numbers that are pulled ---
+
+# Whether a number in code is being pulled just now: what is written changes many times a second then.
+public define pulls_in_code(ui: Ui) -> truth:
+    # no example: hangs on the mouse - proven by test_a_number_is_pulled
+    ui.code.pull.was is not ""
+
+# Whether a number stands at this letter, that can be pulled.
+public define code_number_at(written: text, at: number) -> truth:
+    example code_number_at("a = 12", 5) and not code_number_at("a = 12", 1)
+    (from, to) = number_around(written, at)
+    to > from
+
+# The number that a letter stands in or beside, with a minus that is its own: from where and up to where. The same twice when there is none.
+define number_around(written: text, at: number) -> (number, number):
+    example number_around("a = -0.25, 3", 7) is (4, 9) and number_around("x2 + 1", 1) is (1, 1) and number_around("a-12", 3) is (2, 4)
+    example number_around("(1, -2)", 5) is (4, 6) and number_around("12", 0) is (0, 2) and number_around("ab", 1) is (1, 1) and number_around("2..5", 0) is (0, 1)
+    example number_around("#ff8800", 4) is (4, 4)
+    sign = (n: number) -> text: if n >= 0 and n < length(written) then part(written, n, n + 1) else ""
+    is_figure = (n: number) -> truth: sign(n) >= "0" and sign(n) <= "9" and sign(n) is not ""
+    is_in = (n: number) -> truth: is_figure(n) or sign(n) is "." and is_figure(n - 1) and is_figure(n + 1)
+    edit from = at
+    edit to = at
+    loop while is_in(from - 1): from -= 1
+    loop while is_in(to): to += 1
+    if from is to: return (at, at)
+    is_name = (n: number) -> truth: sign(n) is not "" and is_name_sign(byte_at(sign(n), 0))
+    if is_name(from - 1) or is_name(to) or sign(from - 1) is "#": return (at, at)
+    # A minus after a name, a number or a bracket takes away, and is no part of the number.
+    if sign(from - 1) is "-":
+        edit before = from - 2
+        loop while sign(before) is " ": before -= 1
+        takes_away = is_name(before) or sign(before) is ")" or sign(before) is "]"
+        if not takes_away: from -= 1
+    (from, to)
+
+# What a number becomes when it is pulled so far to the side: whole numbers by ones, and those with a point as finely as they are written, and no more coarsely than hundredths.
+define number_pulled(was: text, aside: f32) -> text:
+    example number_pulled("5", 20) is "10" and number_pulled("5", -40) is "-5" and number_pulled("0.6", 40) is "0.7" and number_pulled("1.7", 4) is "1.71"
+    example number_pulled("0.005", 8) is "0.007" and number_pulled("-0.02", 8) is "0.0" and number_pulled("1.5", -200) is "1.0"
+    steps = to_whole(round(aside / 4))
+    if not contains(was, "."): return "{to_whole(was as number) + steps}"
+    written_as = split(was, ".")[1]
+    places = max(2, min(6, length(written_as)))
+    edit ones = 1
+    loop _i in 0 until places: ones *= 10
+    all_of = to_whole(round((was as number) * ones)) + steps
+    size = if all_of < 0 then 0 - all_of else all_of
+    edit after = "{size % ones}"
+    loop while length(after) < places: after = "0{after}"
+    # No longer than it has to be, but with a point.
+    loop while length(after) > 1 and ends_with(after, "0"): after = part(after, 0, length(after) - 1)
+    "{if all_of < 0 then "-" else ""}{size // ones}.{after}"
+
+# Control and a press on a number take hold of it.
+define code_pull_begins given wish (edit ui: Ui, i: Placed<wish>, written: text) -> truth:
+    ui.code.pull = no_pull
+    if not ui.code.control or not is_code(i.p) or extra(i.p).locked: return false
+    (from, to) = number_around(written, ui.caret)
+    if from is to:
+        # A name is gone to instead.
+        ui.mark = ui.caret
+        ui.code.wants = "goes"
+        return true
+    was = part(written, from, to)
+    ui.code.pull = CodePull{from: from, was: was, now: was}
+    ui.mark = from
+    ui.caret = to
+    true
+
+define code_pulled given wish (edit ui: Ui, edit dids: list of Did<wish>, i: Placed<wish>) -> truth:
+    pull = ui.code.pull
+    if pull.was is "": return false
+    now = number_pulled(pull.was, ui.mouse.x - ui.held_from.x)
+    if now is pull.now: return true
+    written = written_of(dids, i)
+    to = pull.from + length(pull.now)
+    if part(written, pull.from, to) is not pull.now:
+        # Somebody else has written there meanwhile.
+        ui.code.pull = no_pull
+        return true
+    # One step back takes back the whole pull.
+    if pull.now is pull.was:
+        keep_before(edit ui, i, written, pull.was)
+        if length(ui.past) is 0 or ui.past[length(ui.past) - 1].written is not written: ui.past = append(ui.past, Before{written: written, caret: ui.caret})
+    ui.code.pull.now = now
+    said(edit dids, Did{..state_of(dids, i), written: "{part(written, 0, pull.from)}{now}{part(written, to, length(written))}"})
+    ui.mark = pull.from
+    ui.caret = pull.from + length(now)
+    ui.past_at = -1
+    true
 
 # The name around a letter, for who presses twice.
 define mark_code_word(edit ui: Ui, written: text):
@@ -308,6 +583,7 @@ define paint_code given wish (edit ui: Ui, k: Brush, i: Placed<wish>, focused: t
     first = max(0, to_whole(floor(down / high)))
     here = row_with(rows, min(ui.caret, length(p.hint)))
     look = extra(p).code[0]
+    others: list of CodeCaret = if focused and has_carets(ui, i, p.hint) then ui.code.also else []
     loop n in first until min(length(rows), first + rows_in(p) + 2):
         r = rows[n]
         y = room.y + high * n - down
@@ -319,6 +595,12 @@ define paint_code given wish (edit ui: Ui, k: Brush, i: Placed<wish>, focused: t
             a = caret_in(run, r, max(m.from, r.from)) * p.size
             b = caret_in(run, r, min(m.to, r.to)) * p.size + (if m.to > r.to then 5 else 0)
             fill(edit ui, inner, Box{x: room.x + a - aside, y: y, wide: b - a, tall: high}, see, see, 0)
+        if has(look.marked, n + 1): fill(edit ui, all_of, Box{x: room.x - 7, y: y, wide: 2, tall: high}, faded(t.accent, 0.7), faded(t.accent, 0.7), 0)
+        loop c in others where min(c.caret, c.mark) <= r.to and max(c.caret, c.mark) >= r.from:
+            a = caret_in(run, r, max(min(c.caret, c.mark), r.from)) * p.size
+            b = caret_in(run, r, min(max(c.caret, c.mark), r.to)) * p.size
+            if b > a: fill(edit ui, inner, Box{x: room.x + a - aside, y: y, wide: b - a, tall: high}, see, see, 0)
+            if c.caret >= r.from and c.caret <= r.to and time % 1 < 0.6: fill(edit ui, inner, Box{x: room.x - aside + caret_in(run, r, c.caret) * p.size, y: y + 1, wide: 1.5, tall: high - 2}, t.accent, t.accent, 0)
         number_of_it = "{n + 1}"
         small_one = p.size * 0.86
         set_code(edit ui, all_of, code_line(edit ui, number_of_it), room.x - 12 - length(number_of_it) * ui.code.step * small_one, foot, small_one, [if length(wrong) > 0 then t.bad else if focused and n is here then t.ink else faded(t.faint, 0.6)])
@@ -328,6 +610,7 @@ define paint_code given wish (edit ui: Ui, k: Brush, i: Placed<wish>, focused: t
     if focused and not extra(p).locked:
         ui.lives = true
         if time % 1 < 0.6: fill(edit ui, inner, Box{x: room.x - aside + caret_in(run, rows[here], ui.caret) * p.size, y: room.y + high * here - down + 1, wide: 1.5, tall: high - 2}, t.accent, t.accent, 0)
+    if shows_offers(ui, i, p.hint): paint_offers(edit ui, all_of, i)
 
 # --- Tests ---
 
@@ -361,6 +644,34 @@ define test_code_is_written():
     ui = code_test_ui()
     require code_test_does(edit ui, "ab", 1, [code_test_key("right"), code_test_key("tab")]) is "a   b"
 
+define test_one_writes_in_several_places_at_once():
+    edit ui = code_test_ui()
+    _ = code_test_does(edit ui, "star = star\nstars(star)", 1, [])
+    # The word, the next one that is the same, and then all of them.
+    edit now = code_test_does(edit ui, "star = star\nstars(star)", 1, [code_test_key("d"), code_test_key("d")], ["control"])
+    require now is "star = star\nstars(star)" and ui.caret is 11 and ui.code.also is [CodeCaret{caret: 4, mark: 0}]
+    now = code_test_on(edit ui, now, [Event{what: "text", key: "g", x: 0, y: 0}, Event{what: "text", key: "o", x: 0, y: 0}])
+    require now is "go = go\nstars(star)"
+    now = code_test_on(edit ui, now, [code_test_key("backspace"), code_test_key("home"), Event{what: "text", key: "_", x: 0, y: 0}])
+    require now is "_g = g\nstars(star)"
+    # Esc leaves the others, and one goes on writing in one place.
+    ui = code_test_ui()
+    _ = code_test_does(edit ui, "a b a", 1, [])
+    _ = code_test_does(edit ui, "a b a", 1, [code_test_key("d"), code_test_key("d")], ["control"])
+    require code_test_on(edit ui, "a b a", [code_test_key("escape"), Event{what: "text", key: "x", x: 0, y: 0}]) is "a b x"
+    # One step back takes what was done at all of them.
+    ui = code_test_ui()
+    _ = code_test_does(edit ui, "a b a", 1, [])
+    _ = code_test_does(edit ui, "a b a", 1, [code_test_key("d"), code_test_key("d")], ["control"])
+    now = code_test_on(edit ui, "a b a", [Event{what: "text", key: "c", x: 0, y: 0}])
+    require now is "c b c" and code_test_on(edit ui, now, [code_test_key("z")], ["control"]) is "a b a"
+
+# Goes on where one is in the code.
+define code_test_on(edit ui: Ui, source: text, events: list of Event, down: list of text = []) -> text:
+    edit now = source
+    loop e in events: loop d in ask(edit ui, code_test_screen([e], down), screen([column([code_field(now, CodeTest.writes("a.or"), rows: 5, line: 1, asked: 1)], wide: 400)])): now = d.written
+    now
+
 define test_lines_of_code_go_in_and_out():
     edit ui = code_test_ui()
     require code_test_does(edit ui, "a\n\nb\nc", 1, [code_test_key("down"), code_test_key("down"), code_test_key("tab")], ["shift"]) is "a\n\nb\nc"
@@ -372,6 +683,11 @@ define test_lines_of_code_go_in_and_out():
     require ui.mark is 0
     ui = code_test_ui()
     require code_test_does(edit ui, "    a = 1", 1, [code_test_key("slash")], ["control"]) is "    # a = 1"
+    # The letters that those keys have are not written too.
+    ui = code_test_ui()
+    _ = code_test_does(edit ui, "ab", 1, [])
+    _ = ask(edit ui, code_test_screen([code_test_key("minus"), Event{what: "text", key: "-", x: 0, y: 0}], ["control"]), screen([column([code_field("ab", CodeTest.writes("a.or"), rows: 5, line: 1, asked: 1)], wide: 400)]))
+    require code_wants(edit ui) is "back" and ui.caret is 0
 
 define test_code_is_taken_back():
     edit ui = code_test_ui()
@@ -407,3 +723,66 @@ define test_a_long_file_is_written_in():
     now = code_test_does(edit ui, source, 2990, [Event{what: "text", key: "x", x: 0, y: 0}])
     require length(now) is length(source) + 1 and length(ui.code.rows) is 3000
     require length(ui.code.lines) < 40
+
+define test_a_number_is_pulled():
+    edit ui = code_test_ui()
+    view = (now: text) -> Part<CodeTest>: screen([column([code_field(now, writes("a.or"), rows: 5)], wide: 400)])
+    source = "at = (1.5, 2)\n"
+    edit now = source
+    _ = ask(edit ui, code_test_screen([]), view(now))
+    i = laid_out(edit ui, view(now), 600, 400, 1).items[0]
+    room = field_room(ui, i)
+    x = room.x + 7 * ui.code.step * i.p.size
+    y = room.y + 6
+    hands = [Event{what: "mouse_down", key: "mouse_left", x: x, y: y}, Event{what: "mouse_move", key: "", x: x + 20, y: y}, Event{what: "mouse_move", key: "", x: x + 40, y: y}]
+    loop e in hands:
+        loop d in ask(edit ui, code_test_screen([e], ["control"]), view(now)): now = d.written
+    require now is "at = (1.6, 2)\n" and pulls_in_code(ui)
+    _ = ask(edit ui, code_test_screen([Event{what: "mouse_up", key: "mouse_left", x: x + 40, y: y}], []), view(now))
+    require not pulls_in_code(ui)
+    loop d in ask(edit ui, code_test_screen([code_test_key("z")], ["control"]), view(now)): now = d.written
+    require now is source
+
+define test_a_key_opens_a_field_that_is_written_in_at_once():
+    edit ui = code_test_ui()
+    edit finds = false
+    edit said = ""
+    turn = (finds: truth, said: text) -> Part<text>: screen([column(if finds then [ready_to_write(field("Find", said, "find", most: 80))] else [code_field("a\n", "code", rows: 5, line: 1, asked: 1), keyed_unseen(button("Find", "opens"), "ctrl f")], wide: 400)])
+    steps: list of (list of Event, list of text) = [([], []), ([code_test_key("control")], ["control"]), ([code_test_key("f")], ["control", "f"]), ([Event{..code_test_key("f"), what: "key_up"}], ["control"]), ([Event{..code_test_key("control"), what: "key_up"}], []), ([], []), ([code_test_key("s"), Event{..code_test_key("s"), what: "text"}], ["s"])]
+    loop (events, down) in steps:
+        loop d in ask(edit ui, code_test_screen(events, down), turn(finds, said)):
+            if d.what is "opens": finds = true
+            if d.what is "find": said = d.written
+    require finds and said is "s"
+
+define test_a_name_is_offered_and_taken():
+    edit ui = code_test_ui()
+    view = (now: text, offers: list of CodeOffer) -> Part<CodeTest>: screen([column([code_field(now, writes("a.or"), rows: 9, line: 1, asked: 1, offers: offers, begun: if length(offers) > 0 then now else "")], wide: 400)])
+    offers = [CodeOffer{says: "stars", about: "component"}, CodeOffer{says: "stands", about: "x and y"}]
+    edit now = ""
+    _ = ask(edit ui, code_test_screen([]), view(now, []))
+    loop c in ["s", "t"]: loop d in ask(edit ui, code_test_screen([Event{what: "text", key: c, x: 0, y: 0}]), view(now, [])): now = d.written
+    require now is "st"
+    _ = ask(edit ui, code_test_screen([code_test_key("down")]), view(now, offers))
+    _ = ask(edit ui, code_test_screen([code_test_key("down")]), view(now, offers))
+    loop d in ask(edit ui, code_test_screen([code_test_key("enter")]), view(now, offers)): now = d.written
+    require now is "stands" and ui.caret is 6
+    _ = ask(edit ui, code_test_screen([code_test_key("g")], ["control"]), view(now, []))
+    require code_wants(edit ui) is "goes" and code_wants(edit ui) is ""
+    # Enter is a new line when none is chosen, and when one has said no.
+    now = "st"
+    ui.caret = 2
+    ui.mark = 2
+    ui.past_at = 2
+    ui.code.unwanted = -1
+    ui.code.offer_for = ""
+    loop d in ask(edit ui, code_test_screen([code_test_key("enter")]), view(now, offers)): now = d.written
+    require now is "st\n"
+    now = "st"
+    ui.caret = 2
+    ui.mark = 2
+    ui.past_at = 2
+    ui.code.unwanted = -1
+    _ = ask(edit ui, code_test_screen([code_test_key("escape")]), view(now, offers))
+    loop d in ask(edit ui, code_test_screen([code_test_key("enter")]), view(now, offers)): now = d.written
+    require now is "st\n"
