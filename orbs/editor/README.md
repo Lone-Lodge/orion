@@ -19,4 +19,5 @@ The tools to build a game in while it runs. A game on [`engine`](../engine/docs/
 | [`mixer`](docs/mixer.md) [`ambience`](docs/ambience.md) | how loud things are, and places that sound |
 | [`tabs`](docs/tabs.md) | several scenes open at once |
 | [`helper`](docs/helper.md) | an AI that changes the scene |
+| [`code_tool`](docs/code_tool.md) | the game's code, beside the game |
 | [`palette`](docs/palette.md) [`toolbelt`](docs/toolbelt.md) [`signs`](docs/signs.md) | one key to find all, tools at the mouse, arrows to pull |

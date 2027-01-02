@@ -3340,9 +3340,11 @@ define press(edit paces: list of Pace, edit grips: list of Grips, edit pushes: l
         loop k in first + 1 until upto: pushed_by = plus4(pushed_by, pushes[k])
         presses = times4(h.grip, pushed_by)
         # The last look comes when what rests has been let in a little and weighs too little for it: the grip that
-        # was found to hold before that still does. What slides would else go too far.
+        # was found to hold before that still does. What slides would else go too far. But it is only a little that is
+        # missing: what has come up on an edge weighs truly less there, and the old grip would pull its foot away.
         held = sqrt4(plus4(times4(g.su, g.su), times4(g.st, g.st)))
-        limit = if last then above4(pushed_by, no_four, above4(held, presses, held, presses), no_four) else presses
+        at_most = times4(presses, same4(1.25))
+        limit = if last then above4(held, presses, above4(held, at_most, at_most, held), presses) else presses
         u = leans[f * 2]
         t = leans[f * 2 + 1]
         su = minus4(g.su, times4(u.mass, parting(u, va, wa, vb, wb)))
@@ -3842,15 +3844,23 @@ define first_that_way(bodies: list of Body, space: Space, turns: list of u32, th
                     of_pieces = stands(bodies[slot].shape.parts, space.forms)
                     loop t in threes:
                         target = if of_pieces then stone_of(bodies, slot, to_whole(t), space.forms) else Solid{..solid, three: space.forms.groups[bodies[slot].shape.parts - 1].first + t + 1}
-                        one = if of_pieces and length(goers) > 0 then goers_into(goers, target, space.forms, way, best.far) else way_into([target], space.forms, from, way, best.far, wide)
+                        one = met_on_way(if of_pieces then goers else [], target, space.forms, from, way, best.far, wide)
                         if one.far >= 0 and (hit.far < 0 or one.far < hit.far):
                             hit = one
                             if of_pieces: part_hit = to_whole(t)
                 else:
-                    hit = if length(goers) > 0 then goers_into(goers, solid, space.forms, way, best.far) else way_into([solid], space.forms, from, way, best.far, wide)
+                    hit = met_on_way(goers, solid, space.forms, from, way, best.far, wide)
                 if hit.far >= 0 and (hit.far < best.far or (hit.far is best.far and (best.slot < 0 or slot < best.slot))): best = Hit{slot: slot, far: hit.far, normal: out(hit), part: part_hit}
         if best.slot >= 0 and best.far <= far * (piece + 1) / pieces: break
     best
+
+# The first of the parts or the ball in the middle that meets it. A part that is in it already is not stopped by it, so
+# the middle is asked about too: else one whose tip is in a wall goes on through it.
+define met_on_way(goers: list of Solid, solid: Solid, forms: Forms, from: Vec3, way: Vec3, far: f32, wide: f32) -> Way:
+    middle = way_into([solid], forms, from, way, far, wide)
+    if length(goers) is 0: return middle
+    part = goers_into(goers, solid, forms, way, if middle.far >= 0 then middle.far else far)
+    if part.far >= 0 then part else middle
 
 # How far a ball of `wide` goes before it meets a body, or -1 if it does not or started
 # in it. From each place the shape is behind the plane across the way to it, so it is
@@ -4089,6 +4099,19 @@ define test_who_slides_goes_as_far_as_its_grip_lets_it():
     run_for(edit s, 60)
     require close_to(now_is(s, id).speed.x, 8 - 9.8 * sqrt(0.6 * ground_grip), 0.05)
 
+# One that is shoved before somebody and comes up on its edge is not held harder than its grip allows.
+define test_what_is_shoved_is_held_no_harder_than_its_grip():
+    edit s = bare(vec3(0, -9.81, 0))
+    _ = added(edit s, Body{..fixed(box(vec3(100, 2, 100)), vec3(0, -1, 0)), grip: 0.7})
+    id = added(edit s, Body{..body(box(vec3(0.5, 1.1, 0.5)), vec3(0, 0.55, 0)), grip: 0.7, drag: 0, speed: vec3(0, 0, 1.7)})
+    edit lost: f32 = 0
+    loop _i in 0 until 60:
+        run_for(edit s, 1)
+        b = now_is(s, id)
+        lost = lost + 1.7 - b.speed.z
+        s.bodies.items[id.slot] = Body{..b, speed: Vec3{x: b.speed.x, y: b.speed.y, z: 1.7}, spin: zero, still: 0}
+    require close_to(lost, 0.7 * 9.81, 0.25) and turn(now_is(s, id).turned, vec3(0, 1, 0)).y > 0.985
+
 define test_grip_holds_on_a_slope_and_ice_does_not():
     edit s = PhysicsTestScene{..scene(), who: new_world(), bodies: new_column()}
     leans = quat_about(vec3(0, 0, 1), 0.4)
@@ -4121,6 +4144,18 @@ define test_a_long_one_does_not_pass_a_post():
             turns = magnitude(b.spin)
             require b.speed.x < speed * 0.9 and turns > 0.1 * speed
             require 0.5 * dot(b.speed, b.speed) + 0.5 * b.shape.spread.zz * turns * turns < had
+
+# A sword whose tip is in the wall already is still stopped by it, however it was thrown.
+define test_what_has_its_tip_in_a_wall_does_not_go_through():
+    edit s = bare(zero)
+    _ = added(edit s, fixed(box(vec3(0.2, 100, 100)), vec3(0, 0, 0)))
+    edit ids: list of Id = []
+    loop i in 0 until 40:
+        about = norm(vec3(sin(i * 1.7), cos(i * 2.3), sin(i * 3.1)))
+        spin = scale(norm(vec3(cos(i * 1.1), sin(i * 2.9), cos(i * 0.7))), 30)
+        ids = append(ids, added(edit s, Body{..body(box(vec3(0.04, 0.1, 1)), vec3(-3, i % 8 * 4 - 16, i // 8 * 4 - 8)), turned: quat_about(about, i * 0.37), speed: vec3(30, 0, 0), spin: spin, drag: 0}))
+    run_for(edit s, 60)
+    loop id in ids: require now_is(s, id).at.x < 0
 
 define test_nobody_trips_between_level_stones():
     loop speed in [1, 4, 15]:
