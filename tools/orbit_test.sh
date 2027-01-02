@@ -15,13 +15,14 @@ unset ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK CI
 
 # refused folder "what it says" command... : a wrong ask
 refused() {
-    local folder="$1" says="$2" before said code
+    local folder="$1" says="$2" before after said code
     shift 2; tried=$((tried + 1))
     before="$(find "$work/$folder" -type f | sort)"
     said="$(cd "$work/$folder" && "$ORBIT" "$@" 2>&1 < /dev/null)"; code=$?
     [ "$code" -ne 0 ] || { echo "  FAIL orbit $*: ended well"; bad=1; }
     case "$said" in *"$says"*) ;; *) echo "  FAIL orbit $*: wanted \`$says\`, got: $said"; bad=1 ;; esac
-    [ "$before" = "$(find "$work/$folder" -type f | sort)" ] || { echo "  FAIL orbit $*: left files behind"; bad=1; }
+    after="$(find "$work/$folder" -type f | sort)"
+    [ "$before" = "$after" ] || { echo "  FAIL orbit $*: left files behind"; diff <(echo "$before") <(echo "$after") | grep "^[<>]"; bad=1; }
 }
 # does folder "what it says" command...
 does() {
@@ -84,21 +85,24 @@ does bare/open "nothing wrong" check a.or --open=at
 rm -rf "$work/bare/open"
 
 # ----- A compiler that was stopped while it began is not waited for -----
-mkdir -p "$work/bare/gone/build/gone_cli_check/1"
-printf 'name = "gone"\n' > "$work/bare/gone/Orbit.toml"
-printf 'define main() -> number: 0\n' > "$work/bare/gone/gone.or"
-does bare/gone "nothing wrong" check gone.or
-made_by="$(tail -n 1 "$work/bare/gone/build/gone_cli_check/now" 2>/dev/null)"
-stays="$(head -n 1 "$work/bare/gone/build/gone_cli_check/now" 2>/dev/null)"
+mkdir -p "$work/bare/stopped/build/stopped_cli_check/1"
+printf 'name = "stopped"\n' > "$work/bare/stopped/Orbit.toml"
+printf 'define main() -> number: 0\n' > "$work/bare/stopped/stopped.or"
+does bare/stopped "nothing wrong" check stopped.or
+made_by="$(tail -n 1 "$work/bare/stopped/build/stopped_cli_check/now" 2>/dev/null)"
+stays="$(head -n 1 "$work/bare/stopped/build/stopped_cli_check/now" 2>/dev/null)"
 if [ -n "$stays" ]; then
-    echo over > "$work/bare/gone/$stays/alive"
-    mkdir -p "$work/bare/gone/build/gone_cli_check/99"
-    printf 'build/gone_cli_check/99\n%s' "$made_by" > "$work/bare/gone/build/gone_cli_check/now"
+    printf over > "$work/bare/stopped/$stays/alive"
+    mkdir -p "$work/bare/stopped/build/stopped_cli_check/99"
+    printf 'build/stopped_cli_check/99\n%s' "$made_by" > "$work/bare/stopped/build/stopped_cli_check/now"
     began=$(date +%s)
-    does bare/gone "nothing wrong" check gone.or
+    does bare/stopped "nothing wrong" check stopped.or
     [ $(($(date +%s) - began)) -lt 60 ] || { echo "  FAIL check: waits for a compiler that is gone"; bad=1; }
 fi
-rm -rf "$work/bare/gone"
+# Windows does not take away what a compiler that still runs holds open, so they are told to end, and it is asked again.
+for room in "$work"/bare/stopped/build/stopped_cli_check/*/; do printf over > "$room/alive"; done
+for _ in $(seq 40); do rm -rf "$work/bare/stopped" 2> /dev/null && break; sleep 0.25; done
+[ ! -e "$work/bare/stopped" ] || { echo "  FAIL check: a compiler told to end still holds its files"; bad=1; }
 
 # ----- Two who changed the same scene -----
 if command -v git > /dev/null; then
@@ -167,8 +171,6 @@ packs "no such asset \`gone\`" 'assets = ["gone"]'
 printf 'use gpu\n\ndefine main() -> number:\n    print_line("{keep_data([1, 2]).count}")\n    0\n' > "$work/game/src/early.or"
 # Twice before: what is built is left there, and the second time it is not built.
 (cd "$work/game" && "$ORBIT" run src/early.or; "$ORBIT" run src/early.or) > /dev/null 2>&1
-# The compiler that stayed says that it is over a moment after the program, and its file would be counted as left behind.
-for _ in 1 2 3 4 5 6 7 8 9 10; do ls "$work"/game/build/live/early_stay/*/over > /dev/null 2>&1 && break; sleep 0.5; done
 refused game "no graphics card to put this on yet" run src/early.or
 
 # ----- The tests of a game that has no `main`, and those in a file beside it -----
