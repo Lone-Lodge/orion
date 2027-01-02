@@ -76,10 +76,9 @@ static void keep_text(int i, const char *bytes) {
     past[i].state = bytes;
 }
 
-static void write_down(const char *why) {
+/* All of it up to now, as it lies in the file. `way` is whether the program stopped, and where is known. */
+static char *all_of_it(const char *why, int way) {
     static heap all;
-    if (!is_on) return;
-    is_on = 0;
     all.n = 0;
     say(&all, "orion fault 1\nwhen: ");
     say_number(&all, __orion_time_now_ms() / 1000);
@@ -90,9 +89,13 @@ static void write_down(const char *why) {
     if (add(&all, why, n)) for (size_t i = from; i < all.n; i++) if (all.bytes[i] == '\n') all.bytes[i] = ' ';
     say(&all, "\n");
 #if !defined(__wasm__)
-    say(&all, "way: ");
-    say(&all, orion_way);
-    say(&all, "\n");
+    if (way) {
+        say(&all, "way: ");
+        say(&all, orion_way);
+        say(&all, "\n");
+    }
+#else
+    (void)way;
 #endif
     say(&all, head);
     for (int k = noted > NOTES ? noted - NOTES : 0; k < noted; k++) {
@@ -115,19 +118,37 @@ static void write_down(const char *why) {
     if (first != now && past[now].steps.n) add(&all, past[now].steps.bytes, past[now].steps.n);
     char *text = orion_text_alloc((i64)all.n);
     memcpy(text, all.bytes, all.n);
-    save_put(name, text);
+    return text;
+}
+
+static void write_down(const char *why) {
+    if (!is_on) return;
+    is_on = 0;
+    save_put(name, all_of_it(why, 1));
+}
+
+/* The same while it goes on. */
+const char *flt_so_far(const char *why) {
+    if (!is_on || !past[now].state) return orion_text_alloc(0);
+    return all_of_it(why, 0);
+}
+
+/* The game is another than the one the last step left, so that the steps before do not lead to it. */
+i64 flt_anew(void) {
+    keep_text(0, 0);
+    keep_text(1, 0);
+    past[0].steps.n = past[1].steps.n = 0;
+    past[0].count = past[1].count = 0;
+    next_in = 0;
+    return 0;
 }
 
 /* `about` is lines of `key: value`. */
 i64 flt_watch(const char *file, const char *about) {
     copy(name, file, sizeof name);
     copy(head, about, sizeof head);
-    keep_text(0, 0);
-    keep_text(1, 0);
-    past[0].steps.n = past[1].steps.n = 0;
-    past[0].count = past[1].count = 0;
+    flt_anew();
     noted = now = 0;
-    next_in = 0;
     is_on = 1;
     orion_failing = write_down;
     return 0;
@@ -174,6 +195,21 @@ const char *flt_asked(void) {
     char *out = orion_text_alloc((i64)strlen(said));
     memcpy(out, said, strlen(said));
     return out;
+}
+
+/* Which program this is, as `orbit package` named it, or "". */
+#if !defined(__wasm__)
+const char *orion_build_name(void);
+#endif
+const char *flt_build(void) {
+#if defined(__wasm__)
+    return orion_text_alloc(0);
+#else
+    const char *said = orion_build_name();
+    char *out = orion_text_alloc((i64)strlen(said));
+    memcpy(out, said, strlen(said));
+    return out;
+#endif
 }
 
 const char *flt_system(void) {

@@ -9,7 +9,7 @@ In the editor, press Space or F2 and take *Let players try it*. It works in a ga
 - A ring is round what nobody came to.
 
 Press a star, and the game goes back to four seconds before it happened to the first of them. You see it happen, with that one's hands, and then the
-hands are yours. *Back to my game* is where you were.
+hands are yours. *Back to my game* is where you were, and *Copy this moment* gives it to somebody else: see [`moment`](moment.md).
 
 They play the scene as it is in the editor, and the code as it was when they began. When the scene is another, the button says so.
 

@@ -1,7 +1,8 @@
 # fault - when a game stops by a mistake where somebody plays it, whoever makes it gets to
 # know why, and the last seconds to play again until it stops in the same place.
 #
-#   watch_faults  remember_step  remember
+#   watch_faults  remember_step  remember_turn  remember_anew  remember  without_words
+#   fault_so_far  fault_made  fault_with  fault_past  fault_step  FaultPast
 #   fault_left  fault_untold  fault_place  read_fault  forget_fault  fault_words  send_fault  Fault
 #   play_fault  play_asked_fault
 #
@@ -20,8 +21,11 @@ external define flt_on() -> int
 external define flt_due() -> int
 external define flt_keep(bytes: text) -> int
 external define flt_step(bytes: text) -> int
+external define flt_so_far(why: text) -> text
+external define flt_anew() -> int
 external define flt_note(words: text) -> int
 external define flt_system() -> text
+external define flt_build() -> text
 external define flt_asked() -> text
 external define save_get(name: text) -> text
 external define save_has(name: text) -> int
@@ -39,19 +43,45 @@ public type Fault: game: text, version: text, system: text, at: number, why: tex
 public define watch_faults(game: text, version: text) uses files, clock:
     _ = flt_watch(fault_file(game), "game: {one_row(game)}\nversion: {one_row(version)}\nsystem: {flt_system()}\n")
 
+# Which program this is, told by when it was built and, for what `orbit package` made, by its number. "" in a page.
+# no example: another for each program - proven by tools/fault_test.sh
+public define program_version() -> text uses files:
+    at = if in_page() then 0 else modified_at(program_path())
+    trim("{if at > 0 then local_time(at // 1000, "%Y-%m-%d %H:%M") else ""} {flt_build()}")
+
 # The game as it is before the step, and what the step is given. What somebody writes with
 # the keys is not kept, only how much.
 # no example: remembers - proven by tools/fault_test.sh
-public define remember_step given game (g: game, s: Screen):
+public define remember_step given game (g: game, s: Screen): remember_turn(g, without_words(s))
+
+# The same for a step that is given something else than a screen: whatever it is, `play_fault` gives it back. `lean` takes away what need not be kept of the
+# game, in the steps where all of it is.
+# no example: remembers - proven by tools/fault_test.sh
+public define remember_turn given game, what (g: game, turn: what, lean: maybe function(game) -> game = none):
     if flt_on() is 0: return
-    if flt_due() is 1: _ = flt_keep(saved_bytes(g))
-    _ = flt_step(pack(unread(s)))
+    if flt_due() is 1:
+        choose lean:
+            some(smaller) then:
+                less: function(game) -> game = smaller
+                _ = flt_keep(saved_bytes(less(g)))
+            none then _ = flt_keep(saved_bytes(g))
+    _ = flt_step(pack(turn))
+
+# The game is another than the last step left it, as when somebody went back in time: what was before does not lead to it.
+# no example: forgets - proven by tools/fault_test.sh
+public define remember_anew(): _ = flt_anew()
+
+# What is remembered up to now, as a fault that has not happened: "" when nothing is.
+# no example: reads what is remembered - proven by tools/fault_test.sh
+public define fault_so_far(why: text) -> text: flt_so_far(why)
 
 # What has happened, in a few words: "opened the cellar". The last forty go along.
 # no example: remembers - proven by tools/fault_test.sh
 public define remember(words: text): _ = flt_note(words)
 
-define unread(s: Screen) -> Screen:
+# The screen with an x for each letter that somebody wrote or pasted.
+# no example: many fields to fill in - proven by tools/fault_test.sh
+public define without_words(s: Screen) -> Screen:
     edit writes = false
     loop e in s.events: writes = writes or e.what is "text" or e.what is "paste"
     if not writes: return s
@@ -89,6 +119,8 @@ public define fault_untold(game: text) -> maybe Fault uses files:
 
 type Told: at: number
 
+fault_mark = "orion fault 1\n"
+
 # The file the report is in, for a player to send to whoever made the game. "" in a page, where there is none.
 # no example: where it is, is the computer's own - proven by tools/fault_test.sh
 public define fault_place(game: text) -> text uses files:
@@ -101,7 +133,7 @@ public define forget_fault(game: text) uses files: _ = save_drop(fault_file(game
 
 public define read_fault(bytes: text) -> result Fault:
     example err_msg(read_fault("hello")) is "that is no fault that a game has written down"
-    if not starts_with(bytes, "orion fault 1\n"): return error("that is no fault that a game has written down")
+    if not starts_with(bytes, fault_mark): return error("that is no fault that a game has written down")
     edit it = Fault{game: "", version: "", system: "", at: 0, why: "", notes: [], steps: 0, bytes: bytes}
     loop row in split(fault_head(bytes), "\n"):
         cut = index_of(row, ": ")
@@ -135,12 +167,35 @@ public define fault_words(it: Fault) -> text:
 # no example: reaches out - proven by tools/fault_test.sh
 public define send_fault(it: Fault, to: text) -> Sending uses net, files: send_out(to, it.bytes, "text/plain")
 
+# One that is put together by hand, of the game as it was and what each step after it was given, as `pack` has that. `rows` are as `game: Island`.
+# no example: bytes - proven by test_what_is_made_is_played
+public define fault_made given game (rows: list of text, from: game, turns: list of text) -> text:
+    whole = saved_bytes(from)
+    edit steps = ""
+    loop t in turns:
+        n = bytes_count(t)
+        steps = "{steps}{text_of([n % 256, n // 256 % 256, n // 65536 % 256, n // 16777216])}{t}"
+    "{fault_mark}{join(rows, "\n")}\nsteps: {length(turns)}\n\n{bytes_count(whole)} {bytes_count(steps)}\n{whole}{steps}"
+
+# The same with one more row among its words.
+public define fault_with(bytes: text, row: text) -> text:
+    example fault_with("orion fault 1\nwhen: 1\n\n", "ends: a") is "orion fault 1\nends: a\nwhen: 1\n\n"
+    n = bytes_count(fault_mark)
+    if not starts_with(bytes, fault_mark) then bytes else "{fault_mark}{row}\n{text_of(bytes_part(bytes, n, bytes_count(bytes)))}"
+
+# What one of its rows says, or "".
+public define fault_row(bytes: text, key: text) -> text:
+    example fault_row("orion fault 1\nends: a\n\n", "ends") is "a"
+    loop row in split(fault_head(bytes), "\n") where starts_with(row, "{key}: "): return part(row, length(key) + 2, length(row))
+    ""
+
 # --- To play it again ---
 
-# Plays the last seconds again: the program stops in the same place. If it does not, the
-# answer is the game after them, and the mistake is mended, or was not in the steps.
-public define play_fault given game (bytes: text, fresh: game, step: function(game, Screen) -> game) -> result game uses files:
-    example err_msg(play_fault("", 1, (g: number, _s: Screen) -> number: g)) is "that is no fault that a game has written down"
+# Where in the bytes the game is, and each step after it.
+public type FaultPast: state_at: number, state_size: number, at: list of number, sizes: list of number
+
+public define fault_past(bytes: text) -> result FaultPast:
+    example err_msg(fault_past("")) is "that is no fault that a game has written down"
     it = try read_fault(bytes)
     sizes_from = head_size(bytes) + 2
     edit at = sizes_from
@@ -153,21 +208,39 @@ public define play_fault given game (bytes: text, fresh: game, step: function(ga
     state = to_whole(sizes[0] as number)
     steps = to_whole(sizes[1] as number)
     if state < 1 or steps < 0 or at + 1 + state + steps is not bytes_count(bytes): return error("there are no steps in it")
-    edit g = try from_saved(text_of(bytes_part(bytes, at + 1, at + 1 + state)), fresh, [])
+    edit past = FaultPast{state_at: at + 1, state_size: state, at: [], sizes: []}
     at += 1 + state
     loop _i in 0 until it.steps:
         if at + 4 > bytes_count(bytes): return error("the end of the file is missing")
         size = byte_at(bytes, at) + byte_at(bytes, at + 1) * 256 + byte_at(bytes, at + 2) * 65536 + byte_at(bytes, at + 3) * 16777216
         if at + 4 + size > bytes_count(bytes): return error("the end of the file is missing")
-        s: Screen = try (text_of(bytes_part(bytes, at + 4, at + 4 + size)) as result Screen)
-        g = step(g, s)
+        past.at = append(past.at, at + 4)
+        past.sizes = append(past.sizes, size)
         at += 4 + size
+    ok(past)
+
+# The game in it as `saved_bytes` gave it, and what its step `i` was given, as `pack` gave that.
+# no example: bytes - proven by test_what_is_made_is_played
+public define fault_game(bytes: text, past: FaultPast) -> text: text_of(bytes_part(bytes, past.state_at, past.state_at + past.state_size))
+
+# no example: bytes - proven by test_what_is_made_is_played
+public define fault_step(bytes: text, past: FaultPast, i: number) -> text: text_of(bytes_part(bytes, past.at[i], past.at[i] + past.sizes[i]))
+
+# Plays the last seconds again: the program stops in the same place. If it does not, the
+# answer is the game after them, and the mistake is mended, or was not in the steps.
+public define play_fault given game, what (bytes: text, fresh: game, step: function(game, what) -> game) -> result game uses files:
+    example err_msg(play_fault("", 1, (g: number, _s: Screen) -> number: g)) is "that is no fault that a game has written down"
+    past = try fault_past(bytes)
+    edit g = try from_saved(fault_game(bytes, past), fresh, [])
+    loop i in 0 until length(past.at):
+        given_then: what = try (fault_step(bytes, past, i) as result what)
+        g = step(g, given_then)
     ok(g)
 
 # The same for the file that ORION_FAULT names, first in `main`: `ORION_FAULT=last.save orbit
 # run game.or`. False when nobody asks for it, as in a page.
 # no example: asks the surroundings - proven by tools/fault_test.sh
-public define play_asked_fault given game (fresh: game, step: function(game, Screen) -> game) -> truth uses files, console:
+public define play_asked_fault given game, what (fresh: game, step: function(game, what) -> game) -> truth uses files, console:
     path = flt_asked()
     if path is "": return false
     bytes = read_file(path) or ""
@@ -183,3 +256,10 @@ public define play_asked_fault given game (fresh: game, step: function(game, Scr
         error(why) then
             log_answer("It cannot be played again: {why}")
     true
+
+define test_what_is_made_is_played():
+    bytes = fault_made(["game: Isle", "when: 9", "why: it looked odd"], 5, [pack(1), pack(300), pack(7)])
+    require (play_fault(bytes, 0, (g: number, n: number) -> number: g * 2 + n) or 0) is 5 * 8 + 4 + 600 + 7
+    require fault_row(bytes, "why") is "it looked odd" and fault_row(bytes, "ends") is ""
+    told = fault_with(bytes, "ends: 651")
+    require fault_row(told, "ends") is "651" and (play_fault(told, 0, (g: number, n: number) -> number: g * 2 + n) or 0) is 651
