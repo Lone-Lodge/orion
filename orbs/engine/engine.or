@@ -470,6 +470,30 @@ public type Playing: name: text, sound: Sound, at: maybe Vec3, loud: f32, dials:
 # no example: needs speakers - proven by tests/suite
 public define playing(name: text, sound: Sound, at: maybe Vec3 = none, loud: f32 = 1, dials: table of f32 = {}, group: text = "", wide: Vec3 = Vec3{x: 0, y: 0, z: 0}) -> Playing: Playing{name: name, sound: sound, at: at, loud: loud, dials: dials, group: group, wide: wide}
 
+# What stands between the ear and what sounds, out of a system `-> list of HeardWalls`: `meets` answers what a line from a place, a way of length 1
+# and so far meets first. A shut door dulls what is behind it, and a room rings as it is large.
+public type HeardWalls: meets: function(Vec3, Vec3, f32) -> maybe Met
+
+# The nearest that any of them meets.
+# no example: takes functions - proven by test_the_nearest_wall_is_heard
+public define met_by(all: list of HeardWalls, from: Vec3, way: Vec3, far: f32) -> maybe Met:
+    edit best: maybe Met = none
+    edit near = far
+    loop walls in all:
+        choose walls.meets(from, way, near):
+            some(m) then:
+                best = some(m)
+                near = m.far
+            none then _ = 0
+    best
+
+define test_the_nearest_wall_is_heard():
+    wall_at = (z: f32) -> HeardWalls: HeardWalls{meets: (from: Vec3, way: Vec3, far: f32) -> maybe Met: met_wall([Wall{at: vec3(0, 0, z), size: vec3(4, 4, 0.2), turned: quat_none(), what: stone()}], from, way, far)}
+    met = met_by([wall_at(-9), wall_at(-4), wall_at(-6)], vec3(0, 0, 0), vec3(0, 0, -1), 20)
+    require abs(said(met, Met{far: 0, normal: vec3(0, 0, 1), what: stone()}).far - 3.9) < 0.01
+    require met_by([wall_at(-9)], vec3(0, 0, 0), vec3(0, 0, -1), 5) is none
+    require met_by([], vec3(0, 0, 0), vec3(0, 0, -1), 5) is none
+
 define no_voices() -> table of number: {}
 define no_louds() -> table of f32: {}
 
@@ -478,7 +502,8 @@ define no_louds() -> table of f32: {}
 public define play_there(edit s: Speakers, what: Sound, at: maybe Vec3, loud: f32, group: text = "") -> number:
     choose at:
         some(from) then play_at(edit s, what, from, loud, group)
-        none then play_over(edit s, what, s.ear, vec3(1000, 1000, 1000), loud: loud, group: group)
+        # Straight into both ears: music does not ring in the room one stands in.
+        none then play(edit s, what, loud, group)
 
 # Lets the speakers play what is said, seen from `eye`, and nothing else of it.
 # no example: needs speakers - proven by examples/showcase
@@ -486,7 +511,9 @@ public define play_out(edit s: Speakers, all: list of Playing, eye: Eye):
     ahead = norm(sub(eye.at, eye.from))
     right = norm(cross(ahead, vec3(0, 1, 0)))
     listen_from(edit s, eye.from, right, up: cross(right, ahead))
-    was = slot_get("engine:voices", no_voices())
+    edit was = slot_get("engine:voices", no_voices())
+    # The picture is gone through once before it is seen, with speakers that are thrown away: what they played is not heard in these.
+    if any(loop _name, voice in was: collect voice, (voice: number) -> truth: voice >= s.next_number): was = no_voices()
     edit now: table of number = {}
     edit louds: table of f32 = {}
     loop it in all:
@@ -535,6 +562,17 @@ public define places_in given own (t: Things<own>) -> list of ZonePlace:
 # no example: needs speakers - proven by tests/whole/course
 public define play_in_plane(edit s: Speakers, all: list of Playing, ear: Vec3):
     play_out(edit s, all, Eye{from: ear, at: vec3(ear.x, ear.y, 0), fov: 0.8, lean: 0, sharp_at: 0, blur: 0, near: 0.1})
+
+define test_what_sounds_goes_on_in_new_speakers():
+    eye = Eye{from: vec3(0, 0, 0), at: vec3(0, 0, -1), fov: 0.8, lean: 0, sharp_at: 0, blur: 0, near: 0.1}
+    all = [playing("hum", tone(220)), playing("call", tone(440), at: some(vec3(3, 0, 0)))]
+    edit thrown_away = new_speakers()
+    play_out(edit thrown_away, all, eye)
+    edit s = new_speakers()
+    play_out(edit s, all, eye)
+    play_out(edit s, all, eye)
+    require s.next_number is 3 and is_playing(s, 1) and is_playing(s, 2)
+    play_out(edit s, [], eye)
 
 # How loud each of them was in the last picture, by its name.
 # no example: needs speakers - proven by examples/showcase
@@ -4558,16 +4596,36 @@ define rooms_of(models: table of Mesh) -> table of ModelRoom:
     loop name in keys(models): out[name] = room_of(models[name])
     out
 
+# What the game itself asks of a model from a file: how large it is, and what it can do.
+define knows_model(name: text, g: Glb) -> Mesh:
+    mesh = whole_mesh(g, at_rest(g))
+    keep_model_mesh(name, mesh)
+    if length(g.movements) + length(g.grips) > 0:
+        edit all = movers_there()
+        all[name] = g
+        slot_set("engine:movers", all)
+    mesh
+
+# Waits until the models of these things are read, for a game that is played without a picture: else one walks through them there.
+# no example: reads files - proven by templates/3d
+public define models_read given own (t: Things<own>):
+    edit files = new_assets()
+    edit asked: list of text = []
+    loop id in ids(t.who):
+        name = said(looks_of(t, id).model, "")
+        if name is not "" and model_mesh(name) is none and not has(asked, name): asked = append(asked, name)
+    loop name in asked: want(edit files, model_file(name))
+    loop while length(files.coming) > 0:
+        loop path in arrivals(edit files):
+            choose read_glb(asset_or(files, path, "")):
+                ok(g) then _ = knows_model(model_named(path), g)
+                error(why) then log_warn("`{path}`: {why}")
+
 define take_model(edit w: Shown, name: text, bytes: text) -> truth:
     choose read_glb(bytes):
         ok(g) then:
-            w.models[name] = whole_mesh(g, at_rest(g))
-            keep_model_mesh(name, w.models[name])
+            w.models[name] = knows_model(name, g)
             w.from_files[name] = on_card(g, stands: length(g.movements) is 0)
-            if length(g.movements) + length(g.grips) > 0:
-                edit all = movers_there()
-                all[name] = g
-                slot_set("engine:movers", all)
             slot_set("engine:two legs", no_legs())
             loop stamp in keys(w.files.stamps) where starts_with(stamp, "lent ") and ends_with(stamp, " to {name}"): w.files.stamps = map_remove(w.files.stamps, stamp)
             w.rooms[name] = room_of(w.models[name])

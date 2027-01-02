@@ -1,0 +1,510 @@
+# playtest - many players that play the game by themselves, and what came of it: where they went, fell and got stuck, and what nobody came to.
+#
+#   PlayWorld  PlayAim             what they have to know of a game
+#   PlayRun  play_begun  plays_on  one of them, step by step. The same number plays in the same way each time
+#   PlayTracks  play_whole         what came of it, for one after the other
+#   tracks_together  unreached     of several at once
+#
+# `engine` has it by itself, as the tool Players. See README.md.
+
+use input (Steer)
+use math
+use physics
+use physics (Piece, first_firm, piece)
+use render (Eye)
+
+# A place that one could want to go to, and how near it one is there.
+public type PlayAim: path: text, at: Vec3, near: f32 = 1.4
+
+# What the players know of a game: where the one they steer is, none when there is nobody, the way it is seen, where one could go and what one can stand
+# on, which are both asked for once, the names of what one can do, a new one of it in the scene that is told as text, "" for the one it was built with, and a step of it with the hands as they are and what they began to do.
+public type PlayWorld given game: begun_as: function(text) -> game, hero_at: function(game) -> maybe Vec3, hero_eye: function(game) -> Eye, goals_in: function(game) -> list of PlayAim, stones_in: function(game) -> list of Piece, can_do: list of text, one_step: function(game, Steer, list of text) -> game
+
+# What can happen to one.
+public type PlaySort: fell, stuck
+
+# It happened at `at`, to the player with that number, so many seconds after that one began, and `ends` is when it was over: who falls is a while in the air.
+public type PlayEvent: sort: PlaySort, at: Vec3, nth: number, when: f32, ends: f32
+
+# One who plays. `way` is where it is going, over the ground, until `turns_at`, and `aim` what it wants to get to, by its number in `aims`, or -1.
+# `firm_at` is where it stood on something last or held on to it, and `even` for how many steps it has neither leapt nor fallen.
+public type PlayRun: nth: number, steps: number, own_chance: number, hands: Steer, began: list of text, aims: list of PlayAim, firm: list of Piece, done: list of truth, tries: list of number, aim: number, aim_since: f32, nearest: f32, way: Vec3, turns_at: f32, at: Vec3, was: Vec3, thought_at: Vec3, slow: number, firm_at: Vec3, firm_when: f32, even: number, still_at: Vec3, still_since: f32, lets_go: f32, is_over: truth, event: maybe PlayEvent, came_to: number
+
+thinks_each = 6
+
+# How high a step one walks up, and how far one may leap: a place lower or nearer is no edge.
+step_high = 0.6
+leap_high = 1.3
+leap_far = 5
+edge_deep = 2
+
+# No leap of a figure is this long in one step: it has been put there.
+leap_of_game = 3
+
+stuck_after = 8
+
+# The next number of chance, 0 to 1. Each player has its own, so that it plays the same way when it is played again.
+define next_dice(edit run: PlayRun) -> f32:
+    run.own_chance = wrapped(run.own_chance * 6364136223846793005 + 1442695040888963407)
+    ((run.own_chance >> 33) & 1048575) / 1048576
+
+# One who has just begun in this game.
+# no example: takes a game - proven by test_they_find_their_way_over_a_gap
+public define play_begun given game (w: PlayWorld<game>, now: game, player: number) -> PlayRun:
+    at_of: function(game) -> maybe Vec3 = w.hero_at
+    here = choose at_of(now):
+        some(p) then p
+        none then vec3(0, 0, 0)
+    edit run = PlayRun{nth: player, steps: 0, own_chance: wrapped((player + 1) * 7046029254386353131), hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: [], aims: [], firm: [], done: [], tries: [], aim: -1, aim_since: 0, nearest: 0, way: vec3(0, 0, 0), turns_at: 0, at: here, was: here, thought_at: here, slow: 0, firm_at: here, firm_when: 0, even: 0, still_at: here, still_since: 0, lets_go: 0, is_over: false, event: none, came_to: -1}
+    # Numbers beside each other are not to begin alike.
+    loop _i in 0 until 3: _ = next_dice(edit run)
+    run
+
+# What they can want to come to: with solid things in the game only what has some of it under it or close by.
+define worth_going(aims: list of PlayAim, firm: list of Piece, here: Vec3) -> list of PlayAim:
+    if under(firm, here) is none: return aims
+    keep(aims, (a: PlayAim) -> truth: has_ground_near(firm, a.at))
+
+# One may hang over a gap, to be taken in a leap.
+define has_ground_near(firm: list of Piece, at: Vec3) -> truth:
+    if under(firm, add(at, vec3(0, 0.1, 0)), 3) is not none: return true
+    loop k in 0 until 8: if under(firm, add(add(at, vec3(0, 0.1, 0)), turned_by(vec3(0, 0, 2.5), k * 0.7854)), 3) is not none: return true
+    false
+
+# How high it is there, where one stands or a step up, and not further down than `deep`.
+define under(firm: list of Piece, at: Vec3, deep: f32 = edge_deep) -> maybe f32:
+    from = add(at, vec3(0, step_high, 0))
+    met = first_firm(firm, from, sub(at, vec3(0, deep, 0)))
+    if met.piece < 0 then none else some(from.y - met.free * (deep + step_high))
+
+# One step of the game with this one at it. `event` and `came_to` say what happened in it.
+# no example: takes a game - proven by test_they_find_their_way_over_a_gap
+public define plays_on given game (w: PlayWorld<game>, edit run: PlayRun, before: game) -> game:
+    at_of: function(game) -> maybe Vec3 = w.hero_at
+    if run.steps is 30:
+        # The game has put there what it has by now.
+        aims_of: function(game) -> list of PlayAim = w.goals_in
+        firm_of: function(game) -> list of Piece = w.stones_in
+        run.firm = firm_of(before)
+        run.aims = worth_going(aims_of(before), run.firm, run.at)
+        run.done = loop _a in run.aims: collect false
+        run.tries = loop _a in run.aims: collect 0
+    run.event = none
+    run.came_to = -1
+    run.began = []
+    if run.steps >= 30 and run.steps % thinks_each is 0:
+        eye_of_game: function(game) -> Eye = w.hero_eye
+        thinks(edit run, w.can_do, eye_of_game(before))
+    play_step: function(game, Steer, list of text) -> game = w.one_step
+    after = play_step(before, run.hands, run.began)
+    run.steps += 1
+    choose at_of(after):
+        some(p) then happened(edit run, p)
+        none then:
+            run.event = some(PlayEvent{sort: fell, at: run.firm_at, nth: run.nth, when: run.firm_when, ends: seconds_of(run)})
+            run.is_over = true
+    after
+
+# How long it has played.
+# no example: many fields to fill in - proven by test_what_happened_is_gone_back_to
+public define seconds_of(run: PlayRun) -> f32: run.steps / 60
+
+# What came of the step: it stands now at `p`.
+define happened(edit run: PlayRun, p: Vec3):
+    now = seconds_of(run)
+    run.was = run.at
+    run.at = p
+    if distance(p, run.was) > leap_of_game:
+        # Who is put somewhere else by the game fell or died, unless it stood safely there: then it went through something.
+        if run.firm_when < now - 0.3: run.event = some(PlayEvent{sort: fell, at: run.firm_at, nth: run.nth, when: run.firm_when, ends: seconds_of(run)})
+        anew(edit run, p, now)
+        return
+    stands = abs(p.y - run.was.y) < 0.004 and (length(run.firm) is 0 or run.steps % 3 is 0 and under(run.firm, p, 0.4) is not none)
+    # Who climbs stands on nothing, and a leap is even only for a moment at its top.
+    run.even = if stands or abs(p.y - run.was.y) >= 0.03 then 0 else run.even + 1
+    if stands or run.even > 30:
+        run.firm_at = p
+        run.firm_when = now
+    else if p.y < run.firm_at.y - 40:
+        # Nothing takes hold of who falls.
+        run.event = some(PlayEvent{sort: fell, at: run.firm_at, nth: run.nth, when: run.firm_when, ends: seconds_of(run)})
+        run.is_over = true
+    if distance(p, run.still_at) > 1.2:
+        run.still_at = p
+        run.still_since = now
+    else if now - run.still_since > stuck_after:
+        run.event = some(PlayEvent{sort: stuck, at: p, nth: run.nth, when: now, ends: now})
+        run.is_over = true
+    loop i, a in run.aims where not run.done[i]:
+        if abs(a.at.x - p.x) < a.near and abs(a.at.z - p.z) < a.near and a.at.y - p.y < 2 and p.y - a.at.y < 1.2 and run.came_to < 0:
+            run.done[i] = true
+            run.came_to = i
+            if run.aim is i: run.aim = -1
+
+define anew(edit run: PlayRun, p: Vec3, now: f32):
+    run.was = p
+    run.thought_at = p
+    run.firm_at = p
+    run.firm_when = now
+    run.even = 0
+    run.still_at = p
+    run.still_since = now
+    run.aim = -1
+    run.slow = 0
+    run.turns_at = now
+
+# --- What it wants ---
+
+define thinks(edit run: PlayRun, acts: list of text, eye: Eye):
+    now = seconds_of(run)
+    if now >= run.lets_go: run.hands.down = []
+    if run.aim < 0: takes_aim(edit run, now)
+    is_up = now - run.firm_when > 0.12
+    edit to = run.way
+    if run.aim >= 0 and now >= run.turns_at:
+        off = flat_way(run.at, run.aims[run.aim].at)
+        far = magnitude(off)
+        if far < run.nearest - 0.3:
+            run.nearest = far
+            run.aim_since = now
+        # It tries for a while, and less when it is right under it, and then it wants something else first.
+        if now - run.aim_since > (if far < 1 then 1.5 else 6):
+            run.tries[run.aim] += 1
+            # Who stands right under what it wants has not got stuck: nobody comes up there, and that is told by itself.
+            if far < 1: run.still_since = now
+            run.aim = -1
+        if far > 0.2: to = scale(off, 1 / far)
+    went = distance(run.at, run.thought_at)
+    run.thought_at = run.at
+    wants = magnitude2(run.hands.go) > 0.1
+    run.slow = if wants and went < 0.06 and not is_up then run.slow + 1 else 0
+    if not is_up and now >= run.turns_at:
+        choose edge_ahead(run, to):
+            no_edge then _ = 0
+            can_leap then leaps(edit run, acts, now, 0.4)
+            is_deep then:
+                # One in eight does not look where it goes.
+                if run.nth % 8 is not 0 or next_dice(edit run) > 0.3:
+                    to = open_way(edit run, to)
+                    run.turns_at = now + 0.4 + next_dice(edit run) * 0.9
+    if run.slow >= 3:
+        # Something is in the way: first over it, and then round it.
+        if run.slow % 6 is 3: leaps(edit run, acts, now, 0.3)
+        else if run.slow % 6 is 0:
+            to = turned_by(to, (if next_dice(edit run) < 0.5 then 1 else -1) * (0.9 + next_dice(edit run) * 1.4))
+            run.turns_at = now + 0.5 + next_dice(edit run)
+    # Now and then they try what else there is to do.
+    if length(acts) > 0 and length(run.hands.down) is 0 and next_dice(edit run) < 0.006:
+        act = acts[to_whole(next_dice(edit run) * length(acts)) % length(acts)]
+        run.hands.down = [act]
+        run.began = [act]
+        run.lets_go = now + 0.15
+    if not is_up or now < run.turns_at: run.way = to
+    run.hands.fast = run.nth % 3 is not 0
+    run.hands.go = on_stick(run.way, eye)
+
+# The first of `acts` is called jump in most games, and where nothing is, nobody leaps.
+define leaps(edit run: PlayRun, acts: list of text, now: f32, long: f32):
+    if not has(acts, "jump"): return
+    run.hands.down = ["jump"]
+    run.began = ["jump"]
+    run.lets_go = now + long
+
+# The next to go to: what is near, and never quite the same for two of them.
+define takes_aim(edit run: PlayRun, now: f32):
+    edit least: f32 = 1000000
+    loop i, a in run.aims where not run.done[i]:
+        off = sub(a.at, run.at)
+        far = (magnitude(vec3(off.x, 0, off.z)) + abs(off.y) * 2 + 1) * (0.3 + next_dice(edit run) * 1.4) * (1 + 2 * run.tries[i])
+        if far < least:
+            least = far
+            run.aim = i
+    if run.aim >= 0:
+        run.nearest = magnitude(flat_way(run.at, run.aims[run.aim].at))
+        run.aim_since = now
+    else if now >= run.turns_at:
+        run.way = turned_by(vec3(0, 0, -1), next_dice(edit run) * 6.2831855)
+        run.turns_at = now + 1 + next_dice(edit run) * 2
+
+type EdgeAhead: no_edge, can_leap, is_deep
+
+# Is there nothing to step on a little ahead, and can one leap to what comes after it?
+define edge_ahead(run: PlayRun, to: Vec3) -> EdgeAhead:
+    if length(run.firm) is 0 or under(run.firm, run.at, 0.5) is none: return no_edge
+    if under(run.firm, add(run.at, scale(to, 0.7))) is not none: return no_edge
+    loop far in 3 to leap_far * 2:
+        there = add(run.at, scale(to, far / 2))
+        if under(run.firm, add(there, vec3(0, leap_high - step_high, 0)), 3) is not none: return can_leap
+    is_deep
+
+# The way nearest to the one it wanted that has ground.
+define open_way(edit run: PlayRun, to: Vec3) -> Vec3:
+    side: f32 = if next_dice(edit run) < 0.5 then 1 else -1
+    loop k in 1 to 5:
+        loop s in [side, 0 - side]:
+            way = turned_by(to, s * k * 0.6)
+            if under(run.firm, add(run.at, scale(way, 1.2))) is not none: return way
+    scale(to, -1)
+
+define flat_way(from: Vec3, to: Vec3) -> Vec3: vec3(to.x - from.x, 0, to.z - from.z)
+
+define turned_by(way: Vec3, by: f32) -> Vec3: vec3(way.x * cos(by) + way.z * sin(by), 0, way.z * cos(by) - way.x * sin(by))
+
+# The way over the ground as the stick has it, for who sees it so.
+define on_stick(way: Vec3, eye: Eye) -> Vec2:
+    ahead = norm(flat_way(eye.from, eye.at))
+    vec2(way.z * ahead.x - way.x * ahead.z, dot(way, ahead))
+
+# --- What came of it ---
+
+# Where they have been is kept as places a step apart: how many were there, and the middle of where they were.
+public type PlaySpot: at: Vec3, count: number
+
+# One way that one of them went, and how many seconds after it began it was at each place. It ends where it falls or is put somewhere else.
+public type PlayPath: nth: number, points: list of Vec3, whens: list of f32
+
+# What happened at about the same place to `count` of them, and the one of them to look at.
+public type PlayHappened: sort: PlaySort, at: Vec3, count: number, nth: number, when: f32, ends: f32
+
+public type PlayAimed: aim: PlayAim, count: number
+
+public type PlayTracks: players: number = 0, seconds: f32 = 0, spots: list of PlaySpot = [], spot_of: table of number by number = {}, paths: list of PlayPath = [], happened: list of PlayHappened = [], aimed: list of PlayAimed = []
+
+spot_wide = 0.7
+spot_high = 1.5
+
+define spot_key(p: Vec3) -> number:
+    x = to_whole(floor(p.x / spot_wide)) + 500000
+    y = to_whole(floor(p.y / spot_high)) + 50000
+    z = to_whole(floor(p.z / spot_wide)) + 500000
+    (x * 100000 + y) * 1000000 + z
+
+# Where it is among the places. `count` more were there.
+define stands_on(edit t: PlayTracks, p: Vec3, count: number = 1) -> number:
+    key = spot_key(p)
+    if not has(t.spot_of, key):
+        t.spot_of[key] = length(t.spots)
+        t.spots = append(t.spots, PlaySpot{at: p, count: count})
+        return length(t.spots) - 1
+    i = t.spot_of[key]
+    was = t.spots[i]
+    t.spots[i] = PlaySpot{at: add(was.at, scale(sub(p, was.at), count / (was.count + count))), count: was.count + count}
+    i
+
+# The ways of so many of the first ones are kept: more of them hide what they go over.
+paths_of = 160
+
+define path_goes(edit way: PlayPath, at: Vec3, when: f32):
+    way.points = append(way.points, at)
+    way.whens = append(way.whens, when)
+
+define path_ends(edit t: PlayTracks, way: PlayPath):
+    if way.nth < paths_of and length(way.points) > 1: t.paths = append(t.paths, way)
+
+same_place = 2
+
+define notes_it(edit t: PlayTracks, it: PlayHappened):
+    loop i, other in t.happened where other.sort is it.sort and distance(other.at, it.at) < same_place:
+        # The one who came there soonest is the one to look at.
+        t.happened[i] = PlayHappened{..(if it.when < other.when then it else other), count: other.count + it.count}
+        return
+    t.happened = append(t.happened, it)
+
+define notes_aim(edit t: PlayTracks, aim: PlayAim, count: number):
+    loop i, other in t.aimed where other.aim.path is aim.path:
+        t.aimed[i].count += count
+        return
+    t.aimed = append(t.aimed, PlayAimed{aim: aim, count: count})
+
+# One plays for so many seconds, from a game that has just begun, and what came of it is added to the tracks.
+# no example: takes a game - proven by test_they_find_their_way_over_a_gap
+public define play_whole given game (w: PlayWorld<game>, edit t: PlayTracks, begins: game, player: number, seconds: f32):
+    edit run = play_begun(w, begins, player)
+    edit now: game = begins
+    edit here = stands_on(edit t, run.at)
+    edit way = PlayPath{nth: player, points: [run.at], whens: [0]}
+    loop while run.steps < seconds * 60 and not run.is_over:
+        now = plays_on(w, edit run, now)
+        choose run.event:
+            some(e) then notes_it(edit t, PlayHappened{sort: e.sort, at: e.at, count: 1, nth: player, when: e.when, ends: e.ends})
+            none then _ = 0
+        if run.steps is 31: loop a in run.aims: notes_aim(edit t, a, 0)
+        if run.came_to >= 0: notes_aim(edit t, run.aims[run.came_to], 1)
+        # Somewhere else all at once is no way that one goes, and who falls is followed a little down.
+        if run.steps % 4 is 0 or distance(run.at, run.was) > leap_of_game:
+            if distance(run.at, run.was) > leap_of_game:
+                path_ends(edit t, way)
+                way = PlayPath{nth: player, points: [run.at], whens: [seconds_of(run)]}
+            else if run.at.y > run.firm_at.y - 4:
+                if spot_key(run.at) is not spot_key(t.spots[here].at): here = stands_on(edit t, run.at)
+                if run.steps % 12 is 0 and distance(way.points[length(way.points) - 1], run.at) > 0.1: path_goes(edit way, run.at, seconds_of(run))
+    path_ends(edit t, way)
+    t.players += 1
+    t.seconds += run.steps / 60
+
+# Those of several at once, as one.
+public define tracks_together(all: list of PlayTracks) -> PlayTracks:
+    example tracks_together([PlayTracks{players: 3}, PlayTracks{players: 4}]).players is 7
+    edit t = PlayTracks{}
+    loop one in all:
+        t.players += one.players
+        t.seconds += one.seconds
+        loop s in one.spots: _ = stands_on(edit t, s.at, s.count)
+        t.paths = t.paths + one.paths
+        loop h in one.happened: notes_it(edit t, h)
+        loop a in one.aimed: notes_aim(edit t, a.aim, a.count)
+    t
+
+# What none of them came to, of what is less than `far` metres from where somebody was, the nearest first.
+public define unreached(t: PlayTracks, far: f32 = 30) -> list of PlayAim:
+    example length(unreached(PlayTracks{spots: [PlaySpot{at: vec3(0, 0, 0), count: 1}], aimed: [PlayAimed{aim: PlayAim{path: "star", at: vec3(0, 9, 0)}, count: 0}, PlayAimed{aim: PlayAim{path: "ring", at: vec3(0, 0, 1)}, count: 2}]})) is 1
+    edit found: list of (f32, PlayAim) = []
+    loop a in t.aimed where a.count is 0:
+        edit least: f32 = far
+        loop s in t.spots: least = min(least, distance(s.at, a.aim.at))
+        if least < far: found = append(found, (least, a.aim))
+    loop (_far, aim) in sort_by(found, nearer): collect aim
+
+define nearer(a: (f32, PlayAim), b: (f32, PlayAim)) -> truth:
+    near, _a = a
+    far, _b = b
+    near < far
+
+# --- By themselves ---
+#
+# The steps of a game keep much outside of it, so they do not play on threads: the editor starts the same program once more for each core, and each
+# writes what has come of its own players in a file now and then.
+
+# `game players 2 8 1000 60 build/players`: the third of eight, of a thousand in all, sixty seconds each.
+public define players_word() -> text:
+    example players_word() is "players"
+    "players"
+
+public define play_turn given wish (hands: Steer, began: list of text) -> Turn<wish>:
+    # no example: needs a type for its words - proven by test_they_find_their_way_over_a_gap
+    Turn{hands: hands, began: began, did: [], step: 1 / 60, screen: Screen{width: 1280, height: 720, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}}
+
+tells_each = 1500
+
+# no example: plays for minutes - proven by templates/3d
+public define players_play given game (w: PlayWorld<game>, asked: list of text):
+    if length(asked) < 5:
+        log_answer("say which of how many, how many players, for how many seconds and the folder: players 0 1 10 60 build/players")
+        return
+    which = int_from_text(asked[0])
+    of = max(1, int_from_text(asked[1]))
+    folder = asked[4]
+    _ = mkdir_all(folder)
+    told = choose read_file("{folder}/scene.txt"):
+        ok(words) then words
+        error(_why) then ""
+    begins: function(text) -> game = w.begun_as
+    fresh = begins(told)
+    edit t = PlayTracks{}
+    edit said = monotonic_ms()
+    loop player in which until int_from_text(asked[2]) by of:
+        play_whole(w, edit t, fresh, player, int_from_text(asked[3]))
+        if monotonic_ms() - said > tells_each:
+            tells(t, folder, which)
+            said = monotonic_ms()
+    tells(t, folder, which)
+    log_answer(tracks_in_words(t))
+
+# What came of it, for who reads: the worst first.
+public define tracks_in_words(t: PlayTracks) -> text:
+    example tracks_in_words(PlayTracks{players: 2, seconds: 60}) is "2 players for 1 minutes"
+    spot = (p: Vec3) -> text: "({round(p.x * 10) / 10}, {round(p.y * 10) / 10}, {round(p.z * 10) / 10})"
+    edit out = ["{t.players} players for {to_whole(round(t.seconds / 60))} minutes"]
+    loop h in sort_by(t.happened, (a, b): a.count > b.count):
+        what = choose h.sort:
+            fell then "fell from"
+            stuck then "got stuck at"
+        out = append(out, "{h.count} {what} {spot(h.at)}, as player {h.nth} after {to_whole(round(h.when))} s")
+    loop a in t.aimed where a.count > 0: out = append(out, "{a.count} came to {a.aim.path}")
+    loop a in unreached(t): out = append(out, "nobody came to {a.path} {spot(a.at)}")
+    join(out, "\n")
+
+# In one go, so that nobody reads half of it.
+define tells(t: PlayTracks, folder: text, which: number):
+    path = "{folder}/{which}.tracks"
+    if write_file("{path}.part", pack(t)) is not 1: return
+    # Windows moves nothing over a file that is there, or that is being read just then.
+    began = monotonic_ms()
+    loop while monotonic_ms() - began < 1000:
+        if file_exists(path): _ = delete_file(path)
+        if move_path("{path}.part", path) is 0: return
+
+# --- Tests ---
+
+type PlayTestGame: at: Vec3, falls: f32, steps: number
+
+# Two floors with a gap between them, or a wall before the second one.
+define play_test_floors(gap: f32) -> list of Piece: [piece(physics.box(vec3(8, 1, 8)), vec3(0, -0.5, 0)), piece(physics.box(vec3(8, 1, 8)), vec3(8 + gap, -0.5, 0))]
+
+define play_test_stepped(g: PlayTestGame, hands: Steer, began: list of text, firm: list of Piece) -> PlayTestGame:
+    at = add(g.at, vec3(hands.go.x * 0.08, 0, 0 - hands.go.y * 0.08))
+    ground = under(firm, at, 0.1)
+    edit falls = g.falls - 0.25
+    if ground is not none and g.falls <= 0: falls = if has(began, "jump") then 6 else 0
+    edit next = vec3(at.x, at.y + falls / 60, at.z)
+    if falls is 0: next = vec3(at.x, unwrap_or(ground, at.y), at.z)
+    # It begins again when it has fallen.
+    if next.y < -6: next = vec3(0, 0, 0)
+    PlayTestGame{at: next, falls: if next.y is 0 then 0 else falls, steps: g.steps + 1}
+
+define play_test_world(gap: f32, acts: list of text) -> PlayWorld<PlayTestGame>:
+    firm = play_test_floors(gap)
+    PlayWorld{begun_as: (_told: text) -> PlayTestGame: PlayTestGame{at: vec3(0, 0, 0), falls: 0, steps: 0}, hero_at: (g: PlayTestGame) -> maybe Vec3: some(g.at), hero_eye: (g: PlayTestGame) -> Eye: Eye{from: add(g.at, vec3(0, 2, 6)), at: g.at, fov: 1, lean: 0, sharp_at: 0, blur: 0, near: 0.1}, goals_in: (_g: PlayTestGame) -> list of PlayAim: [PlayAim{path: "here", at: vec3(-2, 0, 2)}, PlayAim{path: "over there", at: vec3(8 + gap, 0, 0)}], stones_in: (_g: PlayTestGame) -> list of Piece: firm, can_do: acts, one_step: (g: PlayTestGame, hands: Steer, began: list of text) -> PlayTestGame: play_test_stepped(g, hands, began, firm)}
+
+define play_test_all(gap: f32, acts: list of text, players: number) -> PlayTracks:
+    w = play_test_world(gap, acts)
+    edit t = PlayTracks{}
+    loop i in 0 until players: play_whole(w, edit t, PlayTestGame{at: vec3(0, 0, 0), falls: 0, steps: 0}, i, 20)
+    t
+
+define play_test_came(t: PlayTracks, path: text) -> number:
+    loop a in t.aimed: if a.aim.path is path: return a.count
+    -1
+
+define test_they_find_their_way_over_a_gap():
+    t = play_test_all(2, ["jump"], 12)
+    require play_test_came(t, "here") > 8 and play_test_came(t, "over there") > 6
+    require length(unreached(t)) is 0 and length(t.paths) >= 12
+
+define test_nobody_comes_over_what_is_too_wide():
+    t = play_test_all(14, ["jump"], 12)
+    left = unreached(t)
+    require length(left) is 1 and left[0].path is "over there"
+
+define test_who_falls_is_seen_where_it_stood():
+    t = play_test_all(2, [], 24)
+    falls = keep(t.happened, (h: PlayHappened) -> truth: h.sort is fell)
+    require length(falls) > 0
+    loop h in falls: require h.at.y > -0.1 and abs(h.at.x) < 4.6 and abs(h.at.z) < 4.6
+
+define test_the_same_number_plays_the_same_way():
+    w = play_test_world(2, ["jump"])
+    edit a = play_begun(w, PlayTestGame{at: vec3(0, 0, 0), falls: 0, steps: 0}, 5)
+    edit b = a
+    edit first = PlayTestGame{at: vec3(0, 0, 0), falls: 0, steps: 0}
+    edit again = first
+    loop _i in 0 until 600: first = plays_on(w, edit a, first)
+    loop _i in 0 until 600: again = plays_on(w, edit b, again)
+    require first is again and distance(first.at, vec3(0, 0, 0)) > 0.5
+
+define test_two_halves_are_as_the_whole():
+    w = play_test_world(2, ["jump"])
+    begins = PlayTestGame{at: vec3(0, 0, 0), falls: 0, steps: 0}
+    edit whole = PlayTracks{}
+    edit halves = [PlayTracks{}, PlayTracks{}]
+    loop i in 0 until 4:
+        play_whole(w, edit whole, begins, i, 10)
+        play_whole(w, edit halves[i % 2], begins, i, 10)
+    t = tracks_together(halves)
+    require t.players is 4 and abs(t.seconds - whole.seconds) < 0.01
+    require play_test_came(t, "over there") is play_test_came(whole, "over there")
+    came = (all: PlayTracks) -> number:
+        edit n = 0
+        loop s in all.spots: n += s.count
+        n
+    require came(t) is came(whole)
