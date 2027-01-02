@@ -804,6 +804,8 @@ static inline void heap_tidy(heap_head **waiting, long long words) {
             if (cell->holds == HOLDS_APART) plain_free(*list_apart(at));
         } else if (cell->kind == KIND_TABLE) {
             long long *entries = (long long *)(uintptr_t)at[0];
+            at[2] += at[5];
+            at[5] = 0;
             while (cell->holds && at[2] > 0 && *waiting == cell && words > 0) {
                 words -= 2;
                 at[2]--;
@@ -1637,6 +1639,28 @@ void orion_list_swap_in(void *at_list, long long at, long long word, long long s
     else list_holds(list, at, held);
 }
 
+void orion_no_item_at(long long idx, long long len, const char *where);
+
+/* `xs = remove_at(xs, at)`: the list itself, which nobody else has, without its item `at`. */
+void *orion_list_without(void *at_list, long long at, const char *where) {
+    long long *list = (long long *)at_list, last = list[1] - 1, shape = list_shape(list), held = 0;
+    if (at < 0 || at > last) orion_no_item_at(at, list[1], where);
+    if (shape == SHAPE_WORD) {
+        int holds = head_of(list)->holds;
+        if (holds == HOLDS_ALL) held = list[at + 2];
+        if (holds == HOLDS_APART) {
+            long long *apart = (long long *)(uintptr_t)*list_apart(list);
+            held = apart[at];
+            memmove(apart + at, apart + at + 1, (size_t)(last - at) * 8);
+            apart[last] = 0;
+        }
+    }
+    memmove(list_place(list, at), list_place(list, at + 1), (size_t)((last - at) * shape_bytes(shape)));
+    list[1] = last;
+    if (held) orion_drop(held);
+    return list;
+}
+
 void orion_list_put(void *list, long long at, long long word) { orion_list_swap_in(list, at, word, 1); }
 
 /* The record at `from` in another shape: `(1.5, 2.5)` kept as two of 64 bits, read
@@ -1665,16 +1689,22 @@ void orion_item_put(void *list, long long at, long long shape) {
     orion_list_swap_in(list, at, record_out(shape, (const char *)record_draft), 1);
 }
 
-/* ---- Tables: [entries, room, length, index, mask, note, found, counts] ----
+/* ---- Tables: [entries, room, length, index, mask, gaps, found, counts] ----
  * `entries` are key and value in turn, and `counts` is 1 when the keys are whole
  * numbers. Behind the entries lies a byte for each, see table_bytes. `index` finds a key's entry by its hash; without one the entries are searched in order. A word in it is the hash
  * above and the entry's place, from 1, below, so that a key is looked at only
  * when its hash is right. `found` is such a word too: the last one looked up,
- * since asking for a key, reading it and writing it come in a row. */
+ * since asking for a key, reading it and writing it come in a row. The keys keep the order they came in: where
+ * one was taken away the entry is a gap, and when there are more gaps than keys they are closed. Only a table
+ * with an index has any. */
 #define TABLE_WORDS 8
 long long orion_text_hash(const char *p);
 
 static long long *table_entries(const long long *table) { return (long long *)(uintptr_t)table[0]; }
+
+#define A_GAP 0xfc
+static inline long long table_end(const long long *table) { return table[2] + table[5]; }
+static inline int is_gap(const long long *table, long long at) { return table[5] && table_bytes(table)[at] == A_GAP; }
 
 static long long *entries_new(long long room) {
     size_t bytes = (size_t)(room + 7) / 8 * 8;
@@ -1713,8 +1743,23 @@ static void table_index(long long *table) {
     plain_free(table[3]);
     table[3] = (long long)(uintptr_t)index;
     table[4] = size - 1;
-    for (long long i = 0; i < table[2]; i++)
-        table_index_place(table, table_entries(table)[i * 2], i + 1);
+    for (long long i = 0, end = table_end(table); i < end; i++)
+        if (!is_gap(table, i)) table_index_place(table, table_entries(table)[i * 2], i + 1);
+}
+
+/* The gaps are closed, and every key has a new place. */
+static void table_close_gaps(long long *table) {
+    long long *entries = table_entries(table), to = 0;
+    unsigned char *bytes = table_bytes(table);
+    for (long long i = 0, end = table_end(table); i < end; i++) {
+        if (bytes[i] == A_GAP) continue;
+        entries[to * 2] = entries[i * 2];
+        entries[to * 2 + 1] = entries[i * 2 + 1];
+        bytes[to++] = bytes[i];
+    }
+    memset(bytes + to, 0, (size_t)table[5]);
+    table[5] = table[6] = 0;
+    table_index(table);
 }
 
 /* Entry `place` leaves the index, and those after it move up to where they are
@@ -1743,13 +1788,18 @@ void *orion_table_copy(const void *from) {
     const long long *old = (const long long *)from;
     long long *table;
     A_COPY(table = (long long *)orion_table_new(old[2]));
-    memcpy(table_entries(table), table_entries(old), (size_t)old[2] * 16);
     table[2] = old[2];
     table[7] = old[7];
-    for (long long i = 0; i < old[2]; i++) table_bytes(table)[i] = table_bytes(old)[i] & (unsigned char)~3u;
-    if (((const heap_head *)from)[-1].holds)
-        for (long long i = 0; i < old[2] * 2; i++)
-            if (table_holds(old, i)) table_keep(table, i, table_entries(table)[i], 1);
+    int holds = ((const heap_head *)from)[-1].holds;
+    if (!old[5]) memcpy(table_entries(table), table_entries(old), (size_t)old[2] * 16);
+    for (long long i = 0, to = 0, end = table_end(old); i < end; i++) {
+        if (is_gap(old, i)) continue;
+        if (old[5]) memcpy(table_entries(table) + to * 2, table_entries(old) + i * 2, 16);
+        table_bytes(table)[to] = table_bytes(old)[i] & (unsigned char)~3u;
+        for (int side = 0; holds && side < 2; side++)
+            if (table_holds(old, i * 2 + side)) table_keep(table, to * 2 + side, table_entries(table)[to * 2 + side], 1);
+        to++;
+    }
     if (old[3]) table_index(table);
     return table;
 }
@@ -2037,7 +2087,8 @@ static void table_replace(long long *table, long long at, long long word, int co
 
 /* `counted`: 1 for the word and 2 for the key, and four times what the word is, see TOLD_*. */
 static void table_add(long long *table, long long key, long long word, int counted) {
-    long long n = table[2];
+    if (table[5] * 4 > table[1] && table_end(table) == table[1]) table_close_gaps(table);
+    long long n = table_end(table);
     if (n == table[1]) {
         long long *wider = entries_new(n * 2);
         memcpy(wider, table_entries(table), (size_t)n * 16);
@@ -2051,19 +2102,20 @@ static void table_add(long long *table, long long key, long long word, int count
     table_tell(table, n, counted);
     table_entries(table)[n * 2] = key;
     table_entries(table)[n * 2 + 1] = word;
-    table[2] = n + 1;
+    table[2]++;
 }
 
 /* The last entry goes into the index, if there is one. */
 static void table_index_added(long long *table) {
     if (!table[3]) return;
     if (table[2] * 2 > table[4] + 1) table_index(table);
-    else table_index_place(table, table_entries(table)[(table[2] - 1) * 2], table[2]);
+    else table_index_place(table, table_entries(table)[(table_end(table) - 1) * 2], table_end(table));
 }
 
 /* The keys of a table of whole numbers turn into texts, since one that is none came. */
 static void table_keys_to_text(long long *table) {
-    for (long long i = 0; i < table[2]; i++) {
+    for (long long i = 0, end = table_end(table); i < end; i++) {
+        if (is_gap(table, i)) continue;
         long long key = (long long)(uintptr_t)number_key_text(table_entries(table)[i * 2]);
         table_entries(table)[i * 2] = key;
         table_keep(table, i * 2, key, 1);
@@ -2175,7 +2227,6 @@ __attribute__((noinline)) static int table_told_other(const long long *table, lo
     return 1;
 }
 
-/* The last entry takes the place of the one removed. */
 /* What entry `at` holds, to be changed and put back: orion_item_take for a table. */
 static long long table_take(long long *table, long long at) {
     long long word = table_entries(table)[at * 2 + 1];
@@ -2194,23 +2245,24 @@ long long orion_table_take_number(void *map, long long key) { return table_take(
 
 static void table_remove_at(long long *table, long long at) {
     if (at < 0) return;
-    long long *entries = table_entries(table), last = table[2] - 1;
-    if (table[3]) {
-        table_index_cut(table, at + 1);
-        if (at < last) {
-            table_index_cut(table, last + 1);
-            table_index_place(table, entries[last * 2], at + 1);
-        }
-    }
-    table[2] = last;
+    long long *entries = table_entries(table), last = table_end(table) - 1;
+    unsigned char *bytes = table_bytes(table);
+    if (table[3]) table_index_cut(table, at + 1);
     long long key = table_holds(table, at * 2) ? entries[at * 2] : 0;
     long long word = table_holds(table, at * 2 + 1) ? entries[at * 2 + 1] : 0;
-    for (int i = 0; i < 2; i++) {
-        entries[at * 2 + i] = entries[last * 2 + i];
-    }
-    table_bytes(table)[at] = table_bytes(table)[last];
-    table_bytes(table)[last] = 0;
+    table[2]--;
     table[6] = 0;
+    if (!table[3]) {
+        memmove(entries + at * 2, entries + at * 2 + 2, (size_t)(last - at) * 16);
+        memmove(bytes + at, bytes + at + 1, (size_t)(last - at));
+        bytes[last] = 0;
+    } else if (at == last) {
+        bytes[last] = 0;
+    } else {
+        entries[at * 2] = entries[at * 2 + 1] = 0;
+        bytes[at] = A_GAP;
+        if (++table[5] > table[2] + 8) table_close_gaps(table);
+    }
     if (key) orion_drop(key);
     if (word) orion_drop(word);
 }
@@ -2247,20 +2299,24 @@ void *orion_table_list(const void *map, long long which) {
     long long n = table[2];
     long long *list = (long long *)orion_list_make(n), held = 0;
     if (!which && table[7]) {
-        for (long long i = 0; i < n; i++) {
-            list[i + 2] = (long long)(uintptr_t)number_key_text(table_entries(table)[i * 2]);
-            orion_keep(list, list[i + 2]);
+        for (long long i = 0, at = 0; i < n; at++) {
+            if (is_gap(table, at)) continue;
+            list[i + 2] = (long long)(uintptr_t)number_key_text(table_entries(table)[at * 2]);
+            orion_keep(list, list[i++ + 2]);
         }
         return list;
     }
-    for (long long i = 0; i < n; i++) {
-        list[i + 2] = table_entries(table)[i * 2 + (which > 0)];
-        if (which == 2 && !list[i + 2]) list[i + 2] = (long long)(uintptr_t)(no_text + 2);
-        held += table_holds(table, i * 2 + (which > 0));
+    for (long long i = 0, at = 0; i < n; at++) {
+        if (is_gap(table, at)) continue;
+        long long word = table_entries(table)[at * 2 + (which > 0)];
+        list[i++ + 2] = which == 2 && !word ? (long long)(uintptr_t)(no_text + 2) : word;
+        held += table_holds(table, at * 2 + (which > 0));
     }
-    for (long long i = 0; held && i < n; i++) {
+    for (long long i = 0, at = 0; held && i < n; at++) {
+        if (is_gap(table, at)) continue;
         if (held == n) orion_keep(list, list[i + 2]);
-        else if (table_holds(table, i * 2 + (which > 0))) orion_keep_word_at(list, i, list[i + 2]);
+        else if (table_holds(table, at * 2 + (which > 0))) orion_keep_word_at(list, i, list[i + 2]);
+        i++;
     }
     return list;
 }

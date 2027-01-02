@@ -1174,17 +1174,25 @@ public define actor(at: Vec3, s: Stance, turned: Quat = quat_none(), size: f32 =
     Actor{at: at, turned: turned, size: size, stance: s, paint: paint}
 
 # Once for each model, when the card is there. Coarser versions of it are made here, so it
-# takes a while when there are very many corners.
+# takes a while when there are very many corners. One that only `stands`, for `copies_of` and never for `actors_of`, takes a
+# third of the time and half the memory.
 # no example: needs a graphics card - proven by tools/screen_test.sh
-public define on_card(g: Glb) -> GlbModel:
-    pictures = loop image in g.images: collect picture(image.width, image.height, image.pixels)
-    white = picture(1, 1, [4294967295])
+public define on_card(g: Glb, stands = false) -> GlbModel:
+    # The same picture may be a colour in one look and a number in another.
+    edit laid_out: table of Given = {}
+    loop p in g.parts:
+        loop k, n in [p.look.sheet, p.look.glow_sheet, p.look.rough_sheet, p.look.bump_sheet]:
+            what = if k < 2 then "colour" else "plain"
+            if has(laid_out, "{what} {n}"): continue
+            is_there = n >= 0 and n < length(g.images)
+            laid_out["{what} {n}"] = if is_there then worn_picture(g.images[n].width, g.images[n].height, g.images[n].pixels, what, k < 2) else worn_picture(1, 1, [4294967295], what)
     rest = at_rest(g)
     grips = grips_in(g, rest)
     # What one sees through is drawn last.
     order = (loop p in g.parts where not p.look.clear: collect p) + (loop p in g.parts where p.look.clear: collect p)
     edit finer: list of list of GlbCoarse = loop _p in order: collect []
-    loop parallel i in 0 until length(order): finer[i] = coarser_of(order[i], grips, rest.shapes)
+    if not stands:
+        loop parallel i in 0 until length(order): finer[i] = coarser_of(order[i], grips, rest.shapes)
     bends = length(g.movements) > 0 or length(g.shapes) > 0 or any(g.parts, (p: GlbPart) -> truth: is_bent(p))
     # The looks each part may take, made when the first one does.
     edit looks: table of Look = {}
@@ -1193,8 +1201,8 @@ public define on_card(g: Glb) -> GlbModel:
     loop i, part in order:
         l = part.look
         skin = GlbSkin{paint: l.paint, rough: l.rough, glow: l.glow, metal: l.metal, full: l.full, cut: l.cut, rough_laid: if l.rough_sheet < 0 then 0 else 1, glow_laid: if l.glow_sheet < 0 then 0 else 1, bump: if l.bump_sheet < 0 then 0 else l.bump}
-        more = {"skins": keep_data([skin]), "rough_sheet": get_or(pictures, l.rough_sheet, white), "glow_sheet": get_or(pictures, l.glow_sheet, white), "bump_sheet": get_or(pictures, l.bump_sheet, white)}
-        sheet = some(get_or(pictures, l.sheet, white))
+        more = {"skins": keep_data([skin]), "rough_sheet": laid_out["plain {l.rough_sheet}"], "glow_sheet": laid_out["colour {l.glow_sheet}"], "bump_sheet": laid_out["plain {l.bump_sheet}"]}
+        sheet = some(laid_out["colour {l.sheet}"])
         loop one_of in finer[i]:
             edit mine = more
             mine["welds"] = keep_data(welds_of(one_of.part))
@@ -1203,11 +1211,11 @@ public define on_card(g: Glb) -> GlbModel:
         # What never bends can be cut in pieces, and then it is as fine as each place on it needs.
         whole = held_mesh(part, grips, rest.shapes)
         cut = not bends and length(whole.faces) >= worth_cutting
-        stands = if cut then "cut" else "whole"
+        form = if cut then "cut" else "whole"
         laid = if cut then fine_model(in_pieces(whole)) else model(whole)
         edit mine = more
         mine["tints"] = keep_data(tints_of(GlbPart{..part, mesh: whole}))
-        still = append(still, GlbDrawn{part: i, model: laid, off: 0, look: seen_as(edit looks, stands, l.cut > 0), depth: if l.clear then none else some(deep_as(edit looks, stands, l.cut > 0)), went: if l.clear or l.cut > 0 then none else some(gone_as(edit looks, stands)), sheet: sheet, more: mine, shade: not l.clear})
+        still = append(still, GlbDrawn{part: i, model: laid, off: 0, look: seen_as(edit looks, form, l.cut > 0), depth: if l.clear then none else some(deep_as(edit looks, form, l.cut > 0)), went: if l.clear or l.cut > 0 then none else some(gone_as(edit looks, form)), sheet: sheet, more: mine, shade: not l.clear})
     GlbModel{glb: g, parts: parts, still: still, balls: held_balls(g), nudged: nudged_by(g, grips)}
 
 define corners_as(stands: text) -> text:
@@ -1302,8 +1310,8 @@ define with_faces(part: GlbPart, faces: list of Face, grips: list of Mat4, off: 
         out = append(out, Face{a: new_of[f.a], b: new_of[f.b], c: new_of[f.c]})
     GlbPart{..part, mesh: Mesh{corners: corners, faces: out}, holds: holds, paints: paints, nudges: nudges}
 
-# How far off one can see that something is, for each metre away: a pixel or so.
-least_seen = 0.001
+# How far off a coarser one is, is a middle of its places. The worst of them is two to four times as far, and that is where one sees it change.
+worst_place = 2.0
 
 # --- How far they reach ---
 
@@ -1342,7 +1350,7 @@ public define copies_of(m: GlbModel, items: Given) -> list of Copies:
 
 # Each in its own stance. The card bends the corners while it draws them, so what a figure
 # costs here is only its bones. Those that nobody sees are left out when there are many, and
-# the farther away one is, the fewer corners it has.
+# the farther away one is, the fewer corners it has, by what one can see with this eye on this screen.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define actors_of(m: GlbModel, actors: list of Actor) -> list of Copies:
     if length(actors) is 0: return []
@@ -1389,8 +1397,8 @@ public define actors_of(m: GlbModel, actors: list of Actor) -> list of Copies:
     edit out: list of Copies = []
     loop i, p in m.parts:
         last = i + 1 >= length(m.parts) or m.parts[min(i + 1, length(m.parts) - 1)].part is not p.part
-        from = p.off * size / least_seen
-        until = if last then 1000000 else m.parts[i + 1].off * size / least_seen
+        from = coarse_from(p.off * size * worst_place)
+        until = if last then 1000000 else coarse_from(m.parts[i + 1].off * size * worst_place)
         if until > from:
             edit more = p.more
             more["rows"] = lent
@@ -1532,38 +1540,42 @@ define dressed(s: Surface, n: u32, it: Copy, tints: list of GlbTint) -> Surface:
     tint = tints[n]
     Surface{..s, paint: times(s.paint, paint_from(tint.paint)), turned: laid_along(turn(it.turned, times(side_from(tint.side), it.size)), tint.side)}
 
-# A picture is laid again and again beside itself.
-define round_again(x: f32) -> f32:
-    if x < 0 or x > 1 then x - floor(x) else x
-
-define paint_glb(s: Surface, air: Air, sheet: Picture, skins: list of GlbSkin, rough_sheet: Picture, glow_sheet: Picture, bump_sheet: Picture, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
+define paint_glb(s: Surface, air: Air, sheet: Layers, skins: list of GlbSkin, rough_sheet: Layers, glow_sheet: Layers, bump_sheet: Layers, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture) -> Vec4:
     skin = skins[0]
-    x = round_again(s.on.x)
-    y = round_again(s.on.y)
-    laid = colour_at(sheet, x, y)
-    rough = colour_at(rough_sheet, x, y)
-    glows = colour_at(glow_sheet, x, y)
-    colour = times(s.paint, light_of(vec3(laid.x * skin.paint.x, laid.y * skin.paint.y, laid.z * skin.paint.z)))
+    right_on = vec2(change_across(s.on.x), change_across(s.on.y))
+    down_on = vec2(change_down(s.on.x), change_down(s.on.y))
+    laid = spread_at(sheet, 0, s.on, right_on, down_on)
+    rough = spread_at(rough_sheet, 0, s.on, right_on, down_on)
+    glows = spread_at(glow_sheet, 0, s.on, right_on, down_on)
+    colour = times(times(s.paint, light_of(skin.paint)), vec3(laid.x, laid.y, laid.z))
     # Leaves and cloth are seen from behind too.
     faces = norm(s.facing)
     side = if dot(faces, sub(air.eye, s.place)) < 0 then 0 - 1 else 1
     edit leans = scale(faces, side)
     if skin.bump > 0:
-        bump = colour_at(bump_sheet, x, y)
+        bump = spread_at(bump_sheet, 0, s.on, right_on, down_on)
         right = vec3(s.turned.x, s.turned.y, s.turned.z)
         across = norm(sub(right, scale(faces, dot(faces, right))))
         up = scale(cross(faces, across), s.turned.w)
         leans = norm(add(add(scale(across, (bump.x * 2 - 1) * skin.bump), scale(up, (bump.y * 2 - 1) * skin.bump)), scale(leans, max(bump.z * 2 - 1, 0.01))))
     k = Skin{colour: colour, facing: leans, rough: clamp(skin.rough * (1 + skin.rough_laid * (rough.y - 1)), 0.04, 1), metal: skin.metal * (1 + skin.rough_laid * (rough.z - 1)), glow: 0}
     # What is painted dark is put out too.
-    shines = times(times(s.paint, skin.glow), light_of(vec3(glows.x, glows.y, glows.z)))
+    shines = times(times(s.paint, skin.glow), vec3(glows.x, glows.y, glows.z))
     c = finished(add(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), shines), s.place, air)
-    full = laid.w * skin.full
+    full = full_from_afar(laid.w, sheet, right_on, down_on) * skin.full
     vec4(c.x, c.y, c.z, if skin.cut > 0 then (if full < skin.cut then 0 else 1) else full)
 
+# A leaf or a fence in a smaller version of its picture is less than half there nearly everywhere, and would be gone from afar.
+# So it is as much more there as the version is smaller: a quarter for each step.
+define full_from_afar(full: f32, sheet: Layers, right_on: Vec2, down_on: Vec2) -> f32:
+    size = max(magnitude2(vec2(right_on.x * sheet.width, right_on.y * sheet.height)), magnitude2(vec2(down_on.x * sheet.width, down_on.y * sheet.height)))
+    full * (1 + max(log2(max(size, 1)), 0) * 0.25)
+
 # How far away it is, and nothing where its picture has a hole.
-define deep_glb(s: Surface, told: MotionTold, sheet: Picture, skins: list of GlbSkin) -> Vec4:
-    full = colour_at(sheet, round_again(s.on.x), round_again(s.on.y)).w * skins[0].full
+define deep_glb(s: Surface, told: MotionTold, sheet: Layers, skins: list of GlbSkin) -> Vec4:
+    right_on = vec2(change_across(s.on.x), change_across(s.on.y))
+    down_on = vec2(change_down(s.on.x), change_down(s.on.y))
+    full = full_from_afar(spread_at(sheet, 0, s.on, right_on, down_on).w, sheet, right_on, down_on) * skins[0].full
     deep = write_deep(s, told)
     vec4(deep.x, deep.y, deep.z, if full < skins[0].cut then 0 else deep.w)
 

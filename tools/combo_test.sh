@@ -50,12 +50,12 @@ feat() {
 }
 
 feat closure "" 15 "cmb_apply(cmb_adder(), 5)" <<'ORION'
-define cmb_apply(f: fn, x: number) -> number:
+define cmb_apply(f: function(number) -> number, x: number) -> number:
     f(x)
 
-define cmb_adder() -> fn:
+define cmb_adder() -> function(number) -> number:
     k = 10
-    fn(n): n + k
+    (n): n + k
 ORION
 
 feat generic "" 4 "length(keep(cmb_words(), cmb_is_long)[0])" <<'ORION'
@@ -72,7 +72,7 @@ type CmbOpt: Some(number), None
 define cmb_iflet(o: CmbOpt) -> number:
     edit score = 0
     if let Some(v) = o:
-        if v == 4:
+        if v is 4:
             score = score + 10
     score
 ORION
@@ -90,7 +90,7 @@ ORION
 
 feat effect_ "" 7 "perform CmbAsk.n(7)" <<'ORION'
 effect CmbAsk:
-    n: fn(x: number) -> number
+    n: (x: number) -> number
 
 handle CmbAsk.n(x: number) -> number:
     resume(x)
@@ -99,14 +99,14 @@ ORION
 feat task "tasks" 12 "await(spawn(cmb_worker, 4))" <<'ORION'
 define cmb_worker(n: number) -> number:
     edit total = 0
-    loop i in 0..<n:
+    loop i in 0 until n:
         total = total + i
         yield_now()
     total + 6
 ORION
 
 feat mapt "" 5 "length(get(cmb_map(), \"greeting\"))" <<'ORION'
-define cmb_map() -> table<text>:
+define cmb_map() -> table of text:
     {"greeting": "hello"}
 ORION
 
@@ -126,15 +126,15 @@ type CmbPoint: x: number, y: number
 define cmb_spread() -> number:
     p = CmbPoint{x: 1, y: 2}
     q = CmbPoint{..p, x: 9}
-    if q.y == 2 then q.x else 0
+    if q.y is 2 then q.x else 0
 ORION
 
 feat guard "" 3 "cmb_guard(500)" <<'ORION'
 define cmb_guard(x: number) -> number:
     choose x:
-        n if n > 100 -> 3
-        n if n > 10 -> 2
-        _ -> 1
+        n if n > 100 then 3
+        n if n > 10 then 2
+        _ then 1
 ORION
 
 feat interp "" 5 "length(cmb_interp())" <<'ORION'

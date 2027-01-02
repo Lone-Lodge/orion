@@ -19,7 +19,7 @@ choose json_read(src):
 - `json_whole(j, other)`, `json_real(j, other)`, `json_truth(j, other)`, `json_words(j, other)`
 - `choose j:` with `JObj`, `JArr`, `JStr`, `JNum`, `JBool` and `JNull` when the kind itself matters
 
-A file of your own type is read with `as`, which checks every field: `read_file(path) as result Settings`.
+A file of your own type is read with `as`, which checks every field: `(read_file(path) or "") as result Settings`.
 
 ## Performance is part of the contract
 

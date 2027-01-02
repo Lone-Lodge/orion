@@ -7,7 +7,10 @@ inPage(process.argv[2], { width: 390, height: 640 }, async (page, find) => {
   says('the game goes on', await goesOn());
   await page.keyboard.press('z');
   await page.mouse.click(195, 160);
-  const seen = await page.waitForSelector('#orion_stopped', { timeout: 60000 }).then((it) => it.innerText(), () => 'nothing');
+  const first = await page.waitForSelector('#orion_stopped', { timeout: 60000 }).then((it) => it.innerText(), () => 'nothing');
+  says('it says in plain words what happened, and the rest is folded', /Something went wrong in the game/.test(first) && !/list index/.test(first), first);
+  await page.getByText('Technical details').click();
+  const seen = await page.innerText('#orion_stopped');
   says('it says that it stopped, and where', /The game stopped/.test(seen) && /list index 7 out of range/.test(seen) && /stops\.or:\d+/.test(seen) && /The door/.test(seen), seen);
   says('the raw words do not lie over it', await page.evaluate(() => getComputedStyle(document.getElementById('said')).display) === 'none');
   const { why, where, pressed, did, at_card } = await find('faults/', 'pressed');
@@ -17,4 +20,8 @@ inPage(process.argv[2], { width: 390, height: 640 }, async (page, find) => {
   if (process.env.SHOW) await page.screenshot({ path: process.env.SHOW });
   await page.getByText('Begin again').click();
   says('it begins again', await goesOn() && !await page.$('#orion_stopped'));
+  await page.route('**/*.wasm', (it) => it.fulfill({ status: 404 }));
+  await page.reload();
+  const never = await page.waitForSelector('#orion_stopped', { timeout: 20000 }).then((it) => it.innerText(), () => 'nothing');
+  says('a page that is not all there says so the same way', /The game cannot start/.test(never) && /404/.test(never), never);
 }).catch((e) => says('it goes on to the end', false, e.message));

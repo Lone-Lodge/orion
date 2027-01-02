@@ -57,7 +57,7 @@ define goes_as(a: IRFn, b: IRFn) -> truth:
     true
 
 # More functions than these, and all may as well be written.
-const MOST_AGAIN = 400
+MOST_AGAIN = 400
 
 # The functions named in `changed` are other than they were in the program that is noted. `now` is the
 # program as it is. All functions with calls put in, the new ones last; `which` are the places of those
@@ -139,8 +139,39 @@ define inline_into(edit functions: list of IRFn, edit state: list of number, at:
             inline_into(edit functions, edit state, places[inst.name], places, ops, reads)
             found = found or state[places[inst.name]] >= 3
     if found:
-        functions[at] = with_calls(f, functions, state, places, reads, false)
+        functions[at] = without_kept_promises(with_calls(f, functions, state, places, reads, false))
     state[at] = if not can_move(functions[at], ops) then 2 else if takes_or_gives(f) then 3 else if is_little(functions[at]) then 4 else 2
+
+# `clamp(x, 1, 4)` requires that 1 is not above 4. In place, with both written out, it is seen to hold and asks nothing.
+define without_kept_promises(f: IRFn) -> IRFn:
+    edit out = f.instructions
+    loop i, inst in f.instructions:
+        if inst.op is "call" and inst.name is "orion_require_at" and (worked_out(f.instructions, inst.args[0]) or 0) is not 0:
+            out[i] = ir_iconst(1)
+            # What it would have said.
+            if f.instructions[inst.args[1]].op is "const_str": out[inst.args[1]] = ir_iconst(0)
+    IRFn{..f, instructions: out}
+
+# What the step `id` comes to when nothing but written numbers goes into it.
+define worked_out(insts: list of Inst, id: number) -> maybe f64:
+    inst = insts[id]
+    op = inst.op
+    if op is "iconst": return some(inst.value)
+    if op is "fconst": return if is_number(inst.name) then some(inst.name as number) else none
+    if op is "sitofp": return worked_out(insts, inst.value)
+    if op is "inot": return some(if worked_out(insts, inst.value)? is 0 then 1 else 0)
+    asks = if op is "fcmp" then inst.name else if starts_with(op, "icmp_") then part(op, 5, length(op)) else ""
+    if asks is "": return none
+    a = worked_out(insts, inst.lhs)?
+    b = worked_out(insts, inst.rhs)?
+    holds = choose asks:
+        "eq" | "oeq" then a is b
+        "lt" | "olt" then a < b
+        "le" | "ole" then a <= b
+        "gt" | "ogt" then a > b
+        "ge" | "oge" then a >= b
+        _ then return none
+    some(if holds then 1 else 0)
 
 # `abs`, `min`, `clamp`: a few steps over numbers alone. LLVM puts it in place too, but
 # only after orion_lanes has looked for loops that call nobody.

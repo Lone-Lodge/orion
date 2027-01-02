@@ -267,7 +267,7 @@ event Again
 define main():
     g = new_game()
     _ = run_ui_bag(g)
-    _ = write_file("ui/bag.ui", replace(replace(replace(read_file("ui/bag.ui"), "Shop", "Store"), "margin = 12", "margin = 31"), "top_left", "bottom"))
+    _ = write_file("ui/bag.ui", replace(replace(replace(read_file("ui/bag.ui") or "", "Shop", "Store"), "margin = 12", "margin = 31"), "top_left", "bottom"))
     sleep_ms(150)
     _ = run_ui_bag(g)
     seen = run_ui_bag(g)
@@ -288,7 +288,7 @@ define main():
                 _ = ui_write(at.file, at.line, "says", "The \"best\" shop")
                 _ = run_ui_bag(g)
                 print_line(read_out(screen(run_ui_bag(g))))
-                print_line(join(part(split(read_file(at.file), "\n"), 0, 6), "|"))
+                print_line(join(part(split(read_file(at.file) or "", "\n"), 0, 6), "|"))
                 print_line("{ui_write(at.file, 6, "says", "None") is ""}")
                 ui_put_back(at.file, whole)
                 _ = run_ui_bag(g)

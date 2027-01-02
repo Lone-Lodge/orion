@@ -25,7 +25,7 @@ sound howl:                     # what the game plays when something happens
 ```
 
 ```orion
-choose read_tune(file_read("night.tune")):
+choose read_tune(read_file("night.tune") or ""):
     ok(night) then:
         id = play(edit s, night.music)
         set_dial(edit s, id, "danger", 0.7)

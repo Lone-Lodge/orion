@@ -17,7 +17,7 @@ cat > bring.or <<'END'
 use models
 define main():
     loop f in ["cube", "deep/side"]:
-        g = model_in(read_file("models/{f}.glb"))
+        g = model_in(read_file("models/{f}.glb") or "")
         print_line("{f} {length(g.parts)} {length(g.parts[0].mesh.faces)} {g.parts[0].mesh.corners[2].at.y}")
 END
 bring() { ORION_BLENDER="${1:-none}" "$ORBIT" run > said.txt 2>&1; }

@@ -103,6 +103,10 @@ for f in "$WORK/$(echo "$PAGES" | awk '{print $1}' | sed 's/\.html//')"/*.or; do
     fi
 done
 
+# --- the page of all forms ---
+echo
+node "$ROOT/tools/syntax_check.mjs" "$ROOT" "$WORK" || fail=$((fail + 1))
+
 # --- what is made for the site ----------------------------------------------
 # Nothing of it is committed (tools/site.sh), so nothing can be out of date. Here it is made and tried.
 echo

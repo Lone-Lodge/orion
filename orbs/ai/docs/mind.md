@@ -47,7 +47,7 @@ thing alva:
 The files are read again when they are saved while the game runs. A program with a `main` does the same itself:
 
 ```orion
-villagers = read_minds(file_read("village.minds"), book)     # a result, with what is wrong and where
+villagers = read_minds(read_file("village.minds") or "", book)     # a result, with what is wrong and where
 give_mind(edit g.minds, villagers, g.who, alva, "villager")
 
 run_effects(edit g.fx, book, g.who, g.at, dt)

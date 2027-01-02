@@ -81,7 +81,12 @@ blurb() {
 types() {
     awk "$AWK_LIB"'
         function emit(shape){ printf "<div class=\"fn\"><code class=\"sig\">%s</code></div>\n", shape }
-        function flush(){ if (intype) { emit(esc(curname) " = " variants); intype = 0 } }
+        function flush(){ if (intype) {
+            # What `core` calls `Option` and `Result` is written `maybe T` and `result T`.
+            if (curname == "Option") emit("maybe T: some(T), none")
+            else if (curname == "Result") emit("result T: ok(T), error(text)")
+            else emit(esc(curname) ": " variants)
+            intype = 0 } }
         /^(pub |public )?type / {
             flush()
             line = $0; sub(/^(pub |public )?type /, "", line)
@@ -95,7 +100,7 @@ types() {
         /^pub fn / { flush(); next }
         /^public define / { flush(); next }
         intype && /^[ \t]*#/ { next }
-        intype && /^[ \t]+[A-Za-z0-9_(]/ { v = $0; sub(/^[ \t]+/, "", v); variants = (variants == "") ? esc(v) : variants " | " esc(v); next }
+        intype && /^[ \t]+[A-Za-z0-9_(]/ { v = $0; sub(/^[ \t]+/, "", v); variants = (variants == "") ? esc(v) : variants ", " esc(v); next }
         /^[^ \t]/ { flush() }
         END { flush() }
     ' $(lib_of "$1")

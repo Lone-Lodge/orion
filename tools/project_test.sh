@@ -17,7 +17,7 @@ for dir in "$ROOT"/tests/*/; do
     name=$(basename "$dir")
     # suite is the smoke runner; tools/test.sh drives that one.
     [ "$name" = "suite" ] && continue
-    if ( cd "$dir" && "$ORBIT" run src/main.or main ); then
+    if ( cd "$dir" && "$ORBIT" run src/main.or ); then
         :
     else
         echo "  FAIL  $name"
@@ -172,7 +172,7 @@ away "$work"
 work=$(mktemp -d)
 mkdir "$work/my notes"
 printf 'a note' > "$work/my notes/one.txt"
-printf 'define main() -> number:\n    print_line(file_read(embed beside "my notes/one.txt"))\n    0\n' > "$work/reads.or"
+printf 'define main() -> number:\n    print_line(read_file(embed beside "my notes/one.txt") or "")\n    0\n' > "$work/reads.or"
 ( cd "$work" && "$ORBIT" build reads.or > /dev/null 2>&1 ) || true
 exe="$work/reads"; [ -f "$exe" ] || exe="$work/reads.exe"
 [ "$( cd / && "$exe" | tr -d '\r' )" = "a note" ] || { echo "  FAIL  a program does not find what lies beside it"; fail=$((fail + 1)); }

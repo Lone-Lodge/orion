@@ -1128,7 +1128,7 @@ define new_as_kept given game, parts, art, wish (e: Engine<game, parts, art, wis
 # project's `saves`.
 # no example: needs a whole game - proven by tools/old_saves_test.sh
 public define not_opened given game, parts, art, wish (e: Engine<game, parts, art, wish>, at: text, changes: list of text) -> truth:
-    why = why_not_opened(e, read_file(at), changes)
+    why = why_not_opened(e, read_file(at) or "", changes)
     if why is not "": log_warn("{at}: {why}")
     why is not ""
 
@@ -2468,6 +2468,13 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
         # A stick that is let go meanwhile is let go.
         _ = steered(edit m.steering, Screen{..left, events: keep(left.events, (e: Event) -> truth: e.what is "stick" or e.what is "blur"), down: []})
         m.was_away = true
+        if is_world_shared():
+            # It goes on for the others, and whoever has the menu open does nothing in it.
+            m.hands = still_hands()
+            m.page_hands = PageHands{}
+            m.began = []
+            m.did = []
+            left = Screen{..left, events: keep(left.events, (e: Event) -> truth: has(let_go_of, e.what)), down: []}
     else:
         left = after_buttons(e, g, edit m, left)
         # Who took a key did so in the last picture where the game took a step, and there is not one in every picture.
@@ -2505,7 +2512,10 @@ define before_steps given game, parts, art, wish (e: Engine<game, parts, art, wi
     rests_away = m.is_away and not m.desk.is_open
     window_eases_to(if is_loading(m.load) then 0 else if rests_away and own_yes(m.now, "away saves", false) then eased_menu else enough_pictures(m.desk.is_open, m.open, m.idle))
     if m.open is not was.kept.open: hear_in_ui(if m.open then "opens" else "shuts")
-    Around{..was, now: g, kept: m, left: left, still: m.open or m.photo.is_on or rests_away and own_yes(m.now, "away rests", false), is_other: was.is_other or is_other}
+    stops = m.open or m.photo.is_on or rests_away and own_yes(m.now, "away rests", false)
+    # Nobody plays yet behind the first menu, so there the world is alive.
+    still = stops and not is_world_shared()
+    Around{..was, now: g, kept: m, left: left, still: still, is_other: was.is_other or is_other, holds: still and not m.is_front}
 
 # Whether somebody has made something since it was kept.
 define has_new given game, parts, art, wish (e: Engine<game, parts, art, wish>, edit m: Machine<wish>, g: game) -> truth:
@@ -3144,7 +3154,8 @@ define one_picture given game, parts, art, wish (e: Engine<game, parts, art, wis
         measure p.name: stage = draw_it(see, stage)
     if m.desk.is_open: hear_masonry(edit stage.speakers, m.desk.told, see.screen.step, some(m.desk.belt))
     set_moods(edit stage.speakers, if m.open then ["menu"] else [], "the menu")
-    hear_buttons(edit stage.speakers, see.screen.step)
+    hear_buttons(edit stage.speakers, max(see.screen.step, world_held()))
+    stage.speakers.rests = world_held() > 0
     reads = is_said(sound_of(m.now).reads)
     read_menus(edit stage.speakers, reads, reads and tongue_of(words_for(e.says, m.now)) is not "sv")
     if not marks_sound(): speak(edit stage.speakers)
@@ -4525,8 +4536,8 @@ define kept_file(within: text, name: text, end: text, bytes: text) -> text:
     edit n = 1
     loop:
         at = "{within}/{called}.{end}"
-        if not has(there, "{called}.{end}"): return if file_write(at, bytes) is 1 then called else ""
-        if read_file(at) is bytes: return called
+        if not has(there, "{called}.{end}"): return if write_file(at, bytes) is 1 then called else ""
+        if (read_file(at) or "") is bytes: return called
         n += 1
         called = "{name} {n}"
 
@@ -4548,7 +4559,7 @@ define take_model(edit w: Shown, name: text, bytes: text) -> truth:
         ok(g) then:
             w.models[name] = whole_mesh(g, at_rest(g))
             keep_model_mesh(name, w.models[name])
-            w.from_files[name] = on_card(g)
+            w.from_files[name] = on_card(g, stands: length(g.movements) is 0)
             if length(g.movements) + length(g.grips) > 0:
                 edit all = movers_there()
                 all[name] = g
@@ -5157,6 +5168,8 @@ public define show_things given own (edit w: Shown, t: Things<own>, s: Screen, g
                 if has(w.from_files, name):
                     acted = in_movement(edit w, now, name, l)
                     if length(acted) > 0:
+                        # It has only stood until now.
+                        if length(w.from_files[name].parts) is 0: w.from_files[name] = on_card(w.from_files[name].glb)
                         solid = solid + actors_of(w.from_files[name], acted)
                         continue
                     loop nth, rows in [l.still, l.loose]:
@@ -5747,7 +5760,7 @@ define test_a_model_let_go_over_the_game_is_kept():
     was_there = folder_beside(models_folder) is not ""
     require kept_file(models_folder, "engine test fox", "glb", "one") is "engine test fox" and kept_file(models_folder, "engine test fox", "glb", "one") is "engine test fox"
     # Another by the same name does not take its place.
-    require kept_file(models_folder, "engine test fox", "glb", "two") is "engine test fox 2" and read_file(model_file("engine test fox")) is "one"
+    require kept_file(models_folder, "engine test fox", "glb", "two") is "engine test fox 2" and (read_file(model_file("engine test fox")) or "") is "one"
     _ = delete_file(model_file("engine test fox"))
     _ = delete_file(model_file("engine test fox 2"))
     if not was_there: _ = remove_tree(models_folder)
@@ -6190,7 +6203,14 @@ define test_the_menu_is_gone_through():
     require pressed_at(touched, "Menu").kept.open
     edit now = turn_with(first, [Event{what: "key_down", key: "escape", x: 0, y: 0}])
     # While the menu is there the game stands still, and it was kept when the menu came.
-    require now.kept.open and now.still and kept_or(keeps, 0) is 5
+    require now.kept.open and now.still and now.holds and kept_or(keeps, 0) is 5
+    # But not where others play in it too, and then the hands rest. Behind the first menu it is alive.
+    share_world(true)
+    others = turn_with(Around{..now, kept: Machine{..now.kept, hands: Steer{..still_hands(), go: vec2(0, 1)}}}, [Event{what: "key_down", key: "w", x: 0, y: 0}])
+    share_world(false)
+    require others.kept.open and not others.still and not others.holds and others.kept.hands is still_hands() and length(others.left.events) is 0
+    first_menu = turn_with(Around{..now, kept: Machine{..now.kept, is_front: true}}, [])
+    require first_menu.still and not first_menu.holds
     # The first menu is left when one goes on, also in a game that was ready before its mark had stood its time.
     now.kept.is_front = true
     now = pressed_at(now, "Play")
