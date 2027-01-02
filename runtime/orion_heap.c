@@ -936,15 +936,15 @@ void orion_keep_field_taken(void *home, long long at, long long word) {
     if (taken_in(home, word, value_at(word))) field_mark(home, at, 1);
 }
 
-/* The same two for a word that is known to be an address. */
+/* The same two for a word that is known to be an address. A field that is empty because its value
+ * is out of the record for a while is marked too: `orion_part_in` puts it back and marks nothing. */
 void orion_keep_field_known(void *home, long long at, long long word) {
     heap_head *cell = value_known(word);
-    if (!cell) return;
-    count_up(cell);
-    field_mark(home, at, 1);
+    if (cell) count_up(cell);
+    if (cell || !word) field_mark(home, at, 1);
 }
 void orion_keep_field_taken_known(void *home, long long at, long long word) {
-    if (taken_in(home, word, value_known(word))) field_mark(home, at, 1);
+    if (!word || taken_in(home, word, value_known(word))) field_mark(home, at, 1);
 }
 
 /* ---- New values ---- */

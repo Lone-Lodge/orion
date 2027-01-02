@@ -44,4 +44,27 @@ system strikes(it: Strike, wields, swords: all(Sword)):
 `wields` is the sword as it is now: pull its harm in the editor, and the next blow is harder. A system gives somebody another one with
 `add_components(edit world, me, Entity{wields: some("great_fire")})`. `swords["fire"]` is one by its name.
 
+## Rules in a sword
+
+With `use combat` a row may have rules in it, written as in [`ability`](../../combat/docs/ability.md), and they hold for who has it:
+
+```
+sword plain:
+    harm = 10
+    rule catches:               # fire that the guard keeps out is taken by the sword
+        when = blocks("fire")
+        do = [give("flaming")]
+
+sword fire like plain:          # that rule too
+    rule burns:
+        when = hits("blow")
+        who = them
+        do = [give("burning")]
+```
+
+- Who has `wields = "fire"` and `states` in the scene is in the state `sword_fire`, marked `sword`, until it has another.
+- A number of the sword that the `.rules` know is added to that of its owner: with `number harm` there, `by = "harm"` in an ability strikes as hard as
+  the sword in the hand.
+- `change catches:` and `remove catches` change and take away a rule that comes with `like`.
+
 The editor shows them as tables: [`table_tool`](../../editor/docs/table_tool.md).

@@ -3,6 +3,7 @@
 #   data_text       all of one sort, as one text to read
 #   data_strangers  what stands in them that is of no sort there is
 #   data_named      one by its name, or what is wrong with the name
+#   data_rows       what the rules are to know of each
 #
 #   data_followed   the files as they are now, those that came since the build too
 #
@@ -12,21 +13,71 @@ use data
 use files (list_dir)
 use ui (file_followed)
 
-# The same lines where they were, but without those of other sorts: each sort has fields of its own, so each is read by itself.
+# What the lines of a row are: of another sort, of its own values, or of the rules that stand in it.
+type DataLine: elsewhere, value, rule
+
+define data_lines(source: text, word: text) -> list of (text, DataLine):
+    edit is_in = false
+    edit is_rule = false
+    edit deep = 0
+    loop line in split(replace(source, "\r", ""), "\n"):
+        said = trim(line)
+        if said is not "" and not starts_with(line, " "):
+            is_in = starts_with(line, word + " ")
+            is_rule = false
+            deep = 0
+        else if said is not "" and not starts_with(said, "#"):
+            far = index_of(line, said)
+            if deep is 0: deep = far
+            if far <= deep: is_rule = any(["rule ", "change ", "remove "], (w: text) -> truth: starts_with(said, w))
+        collect (line, if not is_in then elsewhere else if is_rule then rule else value)
+
+# The same lines where they were, but without those of other sorts and the rules: each sort has fields of its own, so each is read by itself.
 define data_only(source: text, word: text) -> text:
     example data_only("sword a:\n    harm = 1\nshield b\n", "sword") is "sword a:\n    harm = 1\n\n"
-    edit is_in = false
-    lines = loop line in split(replace(source, "\r", ""), "\n"):
-        if line is not "" and not starts_with(line, " "): is_in = starts_with(line, word + " ")
-        collect if is_in then line else ""
-    join(lines, "\n")
+    example data_only("sword a:\n    rule hot:\n        when = begins\n    harm = 1\n", "sword") is "sword a:\n\n\n    harm = 1\n"
+    all = data_lines(source, word)
+    # A row with nothing but rules in it has no values, and nothing may follow its `:`.
+    join(loop i, (line, kind) in all: collect if kind is not DataLine.value then "" else if trim(line) is not "" and not starts_with(line, " ") and not data_says_more(all, i) then data_without_colon(line) else line, "\n")
 
-# All of the sort `word` in files that are given by name.
-public define data_text(files: table of text, word: text) -> text:
+define data_says_more(all: list of (text, DataLine), at: number) -> truth:
+    loop i in at + 1 until length(all):
+        line, kind = all[i]
+        if trim(line) is "" or starts_with(trim(line), "#"): continue
+        if not starts_with(line, " "): return false
+        if kind is DataLine.value: return true
+    false
+
+define data_without_colon(line: text) -> text:
+    example data_without_colon("sword a like b:   # hot") is "sword a like b"
+    said = trim(split(line, "#")[0])
+    if ends_with(said, ":") then part(said, 0, length(said) - 1) else said
+
+# A row as the rules know it: `rules` are the lines of them as they stand in the file.
+public type DataRow: word: text, name: text, like: text, rules: text, numbers: table of f32
+
+# Every row of the sort `word`, with the rules that stand in it and without its numbers, by name.
+public define data_rows(files: table of text, word: text) -> table of DataRow:
+    example data_rows({"a.data": "sword b like a:\n    rule hot:\n        when = begins\n    harm = 1\n"}, "sword")["b"] is DataRow{word: "sword", name: "b", like: "a", rules: "    rule hot:\n        when = begins\n", numbers: {}}
+    edit out: table of DataRow = {}
+    edit name = ""
+    loop _file, said in files:
+        loop (line, kind) in data_lines(said, word):
+            if kind is DataLine.value and trim(line) is not "" and not starts_with(line, " "):
+                head = split(data_without_colon(line), " like ")
+                name = trim(part(head[0], length(word), length(head[0])))
+                out[name] = DataRow{word: word, name: name, like: if length(head) > 1 then trim(head[1]) else "", rules: "", numbers: {}}
+            if kind is DataLine.rule and has(out, name) and trim(line) is not "": out[name].rules = "{out[name].rules}{line}\n"
+    out
+
+# All of the sort `word` in files that are given by name. `takes_rules` in a program that has rules to give them to.
+public define data_text(files: table of text, word: text, takes_rules = false) -> text:
     example contains(data_text({"a.data": "sword a\nshield b"}, "sword"), "sword a") and not contains(data_text({"a.data": "shield b"}, "sword"), "shield")
     edit all: table of text = {}
     all["the word `{word}`"] = "template {word}\n"
-    loop name, said in files: all[name] = data_only(said, word)
+    loop name, said in files:
+        rules = loop (line, kind) in data_lines(said, word) where kind is DataLine.rule and trim(line) is not "": collect line
+        all[name] = if takes_rules or length(rules) is 0 then data_only(said, word) else said
     texts_as_one(all)
 
 # The first thing that is of none of these sorts, with its place, or "".

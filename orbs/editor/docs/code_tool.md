@@ -5,10 +5,12 @@ the game go on with it when it is saved.
 
 A game on [`engine`](../../engine/docs/engine.md) has it by itself while it runs under `orbit run`. It is found with F2, `Show Code`, or as **Code** in the ring round a thing.
 
+- **Make Code large** is the button at the right end of its tab: the code has most of the window and the picture goes on beside it. The same button makes it as it was. Every tool has it.
+- **At the foot** stands whether anything is wrong, what is known of the name one is at, which line and column it is, and how many files are not saved. A file that is not saved has a dot in its tab.
 - **Press a thing in the picture** and the code stands at the line that makes it: what the game does with its parts first, otherwise its
-  place in the scene. All the places stand above the code, to go to with a press. A part of a `.ui` file has its line too.
-- **What is wrong** stands at the end of the line it is on, a moment after the last key and before anything is saved. Faults in other files
-  stand below. When it is certain how one is mended there is a button for it, and **Ctrl .** does the same.
+  place in the scene. All the places stand in a row above the code, to go to with a press, and **+ Code** is there too. A part of a `.ui` file has its line too.
+- **What is wrong** stands at the end of the line it is on, a moment after the last key and before anything is saved. The one where one
+  stands, or the first there is, is told at the foot too, those in other files as well. When it is certain how one is mended there is a button for it, and **Ctrl .** does the same.
 - **Ctrl S** lays the code out as `orbit fmt` does and saves it, and the game goes on with what is new. What is written and not saved, where one stands and the steps back go along.
 - **New code for** a thing makes a small file that works at once, the `use` for it, and the line on the thing in the scene. What is loose is thrown up
   now and then, anything else sways. Change it from there.
@@ -25,7 +27,7 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself while it runs
   uses, and words in the file. In a scene they are what a thing can have. The arrows choose and Enter takes what is chosen, Tab takes the first at once, Esc puts them away.
 - **Ctrl D** marks the word one stands in, and then the next place where the same is written: one writes in all of them at once. Ctrl Shift D takes them
   all, and Esc leaves the others.
-- **Stand on a name** and it is told below: its line, the remark above it and where it is made. **Ctrl G** or Ctrl and a press goes there,
+- **Stand on a name** and it is told at the foot: its line, the remark above it and where it is made. **Ctrl G** or Ctrl and a press goes there,
   **Alt Left** or Ctrl and minus goes back, and **Ctrl U** lists where it is used in the game.
 - **Ctrl R** gives the name one stands on another, wherever it is meant: in the code, in the scenes and on the screen. A name within a function
   stays there. The compiler is asked first, and no file is touched when something would be wrong; words in texts are left, and it says where.

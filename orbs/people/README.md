@@ -19,5 +19,6 @@ draw_scene(edit g.render, v, scene + dressed_crowd(g.mannes, g.crowd, g.who, all
 | [`hair`](docs/hair.md) | hair, manes and fur |
 | [`flesh`](docs/flesh.md) | muscles under the skin |
 | [`folk`](docs/folk.md) | whole people: head and body |
+| [`portrait`](docs/portrait.md) | people made elsewhere, as a MetaHuman |
 | [`extras`](docs/extras.md) | crowds of figures from Blender |
 | [`mini`](docs/mini.md) | painted miniatures |

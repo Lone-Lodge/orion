@@ -1061,6 +1061,8 @@ define data_as_systems(files: list of Source, data: list of text, beside: text) 
 
 define data_read_lines(sorts: list of DataSort, files: list of Source, data: list of text, beside: text) -> list of text:
     known_all = join(loop d in sorts: collect "\"{d.word}\"", ", ")
+    # With the rules of `combat` each row is a state too, for who has it.
+    has_rules = any(files, (from: Source) -> truth: contains(from.src, "\nsystem rules_follow_worn("))
     edit out = ["",
         "singleton DataFiles: files: table of text = data_files(), fault: text = \"\", looked: number = 0, lacks: text = \"\"",
         "define data_files() -> table of text:",
@@ -1072,7 +1074,7 @@ define data_read_lines(sorts: list of DataSort, files: list of Source, data: lis
         out = out + ["singleton {sys_data_kept(d.name)}: all: table of {d.name} = {data_first(d)}",
             "type {d.name}_said: {join(loop it in d.fields: collect "{it.name}: {data_said_type(it)}", ", ")}",
             "define data_read_{d.word}(files: table of text{others}) -> result table of {d.name}:",
-            "    choose data_text(files, \"{d.word}\") as result Scene<{d.name}_said>:",
+            "    choose data_text(files, \"{d.word}\", {has_rules}) as result Scene<{d.name}_said>:",
             "        error(why) then return error(why)",
             "        ok(scene) then:",
             "            edit all: table of {d.name} = \{\}",
@@ -1121,6 +1123,7 @@ define data_read_lines(sorts: list of DataSort, files: list of Source, data: lis
         "    datafiles.fault = data_wrong_in(files)"]
     out = out + ["    if datafiles.fault is not \"\":", "        log_error(\"the data: \{datafiles.fault\}\")", "        return"]
     loop d in sorts: out = append(out, "    its_{d.word}.all = data_or(data_read_{d.word}(files{join(loop name in data_once(d.after): collect ", its_{data_word(name)}.all", "")}), its_{d.word}.all)")
+    if has_rules: out = out + data_rule_lines(sorts, wears)
     # A name in the scene that no file has is told once.
     loop p in wears:
         out = out + ["system orion_data_{p.name}({p.name}_named: column({p.name}), who: World, all_of: all({p.data}), edit datafiles: DataFiles) every 1 seconds:",
@@ -1128,6 +1131,31 @@ define data_read_lines(sorts: list of DataSort, files: list of Source, data: lis
             "        datafiles.lacks = \"\{datafiles.lacks\}`{p.name} \{name\}`\"",
             "        log_error(\"something in the scene has `{p.name} = \\\"\{name\}\\\"`, and \{data_lacks(map_keys(all_of), \"{data_word(p.data)}\", name)\}\")"]
     out
+
+# Each row as a state of the rules, and those that somebody has: its sword, and that of the foe it is.
+define data_rule_lines(sorts: list of DataSort, wears: list of SysComponent) -> list of text:
+    edit out = ["system orion_data_rules(edit rules: Rules, datafiles: DataFiles{join(loop d in sorts: collect ", of_{d.word}: {sys_data_kept(d.name)}", "")}) after orion_data_read:",
+        "    if rules.rows_of is datafiles.looked: return",
+        "    rules.rows_of = datafiles.looked",
+        "    edit rows: list of DataRow = []"]
+    loop d in sorts:
+        out = out + ["    said_{d.word} = data_rows(datafiles.files, \"{d.word}\")",
+            "    loop name, it in of_{d.word}.all where has(said_{d.word}, name):",
+            "        edit numbers: table of f32 = \{\}"]
+        loop it in d.fields:
+            if it.type_text is "f32" or it.type_text is "number": out = append(out, "        numbers[\"{it.name}\"] = it.{it.name}")
+            if it.type_text is "maybe f32" or it.type_text is "maybe number": out = append(out, "        if let some(much) = it.{it.name}: numbers[\"{it.name}\"] = much")
+        out = append(out, "        rows = append(rows, DataRow\{..said_{d.word}[name], numbers: numbers\})")
+    out = append(out, "    rules.rows = rows")
+    loop d in sorts:
+        also = loop it in d.fields where it.sort is not "" and it.whole is not "list":
+            collect if it.whole is "maybe" then " + (if let some(one) = it.{it.name} then data_worn_{data_word(it.sort)}(one) else [])" else " + data_worn_{data_word(it.sort)}(it.{it.name})"
+        out = append(out, "define data_worn_{d.word}(it: {d.name}) -> list of text: [\"{d.word}_\{it.name\}\"]{join(also, "")}")
+    if length(wears) is 0: return out
+    each = loop p in wears: collect "(if let some(one) = {p.name} then data_worn_{data_word(p.data)}(one) else [])"
+    out + ["system orion_data_worn(_states, {join(loop p in wears: collect "maybe {p.name}", ", ")}, maybe worn, me, edit world):",
+        "    new = {join(each, " + ")}",
+        "    if new is not (worn or []): add_components(edit world, me, Entity\{worn: some(new)\})"]
 
 # What the editor and an AI are told of them: how one is written, whether a file can be read, and what each sort has.
 define data_told_lines(sorts: list of DataSort, wears: list of SysComponent, beside: text) -> list of text:
