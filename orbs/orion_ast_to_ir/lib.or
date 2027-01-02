@@ -403,6 +403,11 @@ define as_kept(fn_value: IRFn, id: number, t: text) -> PushResult:
     zero = ir_fn_push(fn_value, ir_iconst(0))
     ir_fn_push(zero.function, Inst{..ir_bit_or(id, zero.id), type_text: t})
 
+# The `type Gold = new number` that all of these are, or "".
+define one_new_number(fn_value: IRFn, ids: [number]) -> text:
+    t = if length(ids) is 0 then "" else get_value_type(fn_value, ids[0])
+    if is_new_number(t) and all(ids, (id: number): get_value_type(fn_value, id) is t) then t else ""
+
 # The name a `struct:` or `enum:` type was declared with.
 define declared_name(t: text) -> text:
     if is_enum_type(t) then text_after(t, 5) else strip_struct_prefix(t)
@@ -654,7 +659,7 @@ define let_value_to_ir(fn_in: IRFn, scope_in: Scope, stmt: table, value_node: ta
     if dtn is "f32":
         near = as_real(base.function, base.id, "f32")
         return ConvResult{function: near.function, scope: base.scope, id: near.id}
-    if dtn is "int":
+    if dtn is "int" or dtn is "i64":
         wide = as_wide(base.function, base.id)
         return ConvResult{function: wide.function, scope: base.scope, id: wide.id}
     if not is_sized_int_name(dtn):
@@ -2980,8 +2985,9 @@ define data_word_to_ir(fn_value: IRFn, scope: Scope, callee: text, args: [table]
             held = ast_expr_to_ir(held.function, held.scope, args[i])
             ids = append(ids, held.id)
         callee_name = get(args[0], "value")
-        checked = callee_name is "config_packed"
-        return call_made(held, if checked then otir_mangle(slot_get("expby:{callee_name}", ""), callee_name) else callee_name, ids, if checked then made_of("Result", ["text"]) else if callee_name is "config_end" or callee_name is "config_why" then "text" else "i64")
+        checked = callee_name is "config_filled"
+        from_orb = checked or callee_name is "value_as_json"
+        return call_made(held, if from_orb then otir_mangle(slot_get("expby:{callee_name}", ""), callee_name) else callee_name, ids, if checked then made_of("Result", ["text"]) else if from_orb or callee_name is "config_end" or callee_name is "config_why" then "text" else "i64")
     if callee is "__real":
         want = get(args[0], "value")
         one = ast_expr_to_ir(fn_value, scope, args[1])
@@ -2997,6 +3003,9 @@ define data_word_to_ir(fn_value: IRFn, scope: Scope, callee: text, args: [table]
     shape = ir_fn_push(held.function, ir_const_str(shape_text(held.scope, t)))
     if callee is "__shape":
         return ConvResult{function: shape.function, scope: held.scope, id: shape.id}
+    if callee is "__filling":
+        said = "define filling(a, shape: text) -> text:\n    __call(\"value_as_json\", __packed(a), shape)\n"
+        return call_made(ConvResult{function: shape.function, scope: held.scope, id: held.id}, made_fn("filling", [t, "text"], said, node), [held.id, shape.id], "text")
     source = "define packed(a, shape: text) -> text:\n    _ = __call(\"config_begin\", shape)\n    _ = __put(a)\n    __call(\"config_end\")\n"
     call_made(ConvResult{function: shape.function, scope: held.scope, id: held.id}, made_fn("packed", [t, "text"], source, node), [held.id, shape.id], "text")
 
@@ -3236,11 +3245,57 @@ define no_component(why: text) -> text:
     orb = slot_get("expcomp:{name}", "")
     "{place} - nothing says `component {name}: ...`" + (if orb is not "" then "; write `use {orb}`, which has it" else did_you_mean(name, split(slot_get("drv:components", ""), " ")))
 
+# The fields in a shape that have a value of their own, each as its type, its name, what it is, and that
+# as JSON where it is written out: what the text that is read may leave out.
+type Fill: of_type: text, field: text, value: table, written: text
+
+define fills_in(shape_says: text) -> list of Fill:
+    edit out: list of Fill = []
+    loop block in split(shape_says, "\n=") where starts_text(block, "struct:"):
+        lines = split(block, "\n")
+        loop one in fields_filled(strip_struct_prefix(lines[0]), []):
+            edit kind = ""
+            loop line in lines where starts_text(line, ".{get(one, "name")} "): kind = text_after(line, length(get(one, "name")) + 2)
+            if kind is not "" and not is_none_word(get_map(one, "said")):
+                out = append(out, Fill{of_type: lines[0], field: get(one, "name"), value: get_map(one, "value"), written: json_written(get_map(one, "said"), kind, shape_says)})
+    out
+
+define is_none_word(value: table) -> truth: get(value, "kind") is "Ident" and get(value, "name") is "none"
+
+# What is written out in the program, as JSON, or "" for what has to be worked out.
+define json_written(value: table, t: text, shape_says: text) -> text:
+    kind = get(value, "kind")
+    if kind is "Int" and has(value, "truth"): return if get(value, "value") is "1" then "true" else "false"
+    if kind is "Int" or kind is "Float": return if all(bytes_of(get(value, "value")), (c): c >= 48 and c <= 57 or c is 46) then get(value, "value") else ""
+    if kind is "Str": return "\"{replace(replace(replace(replace(get(value, "value"), "\\", "\\\\"), "\"", "\\\""), "\n", "\\n"), "\t", "\\t")}\""
+    if kind is "ListLit" and length(get_list(value, "items")) is 0: return "[]"
+    if kind is "MapLit" and length(get_list(value, "pairs")) is 0: return "\{}"
+    if kind is "Unary" and get(value, "op") is "neg":
+        under = json_written(get_map(value, "operand"), t, shape_says)
+        return if under is "" then "" else "-{under}"
+    if kind is "Ident" and is_enum_type(t) and contains("{shape_says}\n", "\n-{get(value, "name")}\n"): return "\"{get(value, "name")}\""
+    ""
+
+# A line for each, as `config_filled` takes them. One that is worked out is not known where a file is read while the program is built.
+define fills_written(shape_says: text) -> text:
+    edit out = ""
+    loop f in fills_in(shape_says) where f.written is not "": out = "{out}{f.of_type}.{f.field}\t{f.written}\n"
+    out
+
+define fills_to_ir(given: ConvResult, shape_says: text, node: table) -> ConvResult:
+    edit pieces: [table] = append([], {"kind": "Str", "value": fills_written(shape_says)})
+    loop f in fills_in(shape_says) where f.written is "":
+        pieces = append(pieces, {"kind": "Str", "value": "{f.of_type}.{f.field}\t"})
+        pieces = append(pieces, {"kind": "Call", "callee": "__filling", "args": append([], f.value), "line": dfv_line(node), "col": dfv_col(node)})
+        pieces = append(pieces, {"kind": "Str", "value": "\n"})
+    if length(pieces) is 1: return ast_expr_to_ir(given.function, given.scope, pieces[0])
+    ast_expr_to_ir(given.function, given.scope, {"kind": "Call", "callee": "__joined", "args": append([], {"kind": "ListLit", "items": pieces}), "line": dfv_line(node), "col": dfv_col(node)})
+
 # `embed "file" as T`: read, checked and packed now, so the program only unpacks it.
 define embed_as_to_ir(fn_value: IRFn, scope: Scope, path: text, t: text, node: table) -> ConvResult:
     edit packed = ""
     if not refuse_no_data(scope, t, node):
-        choose config_packed(config_from_open(path, if slot_has("drv:opened") then slot_get("drv:opened") else {}), shape_text(scope, t)):
+        choose config_filled(config_from_open(path, if slot_has("drv:opened") then slot_get("drv:opened") else {}), shape_text(scope, t), fills_written(shape_text(scope, t))):
             ok(p) then packed = p
             error(why) then compile_error("orion: ERROR at {no_component(why)}")
     bytes = ir_fn_push(fn_value, ir_const_str(packed))
@@ -3259,14 +3314,15 @@ define read_as_to_ir(inner: ConvResult, t: text, node: table) -> ConvResult:
     read_shaped(inner, t, shape_text(inner.scope, t), node)
 
 define read_shaped(inner: ConvResult, t: text, shape_says: text, node: table) -> ConvResult:
-    shape = ir_fn_push(inner.function, ir_const_str(shape_says))
-    source = "define read(a: text, shape: text, _like: number) -> number:\n    choose __call(\"config_packed\", a, shape):\n        ok(p) then\n            _ = __call(\"config_open\", p, shape)\n            _ = __call(\"config_softly\")\n            value = __take(\"{t}\")\n            if __call(\"config_done\") is 1: ok(value)\n            else: error(__call(\"config_why\"))\n        error(why) then error(why)\n"
-    name = made_fn("read", ["text", "text", t], source, node)
+    filling = fills_to_ir(inner, shape_says, node)
+    shape = ir_fn_push(filling.function, ir_const_str(shape_says))
+    source = "define read(a: text, shape: text, _like: number, fills: text) -> number:\n    choose __call(\"config_filled\", a, shape, fills):\n        ok(p) then\n            _ = __call(\"config_open\", p, shape)\n            _ = __call(\"config_softly\")\n            value = __take(\"{t}\")\n            if __call(\"config_done\") is 1: ok(value)\n            else: error(__call(\"config_why\"))\n        error(why) then error(why)\n"
+    name = made_fn("read", ["text", "text", t, "text"], source, node)
     answer = made_of("Result", [t])
     slot_set(otir_k1("maderet", name), answer)
     whole_zero = ir_fn_push(shape.function, ir_iconst(0))
     zero = if is_real_ir(t) then as_real(whole_zero.function, whole_zero.id, t) else whole_zero
-    call_made(ConvResult{function: zero.function, scope: inner.scope, id: inner.id}, name, [inner.id, shape.id, zero.id], answer)
+    call_made(ConvResult{function: zero.function, scope: inner.scope, id: inner.id}, name, [inner.id, shape.id, zero.id, filling.id], answer)
 
 # A text inside something else stands in quotes, so that `["a, b"]` is one item.
 define quoted_source() -> text:
@@ -4693,7 +4749,7 @@ define note_defaults(d: table, name: text):
         if has(f, "default"):
             value = get_map(f, "default")
             asked = {"kind": "Call", "callee": default_function(name, get(f, "name")), "args": [], "line": get_int(f, "line"), "col": get_int(f, "col")}
-            own = append(own, {"name": get(f, "name"), "value": if is_same_anywhere(value) then value else asked, "line": get_int(f, "line"), "col": get_int(f, "col")})
+            own = append(own, {"name": get(f, "name"), "value": if is_same_anywhere(value) then value else asked, "said": value, "line": get_int(f, "line"), "col": get_int(f, "col")})
     if length(own) > 0:
         slot_set(otir_k1("defaults", name), own)
         slot_set(otir_k1("apartany", ""), 1)
@@ -5260,7 +5316,7 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         if get_value_type(shown.function, shown.id) is "text":
             return call_made(shown, made_fn("text", ["text"], quoted_source(), node), [shown.id], "text")
         return ast_cast_to_text(shown, node)
-    if callee is "__asks_if" or callee is "__asks_words" or callee is "__take" or callee is "__none" or callee is "__real" or callee is "__call" or callee is "__put" or callee is "__packed" or callee is "__shape" or callee is "__realparts":
+    if callee is "__asks_if" or callee is "__asks_words" or callee is "__take" or callee is "__none" or callee is "__real" or callee is "__call" or callee is "__put" or callee is "__packed" or callee is "__filling" or callee is "__shape" or callee is "__realparts":
         return data_word_to_ir(fn_value, scope, callee, args, node)
     if callee is "__seen" or callee is "__look" or callee is "__told" or callee is "__changed" or callee is "__read":
         return inside_word_to_ir(fn_value, scope, callee, args, node)
@@ -6104,6 +6160,13 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
             held.function = lending
             result = call_fn_value(held.function, current_scope, held.id, arg_ids, hoc_ret, callee, node)
         else:
+            # `max(a, b)` of two `Gold` is a `Gold`: one is chosen, and nothing is counted.
+            own = if (callee is "max" or callee is "min" or callee is "clamp") and slot_get("expby:{callee}", "") is "core" and callee_g is otir_mangle("core", callee) then one_new_number(current_fn, arg_ids) else ""
+            if own is not "":
+                loop own_i, given in arg_ids:
+                    plain = as_kept(current_fn, given, "i64")
+                    current_fn = plain.function
+                    arg_ids[own_i] = plain.id
             target = otir_instance(current_fn, scope, callee_g, arg_ids, node)
             loop fit_i in 0 until length(arg_ids):
                 fit_ca = fit_argument(current_fn, arg_ids[fit_i], target, callee, fit_i, node)
@@ -6168,6 +6231,9 @@ define ast_call_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 result = ConvResult{function: pr_rt.function, scope: current_scope, id: pr_rt.id}
             else:
                 result = ConvResult{function: pr.function, scope: current_scope, id: pr.id}
+            if own is not "":
+                chosen = as_kept(result.function, result.id, own)
+                result = ConvResult{function: chosen.function, scope: current_scope, id: chosen.id}
     result
 
 define ast_unary_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
@@ -7294,6 +7360,12 @@ define ast_struct_cons_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvR
             if wide is not "": widened = true
             else if elems_clash(so_far, true, told, true):
                 compile_error("orion: ERROR at {otir_where(dfv_line(node), dfv_col(node))} - `{struct_name}` holds a `{friendly_beside(so_far, told)}` in one place and a `{friendly_beside(told, so_far)}` in another, and both are its `{src}`")
+
+    # `Heap{xs: [], less: (a: text, b: text): a > b}`: what nothing else says, the function that lies there does.
+    loop i, one in value_ids:
+        if in_place or not contains(held_srcs[i], "fn(") or not slot_has(otir_k1("fnplace", "{struct_name}:{i}")) or known_fn(current_fn, one) is "": continue
+        taken = taken_binds(slot_get(otir_k1("fnplace", "{struct_name}:{i}")), known_fn(current_fn, one), gens, loop _g in gens: collect "")
+        binds = loop j, was in binds: collect if (was is "" or was is "_") and needs_instance(taken[j]) and not says_a_number(taken[j]) then taken[j] else was
 
     loop prov in fields:
         at = find_field_index(parts, get(prov, "name"))

@@ -868,8 +868,9 @@ define flat_things(edit out: ConfigFlat, things: list of ConfigSaid, path: text,
 
 type ConfigMember: name: text, types: list of text
 # What is asked of each value is worked out once: `called` is what the fields of a record are called, `nones` where `none` stands
-# among the choices of what may be left out, and `owned` what a record's `own` has, or nothing.
-type ConfigShape: whole: text, records: table of list of ConfigMember, choices: table of list of ConfigMember, called: table of list of text = {}, nones: table of number = {}, owned: table of list of text = {}
+# among the choices of what may be left out, and `owned` what a record's `own` has, or nothing. `fills` is what a field is that the
+# text leaves out, by `type.field`.
+type ConfigShape: whole: text, records: table of list of ConfigMember, choices: table of list of ConfigMember, called: table of list of text = {}, nones: table of number = {}, owned: table of list of text = {}, fills: table of ConfigSaid = {}
 
 # What the compiler says of a type is read once: a game has some tens of them, and one that is changed in the editor is read and written in each picture.
 define shape_from(source: text) -> ConfigShape:
@@ -1008,14 +1009,19 @@ define number_line(source: text) -> ConfigSaid:
 # The text, checked against the shape and packed. One that is packed already goes
 # through if it was packed for the same type.
 # no example: the shape comes from the compiler - proven by test_106_config.or
-public define config_packed(source: text, shape_text: text) -> result text:
+public define config_packed(source: text, shape_text: text) -> result text: config_filled(source, shape_text, "")
+
+# The same where the type says what some fields are when nothing else does, `type Hero: name: text, hp: number = 100`:
+# each on a line of `fills`, `struct:Hero.hp` and its value as JSON with a tab between them.
+# no example: the shape comes from the compiler - proven by test_42_a_text_may_leave_out_a_default
+public define config_filled(source: text, shape_text: text, fills: text) -> result text:
     opened = config_open(source, shape_text)
     if opened is 0:
         _ = config_done()
         return ok(source)
     if opened is 2: return error("this was packed for another type, or before the type was changed; pack it again")
     if opened is 3: return error("this was packed, and has been cut or changed since")
-    shape = shape_from(shape_text)
+    shape = ConfigShape{..shape_from(shape_text), fills: try fills_from(fills)}
     # A number, a list, a table or a word of a choice has no lines with names: the text is the value alone.
     is_record = has(shape.records, shape.whole) and not is_in_a_row(shape.whole)
     if is_json(source, is_record): return json_packed(source, shape_text, shape)
@@ -1032,6 +1038,13 @@ public define config_packed(source: text, shape_text: text) -> result text:
     _ = config_begin(shape_text)
     why = put_value(shape, top, shape.whole, "the text")
     if why is not "" then error(why) else ok(config_end())
+
+define fills_from(fills: text) -> result table of ConfigSaid:
+    edit out: table of ConfigSaid = {}
+    loop line in split(fills, "\n") where line is not "":
+        cut = index_of(line, "\t")
+        out[part(line, 0, cut)] = try json_said(part(line, cut + 1, length(line)))
+    ok(out)
 
 define json_packed(source: text, shape_text: text, shape: ConfigShape) -> result text:
     whole = try json_said(source)
@@ -1198,6 +1211,9 @@ define put_record(shape: ConfigShape, given_said: ConfigSaid, t: text, what: tex
         if length(given) > 0:
             why = put_value(shape, given[0], m.types[0], if is_in_a_row(t) then "{what}[{i}]" else m.name)
             if why is not "": return why
+        else if has(shape.fills, "{t}.{m.name}"):
+            why = put_value(shape, shape.fills["{t}.{m.name}"], m.types[0], m.name)
+            if why is not "": return why
         else if is_maybe(shape, m.types[0]):
             _ = config_put(shape.nones[m.types[0]], 4)
         else:
@@ -1279,8 +1295,13 @@ public define packed_as_text(packed: text, shape_text: text) -> text: written(pa
 public define write_json given item (value: item) -> text:
     example write_json((1.5, "x")) is "[1.5, \"x\"]"
     example write_json({"a": [1, 2]}) is "\{\"a\": [1, 2]\}"
-    shape = shape_from(__shape(value))
-    _ = config_open(__packed(value), __shape(value))
+    value_as_json(__packed(value), __shape(value))
+
+# The same for a value that is packed already, with what the compiler says of its type.
+# no example: bytes - proven by test_42_a_text_may_leave_out_a_default
+public define value_as_json(packed: text, shape_text: text) -> text:
+    shape = shape_from(shape_text)
+    _ = config_open(packed, shape_text)
     out = json_text_of(shape, shape.whole)
     _ = config_done()
     out
