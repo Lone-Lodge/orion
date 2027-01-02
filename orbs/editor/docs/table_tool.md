@@ -12,6 +12,9 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself. It is found 
 - **Press a heading** to sort by it, once more for the other way, and a third time for the tree.
 - **Choose a row** to see where it is used: the things in the scene, which a press goes to, and the other rows. What nothing in the scene uses can
   be taken away there.
+- **Try it** opens a scene where two fight by themselves, one with the row that is chosen: those in your scene who have one of these and a `mind`.
+  Pull its harm meanwhile, or choose another row and press **Again**. Shut the tab `trial`, and the game stands as you left it.
+- **Rules** that stand in a row are named under the table. They are written in its file, and a row has those of the one it is like too.
 - **Write a name** and press **New**: with a row chosen the new one is like it.
 
 What the game cannot read is not written, and it says why above the table. In the values of a thing its sword is chosen among those there are.
