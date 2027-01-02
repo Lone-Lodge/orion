@@ -1,0 +1,108 @@
+# Light in closed rooms whose right answer is known: each was followed ray by ray, 12 bounces and 4000 rays a pixel, by a program that
+# is no part of Orion. So this tells whether the light is right, where other tests tell whether it is as it was. tools/screen_test.sh runs it.
+
+use gpu
+use math
+use render
+
+wide = 160
+high = 120
+
+define tell(name: text, right: truth, says: text) -> number:
+    print_line(if right then "ok   {name}: {says}" else "FAIL {name}: {says}")
+    if right then 0 else 1
+
+# How much light a screen shows as `shown`, from 0 to 1.
+define light_of(shown: f32) -> f32:
+    edit low: f32 = 0
+    edit top: f32 = 4
+    loop _i in 0 until 24:
+        middle = (low + top) / 2
+        if shown_colour(vec3(middle, middle, middle)).x < shown: low = middle
+        else: top = middle
+    low
+
+# The mean light of nine by nine pixels, as it came to the eye.
+define light_at(p: list of u32, x: number, y: number, bright: f32) -> Vec3:
+    edit sum = vec3(0, 0, 0)
+    loop j in y - 4 to y + 4:
+        loop i in x - 4 to x + 4:
+            c = p[j * wide + i] as number
+            sum = add(sum, vec3(light_of(c % 256 / 255), light_of(c // 256 % 256 / 255), light_of(c // 65536 % 256 / 255)))
+    scale(sum, 1 / 81 / bright)
+
+define mean(c: Vec3) -> f32: (c.x + c.y + c.z) / 3
+
+outside = Daylight{..day(12), sun: norm(vec3(0.4, 0.8, 0.45)), sunlight: vec3(2.5, 2.3, 2), above: vec3(0.37, 0.53, 0.78), horizon: vec3(0.37, 0.53, 0.78), below: vec3(0.24, 0.2, 0.16), clouds: 0, fog: 9000, haze: 0, reach: 30, stars: 0}
+# No place lies just where two blocks meet.
+off = vec3(0.137, 0.071, 0.213)
+red = vec3(0.9, 0.15, 0.1)
+
+define thing(at: Vec3, size: Vec3, paint: Vec3) -> Copy: copy(add(at, off), size, paint)
+
+# A room of six metres by six that is `tall`, with walls so `thick`.
+define room(tall: f32, thick: f32, paint: Vec3) -> list of Copy:
+    all = 6 + thick * 2
+    [thing(vec3(0, 0 - thick / 2, 0), vec3(all, thick, all), paint), thing(vec3(0, tall + thick / 2, 0), vec3(all, thick, all), paint),
+        thing(vec3(-3 - thick / 2, tall / 2, 0), vec3(thick, tall, all), paint), thing(vec3(3 + thick / 2, tall / 2, 0), vec3(thick, tall, all), paint),
+        thing(vec3(0, tall / 2, -3 - thick / 2), vec3(6, tall, thick), paint), thing(vec3(0, tall / 2, 3 + thick / 2), vec3(6, tall, thick), paint)]
+
+# The picture of some things when the light in them has come to rest.
+define seen(things: list of Copies, from: Vec3, at: Vec3, lamps: list of Lamp, bright: f32) -> list of u32:
+    edit r = Render{..new_render(0, Effort{..full(), dazzles: false}), dense: false, level: 3, highest: 3, goal: 0.01}
+    loop i in 0 until 100:
+        v = View{width: wide, height: high, dense: 1, time: i / 60, step: 1 / 60, eye: eye_at(add(from, off), add(at, off), 0.9), light: Daylight{..outside, bright: bright}, lamps: loop l in lamps: collect Lamp{..l, at: add(l.at, off)}}
+        draw_scene(edit r, v, things)
+        # What is asked for now and then ends the picture on a card without a screen.
+        if i % 10 is 9: _ = screen_pixels()
+    screen_pixels()
+
+define main() -> number:
+    choose card_start(wide, high):
+        ok(name) then print_line("card: {name}")
+        error(why) then:
+            print_line("SKIP no graphics card here: {why}")
+            return 0
+    box = model(box_mesh(vec3(1, 1, 1)))
+    plain = Material{..matte, grain: 0, fine: 0}
+    glass = Material{..plain, metal: 1, rough: 0.05}
+    grey = vec3(0.7, 0.7, 0.7)
+    solid = (all: list of Copy, m: Material) -> Copies: copies(box, keep_data(all), m)
+    edit wrong = 0
+
+    # A lens takes some of the light towards the corners, so all is held against an even sky in the same place.
+    sky_light = vec3(0.5, 0.5, 0.5)
+    empty = eye_at(vec3(0, 1, 7), vec3(0, 1, 0), 0.9)
+    edit r = Render{..new_render(0, Effort{..full(), dazzles: false}), dense: false, level: 3, highest: 3, goal: 0.01}
+    draw_scene(edit r, View{width: wide, height: high, dense: 1, time: 0, step: 0, eye: empty, light: Daylight{..outside, sunlight: vec3(0, 0, 0), above: sky_light, horizon: sky_light, below: sky_light, bright: 1}, lamps: []}, [solid([copy(vec3(0, -50, 0), vec3(0.1, 0.1, 0.1), grey)], plain)])
+    even = screen_pixels()
+    held = (p: list of u32, x: number, y: number) -> Vec3: scale(light_at(p, x, y, 3), 0.5 / max(mean(light_at(even, x, y, 1)), 0.01))
+
+    lit_room = seen([solid(room(3, 0.5, grey) + [thing(vec3(1, 0.6, -1.5), vec3(1, 1.2, 1), grey)], plain)], vec3(0, 1.5, 2.8), vec3(0, 1.2, -2), [Lamp{at: vec3(0, 2.5, -1), reach: 9, colour: vec3(5, 5, 5)}], 3)
+    loop (name, x, y, right) in [("the wall ahead", 80, 50, 0.53), ("the wall to the side", 20, 50, 0.216), ("the floor", 30, 105, 0.366), ("the side of a box away from the lamp", 104, 82, 0.123), ("its shadow", 130, 96, 0.116)]:
+        got = mean(held(lit_room, x, y))
+        wrong += tell("{name} is as light as it should be", abs(got / right - 1) < 0.2, "{got:.3} and {right:.3} is right")
+
+    # A mirror across the room, and the wall behind the eye in it: that is not in the picture, so the blocks tell of it.
+    p = seen([solid(room(4, 1, grey), plain), solid([thing(vec3(0, 2, -2.9), vec3(5, 3.6, 0.2), vec3(0.98, 0.98, 0.98))], glass)], vec3(0, 2, -0.5), vec3(0, 2, -3), [Lamp{at: vec3(0, 2, 0), reach: 9, colour: vec3(4, 4, 4)}], 3)
+    shown = mean(held(p, 50, 75))
+    wrong += tell("a mirror shows a wall as light as it is", abs(shown / 0.187 - 1) < 0.25, "{shown:.3} and 0.187 is right")
+
+    # A rough metal in a room that is all red has nothing else to shine with.
+    steel = solid([thing(vec3(0, 1.5, -2.5), vec3(3, 2, 0.2), vec3(0.95, 0.95, 0.95))], Material{..glass, rough: 0.8})
+    c = held(seen([solid(room(4, 1, vec3(0.85, 0.2, 0.15)), plain), steel], vec3(0, 1.5, 2.8), vec3(0, 1.5, -3), [Lamp{at: vec3(0, 3.4, 1), reach: 9, colour: vec3(0.3, 0.3, 0.3)}], 3), 80, 80)
+    wrong += tell("rough metal in a red room is no piece of sky", c.x > c.z * 1.15, "{c.x:.4} red and {c.z:.4} blue")
+
+    # By day under a roof, without a lamp: nothing comes in, also not where two rings of the sun's shadow meet.
+    dark = seen([solid(room(3, 0.2, grey) + [thing(vec3(0, -2.1, 0), vec3(60, 2, 60), grey)], plain)], vec3(0, 1.5, 1.8), vec3(0, 1.5, -2), [], 30)
+    there = (x: number, y: number) -> f32: light_of((dark[y * wide + x] as number) // 256 % 256 / 255) / 30
+    edit most: f32 = 0
+    edit line: f32 = 0
+    loop y in 3 until high - 3:
+        loop x in 0 until wide:
+            most = max(most, there(x, y))
+            line = max(line, there(x, y) - max(there(x, y - 3), there(x, y + 3)))
+    wrong += tell("no sun comes through a roof, also not in a thin line", most < 0.004 and line < 0.0012, "{most:.4} at most and {line:.4} in a line, and 2.3 outside")
+    card_stop()
+    print_line("rooms: measured")
+    if wrong > 0 then 1 else 0

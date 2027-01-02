@@ -950,7 +950,9 @@ define by_the_rings(p: Vec3, f: Vec3, level: f32, air: Air, near_shade: Picture,
                 sum += part * (if thin then got_past(near_shade, on.x, on.y, at.z) else shade_in(near_shade, on, at.z, air.shade_size < 1200))
                 left -= part
         wide = wide * air.ring_grows
-    sum + max(left, 0)
+    # A ring that holds next to nothing of the place is not asked, and what it would have said is not light: under a roof that was a
+    # line of sun where two rings meet.
+    if left < 0.02 then sum / (1 - left) else sum + left
 
 # Where in a ring a place is, and how far from the sun. It is lifted a little off its surface, or that
 # would shade itself.
@@ -1496,14 +1498,17 @@ public define lit_worn(w: Worn, s: Surface, air: Air, lamps: list of Lamp, near_
     if wet:
         k = over_it(w)
         gain = add(scale(gain, let_through(w, k, s, air)), scale(thrown_to_eye(k, towards_eye(k, s, air)), (1 - k.rough) * w.over))
-    seen_if_smooth(sum, scale(gain, if air.mist < 0 then 0 else round_it.w), top.rough, s.place, way, air, depths, before, before_air, blocks)
+    seen_if_smooth(sum, scale(gain, if air.mist < 0 then 0 else 1), round_it, top.rough, s, way, air, depths, before, before_air, blocks)
 
 # `so_far`, lit with the sky alone mirrored in it, when what is there is mirrored instead: nothing when it is rough, and more the
-# smoother it is. `gain` is how much of what is mirrored comes to the eye.
-define seen_if_smooth(so_far: Vec3, gain: Vec3, rough: f32, place: Vec3, way: Vec3, air: Air, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec3:
+# smoother it is. `gain` is how much of what is mirrored comes to the eye. What is there is as light as it is, also where little of
+# the sky `comes`. Without blocks only the sky is known of what is not in the picture.
+define seen_if_smooth(so_far: Vec3, gain: Vec3, comes: Vec4, rough: f32, s: Surface, way: Vec3, air: Air, depths: Picture, before: Picture, before_air: Air, blocks: Picture) -> Vec3:
     if rough >= smooth_below or max(gain.x, max(gain.y, gain.z)) < 0.0005: return so_far
-    there = mirrored(place, way, air, depths, before, before_air, blocks)
-    add(so_far, times(scale(gain, 1 - soft_step(0.25, smooth_below, rough)), sub(there, sky(way, air))))
+    there = mirrored(s.place, way, air, depths, before, before_air, blocks)
+    sky_all = around_it(s.facing, air)
+    found = if cell_of(blocks, 0) <= 0 then as_it_comes(there, sky_all, comes) else there
+    add(so_far, times(scale(gain, 1 - soft_step(0.25, smooth_below, rough)), sub(found, as_it_comes(sky(way, air), sky_all, comes))))
 
 smooth_below = 0.45
 
@@ -1624,8 +1629,9 @@ define lit_by_sky(k: Skin, s: Surface, seen: Vec3, air: Air, comes: Vec4) -> Vec
     free = comes.w
     # The sky lights from above, and the ground throws some back from below. Where the surface is uneven it leans that way.
     around = around_it(k.facing, air)
-    even = scale(times(k.colour, add(vec3(comes.x, comes.y, comes.z), scale(sub(around, around_it(s.facing, air)), free))), 1 - k.metal)
-    shine = scale(times(thrown_to_eye(k, back), mix(seen, around, k.rough)), if for_blocks then 0 else free)
+    sky_all = around_it(s.facing, air)
+    even = scale(times(k.colour, add(vec3(comes.x, comes.y, comes.z), scale(sub(around, sky_all), free))), 1 - k.metal)
+    shine = scale(times(thrown_to_eye(k, back), as_it_comes(mix(seen, around, k.rough), sky_all, comes)), if for_blocks then 0 else 1)
     add(add(even, shine), scale(k.colour, k.glow))
 
 # How much of the light from all round a skin throws back to the eye as a mirror.
@@ -1633,6 +1639,18 @@ define thrown_to_eye(k: Skin, back: Vec3) -> Vec3:
     f = mirror_of(k)
     faint = fifth(1 - dot(k.facing, back)) * (1 - k.rough) * (1 - k.rough)
     add(times(scale(f, 1 - k.rough * 0.5), thrown_again(f, k.rough)), scale(vec3(1, 1, 1), faint))
+
+# What is mirrored of `all`, the sky as if nothing hid it, where nobody has looked for what is there: so much of each of its colours as
+# `comes` has beside `sky_all`, and what comes from things beyond that. In a red room a rough metal shines red and not as the sky.
+define as_it_comes(all: Vec3, sky_all: Vec3, comes: Vec4) -> Vec3:
+    part = vec3(min(comes.x / max(sky_all.x, 0.00001), 1), min(comes.y / max(sky_all.y, 0.00001), 1), min(comes.z / max(sky_all.z, 0.00001), 1))
+    add(times(all, part), vec3(max(comes.x - sky_all.x, 0), max(comes.y - sky_all.y, 0), max(comes.z - sky_all.z, 0)))
+
+define test_a_metal_in_a_red_room_shines_red():
+    sky_all = vec3(0.3, 0.45, 0.7)
+    require distance(as_it_comes(sky_all, sky_all, vec4(0.4, 0.02, 0.01, 0)), vec3(0.4, 0.02, 0.01)) < 0.001
+    # Under the open sky it is the sky.
+    require distance(as_it_comes(vec3(2, 1, 0), sky_all, vec4(0.3, 0.45, 0.7, 1)), vec3(2, 1, 0)) < 0.001
 
 # `so_far` is the rest of the light, that the lamps are laid on. It comes first, for that is the answer where `idle_now` leaves
 # this out.
@@ -3264,15 +3282,18 @@ define light_at(place: Vec3, facing: Vec3, seen_from: Vec3, air: Air, points: Pi
     edit left = close
     edit poor = vec4(0, 0, 0, 0)
     edit untold: f32 = 0
+    edit shut: f32 = 0
     # Under a ball on a floor all points in front lie inside the ball and know nothing, or have the ball between, so then
-    # those a step farther out are asked, and then the large ones.
+    # those a step farther out are asked, and then the large ones. But those stand out in the open and see the sky that the ball
+    # hides, so a part of what they say is all that gets in there, or there is a light patch with straight edges in its shade.
     loop i in 0 until 4:
         if i is 2: left += 1 - close
         if left > 0.01:
             out = scale(facing, spreads[i // 2 * points_layers].step * (i % 2))
             c = from_points(add(place, out), facing, seen_from, points, spreads, i // 2)
             told = max(c.w, 0)
-            sum = add(sum, scale(vec3(c.x, c.y, c.z), left * told))
+            sum = add(sum, scale(vec3(c.x, c.y, c.z), left * told * (if i < 2 then 1 else blend(1, 0.5, shut))))
+            if i is 0: shut = 1 - abs(c.w)
             left = left * (1 - told)
             if c.w > poor.w: poor = c
             if i is 2: untold = max(0 - c.w, 0)
@@ -9077,6 +9098,17 @@ define test_where_no_point_has_been_asked_yet_it_is_under_the_sky():
     require distance(seen_at(points_of(1), 400), sky) < 0.01
     # Inside of something it is dark.
     require seen_at(points_of(1), 9.5).x < sky.x * 0.3
+
+# The small points round the place are inside of something, and the large ones stand out under the sky.
+define test_under_a_ball_the_sky_is_not_as_light_as_beside_it():
+    wide = points_across * 24
+    points = Picture{width: wide, height: points_across * 8, pixels: loop i in 0 until wide * points_across * 8: collect if i < wide * points_across * 4 then vec4(0, 0, 0, 1) else vec4(0.4, 0.4, 0.4, turns * 8 + 5)}
+    spreads = loop i in 0 until points_layers * 2: collect if i < points_layers then Spread{low: vec3(0, i, 0), step: 1} else Spread{low: vec3(0, i - points_layers, 0), step: 4}
+    up = vec3(0, 1, 0)
+    seen_at = (x: f32) -> f32: light_at(vec3(x, 8.05, 9.5), up, up, air_of(morning()), points, spreads, 1).x
+    require seen_at(9.5) < 0.25
+    # Beyond the small points only the large ones are asked, and nothing hides what those see.
+    require seen_at(60) > 0.35
 
 define test_the_grain_goes_with_the_thing():
     corners = packed_corners([Corner{at: vec3(0.5, 0.5, 0.5), facing: vec3(0, 1, 0), on: vec2(0, 0)}])
