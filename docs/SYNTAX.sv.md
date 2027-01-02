@@ -269,7 +269,7 @@ Värde-semantik i språket; kompilatorn muterar unikt ägda värden in-place.
   `some(1 to 9) then`, `bear(_, "Bo") then`, `some(op(plus)) then`. `choose (a, b):` tar flera värden på en gång:
   `(some(x), none) then`, `(up, 1 to 9) then`, `(_, true) then`. Saknas ett fall vägras programmet, och felet säger vilket.
 - En lista tas isär i ett mönster: `[] then`, `["go", way] then`, `[first, ..rest] then`. `[]` och `[first, ..rest]`
-  tar tillsammans varje lista. `loop let [first, ..rest] = left:` går också.
+  tar tillsammans varje lista. `loop let [first, ..rest] = left:` går också. I ett fall också: `some([x]) then`.
 - På en rad står komma mellan fallen: `choose way: up then down, down then up`.
 - `u, v = v, u` byter plats: hela högersidan läses först. `edit a, b = pair` tar isär i namn som får ändras.
 - En rad fortsätter på nästa inom parenteser och efter en operator (`+`, `and`, `is` …).

@@ -572,7 +572,7 @@ class Part:
                 caught = [v for v in scope if inner_uses(e[1], v[3])]
                 # A lambda has the names as they were when it was written, and the file's own as they are.
                 caught = [v for v in caught if v[0] not in [q[0] for q in self.kept]]
-                self.line(out, "%s = (%s: %s): %s" % (n, x, said(a), e[0]), "%s = lambda %s: %s" % (n, ", ".join([x] + ["%s=cp(%s)" % (v[3], v[3]) for v in caught]), e[1]))
+                self.line(out, "%s = (%s: %s)%s: %s" % (n, x, said(a), " -> " + said(t) if open_ended(e[0]) else "", e[0]), "%s = lambda %s: %s" % (n, ", ".join([x] + ["%s=cp(%s)" % (v[3], v[3]) for v in caught]), e[1]))
                 arg = self.expr(a, scope, 1); self.line(out, "%s = %s(%s)" % (n + "a", n, arg[0]), "%s = cp(%s(%s))" % (n + "a", n, arg[1]))
                 scope.append((n + "a", t, False, n + "a")); self.later = (n, a); return
         if k == "swap":

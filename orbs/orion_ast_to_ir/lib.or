@@ -741,6 +741,23 @@ define marked(node: table, how: text) -> table:
         return set(node, how, 1)
     node
 
+# A `main` that ends in `_ = pop(edit xs)` has dropped that answer, and the program does not end with it.
+define without_dropped(node: table) -> table:
+    kind = get(node, "kind")
+    if kind is "Block" and length(get_list(node, "stmts")) > 0:
+        edit stmts = get_list(node, "stmts")
+        at = length(stmts) - 1
+        if has(stmts[at], "meant"):
+            return set(node, "stmts", append(stmts, {"kind": "ExprStmt", "expr": {"kind": "Int", "value": "0", "line": dfv_line(stmts[at]), "col": dfv_col(stmts[at])}, "line": dfv_line(stmts[at]), "col": dfv_col(stmts[at])}))
+        return set(node, "stmts", set(stmts, at, without_dropped(stmts[at])))
+    if kind is "ExprStmt": return set(node, "expr", without_dropped(get_map(node, "expr")))
+    if (kind is "If" or kind is "IfBlock") and has(node, "else") and get(get_map(node, "else"), "kind") is not "": return set(set(node, "then", without_dropped(get_map(node, "then"))), "else", without_dropped(get_map(node, "else")))
+    if kind is "Match":
+        edit arms: [table] = []
+        loop arm in get_list(node, "arms"): arms = append(arms, set(arm, "body", without_dropped(get_map(arm, "body"))))
+        return set(node, "arms", arms)
+    node
+
 # The same marks on what `node` ends in.
 define marked_as(node: table, by: table) -> table:
     if has(by, "unread"):
@@ -981,7 +998,7 @@ define block_to_ir(fn_value: IRFn, scope: Scope, node: table, room: text) -> Con
                 # the person wrote. A generic's type variable promises nothing.
                 edit ann_ir = ast_type_to_ir_with_scope(dtchk, current_scope)
                 # `Box<(text, number)>` where `number` was taken for whole: what it is given says that it has fractions.
-                if er.id >= 0 and get(dtchk, "kind") is not "FnType" and is_wider(get_value_type(current_fn, er.id), ann_ir) and not says_i64(dtchk):
+                if er.id >= 0 and get(dtchk, "kind") is not "FnType" and is_wider(get_value_type(current_fn, er.id), ann_ir) and not says_i64(dtchk, get_value_type(current_fn, er.id), ann_ir):
                     ann_ir = get_value_type(current_fn, er.id)
                     wider = ann_ir
                 told = read_as_wanted(current_fn, er.id, ann_ir)
@@ -2524,12 +2541,20 @@ define both_become(a: text, b: text) -> text:
 # Is `a` what `b` is, but with fractions in it where `b` has whole numbers, and nowhere the other way?
 define is_wider(a: text, b: text) -> truth: not is_number_ir(a) and real_change(b, a, true) is 2 and widest(a, b) is a
 
-define says_i64(t: table) -> truth:
-    if get(t, "kind") is "List": return says_i64(get_map(t, "elem"))
+# Does `t` write out a whole number, `i64` or `u8`, where `a` and `b` are not the same? `((number, text), maybe u8)` does not
+# where only the `number` is another.
+define says_i64(t: table, a: text, b: text) -> truth:
+    if a is b: return false
+    if get(t, "kind") is "List": return says_i64(get_map(t, "elem"), extract_list_elem(a), extract_list_elem(b))
     inner: [table] = if get(t, "kind") is "TupleType" then get_list(t, "elems") else if has(t, "args") then get_list(t, "args") else []
-    loop one in inner:
-        if says_i64(one): return true
-    get(t, "kind") is "Named" and (get_or(t, "name", "") is "i64" or sized_width(get_or(t, "name", "")) > 0)
+    if length(inner) is 0: return get(t, "kind") is "Named" and (get_or(t, "name", "") is "i64" or sized_width(get_or(t, "name", "")) > 0)
+    if is_map_type(a): return says_i64(inner[0], extract_map_val(a), extract_map_val(b))
+    in_a = if is_tuple_type(a) then tuple_types(a) else held_types(a)
+    in_b = if is_tuple_type(b) then tuple_types(b) else held_types(b)
+    if length(in_a) is not length(inner) or length(in_b) is not length(inner): return any(inner, (one: table) -> truth: says_i64(one, a, b))
+    loop i, one in inner:
+        if says_i64(one, in_a[i], in_b[i]): return true
+    false
 
 define made_wide(fn_value: IRFn, id: number, want: text, node: table) -> PushResult:
     if real_change(told_type(fn_value, id), want, true) is 2 then list_as_real(fn_value, id, want, node) else PushResult{function: fn_value, id: id}
@@ -8955,11 +8980,10 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
         edit perf_arg_ids = part([0], 0, 0)
         loop pi in 0 until n_pa:
             arg_node = perf_args[pi]
-            arg_r = ast_expr_to_ir(cur_fn, cur_scope, arg_node)
+            arg_r = ast_value_to_ir(cur_fn, cur_scope, arg_node)
             cur_scope = arg_r.scope
-            fit_pa = fit_argument(arg_r.function, arg_r.id, handler_g, "{effect_name}.{op_name}", pi, node)
-            cur_fn = fit_pa.function
-            perf_arg_ids = append(perf_arg_ids, fit_pa.id)
+            cur_fn = arg_r.function
+            perf_arg_ids = append(perf_arg_ids, arg_r.id)
         # Arity against the HANDLER's declared parameters. A mismatch is the
         # same silent-garbage class as above (the handler reads a parameter that
         # was never passed), and the registry is already there for calls.
@@ -8970,8 +8994,14 @@ define ast_value_to_ir(fn_value: IRFn, scope: Scope, node: table) -> ConvResult:
                 pfa_line = if has(node, "line") then get_int(node, "line") else 0
                 pfa_col = if has(node, "col") then get_int(node, "col") else 0
                 compile_error("orion: ERROR at {otir_where(pfa_line, pfa_col)} - `{effect_name}.{op_name}` is handled with {pf_want} parameter(s), got {n_pa}")
-        handler_ret = scope_lookup_fn_ret_loc(cur_scope, handler_g, node)
-        pr_perf = ir_fn_push(cur_fn, ir_call(handler_g, perf_arg_ids, handler_ret))
+        # Made anew for a function whose numbers may have fractions, as any function is.
+        taken_by_it = otir_instance(cur_fn, scope, handler_g, perf_arg_ids, node)
+        loop pi in 0 until n_pa:
+            fit_pa = fit_argument(cur_fn, perf_arg_ids[pi], taken_by_it, "{effect_name}.{op_name}", pi, node)
+            cur_fn = fit_pa.function
+            perf_arg_ids[pi] = fit_pa.id
+        handler_ret = if taken_by_it is handler_g then scope_lookup_fn_ret_loc(cur_scope, handler_g, node) else slot_get(otir_k1("instret", taken_by_it))
+        pr_perf = ir_fn_push(cur_fn, ir_call(taken_by_it, perf_arg_ids, handler_ret))
         result = ConvResult{function: pr_perf.function, scope: cur_scope, id: pr_perf.id}
     any_match = is_block or is_int or is_float_lit or is_str or is_binary or is_ident or is_call or is_if or is_unary or is_cast or is_list_lit or is_tuple or is_map_lit or is_match or is_struct_cons or is_field or is_method_call or is_question or is_perform or is_make_closure
     if not any_match:
@@ -10229,7 +10259,7 @@ public define ast_fn_to_ir(ast_fn: table, initial_scope: Scope) -> IRFn:
     if get(body, "kind") is "Block" and length(get_list(body, "stmts")) is 0:
         compile_error("orion: ERROR at {otir_where(fn_at_line, fn_at_col)} - function `{friendly_fn_name(name)}` has an empty body (add a body, or check for a keyword used as a variable name)")
     # Without a `->` the ways out may end in different types.
-    given = answer_as_declared(ast_value_to_ir(fn_value, scope, if get_or(ret_type_node, "name", "") is "__nothing" then marked(body, "unsaid") else body), name, ret_type, body)
+    given = answer_as_declared(ast_value_to_ir(fn_value, scope, if get_or(ret_type_node, "name", "") is "__nothing" then marked(if name is "main" then without_dropped(body) else body, "unsaid") else body), name, ret_type, body)
     edit body_result = if ends_going_round(body) then after_no_end(given) else given
     # `say = (x: text): print_line(x)`: nobody asks for an answer, and it has none.
     if has(ret_type_node, "unsaid") and not has(ret_type_node, "asked") and is_block_terminated(body_result.function) is 0 and get_value_type(body_result.function, body_result.id) is "void":
@@ -11182,7 +11212,7 @@ define with_held(decls: [table]) -> [table]:
     orb = ""
     loop i, d in out:
         if get(d, "kind") is "OrbMark": orb = get(d, "name")
-        if get(d, "kind") is "Fn" and not starts_with(get(d, "name"), "__"): out[i] = held_in(d, orb)
+        if get(d, "kind") is "Fn" and (not starts_with(get(d, "name"), "__") or starts_with(get(d, "name"), "__handler_")): out[i] = held_in(d, orb)
     out
 
 define held_of(orb: text) -> [text]: if slot_has(otir_k1("heldof", orb)) then slot_get(otir_k1("heldof", orb)) else []
@@ -16370,6 +16400,9 @@ define num_is_real_name(n: text) -> truth:
 define num_is_declared_real(n: text) -> truth:
     n is "float" or n is "f64" or n is "f32"
 
+# Is it `name: i64 = ..`?
+define is_said_wide(stmt: table) -> truth: has(stmt, "decl_type") and get_or(get_map(stmt, "decl_type"), "name", "") is "i64"
+
 # `name` is given `val`: what is known of the numbers in the one holds for the other.
 define num_bind_value(val: table, fn_name: text, name: text):
     num_note_new(fn_name, name, num_never(val, fn_name))
@@ -16377,7 +16410,7 @@ define num_bind_value(val: table, fn_name: text, name: text):
         slot_set(num_k_note("keyof", fn_name, name), num_slot_key(val, fn_name))
     if get(val, "kind") is "Lambda":
         num_register_lambda(val, fn_name, name)
-    if num_expr_real(val, fn_name):
+    if num_expr_real(val, fn_name) and slot_int_or_zero(num_k_known("wide", fn_name, name)) is 0:
         num_mark(num_k_var(fn_name, name))
     # A binding that holds a LIST carries its ELEMENTS too. An alias
     # (`ys = xs`) shares the site, which is what makes a later
@@ -16402,6 +16435,8 @@ define num_scan_stmt(stmt: table, fn_name: text):
         if has(stmt, "decl_type") and get(num_held_type(get_map(stmt, "decl_type")), "kind") is not "":
             said = get_or(num_innermost(get_map(stmt, "decl_type")), "name", "")
             if (said is "i64" or sized_width(said) > 0): slot_set(num_k_known("flat", fn_name, get(stmt, "name")), 1)
+        # `edit n: i64 = f()` holds a whole number, whatever `f` answers elsewhere.
+        if kind is "MutLet" or has(stmt, "decl_type"): slot_set(num_k_known("wide", fn_name, get(stmt, "name")), if is_said_wide(stmt) then 1 else 0)
         num_scan_expr(val, fn_name)
         num_bind_value(val, fn_name, get(stmt, "name"))
         if has(stmt, "decl_type"):
@@ -17083,7 +17118,7 @@ define num_rewrite_stmt(stmt: table, fn_name: text) -> table:
         # left out, and it only showed when a corpus migration walked into it.
         # `edit low: u32 = 0` holds whole numbers, whatever another of the same name in this function does.
         holds_whole = num_k_known("whole", fn_name, get(stmt, "name"))
-        if kind is "MutLet" or has(stmt, "decl_type"): slot_set(holds_whole, if has(stmt, "decl_type") and sized_width(get_or(get_map(stmt, "decl_type"), "name", "")) > 0 then 1 else 0)
+        if kind is "MutLet" or has(stmt, "decl_type"): slot_set(holds_whole, if is_said_wide(stmt) or has(stmt, "decl_type") and sized_width(get_or(get_map(stmt, "decl_type"), "name", "")) > 0 then 1 else 0)
         if slot_has(num_k_var(fn_name, get(stmt, "name"))) and slot_int_or_zero(holds_whole) is 0:
             # NOT a truth. `true` and `false` are Int nodes carrying a marker,
             # so without this guard `still = false` was rebuilt as `0.0` and
