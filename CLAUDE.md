@@ -30,3 +30,6 @@ bash tools/gates.sh [word...]    # every gate, or the matching ones; GitHub does
   names the script that rewrites them.
 - Orion looks like Python and is not. Use the `write-orion` skill before writing
   any `.or`, and `change-compiler` before touching `orbs/orion_*` or `runtime/`.
+- The other skills: `build-game` says where each part of a game is written and read about, `see-game`
+  how to look at it without a screen, `speed-up-game` how to find what is slow, and `send-change`
+  the way from a branch to `dev`.
