@@ -824,6 +824,7 @@ define cmd_check():
         slot_set("orbit:stays", "build/{cli_name(path)}_check")
         mkdir_all(slot_get("orbit:stays"))
     turn = if slot_has("orbit:stays") then file_turn("{slot_get("orbit:stays")}/turn") else 0
+    if slot_has("orbit:stays") and turn >= 0: slot_set("orbit:has turn", 1)
     # `--open=folder`: an editor asks, about files as it has them (orbs/orion_driver).
     open = loop word in args_after(2) where starts_with(word, "--open="): collect word
     is_right = compiled(places.compiler, [path, "check", "--quiet"] + open + only_used() + its_tools() + places.dirs)
@@ -1338,6 +1339,7 @@ define compiled(compiler: text, args: list of text) -> truth:
     if is_whole:
         mkdir_all(folder)
         slot_set("orbit:built turn", file_turn("{folder}/turn"))
+        slot_set("orbit:has turn", 1)
     made_by = sha256_hex(join([compiler, "{size_of(compiler)} {modified_at(compiler)}", args[0]] + part(args, 2, length(args)), "\n"))
     room = stay_room(folder)
     if room is not "" and (read_file("{folder}/now") or "") is "{room}\n{made_by}":
@@ -1388,6 +1390,8 @@ define asked(room: text, ll: text) -> text:
     loop:
         if file_exists("{room}/over") or monotonic_ms() - begun > 180000: return ""
         if ends_with(read_file("{room}/ready") or "", "\n"): break
+        # Whoever starts one has the turn until it is ready. So when the turn is ours and it is not, it was stopped on the way.
+        if slot_has("orbit:has turn"): return ""
         sleep_ms(10)
     most = 5000 + (trim(read_file("{room}/ready") or "") as number)
     edit n = 1
@@ -1809,13 +1813,25 @@ define teach(folder: text, edit read_ms: f64):
         if start_command_to_file(program_path(), ["learn"] + names + ["--while={folder}/reads"], "{folder}/reads.said") < 0: follow_say(c_red("the documentation could not be opened"))
 
 # The editor in the game has a tool for code. `sources` names the files that it can open, a line for each: `own` is the
-# program's, and the rest of what it is made of is `else`.
+# program's, and the rest of what it is made of is `else`, with what lies beside it in the same orb. `main` is the one that is run.
 define tell_sources(folder: text, path: text, made_of: text):
     beside = path_parent(path)
     own = sorted(loop file in all_below(beside) where any([".or", ".ui", ".scene", ".config", ".toml"], (e: text) -> truth: ends_with(file, e)) and not starts_with(last_part(file), "."): collect plain_path(file))
-    others = sorted(loop file in split(made_of, "\n") where ends_with(file, ".or") and not lies_in(replace(file, "\\", "/"), beside): collect plain_path(file))
-    said = join((loop file in own: "own {file}") + (loop file in others: "else {file}"), "\n") + "\nend\n"
+    edit others: list of text = []
+    edit looked: list of text = []
+    loop file in split(made_of, "\n") where ends_with(file, ".or") and not lies_in(replace(file, "\\", "/"), beside):
+        orb = path_parent(file)
+        if has(looked, orb): continue
+        looked = append(looked, orb)
+        others = others + loop name in list_dir(orb) where ends_with(name, ".or"): collect plain_path("{orb}/{name}")
+    others = sorted(others)
+    said = "main {plain_path(path)}\n" + join((loop file in own: "own {file}") + (loop file in others: "else {file}"), "\n") + "\nend\n"
     mkdir_all("{folder}/open")
+    # As they are when the game is started, to see what has become other since.
+    if not file_exists("{folder}/was/list"):
+        mkdir_all("{folder}/was")
+        loop i, file in own: _ = write_file("{folder}/was/{i}", (read_file(file) or ""))
+        _ = write_file("{folder}/was/list", join(loop i, file in own: collect "{i} {file}", "\n") + "\n")
     if (read_file("{folder}/sources") or "") is not said: _ = write_file("{folder}/sources", said)
 
 define plain_path(path: text) -> text:
@@ -1838,6 +1854,14 @@ define look_over(folder: text, path: text, edit asked_for: text, edit job: numbe
     is_right = command_result(job) is 0
     job = -1
     _ = write_file("{folder}/checked", "{asked_for}\n{if is_right then "" else trim(plain(read_file("{folder}/check.said") or ""))}\nend\n")
+
+# Code that is about to be saved comes in `tidy` below a number, and goes back in `tidied` as `orbit fmt` has it.
+define tidy_up(folder: text):
+    said = read_file("{folder}/tidy") or ""
+    if not ends_with(said, "\nend\n"): return
+    _ = remove_file("{folder}/tidy")
+    from = index_of(said, "\n") + 1
+    _ = write_file("{folder}/tidied", "{part(said, 0, from)}{fmt_normalize(part(said, from, length(said) - 5))}\nend\n")
 
 # The last version that ran is what the next `orbit run` starts with, when nothing is changed until then.
 define keep_last(exe: text, last: text, stem: text):
@@ -1985,6 +2009,7 @@ define run_and_follow(path: text, exe: text, args: list of text) -> number:
     if not is_quick:
         _ = remove_tree(folder)
         mkdir_all(folder)
+    _ = remove_file("{folder}/was/list")
     edit now_is = start_version(exe, 1, folder, args)
     # Only for a program that was `begun_ready`: what is built from now on has its own.
     loop told in ["ORION_NAME", "ORION_TITLE"]: _ = env_put(told, "")
@@ -2016,6 +2041,7 @@ define run_and_follow(path: text, exe: text, args: list of text) -> number:
             sources_for = "{code.builds} {code.made_of}"
             tell_sources(folder, path, code.made_of)
         look_over(folder, path, edit checks, edit check_job)
+        tidy_up(folder)
         is_over = has_ended(folder, edit now_is, 100)
         if is_cold and not is_over and monotonic_ms() - begun > 500:
             is_cold = false

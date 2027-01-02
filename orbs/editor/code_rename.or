@@ -1,0 +1,164 @@
+# code_rename - a name in a game's code written anew wherever it is meant. A part of the tool for code in `editor`, see docs/code_tool.md.
+#
+# It is written anew in all the files at once, and the new name is one that nobody has, so what stays the same name is the same still. Where a
+# name was the engine's and not the game's nothing is called the new one, and the compiler says so: the tool asks it before a file is written.
+
+use data
+
+# What the name is: one that a `block` alone knows, or the game's own in all its files. `is_part` is a component, which a scene gives its things.
+type NameKept: is_in_block: truth, is_part: truth, why: text
+
+# A file as it is with the new name, and how many times it was written. `left` are the lines where the old one is said in words, or may be something else.
+type NewlyNamed: after: text, times: number, left: list of number
+
+# Where `name` stands by itself, in letters from the start. With `under` also where a system says `_name`, for what it does not use.
+define name_places(source: text, name: text, under: truth) -> list of number:
+    example name_places("star stars = _star(star)", "star", false) is [0, 19] and name_places("star stars = _star(star)", "star", true) is [0, 14, 19]
+    edit out: list of number = []
+    edit at = 0
+    loop i, piece in split(source, name):
+        if i > 0:
+            before = if at > 0 then part(source, at - 1, at) else " "
+            is_under = under and before is "_" and not is_in_name(if at > 1 then part(source, at - 2, at - 1) else " ")
+            if (is_under or not is_in_name(before)) and not is_in_name(part(source, at + length(name), at + length(name) + 1) + " "): out = append(out, at)
+            at += length(name)
+        at += length(piece)
+    out
+
+define says_name(source: text, name: text) -> truth: contains(source, name) and length(name_places(source, name, true)) > 0
+
+# The lines of the block that a line lies in, from the one that begins at the edge and up to the next.
+define block_around(rows: list of text, line: number) -> (number, number):
+    example block_around(["a = 1", "", "define f():", "    x = 1", "", "    x", "define g(): 1"], 5) is (2, 6) and block_around(["a = 1", "b = 2"], 0) is (0, 1)
+    edit from = min(line, length(rows) - 1)
+    loop while from > 0 and not begins_block(rows[from]): from -= 1
+    edit to = from + 1
+    loop while to < length(rows) and not begins_block(rows[to]): to += 1
+    (from, to)
+
+define begins_block(row: text) -> truth: row is not "" and not starts_with(row, " ") and not starts_with(row, "#") and not starts_with(row, ")") and not starts_with(row, "]")
+
+# Lines that say what something is made of: the names in them are seen by all.
+define makes_type(row: text) -> truth:
+    bare = if starts_with(row, "public ") then part(row, 7, length(row)) else row
+    any(["type ", "singleton ", "event ", "component ", "effect ", "ability ", "template "], (w: text) -> truth: starts_with(bare, w))
+
+# What the name on a line of a file is. `why` is said when it cannot have another name.
+define name_kept(files: list of (text, text), known: list of CodeKnown, path: text, line: number, name: text) -> NameKept:
+    is_part = any(known, (k: CodeKnown) -> truth: k.is_own and k.kind is "component")
+    if any(known, (k: CodeKnown) -> truth: k.is_own): return NameKept{is_in_block: false, is_part: is_part, why: ""}
+    loop (file, source) in files where ends_with(file, ".or") and says_name(source, name):
+        edit is_inside = false
+        loop row in split(source, "\n"):
+            if begins_block(row): is_inside = makes_type(row)
+            if is_inside and length(loop at in name_places(row, name, false) where not is_said_there(row, at): collect at) > 0: return NameKept{is_in_block: false, is_part: false, why: ""}
+        if file is path:
+            rows = split(source, "\n")
+            (from, to) = block_around(rows, line - 1)
+            loop row in part(rows, from, to):
+                loop at in name_places(row, name, false) where not is_said_there(row, at) and is_taken_as(row, at, name): return NameKept{is_in_block: true, is_part: false, why: ""}
+    NameKept{is_in_block: false, is_part: false, why: "`{name}` is made by the engine, and not in the game's own files"}
+
+# Does a name begin here, as what a function takes, what is given a value, or what a loop and a `choose` hand out?
+define is_taken_as(row: text, at: number, name: text) -> truth:
+    example is_taken_as("    speed = 2", 4, "speed") and is_taken_as("define f(speed: f32):", 9, "speed") and not is_taken_as("    a.speed = 2", 6, "speed") and not is_taken_as("    f(speed)", 6, "speed")
+    example is_taken_as("    loop i, star in stars:", 12, "star") and is_taken_as("    (a, b) = two()", 8, "b")
+    if at > 0 and part(row, at - 1, at) is ".": return false
+    before = trim(part(row, 0, at))
+    after = trim(part(row, at + length(name), length(row)))
+    if before is "loop" or starts_with(before, "loop ") and not contains(before, " in "): return true
+    if begins_block(row) and (ends_with(before, "(") or ends_with(before, ",") or ends_with(before, " edit") or ends_with(before, "(edit")) and contains(before, "("): return true
+    if before is "" or before is "edit" or starts_with(before, "("): return starts_with(after, "= ") or starts_with(after, ": ") or starts_with(after, ", ") and contains(after, ") = ") or starts_with(after, ") = ")
+    starts_with(after, ") then") or starts_with(after, ") = ")
+
+# Why `new` cannot be the name, or "".
+define name_refused(files: list of (text, text), known: list of CodeKnown, name: text, new: text) -> text:
+    example name_refused([], [], "star", "2nd") is "A name is letters, figures and `_`, and begins with a letter" and name_refused([], [], "star", "gem") is ""
+    first = part(new, 0, 1)
+    if new is "" or name_first(new) is not new or first >= "0" and first <= "9" or first is "_": return "A name is letters, figures and `_`, and begins with a letter"
+    if (first is upper(first)) is not (part(name, 0, 1) is upper(part(name, 0, 1))): return "A type begins with a large letter, and all else with a small one"
+    loop k in known: return "`{new}` is the name of something else: {last_step(k.path)}:{k.line}"
+    loop (path, source) in files where says_name(source, new):
+        loop at in name_places(source, new, true): return "`{new}` is written already: {last_step(path)}:{length(split(part(source, 0, at), "\n"))}"
+    ""
+
+define last_step(path: text) -> text:
+    steps = split(path, "/")
+    steps[length(steps) - 1]
+
+# One file with the new name. `own_parts` are the components of the game: what stands in a scene behind another is the engine's to name.
+define newly_named(path: text, source: text, name: text, new: text, kept: NameKept, line: number, own_parts: list of text) -> NewlyNamed:
+    if not says_name(source, name): return NewlyNamed{after: source, times: 0, left: []}
+    rows = split(source, "\n")
+    (from, to) = if kept.is_in_block then block_around(rows, line - 1) else (0, length(rows))
+    edit out: list of text = []
+    edit times = 0
+    edit left: list of number = []
+    edit is_long = false
+    loop n, row in rows:
+        quotes = length(split(row, "\"\"\"")) - 1
+        edit after = row
+        if n >= from and n < to and contains(row, name):
+            edit moved = 0
+            loop at in name_places(row, name, kept.is_part):
+                # In a text over several lines only what is between { and } is code.
+                is_words = if is_long then not is_in_hole(row, at) else is_said_there(row, at)
+                is_meant = not is_words and is_meant_here(path, row, at, name, kept, own_parts)
+                if is_meant:
+                    after = "{part(after, 0, at + moved)}{new}{part(after, at + moved + length(name), length(after))}"
+                    moved += length(new) - length(name)
+                    times += 1
+                else if is_words and not starts_with(trim(row), "#") and not has(left, n + 1) and contains(part(row, 0, at), "\""): left = append(left, n + 1)
+        out = append(out, after)
+        if quotes % 2 is 1: is_long = not is_long
+    NewlyNamed{after: join(out, "\n"), times: times, left: left}
+
+define is_in_hole(row: text, at: number) -> truth:
+    example is_in_hole("one \{star\} star", 5) and not is_in_hole("one \{star\} star", 11)
+    edit holes = 0
+    loop c in part(row, 0, at): holes = if c is "\{" then 1 else if c is "\}" then 0 else holes
+    holes > 0
+
+define is_meant_here(path: text, row: text, at: number, name: text, kept: NameKept, own_parts: list of text) -> truth:
+    before = part(row, 0, at)
+    after = part(row, at + length(name), length(row))
+    first = name_first(trim(row))
+    if ends_with(path, ".or"):
+        # The name of a file is the file's.
+        if trim(before) is "use": return false
+        # What a function or a type calls its own: `f(speed: 2)` and `a.speed`. A block's name is never that.
+        if kept.is_in_block: return not ends_with(before, ".") and (not starts_with(after, ": ") or begins_block(row) or not (ends_with(before, "(") or ends_with(before, "\{") or ends_with(before, ", ")))
+        return true
+    if kept.is_in_block: return false
+    if ends_with(path, ".scene"):
+        if trim(before) is "": return kept.is_part and starts_with(trim(after), "=")
+        return has(own_parts, first) and contains(before, "=")
+    if ends_with(path, ".ui"): return trim(before) is not "" and contains(before, "=")
+    false
+
+# ---- Tests ----
+
+define test_a_name_is_new_wherever_it_is_meant():
+    code = "use star\ncomponent star: number  # a star\nsingleton Found: stars: number = 0\nsystem take(edit star, me):\n    star = 0 - star\n    log_info(\"star \{star\}\")\nsystem turn(_star, edit at): at.y = 1\n"
+    part_of = NameKept{is_in_block: false, is_part: true, why: ""}
+    a = newly_named("stars.or", code, "star", "gem", part_of, 2, ["star"])
+    require a.after is "use star\ncomponent gem: number  # a star\nsingleton Found: stars: number = 0\nsystem take(edit gem, me):\n    gem = 0 - gem\n    log_info(\"star \{gem\}\")\nsystem turn(_gem, edit at): at.y = 1\n"
+    require a.times is 6 and a.left is [6]
+    b = newly_named("a.scene", "thing star:\n    star = 1\n    sky = (star: 2)\n    look = \"star\"\n", "star", "gem", part_of, 2, ["star"])
+    require b.after is "thing star:\n    gem = 1\n    sky = (star: 2)\n    look = \"star\"\n"
+    field = NameKept{is_in_block: false, is_part: false, why: ""}
+    c = newly_named("a.ui", "panel stars:\n    hidden = found.stars is 0\n    title:\n        says = \"\{found.stars\} stars\"\n", "stars", "gems", field, 1, [])
+    require c.after is "panel stars:\n    hidden = found.gems is 0\n    title:\n        says = \"\{found.gems\} stars\"\n"
+
+define test_a_name_in_a_block_stays_there():
+    code = "define a(x: number) -> number:\n    y = f(x: x) + p.x\n    x + y\n\ndefine b(x: number) -> number: x\n"
+    files = [("a.or", code)]
+    kept = name_kept(files, [], "a.or", 3, "x")
+    require kept.is_in_block
+    require newly_named("a.or", code, "x", "size", kept, 3, []).after is "define a(size: number) -> number:\n    y = f(x: size) + p.x\n    size + y\n\ndefine b(x: number) -> number: x\n"
+
+define test_what_a_name_is_and_what_it_cannot_be():
+    files = [("a.or", "type Ball: wide: number\ndefine f(b: Ball) -> number: b.wide + b.deep\n"), ("b.or", "define g(high: number): high\n")]
+    require not name_kept(files, [], "a.or", 2, "wide").is_in_block and name_kept(files, [], "a.or", 2, "wide").why is ""
+    require name_kept(files, [], "a.or", 2, "deep").why is not "" and name_kept(files, [], "b.or", 1, "high").is_in_block
+    require name_refused(files, [], "wide", "high") is "`high` is written already: b.or:1" and name_refused(files, [], "wide", "Broad") is not ""

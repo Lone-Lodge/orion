@@ -1,0 +1,236 @@
+# code_files - what the tool Code does with the files of a game: new ones, other names, and a file of its own for what a thing does.
+# It tells too which things in the scene a line of code is about. All of it in words in and out, so that it can be tried without a game.
+
+use data
+use files (delete_file, read_file, write_file)
+use math
+
+external define file_stamp(path: text) -> int
+
+# A file as it was before something was done with the files, and as that left it. One that is not there is `none`.
+type CodeWas: path: text, before: maybe text, after: maybe text
+
+# What was done last with the files, called `says`, to take back in one.
+type CodeStep: says: text, files: list of CodeWas
+
+no_code_step = CodeStep{says: "", files: []}
+
+# A line that a thing in a scene is to have when the program knows what it means.
+type CodeTie: scene: text, thing: text, line: text
+
+no_code_tie = CodeTie{scene: "", thing: "", line: ""}
+
+define file_as_it_is(path: text) -> maybe text uses files:
+    if file_stamp(path) is 0: return none
+    some(read_file(path) or "")
+
+# Writes each file as it is to be after, or takes it away. `ok` is the step that takes it back, and nothing is done when a file could not be written.
+define code_step_done(says: text, files: list of (text, maybe text)) -> result CodeStep uses files:
+    edit done: list of CodeWas = []
+    loop (path, after) in files:
+        was = CodeWas{path: path, before: file_as_it_is(path), after: after}
+        if not file_is_put(path, after):
+            loop d in done: _ = file_is_put(d.path, d.before)
+            return error("{path} could not be written")
+        done = append(done, was)
+    ok(CodeStep{says: says, files: done})
+
+define file_is_put(path: text, written: maybe text) -> truth uses files:
+    choose written:
+        some(said) then write_file(path, said) is not 0
+        none then:
+            if file_stamp(path) is not 0: _ = delete_file(path)
+            true
+
+# Nothing that was written in the files since is lost: then it is refused.
+define code_step_back(step: CodeStep) -> result text uses files:
+    loop f in step.files where file_as_it_is(f.path) is not f.after: return error("{f.path} has been written in since")
+    loop f in step.files: _ = file_is_put(f.path, f.before)
+    ok("Taken back: {step.says}")
+
+# --- What a game is made of ---
+
+# A name for a file: no steps out of the game's folder, and code when it says nothing else.
+define code_file_name(asked: text) -> text:
+    example code_file_name(" Ghost Ship ") is "ghost_ship.or" and code_file_name("ui/Map.ui") is "ui/Map.ui"
+    example code_file_name("../x.or") is "" and code_file_name("/a.or") is "" and code_file_name("2nd") is "" and code_file_name("") is ""
+    bare = trim(asked)
+    if bare is "" or contains(bare, "..") or starts_with(bare, "/") or contains(bare, ":") or contains(bare, "\\"): return ""
+    steps = split(bare, "/")
+    last = steps[length(steps) - 1]
+    if contains(last, ".") and not ends_with(last, ".or"): return bare
+    name = code_word(if ends_with(last, ".or") then part(last, 0, length(last) - 3) else last)
+    if name is "" then "" else "{part(bare, 0, length(bare) - length(last))}{name}.or"
+
+# A word that code can use: small letters, figures and `_`, and no figure first.
+define code_word(said: text) -> text:
+    example code_word("Red Ball-2") is "red_ball_2" and code_word("2b") is "" and code_word("å") is ""
+    edit out = ""
+    loop c in lower(said):
+        if c >= "a" and c <= "z" or c >= "0" and c <= "9": out = "{out}{c}"
+        else if has([" ", "-", "_"], c): out = "{out}_"
+        else: return ""
+    if out is "" or part(out, 0, 1) >= "0" and part(out, 0, 1) <= "9" then "" else out
+
+# What `use` calls a file that lies beside the main one.
+define use_name(path: text) -> text: if ends_with(path, ".or") and not contains(path, "/") then part(path, 0, length(path) - 3) else ""
+
+define says_use(line: text, name: text) -> truth: line is "use {name}" or starts_with(line, "use {name} ")
+
+# With a line of `use` after those that are there.
+define with_use(source: text, name: text) -> text:
+    example with_use("# a\nuse engine\n\nx = 1\n", "ball") is "# a\nuse engine\nuse ball\n\nx = 1\n" and with_use("use ball\n", "ball") is "use ball\n"
+    lines = split(source, "\n")
+    edit last = -1
+    loop i, line in lines:
+        if says_use(line, name): return source
+        if starts_with(line, "use "): last = i
+    join(part(lines, 0, last + 1) + ["use {name}"] + part(lines, last + 1, length(lines)), "\n")
+
+# The same with another name after `use`, or without the line for "".
+define with_other_use(source: text, was: text, name: text) -> text:
+    example with_other_use("use a\nuse ball (x)\n", "ball", "orb") is "use a\nuse orb (x)\n" and with_other_use("use a\nuse ball\n", "ball", "") is "use a\n"
+    join(loop line in split(source, "\n") where name is not "" or not says_use(line, was): collect if says_use(line, was) then "use {name}{part(line, 4 + length(was), length(line))}" else line, "\n")
+
+# --- New code for a thing ---
+
+# What the word in the scene is called, and the file: the thing's own name and what it does at first.
+define word_for(thing: text, is_loose: truth) -> text:
+    example word_for("yard.Red Ball", false) is "red_ball_sways" and word_for("ball", true) is "ball_hops" and word_for("ö", false) is "thing_sways"
+    steps = split(thing, ".")
+    name = code_word(steps[length(steps) - 1])
+    "{if name is "" then "thing" else name}{if is_loose then "_hops" else "_sways"}"
+
+# A file that does something at once, with few enough lines to see how. What lies `loose` is moved by pushes, and the rest by its place.
+define code_for(thing: text, is_loose: truth, engine: text) -> text:
+    word = word_for(thing, is_loose)
+    if is_loose: return "# What `{thing}` does. In the scene it has the line `{word} = 5`. Change the numbers here or there, and save.\nuse {engine}\nuse character (Push)\n\n# How fast it is thrown up, in metres a second.\ncomponent {word}: f32\n\n# Every other second, all that have `{word}` in the scene are given a push.\nsystem {word}_now({word}, me, edit world) every 2 seconds:\n    send(edit world, Push\{to: me, way: vec3(0, {word}, 0)})\n"
+    "# What `{thing}` does. In the scene it has the line `{word} = 1`. Change the numbers here or there, and save.\nuse {engine}\n\n# How fast it goes, in metres a second.\ncomponent {word}: f32\n\n# In each step, all that have `{word}` in the scene are moved a little: to and fro, as a pendulum.\nsystem {word}_now(edit at, {word}, now):\n    at.x += {word} * cos(now.clock * 2) * now.seconds\n"
+
+define scene_line_for(thing: text, is_loose: truth) -> text: "{word_for(thing, is_loose)} = {if is_loose then 5 else 1}"
+
+# A thing with a line more, right under its name.
+define with_line(source: text, at_line: number, said: text) -> text:
+    example with_line("thing a:\n    at = 1\n", 1, "b = 2") is "thing a:\n    b = 2\n    at = 1\n" and with_line("x:\n    thing a\n", 2, "b = 2") is "x:\n    thing a:\n        b = 2\n"
+    lines = split(source, "\n")
+    if at_line < 1 or at_line > length(lines): return source
+    head = lines[at_line - 1]
+    edit inset = 4
+    loop while inset - 4 < length(head) and part(head, inset - 4, inset - 3) is " ": inset += 1
+    named = if contains(head, ":") then head else "{head}:"
+    join(part(lines, 0, at_line - 1) + [named, "{pad_of(inset)}{said}"] + part(lines, at_line, length(lines)), "\n")
+
+define pad_of(n: number) -> text: join(loop _i in 0 until n: collect " ", "")
+
+# --- What a line is about ---
+
+# A thing as the scene says it: which word it begins with, `thing` or a template's name, and what is said right in it.
+type SaidThing: path: text, kind: text, line: number, has: list of text
+
+define said_things(source: text) -> list of SaidThing:
+    example (loop t in said_things("thing a:\n    b = 1\n    star c:\n        at.x = 2\n"): "{t.path} {t.kind} {t.line} {t.has}") is ["a thing 1 [\"b\"]", "a.c star 3 [\"at\"]"]
+    edit out: list of SaidThing = []
+    # Where each thing that is open stands in `out`, and how far in.
+    edit open: list of (number, number) = []
+    loop i, line in split(source, "\n"):
+        bare = trim(line)
+        if bare is "" or starts_with(bare, "#"): continue
+        edit inset = 0
+        loop while part(line, inset, inset + 1) is " ": inset += 1
+        loop while length(open) > 0:
+            (_n, held) = open[length(open) - 1]
+            if held < inset: break
+            open = part(open, 0, length(open) - 1)
+        words = split(bare, " ")
+        if contains(bare, " = "):
+            if length(open) > 0:
+                (n, _held) = open[length(open) - 1]
+                field = split(words[0], ".")[0]
+                if not has(out[n].has, field): out[n].has = append(out[n].has, field)
+        else if length(words) >= 2:
+            name = replace(words[1], ":", "")
+            edit path = name
+            if length(open) > 0:
+                (n, _held) = open[length(open) - 1]
+                path = "{out[n].path}.{name}"
+            open = append(open, (length(out), inset))
+            out = append(out, SaidThing{path: path, kind: words[0], line: i + 1, has: []})
+    out
+
+# With what its template says too. The templates are left out.
+define whole_things(all: list of SaidThing) -> list of SaidThing:
+    example (loop t in whole_things(said_things("star a:\n    at = 1\ntemplate star:\n    worth = 2\n")): "{t.path} {t.has}") is ["a [\"at\", \"worth\"]"]
+    edit made: table of list of text = {}
+    loop t in all where t.kind is "template": made[t.path] = t.has
+    loop t in all where t.kind is not "template" and not starts_with(t.path, "template "): collect SaidThing{..t, has: t.has + keep(get_or(made, t.kind, []), (name: text) -> truth: not has(t.has, name))}
+
+# What is between the brackets of a system, each by itself.
+define asked_of(line: text) -> list of text:
+    example asked_of("system a(at, edit b, all_c: all(at, c), _d): x(y)") is ["at", "edit b", "all_c: all(at, c)", "_d"] and asked_of("system a") is []
+    from = index_of(line, "(")
+    if from < 0: return []
+    edit out: list of text = []
+    edit one = ""
+    edit deep = 0
+    loop c in part(line, from + 1, length(line)):
+        if c is "(" or c is "<": deep += 1
+        if c is ")" and deep is 0: break
+        if c is ")" or c is ">": deep -= 1
+        if c is "," and deep is 0:
+            out = append(out, trim(one))
+            one = ""
+        else: one = "{one}{c}"
+    if trim(one) is "" then out else append(out, trim(one))
+
+# The components that a thing must have for the system to come to it.
+define must_have(line: text) -> list of text:
+    example must_have("system take(at, _walks, maybe ill, stars: all(at, star), edit life, edit world):") is ["at", "walks", "life", "world"]
+    loop a in asked_of(line) where not contains(a, ":") and not starts_with(a, "maybe "):
+        bare = if starts_with(a, "edit ") then part(a, 5, length(a)) else a
+        collect if starts_with(bare, "_") then part(bare, 1, length(bare)) else bare
+
+# Which things of a scene the code at a line is about: those that the system comes to, or that have the component. `known` are the names of
+# components that games and orbs have made. None when it is about something else, or about nearly all.
+define things_at(source: text, line: number, things: list of SaidThing, known: function(text) -> truth) -> list of text:
+    lines = split(source, "\n")
+    edit at = min(line, length(lines)) - 1
+    loop while at > 0 and (lines[at] is "" or starts_with(lines[at], " ")): at -= 1
+    if at < 0: return []
+    head = if starts_with(lines[at], "public ") then part(lines[at], 7, length(lines[at])) else lines[at]
+    wanted = if starts_with(head, "component ") then [trim(split(part(head, 10, length(head)), ":")[0])] else if starts_with(head, "system ") then keep(must_have(head), known) else []
+    if length(wanted) is 0: return []
+    loop t in things where not any(wanted, (name: text) -> truth: not has(t.has, name)): collect t.path
+
+# In a scene: the thing that the line stands in.
+define thing_at(all: list of SaidThing, line: number) -> list of text:
+    example thing_at(said_things("thing a:\n    at = 1\nthing b:\n"), 2) is ["a"]
+    edit out: list of text = []
+    loop t in all where t.line <= line: out = if t.kind is "template" then (loop o in all where o.kind is t.path: collect o.path) else [t.path]
+    out
+
+define line_at_caret(source: text, caret: number) -> number:
+    example line_at_caret("a\nb\nc", 2) is 2 and line_at_caret("a", 0) is 1
+    length(split(part(source, 0, caret), "\n"))
+
+# --- Tests ---
+
+define test_a_step_with_files_is_taken_back():
+    folder = "build/code_files_test"
+    _ = write_file("{folder}_a.or", "a\n")
+    _ = file_is_put("{folder}_b.or", none)
+    choose code_step_done("new", [("{folder}_a.or", some("a\nuse b\n")), ("{folder}_b.or", some("b\n"))]):
+        error(why) then require why is ""
+        ok(step) then:
+            require (read_file("{folder}_b.or") or "") is "b\n" and (read_file("{folder}_a.or") or "") is "a\nuse b\n"
+            # Not when somebody has gone on in the new file.
+            _ = write_file("{folder}_b.or", "b and more\n")
+            require code_step_back(step) is error("{folder}_b.or has been written in since")
+            _ = write_file("{folder}_b.or", "b\n")
+            require code_step_back(step) is ok("Taken back: new")
+            require (read_file("{folder}_a.or") or "") is "a\n" and file_as_it_is("{folder}_b.or") is none
+
+define test_a_line_knows_its_things():
+    things = whole_things(said_things("thing hero:\n    walks = true\nstar one:\n    at = 1\ntemplate star:\n    star = 1\n"))
+    known = (name: text) -> truth: has(["walks", "star"], name)
+    code = "component star: number\n\nsystem turn(edit turned, _star, now):\n    turned += 1\n\nsystem count(found: Found): x\n"
+    require things_at(code, 1, things, known) is ["one"] and things_at(code, 4, things, known) is ["one"] and things_at(code, 6, things, known) is []

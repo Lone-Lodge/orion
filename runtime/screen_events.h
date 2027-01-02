@@ -20,12 +20,15 @@ static void window_appear(const window_place *p);
  * The new window stays hidden until it has a picture, and then stands where the old one
  * did. ORION_FOLLOW is `<folder>|<which version this is>`, the first being 1. */
 extern long long live_on(void);
+extern long long live_tell_waits(void (*hands)(long long leaves));
 
+/* `number` is 0 for a file that is the same for all of them, 1 for this version's own, and else that version's. */
 static FILE *follow_file(const char *name, int number, const char *how) {
     const char *said = live_on() ? getenv("ORION_FOLLOW") : NULL, *bar = said ? strrchr(said, '|') : NULL;
     char path[1024];
     if (!bar) return NULL;
-    if (number) snprintf(path, sizeof path, "%.*s/%s.%s", (int)(bar - said), said, name, bar + 1);
+    if (number == 1) snprintf(path, sizeof path, "%.*s/%s.%s", (int)(bar - said), said, name, bar + 1);
+    else if (number) snprintf(path, sizeof path, "%.*s/%s.%d", (int)(bar - said), said, name, number);
     else snprintf(path, sizeof path, "%.*s/%s", (int)(bar - said), said, name);
     return fopen(path, how);
 }
@@ -59,9 +62,13 @@ static void follow_place(int opens) {
     fclose(f);
 }
 
+static void follow_hears(void);
+static void follow_hands(long long leaves);
+
 /* After each picture: the first one is what the old version waits for. */
 static void follow_turn(void) {
     static int is_up;
+    if (!is_up) live_tell_waits(follow_hands);
     /* A game may have closed its own window in this turn. */
     if (!live_on() || !still_open) return;
     FILE *f;
@@ -79,6 +86,7 @@ static void follow_turn(void) {
         }
         if ((f = follow_file("up", 1, "w"))) fclose(f);
     }
+    if (follow_is_next()) follow_hears();
     if ((f = follow_file("leave", 1, "r"))) {
         fclose(f);
         still_open = 0;
@@ -228,6 +236,69 @@ static __attribute__((unused)) void event_pads(unsigned now) {
     for (int i = 0; i < KEY_COUNT - KEY_SOUTH; i++)
         if ((now ^ before) >> i & 1) event_add(now >> i & 1 ? EV_KEY_DOWN : EV_KEY_UP, KEY_SOUTH + i, 0, 0);
     before = now;
+}
+
+/* --- What is typed while one version takes over from another ---
+ * Until the new one has a picture the old window is the one that is typed in, though its program has handed over the game.
+ * It hears what comes meanwhile and hands it on in `typed.<the next version>`, so that no letter is lost: a line for each
+ * event, with what it writes as two signs for each byte. What a pad does, each of them sees for itself. */
+static int follow_passes(const screen_event *e) {
+    if (e->kind == EV_KEY_DOWN || e->kind == EV_KEY_UP) return e->key < KEY_SOUTH;
+    return e->kind == EV_TEXT || e->kind == EV_PASTE || e->kind == EV_COMMAND || e->kind == EV_WHEEL || e->kind == EV_MOUSE_MOVE || e->kind == EV_MOUSE_DOWN || e->kind == EV_MOUSE_UP;
+}
+
+static void follow_hands(long long leaves) {
+    wnd_pump();
+    if (!leaves || event_first == event_last) return;
+    int next = 0;
+    FILE *f = follow_file("want", 0, "r");
+    if (!f) return;
+    if (fscanf(f, "%d", &next) != 1) next = 0;
+    fclose(f);
+    if (next < 2 || !(f = follow_file("typed", next, "w"))) return;
+    for (; event_first != event_last; event_first++) {
+        screen_event *e = &event_ring[event_first % EVENT_ROOM];
+        if (!follow_passes(e)) continue;
+        fprintf(f, "%d %d %d %d ", e->kind, e->key, e->x, e->y);
+        for (const char *t = e->kind == EV_PASTE ? (pasted ? pasted : "") : e->text; *t; t++) fprintf(f, "%02x", (unsigned char)*t);
+        fputs(".\n", f);
+    }
+    /* All of it is there when this is. */
+    fputs("end\n", f);
+    fclose(f);
+}
+
+static int hex_of(int c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
+
+static void follow_hears(void) {
+    static int is_heard, turns;
+    /* The old one is gone soon after the first picture. */
+    if (is_heard || turns++ > 600) return;
+    FILE *f = follow_file("typed", 1, "rb");
+    if (!f) return;
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    rewind(f);
+    char *all = size > 3 ? malloc((size_t)size + 1) : NULL;
+    size_t got = all ? fread(all, 1, (size_t)size, f) : 0;
+    fclose(f);
+    if (all) all[got] = 0;
+    if (got < 4 || !strstr(all + got - (got > 5 ? 5 : got), "end")) { free(all); return; }
+    is_heard = 1;
+    for (char *line = all; *line && *line != 'e';) {
+        int kind, key, x, y, used = 0;
+        if (sscanf(line, "%d %d %d %d %n", &kind, &key, &x, &y, &used) != 4 || !used) break;
+        char *from = line + used, *to = from, *at = from;
+        while (hex_of(at[0]) >= 0 && hex_of(at[1]) >= 0) *to++ = (char)(hex_of(at[0]) << 4 | hex_of(at[1])), at += 2;
+        while (*at && *at != '\n') at++;
+        line = *at ? at + 1 : at;
+        if (kind == EV_PASTE) event_paste(from, (size_t)(to - from));
+        else {
+            screen_event *e = event_add(kind, key, x, y);
+            if (kind == EV_TEXT && to - from < (long)sizeof e->text) memcpy(e->text, from, (size_t)(to - from));
+        }
+    }
+    free(all);
 }
 
 /* How far the two sticks are pushed, left and right, a thousand all the way and up is more. */

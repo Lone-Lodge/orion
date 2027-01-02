@@ -1,0 +1,94 @@
+# code_fixes - what the compiler says is wrong, mended as it says itself. A part of the tool for code in `editor`, see docs/code_tool.md.
+
+# What is to be pressed, and the file as it is then.
+type CodeFix: says: text, after: text
+
+# How a fault on a line of a file is mended, when what is said of it says so for certain.
+define fix_for(source: text, line: number, why: text) -> maybe CodeFix:
+    rows = split(source, "\n")
+    if line < 1 or line > length(rows): return none
+    names = loop i, piece in split(why, "`") where i % 2 is 1: collect piece
+    if length(names) is 0: return none
+    name = names[0]
+    row = rows[line - 1]
+    if contains(why, "did you mean `"):
+        near = split(text_past(why, "did you mean `"), "`")[0]
+        return fixed_row("Write {near}", rows, line, name_instead(row, name_meant(row, part(names, 0, length(names) - 1), near), near))
+    if contains(why, "is never read") and name_first(name) is name: return fixed_row("Call it _{name}", rows, line, name_instead(row, name, "_{name}"))
+    if contains(why, "write `edit {name} = "):
+        # Where it is born: the nearest line above that gives it a value, in the same block.
+        (from, _to) = block_around(rows, line - 1)
+        edit n = line - 1
+        loop while n > from:
+            n -= 1
+            bare = trim(rows[n])
+            if starts_with(bare, "{name} = ") or starts_with(bare, "{name}: "):
+                inset = length(rows[n]) - length(trim_start_of(rows[n]))
+                return fixed_row("Write edit {name}", rows, n + 1, "{part(rows[n], 0, inset)}edit {part(rows[n], inset, length(rows[n]))}")
+        return none
+    if contains(why, "; write `use "):
+        orb = split(text_past(why, "; write `use "), "`")[0]
+        after = with_use(source, orb)
+        return if after is source then none else some(CodeFix{says: "Write use {orb}", after: after})
+    none
+
+# Which of the names that are told of is the wrong one: that on the line which is most like `near`. Of two that are as like, the one told of last.
+define name_meant(row: text, told: list of text, near: text) -> text:
+    example name_meant("turned += now.second", ["Now", "second"], "seconds") is "second" and name_meant("system poisoned(edit posion)", ["poisoned", "posion"], "poison") is "posion"
+    edit best = ""
+    edit most = -1
+    loop one in told where one is not near and length(name_places(row, one, false)) > 0:
+        same = letters_shared(one, near)
+        if same >= most:
+            best = one
+            most = same
+    best
+
+# How many letters two names begin and end with together, less those that one has more of.
+define letters_shared(a: text, b: text) -> number:
+    example letters_shared("second", "seconds") is 5 and letters_shared("posion", "poison") is 4
+    shorter = min(length(a), length(b))
+    edit from = 0
+    loop while from < shorter and part(a, from, from + 1) is part(b, from, from + 1): from += 1
+    edit end = 0
+    loop while end < shorter - from and part(a, length(a) - end - 1, length(a) - end) is part(b, length(b) - end - 1, length(b) - end): end += 1
+    from + end - abs(length(a) - length(b))
+
+define text_past(t: text, mark: text) -> text:
+    example text_past("a; b", "; ") is "b" and text_past("a", "; ") is ""
+    at = index_of(t, mark)
+    if at < 0 then "" else part(t, at + length(mark), length(t))
+
+define trim_start_of(row: text) -> text:
+    edit from = 0
+    loop while from < length(row) and part(row, from, from + 1) is " ": from += 1
+    part(row, from, length(row))
+
+define fixed_row(says: text, rows: list of text, line: number, after: text) -> maybe CodeFix:
+    if after is rows[line - 1] then none else some(CodeFix{says: says, after: join(part(rows, 0, line - 1) + [after] + part(rows, line, length(rows)), "\n")})
+
+# One name for another on a line, but not in what is said in words there.
+define name_instead(row: text, name: text, near: text) -> text:
+    example name_instead("    totl + 1  # totl", "totl", "total") is "    total + 1  # totl"
+    edit out = row
+    edit moved = 0
+    loop at in name_places(row, name, false) where not is_said_there(row, at):
+        out = "{part(out, 0, at + moved)}{near}{part(out, at + moved + length(name), length(out))}"
+        moved += length(near) - length(name)
+    out
+
+define test_what_is_wrong_is_mended_as_it_is_said():
+    code = "use engine\n\ndefine f(fast: number, slow: number) -> number:\n    total = fast\n    total = totl + 1\n    total\n"
+    fixed = (line: number, why: text) -> text: choose fix_for(code, line, why):
+        some(f) then "{f.says}|{join(part(split(f.after, "\n"), line - 2, line), "|")}"
+        none then ""
+    require fixed(5, "`totl` is not declared here; did you mean `total`?") is "Write total|    total = fast|    total = total + 1"
+    require fixed(5, "`total` cannot change; write `edit total = ...` where it is born, or give the new value a name of its own") is "Write edit total|    edit total = fast|    total = totl + 1"
+    require fixed(3, "the parameter `slow` is never read; use it, take it away, or call it `_slow` when that is meant") is "Call it _slow||define f(fast: number, _slow: number) -> number:"
+    require fixed(2, "`math` is no orb that this file uses; write `use math` first") is "Write use math|use engine|use math"
+    require fixed(4, "`goes` asks for `walks`, and nothing says `component walks: ...`; write `use character`, which has it") is "Write use character||define f(fast: number, slow: number) -> number:"
+    spins = "system spin(edit turned, now): turned += now.second\n"
+    require (choose fix_for(spins, 1, "`Now` has no field `second`; did you mean `seconds`?"):
+        some(f) then f.after
+        none then "") is "system spin(edit turned, now): turned += now.seconds\n"
+    require fixed(4, "`a` and `b` are not the same") is ""

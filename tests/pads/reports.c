@@ -6,6 +6,7 @@ static int still_open = 1;
 const char *orion_text_from_c(const char *s) { return s; }
 i64 orion_call_turn(void *closure, i64 arg) { (void)closure; return arg; }
 long long live_on(void) { return 0; }
+long long live_tell_waits(void (*hands)(long long leaves)) { (void)hands; return 0; }
 #include "../../runtime/screen_events.h"
 static int wnd_seen(void) { return SEEN_FRONT; }
 static double wnd_hertz(void) { return 0; }
