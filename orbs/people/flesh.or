@@ -242,7 +242,7 @@ public define strike(edit t: Tone, at: Vec3, push: Vec3, reach: f32):
 # --- On the card ---
 
 # A body on the graphics card. Make it once for each kind.
-public type Fleshes: flesh: Flesh, pelts: list of Model, pulls: list of Given, look: Look, inner: Look, core: Look, tube: Model, whole_until: f32, plain_from: f32
+public type Fleshes: flesh: Flesh, pelts: list of Model, pulls: list of Given, look: Look, inner: Look, core: Look, tube: Model, whole_until: f32, plain_from: f32, far_from: f32
 
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define flesh_on_card(f: Flesh) -> Fleshes: flesh_with(f, own_form(shader_of(stand_flesh), shader_of(paint_flesh), moves: ["moves"]))
@@ -252,10 +252,48 @@ public define flesh_on_card(f: Flesh) -> Fleshes: flesh_with(f, own_form(shader_
 # how much light gets to it, and `turned` what `extra` of its `Living` was.
 # no example: needs a graphics card - proven by tools/screen_test.sh
 public define flesh_with(f: Flesh, look: Look) -> Fleshes:
+    all = append(f.pelts, pelt_far_off(f.pelts[length(f.pelts) - 1], far_lump))
     Fleshes{
-        flesh: f, pelts: loop p in f.pelts: collect Model{..model(p.mesh), reach: 2}, pulls: loop p in f.pelts: collect keep_data(p.pulls),
+        flesh: f, pelts: loop p in all: collect Model{..model(p.mesh), reach: 2}, pulls: loop p in all: collect keep_data(p.pulls),
         look: look, inner: own_form(shader_of(stand_muscle), shader_of(paint_muscle)), core: own_form(shader_of(stand_core), shader_of(paint_core)),
-        tube: Model{..model(tube_mesh()), reach: 3}, whole_until: 9, plain_from: 24}
+        tube: Model{..model(tube_mesh()), reach: 3}, whole_until: 9, plain_from: 24, far_from: 40}
+
+# What lies within so many metres of each other is one corner far off, where that is less than a pixel.
+far_lump = 0.05
+
+# A pelt for far off: of the corners in each small cube one is left, which follows its bones and muscles as it did.
+define pelt_far_off(p: FleshPelt, lump: f32) -> FleshPelt:
+    edit cubes: table of number = {}
+    edit first: list of number = []
+    edit cube_of: list of number = []
+    loop i, c in p.mesh.corners:
+        name = "{to_whole(floor(c.at.x / lump))} {to_whole(floor(c.at.y / lump))} {to_whole(floor(c.at.z / lump))}"
+        if not has(cubes, name):
+            cubes[name] = length(first)
+            first = append(first, i)
+        cube_of = append(cube_of, cubes[name])
+    edit middles = loop _i in first: collect vec3(0, 0, 0)
+    edit many: list of f32 = loop _i in first: collect 0
+    loop i, c in p.mesh.corners:
+        k = cube_of[i]
+        middles[k] = add(middles[k], c.at)
+        many[k] += 1
+    # The one nearest to the middle of them all stands for them.
+    edit stands = first
+    edit off: list of f32 = loop _i in first: collect 1000
+    loop i, c in p.mesh.corners:
+        k = cube_of[i]
+        d = distance(c.at, scale(middles[k], 1 / many[k]))
+        if d < off[k]:
+            off[k] = d
+            stands[k] = i
+    edit faces: list of Face = []
+    loop f in p.mesh.faces:
+        a = cube_of[f.a as number]
+        b = cube_of[f.b as number]
+        c = cube_of[f.c as number]
+        if a is not b and b is not c and a is not c: faces = append(faces, Face{a: a as i32, b: b as i32, c: c as i32})
+    FleshPelt{mesh: Mesh{..p.mesh, corners: loop i in stands: collect p.mesh.corners[i], faces: faces}, pulls: loop i in stands: collect p.pulls[i]}
 
 # One to draw. `swells` is how much its muscles show: 1 is as they are, and 0 none of it.
 public type Living: held: list of HeldBone, tone: Tone, swells: f32, paint: Vec3, extra: Quat
@@ -294,7 +332,7 @@ public define drawn_flesh(it: Fleshes, all: list of Living, first: number = 0) -
         # Its corners are drawn where they were made in the blocks that light bounces between, eighteen times over.
         collect not_in_blocks(Copies{
             ..copies(it.pelts[n], items, coat), look: some(it.look), more: {"pulls": it.pulls[n], "moves": moves},
-            from: if k is 0 then 0 else if k is 1 then it.whole_until else it.plain_from, until: if k is 0 then it.whole_until else if k is 1 then it.plain_from else 100000})
+            from: [0, it.whole_until, it.plain_from, it.far_from][k], until: [it.whole_until, it.plain_from, it.far_from, 100000][k]})
     in_steps(forms)
 
 define byte_of(x: u32, k: number) -> number: to_whole((x >> ((k * 8) as u32)) & 255)
@@ -523,6 +561,26 @@ define test_bones_hang_together():
     require distance(still[1].at, at_rest_held(f)[1].at) < 0.0001
     out = bones_held(f, [quat_about(vec3(1, 0, 0), -1.5707963), quat_none()], vec3(0, 1, 0), quat_none())
     require distance(out[1].at, vec3(0, 1, 0.3)) < 0.0001
+
+define test_a_pelt_far_off_keeps_its_shape():
+    # A rope of 400 rings, each of eight corners.
+    edit corners: list of Corner = []
+    edit faces: list of Face = []
+    loop r in 0 until 400:
+        loop k in 0 until 8:
+            corners = append(corners, Corner{at: vec3(cos(k * 0.785) * 0.2, r * 0.005, sin(k * 0.785) * 0.2), facing: vec3(0, 1, 0), on: vec2(0, 1)})
+            a = r * 8 + k
+            b = r * 8 + (k + 1) % 8
+            if r < 399: faces = append(append(faces, Face{a: a as i32, b: b as i32, c: (a + 8) as i32}), Face{a: b as i32, b: (b + 8) as i32, c: (a + 8) as i32})
+    pull = FleshPull{bones: 0, much: 0, by: 0, by_too: 0, hangs: 0, a: 0, b: 0, c: 0, d: 0, e: 0, f: 0}
+    far = pelt_far_off(FleshPelt{mesh: Mesh{..new_mesh(), corners: corners, faces: faces}, pulls: loop i in 0 until length(corners): collect FleshPull{..pull, hangs: i as u32}}, far_lump)
+    require length(far.mesh.faces) < length(faces) // 8 and length(far.pulls) is length(far.mesh.corners)
+    # Each corner that is left still has its own pull, and the rope is as long as it was.
+    edit top: f32 = 0
+    loop i, c in far.mesh.corners:
+        require c.at.y is corners[far.pulls[i].hangs as number].at.y
+        top = max(top, c.at.y)
+    require top > 1.95
 
 define test_a_muscle_swells_and_swings():
     f = an_arm()

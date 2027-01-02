@@ -21,6 +21,9 @@ draw_scene(edit r, view, houses + crowd(men, [one], eye.from))
   32 metres the whole outfit as one thing. `crowd(.., fine: 0.6)` goes over nearer by, for a telephone.
 - **Everybody in the same order in every picture.** By the place in the list it is known how each of them moved. Who is not to be seen for
   a while stays there: `crowd(men, all, eye, there: seen)`, false for that one. Left out, all after it would blink.
+- **Feet go as fast as the ground.** `folk_of` measures how fast each walk and run goes: `one = moved_on(one, dt, pace_for(men, one, speed))`.
+  `keeps_step(men, one, run)` goes over with the foot ahead that is ahead already. Between a walk and a run there is a speed that neither
+  was made for: `add_gait(edit glb, "jog", "walk", "run", 0.5)` makes what fits there, and `gait_for` picks.
 - **Held by somebody else**: `held_one(f, one, bones, eye)` draws one person whose bones you place yourself, one `Mat4` for each bone.
 - **Who minds something**: `bent_to(glb, e, "talk_1", "wait_4", heed)` turns the head to what a `Heed` says it sees, and puts its hands where they are to be, with
   fingers that close and a back that helps. It costs a hundredth of a millisecond or two a person: for those close by, drawn with `held_ones`.
@@ -35,8 +38,8 @@ draw_scene(edit r, view, houses + crowd(men, [one], eye.from))
 
 | | |
 |---|---|
-| made once | `folk_of` `move_of` `folk_move_seconds` |
-| one of them | `extra` `dye_of` `now_does` `moved_on` |
+| made once | `add_gait` `folk_of` `move_of` `folk_move_seconds` |
+| one of them | `extra` `dye_of` `now_does` `keeps_step` `gait_for` `pace_for` `moved_on` |
 | to draw | `crowd` `held_one` `held_ones` |
 | who minds something | `no_heed` `heed_mixed` `bent_to` |
 

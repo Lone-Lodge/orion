@@ -64,7 +64,7 @@ function deepest(stack, exports) {
 // where there are none, the clock takes the samples.
 function orionSpeakers() {
   const RATE = 48000, touches = ['pointerup', 'touchend', 'keydown'];
-  let audio = null, also = null, end = 0, lead = 0.05, last = performance.now(), begun = false;
+  let audio = null, also = null, end = 0, lead = 0.05, least = 1, since = 0, last = performance.now(), begun = false;
   const wake = () => {
     if (audio.state === 'running') touches.forEach((name) => removeEventListener(name, wake, true));
     else audio.resume().catch(() => {});
@@ -82,7 +82,15 @@ function orionSpeakers() {
       last += gone;
       if (!audio || audio.state !== 'running') return Math.round(Math.min(gone, 100) * RATE / 1000);
       // A page with uneven turns is kept farther ahead, so that it need not crackle.
-      if (end && end < audio.currentTime) lead = Math.min(lead + 0.01, 0.2);
+      const now = audio.currentTime;
+      if (end && end < now) lead = Math.min(lead + 0.01, 0.2);
+      // And nearer again when ten seconds have shown that it was more than was needed.
+      if (end) least = Math.min(least, Math.max(end - now, 0));
+      if (now - since > 10) {
+        if (least < 1 && least > 0.021) lead = Math.max(0.05, lead - (least - 0.021) / 2);
+        since = now;
+        least = 1;
+      }
       return Math.round((audio.currentTime + lead - Math.max(end, audio.currentTime)) * RATE);
     },
     play: (samples) => {
@@ -307,7 +315,7 @@ function orionAside(host) {
     helper.worker.terminate();
     for (const [at, turn] of helper.jobs.splice(0)) host.exports.aside_lost(at, turn);
   };
-  const numbers = (at, n) => Array.from(new BigInt64Array(host.memory.buffer, at, n), Number);
+  const numbers = (at, n) => Array.from(new BigInt64Array(host.memory.buffer, at >>> 0, n), Number);
   // What a helper has been given before is not sent again, and what lies in a sheet goes first.
   const give = (helper, all) => {
     for (const number of all) {
@@ -315,7 +323,7 @@ function orionAside(host) {
       helper.sheets.add(number);
       const [length, shape, long, place, count, kids] = numbers(host.exports.aside_sheet(number), 6);
       give(helper, numbers(kids, count));
-      const words = host.memory.buffer.slice(place, place + long * 8);
+      const words = host.memory.buffer.slice(place >>> 0, (place >>> 0) + long * 8);
       helper.worker.postMessage({ sheet: number, words, length, shape }, [words]);
     }
   };
@@ -333,7 +341,7 @@ function orionAside(host) {
       if (!words) { console.warn(`orion: a worker gave up what it was to do aside: ${why}`); host.exports.aside_lost(at, turn); return; }
       for (const [text, isError] of said) host.write(text, isError);
       const place = host.exports.aside_room(words.byteLength / 8);
-      new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
+      new Uint8Array(host.memory.buffer, place >>> 0, words.byteLength).set(new Uint8Array(words));
       if (host.exports.aside_came(at, turn, place, words.byteLength / 8)) for (const [number, crate] of crates) host.crates.set(number, new Uint8Array(crate));
       // Its memory never becomes smaller, so one that has had nothing to do for a while makes room for another.
       if (stays) return;
@@ -357,7 +365,7 @@ function orionAside(host) {
         let helper = own ? owns.get(own) : helpers.reduce((least, one) => (least && least.jobs.length <= one.jobs.length ? least : one), null);
         if (!own && (!helper || (helper.jobs.length && helpers.length < most))) helper = open();
         give(helper, numbers(sheets, sheetCount));
-        const words = host.memory.buffer.slice(from, from + count * 8);
+        const words = host.memory.buffer.slice(from >>> 0, (from >>> 0) + count * 8);
         helper.worker.postMessage({ at, turn, words }, [words]);
         helper.jobs.push([at, turn]);
         return 1;
@@ -382,7 +390,7 @@ function orionHelper() {
   let said = [], ready = null, host = null;
   const laid = (words) => {
     const place = host.exports.aside_room(words.byteLength / 8);
-    new Uint8Array(host.memory.buffer, place, words.byteLength).set(new Uint8Array(words));
+    new Uint8Array(host.memory.buffer, place >>> 0, words.byteLength).set(new Uint8Array(words));
     return place;
   };
   const work = async ({ at, turn, words, sheet, length, shape, forget, ends }) => {
@@ -393,14 +401,14 @@ function orionHelper() {
     said = [];
     try {
       const place = laid(words);
-      const answer = exports.aside_work(place), count = Number(new BigInt64Array(host.memory.buffer, answer, 1)[0]);
+      const answer = exports.aside_work(place) >>> 0, count = Number(new BigInt64Array(host.memory.buffer, answer, 1)[0]);
       const back = host.memory.buffer.slice(answer + 8, answer + 8 + count * 8);
       exports.aside_free(answer);
       // What is for the card goes beside the letter, and never through the program's memory.
       const crates = [];
       for (let next; (next = exports.aside_crate_next());) {
-        const [number, n, from] = Array.from(new BigInt64Array(host.memory.buffer, next, 3), Number);
-        crates.push([number, host.memory.buffer.slice(from, from + n)]);
+        const [number, n, from] = Array.from(new BigInt64Array(host.memory.buffer, next >>> 0, 3), Number);
+        crates.push([number, host.memory.buffer.slice(from >>> 0, (from >>> 0) + n)]);
       }
       postMessage({ at, turn, words: back, said, crates }, [back, ...crates.map(([, crate]) => crate)]);
     } catch (e) {
@@ -607,7 +615,8 @@ function orionHost(write, carrier, version = 0, home = globalThis.document?.base
   let fetched = null, whyFault = '';
   // Bytes, not text: a character can be split between two writes.
   const decoders = [new TextDecoder(), new TextDecoder(), new TextDecoder()], beside = host.beside = orionBeside(home, write);
-  const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
+  // A place past 2 GB comes from the program as a number below 0.
+  const bytes = (at, n) => new Uint8Array(host.memory.buffer, at >>> 0, n);
   const word = (at, n) => new TextDecoder().decode(bytes(at, n));
   host.env = {
     // 0 is what is printed, 1 what went wrong, 2 the log.
@@ -683,7 +692,7 @@ function orionHost(write, carrier, version = 0, home = globalThis.document?.base
     host_jpg: () => 0,
     host_given_size: () => { fetched = given.next(); return fetched ? fetched.length : -1; },
     host_speakers_want: () => speakers.want(),
-    host_speakers_play: (at, frames) => speakers.play(new Float32Array(host.memory.buffer, at, frames * 2)),
+    host_speakers_play: (at, frames) => speakers.play(new Float32Array(host.memory.buffer, at >>> 0, frames * 2)),
     host_real_text: (at, precision, v) => {
       const text = realText(v, precision);
       for (let i = 0; i < text.length; i++) bytes(at, text.length)[i] = text.charCodeAt(i);
