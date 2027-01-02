@@ -36,6 +36,7 @@ a quarter of an hour, so it is for finding what to test and not for every change
 
 `python3 tools/twin.py` makes programs by lot, each in Orion and in Python, and both must say the same. It finds what
 goes wrong when forms that work by themselves are used together. `--less 7:3:5` gives the few lines a finding needs.
+`python3 tools/copies.py` does the same for one promise: a copy stays as it was, however the other is written.
 
 Each gate is also a script of its own in `tools/`, run from the repo root. A new
 `tools/<name>_test.sh` or `<name>_check.sh` is picked up by being there. The lsp
