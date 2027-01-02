@@ -3164,9 +3164,6 @@ long long orion_stderr_line(const char *s) {
     return 0;
 }
 
-/* A web page has no second stack to switch to, no child processes and no
- * sockets. The compiler refuses programs that need them. */
-#if !defined(__wasm__)
 /* ---- Async: stackful coroutines + a cooperative scheduler ------------
  *
  * `orbs/tasks` and `orbs/scheduler` both said the same thing in a comment: a
@@ -3182,10 +3179,10 @@ long long orion_stderr_line(const char *s) {
  * purpose: `par_run` / `loop parallel:` is the parallel primitive, this is the
  * concurrency one, and keeping them separate keeps both explainable.
  *
- * Where no stack switching exists at all, spawn RUNS the closure immediately
- * and yield is a no-op: results stay correct for tasks that never yield, and a
- * task that does yield simply does not interleave. That is stated out loud
- * rather than pretending to suspend.
+ * A web page has no second stack to switch to. There a task runs on the stack of
+ * whoever waits for it, from its beginning to its end. One that has yielded many
+ * times seems to wait for another, and lets the next one run on top of it. Not at
+ * once: the one on top may need the answer of the one beneath.
  */
 /* Slots, not stacks: a stack is created on spawn and released on finish, so
  * this bounds how many tasks are LIVE at once, and the cost of a spare slot
@@ -3286,6 +3283,9 @@ static void orion_task_clear(int idx) {
     orion_drop(orion_tasks[idx].result_held);
 }
 
+/* A web page has no child processes and no sockets either. The compiler refuses
+ * programs that need them. */
+#if !defined(__wasm__)
 /* ---- Waiting on a SOCKET without holding the scheduler ---------------------
  * `sleep_task` fixed waiting on time. This fixes waiting on IO, which is the
  * same bug one level down: without it, a task that wants to read has exactly
@@ -4131,12 +4131,52 @@ static void orion_task_release(int idx) {
 }
 #endif
 
+#else
+static void orion_task_release(int idx) { orion_task_clear(idx); }
+
+/* The next task that has not begun, from its beginning to its end. 0 = there is none. */
+static int orion_task_turn(void) {
+    for (int i = 0; i < ORION_MAX_TASKS; i++) {
+        if (orion_tasks[i].state != 1) continue;
+        int under = orion_task_current;
+        orion_task_current = i;
+        orion_tasks[i].state = 2;
+        orion_tasks[i].begun = 1;
+        orion_tasks[i].result = orion_call_one(orion_tasks[i].clos, orion_tasks[i].arg);
+        orion_tasks[i].result_held = orion_held(orion_tasks[i].result);
+        orion_tasks[i].state = 3;
+        orion_task_current = under;
+        return 1;
+    }
+    return 0;
+}
+
+long long orion_task_spawn(void *clos, long long arg) { return task_number(orion_task_alloc(clos, arg)); }
+#define TURNS_BEFORE_ANOTHER 1000
+long long orion_task_yield(void) {
+    int me = task_here();
+    if (me < 0) return 0;
+    if (orion_tasks[me].wake_ms < TURNS_BEFORE_ANOTHER) { orion_tasks[me].wake_ms++; return 0; }
+    return orion_task_turn();
+}
+long long orion_task_pump(void) {
+    task_not_in_turn();
+    return orion_task_turn();
+}
+static void orion_sched_drive(int until_idx) {
+    while ((until_idx < 0 || orion_tasks[until_idx].state != 3) && orion_task_turn()) {}
+}
+#endif
+
 /* Drive until this task finishes, then take its result. A task is awaited
  * exactly once. */
 long long orion_task_await(long long id) {
     task_not_in_turn();
     int idx = task_at(id);
     if (idx < 0) orion_task_stuck("this task has been awaited before, and its answer is given once; keep the answer in a name");
+#ifdef __wasm__
+    orion_sched_drive(idx);
+#else
     int me = task_here();
     if (me < 0) {
         orion_sched_drive(idx);
@@ -4150,6 +4190,7 @@ long long orion_task_await(long long id) {
         task_switch(&orion_task_ctx[me], &orion_sched_ctx);
 #endif
     }
+#endif
     if (orion_tasks[idx].state != 3) orion_task_stuck("this task can never finish: the tasks left all wait for each other");
     long long r = orion_tasks[idx].result;
     value_hand_over(orion_tasks[idx].result_held);
@@ -4177,6 +4218,7 @@ long long orion_task_run_all(void) {
     return done;
 }
 
+#ifndef __wasm__
 /* One scheduler turn, never sleeping: wake what is due, give every ready
  * task one slice, poll io- and proc-parked tasks so they become ready for
  * the NEXT turn. This is the heartbeat for a loop that must keep doing its
@@ -4207,6 +4249,7 @@ long long orion_task_pump(void) {
     orion_sched_poll_procs();
     return ran;
 }
+#endif
 
 long long orion_task_state(long long id) {
     int idx = task_at(id);
@@ -4235,6 +4278,7 @@ static void orion_tasks_let_go(void) {
 
 long long orion_task_live_count(void) { return orion_task_live; }
 
+#ifndef __wasm__
 /* Requests IN FLIGHT - the serve loop's arena sweep waits for zero.
  * Task-live alone stopped meaning "quiet" with keep-alive: an idle
  * connection task parks between requests holding nothing alive (its
@@ -5745,7 +5789,9 @@ const char *env_get(const char *name) {
 int orion_end(long long answer) {
 #if !defined(__wasm__) /* a web page only calls this when built to look */
     if (!getenv("ORION_LEAKS")) return (int)answer;
+#endif
     orion_tasks_let_go();
+#if !defined(__wasm__)
     aside_end();
 #endif
     sheets_tidy(sheets.turn + 1, 1);

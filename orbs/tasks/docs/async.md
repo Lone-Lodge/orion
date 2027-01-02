@@ -31,10 +31,9 @@ A list of them is a `list of Promise<number>`.
 A task is awaited ONCE: keep the answer in a name. Awaiting it again stops the program, and so does a
 1025th task while 1024 are under way. `task_count()` says how many there are.
 
-Where the platform has no stack switching, `spawn` runs the closure right away
-and `yield_now()` does nothing. A non-yielding task still gives the same
-answer, so a program written against this orb is portable even where the
-suspension is not.
+A web page has one stack. There a task runs when somebody waits for it (`await`, `run_all`, `pump`), from its
+beginning to its end, and one that goes on yielding lets the others go first. The answers are the same. Two tasks that
+take turns with each other need a program, and so do `sleep_task`, `every` and `after`: `orbit web` refuses them.
 
 ## Status
 

@@ -1,7 +1,7 @@
 // Run the smoke suite as web programs. tests/test_<N>_*.or must answer N
 // natively; here `orbit web` builds it, node runs it, and the answer has to be
-// the same. A program that needs what a page does not have (sockets, tasks,
-// processes) must be refused, and only those named below may be.
+// the same. A program that needs what a page does not have (sockets, sleeping
+// tasks, processes) must be refused, and only those named below may be.
 // Every one is built to end with 71 if a value is left behind.
 // After them come the pages, each in a process and a folder of its own.
 // Args: <root> [comma,separated,filter substrings of tests and pages] | <root> --page <name>
@@ -19,16 +19,12 @@ const BUILD = 600000;   // the longest a build may take, for one that hangs
 fs.mkdirSync(TMP, { recursive: true });
 
 const NATIVE_ONLY = [
-  'test_35_tasks_leave_nothing.or',
-  'test_5_deep_recursion_in_a_task.or',
   'test_5_udp_any_bytes.or',
-  'test_42_async_interleave.or',
   'test_42_a_command_is_fed.or',
   'test_42_net_sleeper_wakes.or',
   'test_42_async_native.or',
   'test_42_capture_all_of_it.or',
   'test_42_delimited_resume.or',
-  'test_42_effects_in_tasks.or',
   'test_42_general_floor.or',
   'test_42_net_concurrent.or',
   'test_42_net_loopback.or',
@@ -43,15 +39,14 @@ const NATIVE_ONLY = [
   'test_42_udp_loopback.or',
   'test_42_watch_core.or',
   'test_44_async_sleep.or',
-  'test_42_a_choice_out_of_a_task.or',
-  'test_42_lists_handed_to_functions.or',
-  'test_42_types_with_two_kinds.or',
-  'test_42_tasks_of_any_kind.or',
   'test_49_timers_are_tasks.or',
-  'test_70_a_task_awaited_twice.or',
-  'test_70_tasks_wait_in_a_ring.or',
-  'test_70_too_deep_in_a_task.or',
 ];
+
+// A page has one stack, and the browser says how deep it is: what these answer there.
+const ON_A_PAGE = {
+  'test_42_async_interleave.or': 22,       // the tasks run one after the other
+  'test_5_deep_recursion_in_a_task.or': 70,
+};
 
 const filter = process.argv[3] && !PAGE ? process.argv[3].split(',') : null;
 const files = fs.readdirSync(TESTS).filter((f) => /^test_\d+.*\.or$/.test(f)
@@ -78,7 +73,7 @@ async function check(f) {
   const ran = await run('node', [RUNNER, wasm], 30000);
   if (ran.err) return { wrong: ran.err.killed ? 'never ended' : 'the runner failed' };
   const { actual, trap } = JSON.parse(ran.out);
-  const expected = Number(/^test_(\d+)/.exec(f)[1]);
+  const expected = ON_A_PAGE[f] || Number(/^test_(\d+)/.exec(f)[1]);
   if (trap) return { wrong: `trap: ${trap}` };
   return actual === expected ? {} : { wrong: `expected ${expected}, got ${actual}` };
 }

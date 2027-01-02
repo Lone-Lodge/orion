@@ -43,9 +43,12 @@ async function program(file) {
 }
 
 // What a page cannot do is listed by the gate that runs the same tests as pages of their own.
-const nativeOnly = /const NATIVE_ONLY = \[([^\]]*)\]/.exec(read('tools/wasm_conformance.js'))[1];
+const conformance = read('tools/wasm_conformance.js');
+const nativeOnly = /const NATIVE_ONLY = \[([^\]]*)\]/.exec(conformance)[1];
+const onAPage = /const ON_A_PAGE = \{([^}]*)\}/.exec(conformance)[1];
 async function test(file) {
-  const want = Number(/test_(\d+)/.exec(file)[1]);
+  const other = new RegExp(`'${path.basename(file)}': (\\d+)`).exec(onAPage);
+  const want = Number((other || /test_(\d+)/.exec(file))[1]);
   try {
     const { code } = ran(await made(file, 'orbs'));
     count.tests++;
