@@ -26,7 +26,7 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself while it runs
 - **Ctrl D** marks the word one stands in, and then the next place where the same is written: one writes in all of them at once. Ctrl Shift D takes them
   all, and Esc leaves the others.
 - **Stand on a name** and it is told below: its line, the remark above it and where it is made. **Ctrl G** or Ctrl and a press goes there,
-  **Ctrl -** goes back, and **Ctrl U** lists where it is used in the game.
+  **Alt Left** or Ctrl and minus goes back, and **Ctrl U** lists where it is used in the game.
 - **Ctrl R** gives the name one stands on another, wherever it is meant: in the code, in the scenes and on the screen. A name within a function
   stays there. The compiler is asked first, and no file is touched when something would be wrong; words in texts are left, and it says where.
 - **Take it back** undoes the last new, renamed or deleted file, the last words written anew in all files, or the last new name, with all the lines that went with it. It is refused when they have been written in since.
@@ -35,6 +35,6 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself while it runs
   **No** leaves every file as it was, and **Take it back** undoes the whole of it at once. Nothing is written before a yes.
 - When somebody else, as an AI, writes in a file that is open, it is shown as it became. When one has written in it oneself, both are kept until one presses **Take theirs** or saves.
 
-Tab and Shift Tab move lines in and out, and Ctrl / makes remarks of them. The field itself is `code_field` in [`ui`](../../ui/docs/ui.md).
+Tab and Shift Tab move lines in and out, and Ctrl / makes remarks of them (Ctrl and the apostrophe where the slash needs Shift). With Ctrl a key is what it writes on your own keyboard. The field itself is `code_field` in [`ui`](../../ui/docs/ui.md).
 
 A game that does not run on `engine` puts `code_tool(live)` among its tools.

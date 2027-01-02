@@ -171,6 +171,17 @@ static inline int key_of_scan(int scan) {
     return scan >= 0 && scan < (int)sizeof keys ? keys[scan] : 0;
 }
 
+/* The key that writes `sign`, or else the one at its `place`. Here, since Linux has other numbers for these names in a file of its own. */
+static inline int key_as_written(int place, unsigned sign) {
+    static const char signs[] = "-=[]\\;'`,./";
+    static const unsigned char keys[] = {KEY_MINUS, KEY_EQUALS, KEY_BRACKET_LEFT, KEY_BRACKET_RIGHT, KEY_BACKSLASH, KEY_SEMICOLON, KEY_QUOTE, KEY_BACKQUOTE, KEY_COMMA, KEY_PERIOD, KEY_SLASH};
+    if (sign >= 'A' && sign <= 'Z') sign += 'a' - 'A';
+    if (sign >= 'a' && sign <= 'z') return LETTER(sign);
+    if (sign >= '0' && sign <= '9') return KEY_0 + (int)(sign - '0');
+    for (int i = 0; signs[i]; i++) if ((unsigned char)signs[i] == sign) return keys[i];
+    return place;
+}
+
 /* The same for Linux and Android, where the ones a PC got later have numbers of their own. */
 static inline int key_of_evdev(int scan) {
     static const unsigned char later[] = {KEY_PAD_ENTER, KEY_RIGHT_CONTROL, KEY_PAD_DIVIDE, 0, KEY_RIGHT_ALT, 0, KEY_HOME, KEY_UP, KEY_PAGE_UP,
