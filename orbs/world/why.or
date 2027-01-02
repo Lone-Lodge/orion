@@ -43,6 +43,7 @@ public define why_id() -> Id: why_now().id or Id{slot: 0, turn: 0}
 # no example: lives between steps - proven by test_why_tells_who_changed_it
 public define why_seen(system: text, parts: list of text, has: list of text):
     edit s = why_now()
+    why_stops_at(s, system, parts, has)
     if length(s.has) is length(has): loop i, part_now in has where part_now is not s.has[i]: s.changes = keep(s.changes, (c: WhyChange) -> truth: c.part is not parts[i]) + [WhyChange{part: parts[i], system: system, was: s.has[i], now: part_now, step: s.step}]
     s.parts = parts
     s.has = has
@@ -53,6 +54,125 @@ public define why_seen(system: text, parts: list of text, has: list of text):
 public define why_told() -> list of (WhyChange, number):
     s = why_now()
     sort_by(loop c in s.changes: collect (c, s.step - c.step), ((_a, one), (_b, other)): one < other)
+
+# --- To stop when something is so ---
+
+# The game is to stop when what the thing with `path` has in `part` is so, as in `at.y < 0`. `is_so` is how it was when it was last looked at, for it
+# stops when that becomes so, and not for as long as it is.
+type WhyStop: path: text, part: text, field: text, sign: text, value: text, is_so: truth
+
+# What made it so: the system, "" for what came between two steps, and what it was before.
+public type WhyHit: path: text, system: text, part: text, was: text, now: text
+
+no_stop = WhyStop{path: "", part: "", field: "", sign: "", value: "", is_so: true}
+no_hit = WhyHit{path: "", system: "", part: "", was: "", now: ""}
+
+# Answers what is wrong with the words, or "". With no words nothing stops the game any longer.
+# no example: lives between steps - proven by test_it_stops_when_it_is_so
+public define why_stops(path: text, words: text) -> text:
+    slot_set("why:hit", no_hit)
+    slot_set("why:stop", no_stop)
+    if trim(words) is "": return ""
+    choose stop_said(path, words):
+        ok(it) then slot_set("why:stop", it)
+        error(why) then return why
+    ""
+
+# The thing that is watched for that, "" for none.
+# no example: lives between steps - proven by test_it_stops_when_it_is_so
+public define why_stops_for() -> text: slot_get("why:stop", no_stop).path
+
+define stop_said(path: text, words: text) -> result WhyStop:
+    loop sign in [" is not ", "<=", ">=", "<", ">", " is "]:
+        at = index_of(words, sign)
+        if at < 0: continue
+        left = trim(part(words, 0, at))
+        value = trim(part(words, at + length(sign), length(words)))
+        if left is "" or value is "": break
+        if has(["<", ">", "<=", ">="], sign) and not is_number(value): return error("`{value}` is no number")
+        cut = index_of(left, ".")
+        return ok(WhyStop{path: path, part: if cut < 0 then left else part(left, 0, cut), field: if cut < 0 then "" else part(left, cut + 1, length(left)), sign: trim(sign), value: value, is_so: true})
+    error("Say it as `at.y < 0` or `star is 0`")
+
+# What `field` is in a component as it is told, and all of it for "": `y` in `some(Vec3{x: 1, y: 2, z: 3})` is 2.
+define value_in(said: text, field: text) -> text:
+    example value_in("some(Vec3\{x: 1, y: 2, z: 3\})", "y") is "2" and value_in("some(4.5)", "") is "4.5" and value_in("some(Vec3\{x: 1, y: 2, z: 3\})", "z") is "3"
+    example value_in("none", "y") is "" and value_in("Foe\{name: \"Bo\", hp: 3\}", "name") is "Bo"
+    bare = if starts_with(said, "some(") and ends_with(said, ")") then part(said, 5, length(said) - 1) else said
+    edit out = bare
+    if field is not "":
+        edit at = index_of(bare, "\{{field}: ")
+        if at < 0: at = index_of(bare, " {field}: ")
+        if at < 0: return ""
+        rest = part(bare, at + length(field) + 3, length(bare))
+        ends = loop sign in [",", "\}"] where contains(rest, sign): collect index_of(rest, sign)
+        out = if length(ends) is 0 then rest else part(rest, 0, smallest_of(ends))
+    replace(out, "\"", "")
+
+define smallest_of(all: list of number) -> number:
+    example smallest_of([3, 1, 2]) is 1
+    edit least = all[0]
+    loop n in all: least = min(least, n)
+    least
+
+define is_so_now(it: WhyStop, said: text) -> truth:
+    example is_so_now(WhyStop{path: "", part: "at", field: "y", sign: "<", value: "0", is_so: false}, "Vec3\{x: 1, y: -0.5, z: 3\}")
+    example not is_so_now(WhyStop{path: "", part: "star", field: "", sign: "<", value: "0", is_so: false}, "none")
+    value = value_in(said, it.field)
+    if is_number(value) and is_number(it.value):
+        a = value as number
+        b = it.value as number
+        return choose it.sign:
+            "<" then a < b
+            ">" then a > b
+            "<=" then a <= b
+            ">=" then a >= b
+            "is" then a is b
+            _ then a is not b
+    if it.sign is "is" then value is it.value else it.sign is "is not" and value is not "" and value is not it.value
+
+define why_stops_at(s: WhySeen, system: text, parts: list of text, has: list of text):
+    edit it = slot_get("why:stop", no_stop)
+    if it.path is "" or it.path is not s.path: return
+    loop i, name in parts where name is it.part and i < length(has):
+        is_so = is_so_now(it, has[i])
+        if is_so is it.is_so: return
+        # When it is looked at for the first time nobody has made it so.
+        if is_so and length(s.has) is length(has): slot_set("why:hit", WhyHit{path: s.path, system: system, part: name, was: s.has[i], now: has[i]})
+        it.is_so = is_so
+        slot_set("why:stop", it)
+        return
+
+# What stopped the game, until it goes on.
+# no example: lives between steps - proven by test_it_stops_when_it_is_so
+public define why_hit() -> maybe WhyHit:
+    it = slot_get("why:hit", no_hit)
+    if it.path is "" then none else some(it)
+
+# no example: lives between steps - proven by test_it_stops_when_it_is_so
+public define why_goes_on(): slot_set("why:hit", no_hit)
+
+define test_it_stops_when_it_is_so():
+    id = some(Id{slot: 1, turn: 1})
+    placed = (y: number) -> list of text: ["some(Vec3\{x: 1, y: {y}, z: 2\})"]
+    require why_stops("ball", "under the ground") is not "" and why_stops_for() is ""
+    require why_stops("ball", "at.y < 0") is "" and why_stops_for() is "ball"
+    why_watch("ball")
+    why_step(id)
+    why_seen("", ["at"], placed(2))
+    why_seen("fall", ["at"], placed(1))
+    require why_hit() is none
+    why_step(id)
+    why_seen("", ["at"], placed(1))
+    why_seen("fall", ["at"], placed(-1))
+    why_seen("turn", ["at"], placed(-1))
+    require why_hit() is some(WhyHit{path: "ball", system: "fall", part: "at", was: placed(1)[0], now: placed(-1)[0]})
+    why_goes_on()
+    why_seen("fall", ["at"], placed(-2))
+    require why_hit() is none
+    require why_stops("", "") is ""
+    why_step(none)
+    why_watch("")
 
 define test_why_tells_who_changed_it():
     why_watch("")
