@@ -1,0 +1,517 @@
+# moment - what somebody just saw in the game, as a text to send: whoever pastes it in the same game stands in the same place, sees the seconds before
+# it once more with the same hands, and can play on from there.
+#
+#   moment_hears  moment_serves  moment_draws      what a program around a game asks it, once a picture
+#   moment_keeps  moment_kept  moment_steps        and in each step
+#   moment_is_on  moment_is_guest                  whether one is looked at, and whether the game that is played came from one
+#   moment_text  moment_bytes                      a fault, as `fault` in `profiling` has it, as letters and back
+#   MomentTurn  moment_opens                       what a step is given in one
+#   play_moment                                    one of them without a window, told in words
+#
+# `engine` has it by itself: F8, and Ctrl V. What is kept of the last seconds, and the file of a game that stopped, are those of `fault`. See README.md.
+
+use core
+use data
+use files
+use log
+use math
+use profiling
+use save
+use ui
+use window
+
+# What a step was given, and where chance stood before it.
+public type MomentTurn given what: turn: what, luck: number
+
+moment_mark = "ORION MOMENT"
+moment_key = "f8"
+
+# A longer one is not copied, only kept as a file.
+most_copied = 2000000
+# So many steps are between two of the games that are kept to go back to in the one that is looked at.
+kept_each = 60
+
+type MomentWish: plays_on, goes, to_my_game, to_step, falls, shut_it
+
+type MomentAsked: asks_nothing, asks_open(text), asks_step(number), asks_on, asks_back, asks_fall
+
+# The one that is looked at. `bytes` are those of a fault, `past` where its steps are, and `at` how many have been taken of the `last` that can be: in one of a
+# game that stopped the step that did it is left out, and `stops` says why. `stands` is that time stands still in it. `ends` is the mark of the game as it
+# was there at the end, and `came_out` what was found here. `guest` is that what is played now came from one, and not from the one who plays.
+type MomentNow: is_on: truth = false, guest: truth = false, bytes: text = "", past: FaultPast = FaultPast{state_at: 0, state_size: 0, at: [], sizes: []}, at: number = 0, last: number = 0, stops: text = "", words: text = "", version: text = "", is_changed: truth = false, stands: truth = false, ends: text = "", came_out: text = "", asked: MomentAsked = MomentAsked.asks_nothing, takes: truth = false, copies_fault: truth = false, gives: text = "", says: text = "", says_for: f32 = 0, told: text = "", ui: maybe Ui = none
+
+edit moment_now = MomentNow{}
+
+public define moment_is_on() -> truth:
+    example not moment_is_on()
+    moment_now.is_on
+
+# Such a game is not to be saved over the one that somebody has.
+public define moment_is_guest() -> truth:
+    example not moment_is_guest()
+    moment_now.guest
+
+# --- As letters ---
+
+# A fault as a text that one can paste: a line that says what it is, and the rest for the program. What is `known`, as the game is when it has just begun, is
+# left out: whoever plays the same game has that.
+public define moment_text(bytes: text, known: maybe KnownPieces = none) -> text:
+    example moment_bytes(moment_text("orion fault 1\n\n1 0\na"), nothing_known) is ok("orion fault 1\n\n1 0\na")
+    sent = choose known:
+        some(k) then "{less_mark}{without_known(bytes, k)}"
+        none then bytes
+    letters = base64_encode(bytes_of(squeeze(sent)))
+    when = when_said(fault_row(bytes, "when"))
+    edit rows = ["{moment_mark} of {if fault_row(bytes, "game") is "" then "a game" else fault_row(bytes, "game")}{if when is "" then "" else ", {when}"}. Copy all of it, and paste it in the game with Ctrl V."]
+    loop i in 0 until length(letters) by 120: rows = append(rows, part(letters, i, min(i + 120, length(letters))))
+    join(append(rows, "END OF MOMENT"), "\n")
+
+less_mark = "less\n"
+
+public define nothing_known() -> KnownPieces:
+    example length(nothing_known().marks) is 0
+    known_pieces("")
+
+define when_said(seconds: text) -> text: if is_number(seconds) then local_time(to_whole(seconds as number), "%Y-%m-%d %H:%M") else ""
+
+# The fault in such a text, or in the file of a game that stopped. What stands before and after it is let be, and so are marks that a letter put before the lines.
+public define moment_bytes(said: text, known: function() -> KnownPieces) -> result text:
+    example err_msg(moment_bytes("hello", nothing_known)) is "there is no moment in that"
+    if starts_with(said, "orion fault 1\n"): return ok(said)
+    from = index_of(said, moment_mark)
+    if from < 0: return error("there is no moment in that")
+    rows = split(part(said, from, length(said)), "\n")
+    edit letters: list of text = []
+    edit is_whole = false
+    loop i in 1 until length(rows):
+        row = trim(replace(replace(rows[i], ">", ""), "`", ""))
+        if row is "END OF MOMENT":
+            is_whole = true
+            break
+        letters = append(letters, row)
+    if not is_whole: return error("the end of the moment is missing: all of it has to be copied")
+    bytes = unsqueeze(text_of(base64_decode(join(letters, ""))))
+    if starts_with(bytes, "orion fault 1\n"): return ok(bytes)
+    if not starts_with(bytes, less_mark): return error("the moment is spoiled on the way")
+    choose with_known(text_of(bytes_part(bytes, bytes_count(less_mark), bytes_count(bytes))), known()):
+        ok(whole) then ok(whole)
+        error(why) then error("{why}, so it takes the same version of the game, or the file that was kept where it was played")
+
+define holds_moment(said: text) -> truth: index_of(said, moment_mark) >= 0 or starts_with(said, "orion fault 1\n")
+
+# Another for each game: what two of them are told apart by.
+define mark_of_game given game (g: game) -> text:
+    bytes = pack(g)
+    edit sum = 1469598103934665603
+    loop i in 0 until bytes_count(bytes): sum = wrapped((sum ^ byte_at(bytes, i)) * 1099511628211)
+    "{sum}"
+
+# --- While somebody plays ---
+
+define no_past given game (_like: game) -> list of game: []
+
+# Before a step: what it is given is kept with the steps before it, as long as the game is the one that the last of them left.
+# no example: remembers - proven by test_a_moment_is_played_again
+public define moment_keeps given game, what (g: game, turn: what):
+    left: list of game = slot_get("moment:left by the last", no_past(g))
+    # It is let go of, or the step would make a copy of all of it.
+    slot_set("moment:left by the last", no_past(g))
+    if length(left) is 0 or left[0] is not g: remember_anew()
+    remember_turn(g, MomentTurn{turn: turn, luck: rand_state()})
+
+# And after it.
+# no example: remembers - proven by test_a_moment_is_played_again
+public define moment_kept given game (g: game): slot_set("moment:left by the last", [g])
+
+# The last seconds as the bytes of a fault, "" when nothing has been played yet.
+# no example: reads what is remembered - proven by test_a_moment_is_played_again
+public define moment_taken given game (g: game, why: text) -> text:
+    left: list of game = slot_get("moment:left by the last", no_past(g))
+    bytes = fault_so_far(why)
+    if bytes is "" or length(left) is 0 then "" else fault_with(bytes, "ends: {mark_of_game(left[0])}")
+
+# --- One that is looked at ---
+
+# Begins with it: the answer is the game as it was some seconds before. `fresh` is a new game, that has what an older one did not know of.
+# no example: changes what is looked at - proven by test_a_moment_is_played_again
+public define moment_opens given game (said: text, fresh: game, known: function() -> KnownPieces = nothing_known) -> result game:
+    bytes = try moment_bytes(said, known)
+    it = try read_fault(bytes)
+    past = try fault_past(bytes)
+    state = fault_game(bytes, past)
+    edit is_changed = false
+    g = choose from_saved(state, fresh, []):
+        ok(same) then same
+        error(why) then:
+            log_warn("the game in it is another: {why}")
+            is_changed = true
+            try carried_over(state, fresh)
+    ends = fault_row(bytes, "ends")
+    count = length(past.at)
+    last = if ends is "" then max(0, count - 1) else count
+    moment_now = MomentNow{..moment_now, is_on: true, guest: true, bytes: bytes, past: past, at: 0, last: last, stops: if ends is "" then it.why else "", words: "{when_said("{it.at}")}", version: it.version, is_changed: is_changed, stands: false, ends: ends, came_out: "", says: "", says_for: 0}
+    slot_set("moment:kept", [g])
+    ok(g)
+
+# The next step of it, with what that was given there. At the end time stands still. `like` is anything of the kind that a step is given: it says how to read it.
+# no example: needs a game - proven by test_a_moment_is_played_again
+public define moment_steps given game, what (g: game, like: what, run: function(game, what) -> game) -> game:
+    if moment_now.stands or moment_now.at >= moment_now.last: return g
+    moment_goes(g, like, run)
+
+define turn_in given what (i: number, _like: what) -> result MomentTurn<what>: fault_step(moment_now.bytes, moment_now.past, i) as result MomentTurn<what>
+
+define moment_goes given game, what (g: game, like: what, run: function(game, what) -> game) -> game:
+    i = moment_now.at
+    choose turn_in(i, like):
+        ok(it) then:
+            srand(it.luck)
+            # It is remembered as any other step, for who plays on from it, and if it stops here.
+            moment_keeps(g, it.turn)
+            after = run(g, it.turn)
+            moment_kept(after)
+            moment_now.at = i + 1
+            if moment_now.at % kept_each is 0:
+                edit kept: list of game = slot_get("moment:kept", no_past(g))
+                if length(kept) is moment_now.at // kept_each:
+                    slot_set("moment:kept", no_past(g))
+                    kept = append(kept, after)
+                    slot_set("moment:kept", kept)
+            if moment_now.at is moment_now.last and moment_now.ends is not "": moment_now.came_out = mark_of_game(after)
+            after
+        error(why) then:
+            log_warn("step {i} in it is another: {why}")
+            # What the hands can do is something else by now, so this is as far as it goes.
+            moment_now.is_changed = true
+            moment_now.last = i
+            g
+
+# The game as it was after step `n`.
+define moment_at given game, what (g: game, n: number, like: what, run: function(game, what) -> game) -> game:
+    kept: list of game = slot_get("moment:kept", no_past(g))
+    near = min(n // kept_each, length(kept) - 1)
+    edit now = g
+    if n < moment_now.at or near * kept_each > moment_now.at:
+        now = kept[near]
+        moment_now.at = near * kept_each
+    loop while moment_now.at < min(n, moment_now.last): now = moment_goes(now, like, run)
+    now
+
+# --- Around the game ---
+
+# As if the key for it was pressed.
+# no example: changes what is asked for - proven by test_a_moment_is_played_again
+public define take_moment(): moment_now.takes = true
+
+# One that was put together by somebody else, as by one of the players that play by themselves: the game `from` which it goes, what each step was given as `pack`
+# has a `MomentTurn`, and the game it came to. It is copied as if somebody had kept it.
+# no example: changes what is asked for - proven by test_a_star_is_sent
+public define give_moment given game (why: text, from: game, steps: list of text, to: game) uses files, clock:
+    moment_now.gives = fault_with(fault_made(["when: {now_unix()}", "why: {why}", "version: {program_version()}"], from, steps), "ends: {mark_of_game(to)}")
+
+# What was given to the program when it was started, if there is a moment in it.
+# no example: changes what is asked for - proven by tools/fault_test.sh
+public define open_moment_first(said: text): if holds_moment(said): moment_now.asked = asks_open(said)
+
+# What stopped the game the last time, copied as a moment is.
+# no example: reads and writes files - proven by tools/fault_test.sh
+public define copy_left_fault(): moment_now.copies_fault = true
+
+# What is about to be copied, and whether the one that is looked at came out as it did where it was played: for tests.
+define moment_given() -> text: moment_now.gives
+define moment_ends_alike() -> truth: moment_now.came_out is not "" and moment_now.came_out is moment_now.ends
+
+# Another game has been begun or opened, and nothing of a moment is left.
+# no example: changes what is looked at - proven by test_a_moment_is_played_again
+public define leave_moment given game (like: game):
+    if not moment_now.guest: return
+    slot_set("moment:mine", no_past(like))
+    slot_set("moment:kept", no_past(like))
+    moment_now = MomentNow{ui: moment_now.ui}
+
+# What was done since the last picture, first of all: the key that keeps a moment, one that is pasted, and the buttons of the one that is looked at. The answer
+# is what is left for the rest.
+# no example: needs a screen - proven by test_a_moment_is_pasted
+public define moment_hears(s: Screen, tr: function(text) -> text) -> Screen:
+    edit rest: list of Event = []
+    edit has_own = false
+    loop e in s.events:
+        if e.what is "paste" and holds_moment(e.key):
+            moment_now.asked = asks_open(e.key)
+            has_own = true
+        else if (e.what is "key_down" or e.what is "key_up") and e.key is moment_key:
+            if e.what is "key_down" and not moment_now.is_on: moment_now.takes = true
+            has_own = true
+        else: rest = append(rest, e)
+    moment_now.says_for = max(0, moment_now.says_for - s.step)
+    left = if has_own then Screen{..s, events: rest} else s
+    if not is_bar_there():
+        moment_now.ui = none
+        return left
+    edit bar = unwrap_or(moment_now.ui, new_ui(theme: tool_theme()))
+    dids = ask(edit bar, left, moment_bar(moment_now, tr))
+    moment_now.ui = some(bar)
+    loop did in dids: moment_did(did)
+    rest_of(bar, left)
+
+define is_bar_there() -> truth: moment_now.is_on or moment_now.guest or moment_now.says_for > 0
+
+define moment_did(did: Did<MomentWish>):
+    choose did.what:
+        plays_on then moment_now.asked = asks_on
+        goes then:
+            if moment_now.at >= moment_now.last: moment_now.asked = asks_step(0)
+            moment_now.stands = not moment_now.stands and moment_now.at < moment_now.last
+        to_my_game then moment_now.asked = asks_back
+        to_step then:
+            moment_now.asked = asks_step(to_whole(round(did.value * 60)))
+            moment_now.stands = true
+        falls then moment_now.asked = asks_fall
+        shut_it then moment_now.says_for = 0
+
+# The game after what was asked for, none when it is the same. `fresh` makes a new one, and `run` is one step.
+# no example: needs a game - proven by test_a_moment_is_played_again
+public define moment_serves given game, what (title: text, g: game, fresh: function() -> game, like: what, run: function(game, what) -> game, readies: function(game) -> truth, tr: function(text) -> text) -> maybe game:
+    known = () -> KnownPieces: known_of_new(fresh, like, run, readies)
+    if moment_now.copies_fault:
+        moment_now.copies_fault = false
+        choose fault_left(if title is "" then "Game" else title):
+            some(it) then moment_says(keep_as_file(title, it.bytes, known(), tr))
+            none then _ = 0
+    if moment_now.gives is not "":
+        bytes = fault_with(moment_now.gives, "game: {if title is "" then "Game" else title}")
+        moment_now.gives = ""
+        moment_says(keep_as_file(title, bytes, known(), tr))
+    if moment_now.takes:
+        moment_now.takes = false
+        moment_says(keep_as_file(title, moment_taken(g, "somebody kept this moment"), known(), tr))
+    asked = moment_now.asked
+    moment_now.asked = asks_nothing
+    choose asked:
+        asks_nothing then none
+        asks_open(said) then:
+            was_guest = moment_now.guest
+            choose moment_opens(said, fresh(), known):
+                ok(there) then:
+                    _ = readies(there)
+                    if not was_guest: slot_set("moment:mine", [g])
+                    some(there)
+                error(why) then:
+                    moment_says("{tr("It cannot be opened")}: {why}")
+                    none
+        asks_step(n) then some(moment_at(g, n, like, run))
+        asks_on then:
+            moment_now.is_on = false
+            moment_now.bytes = ""
+            slot_set("moment:kept", no_past(g))
+            none
+        asks_back then:
+            mine: list of game = slot_get("moment:mine", no_past(g))
+            slot_set("moment:mine", no_past(g))
+            slot_set("moment:kept", no_past(g))
+            moment_now = MomentNow{ui: moment_now.ui}
+            if length(mine) > 0 then some(mine[0]) else some(fresh())
+        asks_fall then:
+            moment_now.last = length(moment_now.past.at)
+            some(moment_at(g, moment_now.last, like, run))
+
+# What everybody has who plays this game: as it is when it has just begun. It is made once, when somebody first asks for it.
+define known_of_new given game, what (fresh: function() -> game, like: what, run: function(game, what) -> game, readies: function(game) -> truth) -> KnownPieces:
+    nothing: list of KnownPieces = []
+    made: list of KnownPieces = slot_get("moment:known", nothing)
+    if length(made) > 0: return made[0]
+    luck = rand_state()
+    edit g = fresh()
+    _ = readies(g)
+    loop _i in 0 until 3: g = run(g, like)
+    srand(luck)
+    it = known_pieces(saved_bytes(g))
+    slot_set("moment:known", [it])
+    it
+
+define moment_says(says: text):
+    moment_now.says = says
+    moment_now.says_for = 9
+
+# Lays it on the clipboard and in the folder of saved games, and says so.
+# no example: writes a file - proven by test_a_moment_is_played_again
+public define keep_as_file(title: text, bytes: text, known: KnownPieces, tr: function(text) -> text) -> text uses files, clock, console:
+    if bytes is "": return tr("Nothing has been played yet.")
+    long = to_whole(round(length((fault_past(bytes) or FaultPast{state_at: 0, state_size: 0, at: [], sizes: []}).at) / 60))
+    letters = moment_text(bytes, some(known))
+    is_copied = length(letters) < most_copied and has_window() and copy_text(letters)
+    edit place = ""
+    if not in_page():
+        folder = "{saves_folder()}/{file_words(title)} moments"
+        _ = mkdir_all(folder)
+        path = "{folder}/{local_time(now_unix(), "%Y-%m-%d %H.%M.%S")}.txt"
+        if write_file(path, moment_text(bytes)) is 1: place = path
+    log_info("the last {long} s are kept{if place is "" then "" else " in {place}"}")
+    moment_now.told = place
+    if is_copied then tr("The last seconds are copied. Paste them to whoever is to see them.") else if place is not "" then "{tr("The last seconds are kept in")} {place}" else tr("The moment could not be kept.")
+
+define has_window() -> truth: slot_get("moment:without window", 0) is 0
+
+define file_words(title: text) -> text: text_of(loop b in bytes_of(if title is "" then "Game" else title): collect (if b >= 48 and b <= 57 or b >= 65 and b <= 90 or b >= 97 and b <= 122 or b is 32 or b >= 128 then b else 95))
+
+# --- What is seen ---
+
+# What can be said of how it went, when it has come to its end.
+define moment_verdict(at: MomentNow, tr: function(text) -> text) -> text:
+    other = at.version is not "" and program_version() is not "" and at.version is not program_version()
+    built = if at.version is "" then "." else " ({tr("built")} {at.version})."
+    if at.is_changed: return tr("From another version of the game: this is as near as it comes.")
+    if at.stops is not "": return if at.at >= at.last then "{tr("The next step stopped the game")}: {at.stops}" else tr("It ends where the game stopped.")
+    if at.came_out is "": return if other then "{tr("From another version of the game. It may not go the same way here")}{built}" else ""
+    if at.came_out is at.ends: return tr("It went the same way here.")
+    if other then "{tr("It went another way here, for it was played in another version of the game")}{built}" else tr("It went another way here: something outside the game had a part in it.")
+
+define seconds_said(steps: number) -> text: "{steps / 60:.1}"
+
+define moment_bar(at: MomentNow, tr: function(text) -> text) -> Part<MomentWish>:
+    edit inside: list of Part<MomentWish> = []
+    if at.is_on:
+        is_over = at.at >= at.last
+        says = moment_verdict(at, tr)
+        line = broad(slider("", at.at / 60, to_step, 0, max(1, at.last) / 60), 300)
+        edit row_now = [tip(sign_of(if is_over then "=undo" else if at.stands then "=go" else "=pause", goes), tr(if is_over then "See it again" else if at.stands then "Continue" else "Stop")), line, toned(words("/ {seconds_said(at.last)} s"), quiet_tint)]
+        if is_over and at.stops is not "" and length(at.past.at) > at.last: row_now = append(row_now, button(tr("Take that step"), falls))
+        row_now = row_now + [button(tr("Play from here"), plays_on, main: is_over), button(tr("Back to my game"), to_my_game)]
+        inside = [row(row_now, gap: 10)]
+        if says is not "": inside = [toned(small(words(says)), if at.is_changed or at.stops is not "" or at.came_out is not at.ends then warning_tint else quiet_tint)] + inside
+    else if at.says_for > 0: inside = [row([words(at.says), quiet(button(tr("Close"), shut_it))], gap: 10)]
+    else if at.guest: inside = [row([toned(words(tr("From a moment. It is not saved.")), quiet_tint), button(tr("Back to my game"), to_my_game)], gap: 10)]
+    if at.is_on and at.says_for > 0: inside = append(inside, small(words(at.says)))
+    screen([pinned(Edge.top, Part{..panel(inside), pad: 9}, margin: 22)])
+
+define sign_of(name: text, wish: MomentWish) -> Part<MomentWish>: Part{..quiet(card([icon(name, 16)], wish)), pad: 4}
+
+# Over all else in the picture.
+# no example: needs a graphics card - proven by templates/3d
+public define moment_draws(s: Screen):
+    choose moment_now.ui:
+        none then _ = 0
+        some(it) then:
+            edit bar = it
+            moment_now.ui = none
+            draw_ui(edit bar, s)
+            moment_now.ui = some(bar)
+
+# --- Without a window ---
+
+# What is in one, and how it goes when it is played here: a game that stopped stops again, and says where. The games on the way, one for each second and the last, are the answer, for pictures of them.
+# no example: needs a game - proven by test_a_moment_is_played_again
+public define play_moment given game, what (said: text, fresh: function() -> game, like: what, run: function(game, what) -> game, readies: function(game) -> truth, tells: function(what) -> text) -> list of game uses files, console, random:
+    new = fresh()
+    choose moment_opens(said, new, () -> KnownPieces: known_of_new(fresh, like, run, readies)):
+        error(why) then:
+            log_answer("it cannot be opened: {why}")
+            no_past(new)
+        ok(first) then:
+            _ = readies(first)
+            at = moment_now
+            choose read_fault(at.bytes):
+                ok(it) then log_answer("{fault_words(it)}\nat {at.words}, {seconds_said(length(at.past.at))} s")
+                error(_why) then _ = 0
+            edit before = ""
+            loop i in 0 until length(at.past.at):
+                choose turn_in(i, like):
+                    ok(t) then:
+                        now = tells(t.turn)
+                        if now is not before: log_answer("  {seconds_said(i)} s  {if now is "" then "nothing" else now}")
+                        before = now
+                    error(_why) then _ = 0
+            log_answer(moment_verdict(moment_now, (words: text) -> text: words))
+            _ = first
+            edit g = moment_at(first, moment_now.last, like, run)
+            log_answer(moment_verdict(moment_now, (words: text) -> text: words))
+            if moment_now.stops is not "" and length(at.past.at) > moment_now.last:
+                log_answer("And now that step:")
+                moment_now.last = length(at.past.at)
+                g = moment_at(g, moment_now.last, like, run)
+                log_answer("It did not stop this time.")
+            kept: list of game = slot_get("moment:kept", no_past(g))
+            append(kept, g)
+
+# --- Tests ---
+
+type MomentTestGame: at: number, heard: list of number, chance: number
+
+define moment_test_step(g: MomentTestGame, by: number) -> MomentTestGame:
+    edit out = g
+    out.at += by
+    out.chance = rand_range(0, 1000)
+    if by is 3: out.heard = append(out.heard, out.chance)
+    out
+
+define moment_test_serve(g: MomentTestGame) -> MomentTestGame:
+    unwrap_or(moment_serves("Moment test", g, () -> MomentTestGame: MomentTestGame{at: 0, heard: [], chance: 0}, 0, (now: MomentTestGame, by: number) -> MomentTestGame: moment_test_step(now, by), (_g: MomentTestGame) -> truth: true, (words: text) -> text: words), g)
+
+define moment_test_play(before: MomentTestGame, from: number, to: number) -> MomentTestGame:
+    edit g = before
+    loop i in from until to:
+        moment_keeps(g, i % 4)
+        g = moment_test_step(g, i % 4)
+        moment_kept(g)
+    g
+
+define moment_test_known() -> KnownPieces:
+    known_of_new(() -> MomentTestGame: MomentTestGame{at: 0, heard: [], chance: 0}, 0, (now: MomentTestGame, by: number) -> MomentTestGame: moment_test_step(now, by), (_g: MomentTestGame) -> truth: true)
+
+define test_a_moment_is_played_again():
+    watch_faults("Moment test", program_version())
+    srand(77)
+    there = moment_test_play(MomentTestGame{at: 5, heard: [], chance: 0}, 0, 900)
+    told = moment_text(moment_taken(there, "it looked odd"), some(moment_test_known()))
+    # Somebody else pastes it in a game of their own, in a letter that has marks before each line.
+    edit g = MomentTestGame{at: 1000000, heard: [], chance: 0}
+    mine = g
+    srand(3)
+    moment_now.asked = asks_open("look:\n> {replace(told, "\n", "\n> ")}\n> bye")
+    g = moment_test_serve(g)
+    require moment_is_on() and moment_is_guest() and g is not mine and moment_now.last is 900
+    step = (now: MomentTestGame, by: number) -> MomentTestGame: moment_test_step(now, by)
+    loop _i in 0 until 1000: g = moment_steps(g, 0, step)
+    require g is there and moment_now.came_out is moment_now.ends
+    # Back and forth in it.
+    moment_now.asked = asks_step(130)
+    early = moment_test_serve(g)
+    require early.at < g.at and moment_now.at is 130
+    moment_now.asked = asks_step(900)
+    require moment_test_serve(early) is there
+    moment_now.asked = asks_on
+    _ = moment_test_serve(there)
+    require not moment_is_on() and moment_is_guest()
+    moment_now.asked = asks_back
+    require moment_test_serve(there) is mine and not moment_is_guest()
+
+define test_what_was_before_another_game_is_left_out():
+    watch_faults("Moment test", program_version())
+    _ = moment_test_play(MomentTestGame{at: 0, heard: [], chance: 0}, 0, 100)
+    # Somebody pulled at it in the editor.
+    there = moment_test_play(MomentTestGame{at: 50000, heard: [], chance: 0}, 0, 40)
+    bytes = moment_taken(there, "why")
+    require length((fault_past(bytes) or FaultPast{state_at: 0, state_size: 0, at: [], sizes: []}).at) is 40
+    require (play_fault(bytes, there, (g: MomentTestGame, t: MomentTurn<number>) -> MomentTestGame: MomentTestGame{..moment_test_step(g, t.turn), chance: 0}) or there).at is there.at
+
+define test_a_moment_is_pasted():
+    s = Screen{width: 800, height: 600, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    same = (words: text) -> text: words
+    left = moment_hears(Screen{..s, events: [Event{what: "paste", key: "{moment_mark} of it", x: 0, y: 0}, Event{what: "paste", key: "other", x: 0, y: 0}, Event{what: "key_down", key: moment_key, x: 0, y: 0}]}, same)
+    require length(left.events) is 1 and left.events[0].key is "other" and moment_now.takes
+    opened = choose moment_now.asked:
+        asks_open(said) then said
+        _ then ""
+    require opened is "{moment_mark} of it"
+    moment_now = MomentNow{}
+
+define test_one_that_is_cut_short_says_so():
+    told = moment_text(fault_made(["game: Isle"], 5, [pack(1), pack(2)]))
+    require contains(err_msg(moment_bytes(part(told, 0, length(told) - 20), nothing_known)), "all of it has to be copied")
+
+define test_what_is_said_of_how_it_went():
+    same = (words: text) -> text: words
+    at = MomentNow{is_on: true, guest: true, last: 60, at: 60, ends: "1", came_out: "1"}
+    require contains(moment_verdict(at, same), "the same way") and contains(moment_verdict(MomentNow{..at, came_out: "2"}, same), "outside the game")
+    require contains(moment_verdict(MomentNow{..at, came_out: "2", version: "1999"}, same), "built 1999") and contains(moment_verdict(MomentNow{..at, stops: "list index"}, same), "next step stopped the game: list index")
+    require length(words_in(moment_bar(at, same))) is 4
