@@ -1,0 +1,632 @@
+# filming - a film of what just happened in the game: the last seconds are gone back and forth in while the game waits, cameras are set where and when
+# one likes, and it is seen through them, slower where that is asked for.
+#
+#   filming_it  filming_is_asked  filming_is_on             to begin, from the ring of the editor or the menu
+#   filming_opens  filming_turn  filming_draws              what a program around a game asks it, once a picture
+#   FilmCamera  filming_seen  filming_pace               the cameras, and what is seen through them
+#   filming_tool                                      in the editor
+#
+# What is filmed are the seconds that a moment keeps: see moment.or and docs/filming.md.
+
+use camera (Photo, begin_photo, end_photo, mix_photos, new_photo, photo_turn, settled_photo, show_photo, turned_near)
+use core
+use editor (DeedAt, Tool, Worked, deed_done, quick)
+use log
+use math
+use profiling
+use sound (Speakers, sound_of_film, speak)
+use render (Eye, eye_of_game, look_through)
+use save
+use streaming (share_file, shared_place)
+use ui
+use window
+
+# See runtime/film.c: an .mp4 of pictures, and only in a program that is worked on.
+external define film_can() -> int
+external define film_begin(width: int, height: int, rate: int) -> int
+external define film_picture(pixels: list of u32, wide: int) -> int
+external define film_sound(samples: list of f32) -> int
+external define film_end() -> text
+
+# A camera that is set at a step of the film. It is glided to from the one before, or it `cuts`, and from it on time goes so fast as `pace` says.
+# One that `follows` goes along with what the game looks at, which was at `beside` when it was set.
+public type FilmCamera: stands_at: f32, sees: Photo, cuts: truth = false, pace: f32 = 1, follows: truth = false, beside: Vec3 = vec3(0, 0, 0)
+
+type FilmWish: filming_plays, filming_goes, filming_sets, filming_to(number), filming_cuts, filming_paces, filming_removes, filming_ends, filming_saves, filming_stops_here, filming_follows, filming_hud
+
+# `reel` is where the steps are in `bytes`, `long` how many there are, and `ready` how many have been gone through. `at` is the step that is seen, with its
+# fraction, `shot` the last camera that was passed and `rests` how long time has stood still between two at the same step. `chosen` is the camera whose
+# place follows the hand, and with `free` the eye is somewhere where no camera is. `leapt` is that what is seen is not what came after the picture before.
+# While it `saves`, each picture that is drawn is a sixtieth of a second in the file, however long it takes; `saved` is how many there are in it, `sounds` how many
+# samples of sound for each ear, and `calm` how many are
+# still to be drawn before the first, so that the light has come to rest. With `has_hud` what the game shows
+# over its picture is in it too. `looked_at` is what the game itself looks at, when that is known. `told` is what came of it. It goes to `stops_at`, or to its
+# end when that is below 0.
+type FilmNow: asked: truth = false, is_on: truth = false, bytes: text = "", reel: FaultPast = FaultPast{state_at: 0, state_size: 0, at: [], sizes: []}, long: number = 0, ready: number = 0, at: f32 = 0, plays: truth = false, shot: number = -1, rests: f32 = 0, cameras: list of FilmCamera = [], chosen: number = -1, free: truth = false, eye: Photo = new_photo(), idle: f32 = 0, leapt: truth = false, wide: f32 = 700, was_editing: truth = false, saves: truth = false, saved: number = 0, sounds: number = 0, calm: number = 0, has_hud: truth = false, stops_at: f32 = -1, looked_at: list of Vec3 = [], hears: list of list of f32 = [], told: text = "", ui: maybe Ui = none
+
+edit filming_now = FilmNow{}
+
+# So many steps are between two games that are kept to go back to.
+filming_kept_each = 60
+# So long time stands still, in seconds, while the eye goes between two cameras that are set at the same step.
+stands_still = 2
+# At most so many milliseconds of a picture go to getting it ready.
+filming_ready_ms = 10
+filming_paces_all = [1, 0.5, 0.25, 0.125]
+# Steps from a camera until time goes as it says.
+pace_over = 8
+# So many pictures are drawn of the first one before it is kept: light from far off lingers.
+calm_pictures = 40
+
+public define filming_is_on() -> truth:
+    example not filming_is_on()
+    filming_now.is_on
+
+# Is what the game shows over its picture to be seen in the film?
+public define filming_has_hud() -> truth:
+    example not filming_has_hud()
+    filming_now.has_hud
+
+public define filming_is_asked() -> truth:
+    example not filming_is_asked()
+    filming_now.asked
+
+# As if it was chosen in the ring. `was_editing` is that the editor is to be opened again afterwards.
+# no example: changes what is asked for - proven by test_a_film_is_made_of_what_happened
+public define filming_it(was_editing: truth = false):
+    filming_now.asked = true
+    filming_now.was_editing = was_editing
+
+public define filming_tool given game, parts (_like: list of Tool<game, parts>) -> Tool<game, parts>:
+    # no example: needs a running game - proven by templates/3d
+    quick("Film", [deed_done("Film what happened", "Film", (it: Worked<game, parts>, _on: DeedAt) -> Worked<game, parts>: filming_begun(it), sign: "camera", needs: false)])
+
+define filming_begun given game, parts (it: Worked<game, parts>) -> Worked<game, parts>:
+    filming_it(true)
+    it
+
+# Asked once in a picture by what calls sounds.
+public define filming_has_leapt() -> truth:
+    example not filming_has_leapt()
+    filming_now.leapt
+
+# --- The cameras ---
+
+define last_passed(all: list of FilmCamera, at: f32) -> number:
+    edit last = -1
+    loop i, c in all where c.stands_at <= at + 0.001: last = i
+    last
+
+# What is seen at that step of the film: between two it glides, in a soft curve through all that are glided to after each other. Before the first it is that one.
+public define filming_seen(all: list of FilmCamera, at: f32) -> maybe Photo:
+    example filming_seen([], 3) is none
+    if length(all) is 0: return none
+    i = last_passed(all, at)
+    if i < 0: return some(all[0].sees)
+    if i is length(all) - 1: return some(all[i].sees)
+    a = all[i]
+    b = all[i + 1]
+    if b.cuts: return some(a.sees)
+    before = if i > 0 and not a.cuts then all[i - 1] else a
+    after = if i + 2 < length(all) and not all[i + 2].cuts then all[i + 2] else b
+    four = [before, a, b, after]
+    times = loop c in four: collect c.stands_at
+    turn = a.sees.turned
+    even = clamp((at - a.stands_at) / max(0.001, b.stands_at - a.stands_at), 0, 1)
+    some(Photo{..mix_photos(a.sees, b.sees, smooth(even)),
+        from: vec3(curved(times, loop c in four: collect c.sees.from.x, at), curved(times, loop c in four: collect c.sees.from.y, at), curved(times, loop c in four: collect c.sees.from.z, at)),
+        turned: curved(times, loop c in four: collect turned_near(c.sees.turned, turn), at), tilted: curved(times, loop c in four: collect c.sees.tilted, at)})
+
+define smooth(t: f32) -> f32: t * t * (3 - 2 * t)
+
+# Through the second and the third of four places, each with its time, and with the same speed at each of them from either side. It stands still where there is
+# nothing before or after.
+define curved(times: list of f32, all: list of f32, at: f32) -> f32:
+    long = max(0.001, times[2] - times[1])
+    t = clamp((at - times[1]) / long, 0, 1)
+    into = if times[1] - times[0] < 1 then 0 else (all[2] - all[0]) / (times[2] - times[0]) * long
+    out = if times[3] - times[2] < 1 then 0 else (all[3] - all[1]) / (times[3] - times[1]) * long
+    t2 = t * t
+    t3 = t2 * t
+    (2 * t3 - 3 * t2 + 1) * all[1] + (t3 - 2 * t2 + t) * into + (3 * t2 - 2 * t3) * all[2] + (t3 - t2) * out
+
+# How fast time goes at that step, 1 as in the game. It comes to what a camera says little by little, if it is not cut to.
+public define filming_pace(all: list of FilmCamera, at: f32) -> f32:
+    example filming_pace([], 3) is 1
+    i = last_passed(all, at)
+    if i < 0: return 1
+    if i is 0 or all[i].cuts: return all[i].pace
+    all[i - 1].pace + (all[i].pace - all[i - 1].pace) * smooth(clamp((at - all[i].stands_at) / pace_over, 0, 1))
+
+define with_camera(all: list of FilmCamera, c: FilmCamera) -> list of FilmCamera:
+    i = last_passed(all, c.stands_at) + 1
+    part(all, 0, i) + [c] + part(all, i, length(all))
+
+# The eye that is seen through on its way between two that are set at the same step, `none` when time goes.
+define still_between(f: FilmNow) -> maybe Photo:
+    if f.shot < 0 or f.shot + 1 >= length(f.cameras) or f.rests >= stands_still: return none
+    a = f.cameras[f.shot]
+    b = f.cameras[f.shot + 1]
+    if b.cuts or b.stands_at - a.stands_at > 0.5 or f.at < b.stands_at - 0.5: return none
+    some(mix_photos(a.sees, b.sees, smooth(clamp(f.rests / stands_still, 0, 1))))
+
+# So many seconds further on in it.
+define filming_goes_on(edit f: FilmNow, seconds: f32):
+    loop while f.shot + 1 < length(f.cameras) and f.cameras[f.shot + 1].stands_at <= f.at + 0.001:
+        if still_between(f) is not none:
+            f.rests += seconds
+            return
+        f.shot += 1
+        f.rests = 0
+    last = film_last(f)
+    f.at = min(last, f.at + seconds * 60 * filming_pace(f.cameras, f.at))
+    if f.at >= last: f.plays = false
+
+# The step that it plays to.
+define film_last(f: FilmNow) -> f32: if f.stops_at > f.at - 0.001 then f.stops_at else f.long
+
+# To another step, and nothing is on its way there.
+define filming_stands(edit f: FilmNow, at: f32):
+    f.at = clamp(at, 0, f.long)
+    f.shot = last_passed(f.cameras, f.at)
+    f.rests = stands_still
+    f.leapt = true
+
+# --- The games it is made of ---
+
+define filming_games given game (like: game) -> list of game: slot_get("film:kept", part([like], 0, 0))
+
+define filming_turn_in given what (i: number, _like: what) -> result MomentTurn<what>: fault_step(filming_now.bytes, filming_now.reel, i) as result MomentTurn<what>
+
+# A step, out of the sight of all that tells of the game.
+define filming_step given game, what (g: game, i: number, like: what, run: function(game, what) -> game) -> game:
+    choose filming_turn_in(i, like):
+        ok(it) then:
+            srand(it.luck)
+            run(g, it.turn)
+        error(why) then:
+            log_warn("a step of the film cannot be read: {why}")
+            g
+
+# The game after step `n` and the one before that, `none` while it is not ready.
+define filming_pair given game, what (like_game: game, n: number, like: what, run: function(game, what) -> game) -> maybe list of game:
+    if n > filming_now.ready: return none
+    nothing = part([like_game], 0, 0)
+    has_at = slot_get("film:pair at", -1)
+    edit pair: list of game = slot_get("film:pair", nothing)
+    if has_at is n and length(pair) is 2: return some(pair)
+    kept = filming_games(like_game)
+    from = max(0, n - 1) // filming_kept_each
+    luck = rand_state()
+    clock = begins_aside()
+    edit i = from * filming_kept_each
+    edit now = kept[from]
+    # Most often it is the next, or one a little on.
+    if length(pair) is 2 and has_at <= n and has_at > i:
+        i = has_at
+        now = pair[1]
+    edit before = now
+    loop while i < n:
+        before = now
+        now = filming_step(now, i, like, run)
+        i += 1
+    ends_aside(clock)
+    srand(luck)
+    pair = [before, now]
+    slot_set("film:pair", pair)
+    slot_set("film:pair at", n)
+    some(pair)
+
+# Goes through some more of it, so that one can go back to any second.
+define filming_readies given game, what (like_game: game, like: what, run: function(game, what) -> game):
+    if filming_now.ready >= filming_now.long: return
+    begun = monotonic_ms()
+    luck = rand_state()
+    clock = begins_aside()
+    edit now: list of game = slot_get("film:comes", part([like_game], 0, 0))
+    loop while filming_now.ready < filming_now.long and monotonic_ms() - begun < filming_ready_ms:
+        now = [filming_step(now[0], filming_now.ready, like, run)]
+        filming_now.ready += 1
+        if filming_now.ready % filming_kept_each is 0:
+            kept = filming_games(like_game)
+            slot_set("film:kept", append(kept, now[0]))
+    slot_set("film:comes", now)
+    ends_aside(clock)
+    srand(luck)
+
+# Begins with the seconds before `g`. False when there are none.
+# no example: needs a game - proven by test_a_film_is_made_of_what_happened
+public define filming_opens given game (g: game, fresh: function() -> game, readies: function(game) -> truth) -> truth:
+    was_editing = filming_now.was_editing
+    filming_now = FilmNow{ui: filming_now.ui, was_editing: was_editing}
+    bytes = fault_for_film()
+    if bytes is "": return false
+    choose fault_past(bytes):
+        error(_why) then false
+        ok(reel) then:
+            choose from_saved(fault_game(bytes, reel), fresh(), []):
+                error(why) then:
+                    log_warn("what happened cannot be filmed: {why}")
+                    false
+                ok(first) then:
+                    _ = readies(first)
+                    slot_set("film:kept", [first])
+                    slot_set("film:comes", [first])
+                    slot_set("film:pair", part([g], 0, 0))
+                    slot_set("film:pair at", -1)
+                    long = length(reel.at)
+                    filming_now = FilmNow{..filming_now, is_on: true, bytes: bytes, reel: reel, long: long, at: long, leapt: true}
+                    true
+
+define filming_over given game (like: game):
+    edit eye = filming_now.eye
+    end_photo(edit eye)
+    loop name in ["film:kept", "film:comes", "film:pair"]: slot_set(name, part([like], 0, 0))
+    filming_now = FilmNow{ui: filming_now.ui, was_editing: filming_now.was_editing, leapt: true}
+
+# Is the editor to come back, now that the film is over?
+# no example: changes what is asked for - proven by test_a_film_is_made_of_what_happened
+public define filming_gives_back() -> truth:
+    was = filming_now.was_editing
+    filming_now.was_editing = false
+    was
+
+# --- Once a picture ---
+
+# What is to be seen of the film in this picture, with what was done since the one before. Nothing when it is over.
+# no example: needs a screen - proven by test_a_film_is_made_of_what_happened
+public define filming_turn given game, what (s: Screen, g: game, like: what, run: function(game, what) -> game, tr: function(text) -> text) -> list of SeenInstead<game>:
+    nothing = part([SeenInstead{was: g, now: g, part: 1, goes: 0, ago: 0}], 0, 0)
+    was_at = filming_now.at
+    filming_now.leapt = false
+    filming_readies(g, like, run)
+    left = filming_hears(s, tr)
+    if not filming_now.is_on:
+        filming_over(g)
+        return nothing
+    step = min(s.step, 0.05)
+    edit f = filming_now
+    if f.calm > 0: f.calm -= 1
+    else if f.plays and f.ready is f.long: filming_goes_on(edit f, if f.saves then 1 / 60 else step)
+    filming_eye(edit f, left)
+    filming_now = f
+    n = to_whole(clamp(ceil(f.at), 0, f.long))
+    goes = if f.leapt or f.at <= was_at then 0 else min(0.05, (f.at - was_at) / 60)
+    # Until all is ready the end of it is the game as it stands there.
+    pair = filming_pair(g, n, like, run) or [g, g]
+    [SeenInstead{was: pair[0], now: pair[1], part: if f.at >= n then 1 else 1 - (n - f.at), goes: goes, ago: (f.long - f.at) / 60}]
+
+# The eye goes where the hand takes it, and else as the cameras say; without any it is the game's own.
+define filming_eye(edit f: FilmNow, left: Screen):
+    looks_along(edit f, left.step)
+    there = with_what_they_follow(f)
+    said = if f.plays or not f.free then (still_between(there) or filming_seen(there.cameras, f.at)) else some(f.eye)
+    has_own = f.plays and length(f.cameras) is 0 or not f.free and length(f.cameras) is 0
+    choose said:
+        some(p) then f.eye = Photo{..p, hands: f.eye.hands, pressed: f.eye.pressed, seen: f.eye.seen}
+        none then _ = 0
+    if has_own:
+        game_eye: Eye = slot_get("render:eye")
+        f.looked_at = [game_eye.at]
+        hands = f.eye.hands
+        pressed = f.eye.pressed
+        edit begun = f.eye
+        begin_photo(edit begun, game_eye)
+        f.eye = settled_photo(Photo{..begun, hands: hands})
+        f.eye.pressed = pressed
+        f.eye.asked.blur = 0
+        f.eye.now.blur = 0
+    was = f.eye
+    edit moved = f.eye
+    photo_turn(edit moved, left)
+    is_moved = distance(moved.from, was.from) > 0.0001 or abs(moved.turned - was.turned) + abs(moved.tilted - was.tilted) > 0.00001 or moved.asked is not was.asked or moved.spot is not was.spot
+    # Who presses on something wants it sharp, and the rest soft.
+    if moved.spot is not was.spot and moved.asked.blur < 0.05: moved.asked.blur = 0.4
+    if f.plays and not is_moved or not f.plays and not is_moved and not f.free:
+        f.eye.hands = moved.hands
+        f.eye.pressed = moved.pressed
+        f.eye.seen = moved.seen
+        if has_own: look_through(none)
+        else: show_photo(f.eye)
+        return
+    # Whoever takes the eye while it plays stops it there.
+    f.plays = false
+    f.free = true
+    f.eye = moved
+    if f.chosen >= 0 and f.chosen < length(f.cameras):
+        f.cameras[f.chosen].sees = settled_photo(moved)
+        if length(f.looked_at) > 0: f.cameras[f.chosen].beside = f.looked_at[0]
+
+# What the game looks at, a little slower than it goes itself, so that a step or a jump does not shake the picture.
+define looks_along(edit f: FilmNow, step: f32):
+    choose eye_of_game():
+        none then _ = 0
+        some(eye) then:
+            if length(f.looked_at) is 0 or not f.plays or distance(f.looked_at[0], eye.at) > 5: f.looked_at = [eye.at]
+            else: f.looked_at = [mix(f.looked_at[0], eye.at, 1 - exp(0 - (if f.saves then 1 / 60 else step) * 12 * filming_pace(f.cameras, f.at)))]
+
+# The same with each camera that follows something moved to where that is now.
+define with_what_they_follow(f: FilmNow) -> FilmNow:
+    if length(f.looked_at) is 0: return f
+    edit out = f
+    loop i, c in f.cameras where c.follows: out.cameras[i].sees.from = add(c.sees.from, sub(f.looked_at[0], c.beside))
+    out
+
+define filming_sets_camera(edit f: FilmNow):
+    c = FilmCamera{stands_at: f.at, sees: settled_photo(f.eye), pace: if last_passed(f.cameras, f.at) < 0 then 1 else f.cameras[last_passed(f.cameras, f.at)].pace, follows: last_passed(f.cameras, f.at) >= 0 and f.cameras[last_passed(f.cameras, f.at)].follows, beside: if length(f.looked_at) > 0 then f.looked_at[0] else vec3(0, 0, 0)}
+    f.cameras = with_camera(f.cameras, c)
+    filming_stands(edit f, f.at)
+    f.chosen = f.shot
+    f.free = true
+    f.plays = false
+    f.leapt = false
+
+define filming_plays_now(edit f: FilmNow):
+    f.plays = not f.plays
+    f.free = false
+    f.chosen = -1
+    if not f.plays: return
+    if f.at >= f.long - 0.5 or abs(f.at - f.stops_at) < 0.5: filming_stands(edit f, if length(f.cameras) > 0 then f.cameras[0].stands_at else 0)
+    if f.shot >= 0 and f.shot < length(f.cameras) and abs(f.cameras[f.shot].stands_at - f.at) < 0.5:
+        # It begins with the first of those that are set at the same step.
+        loop while f.shot > 0 and f.cameras[f.shot].stands_at - f.cameras[f.shot - 1].stands_at < 0.5: f.shot -= 1
+        f.rests = 0
+
+define filming_hears(s: Screen, tr: function(text) -> text) -> Screen:
+    edit f = filming_now
+    edit rest: list of Event = []
+    edit bar = unwrap_or(f.ui, new_ui(theme: tool_theme()))
+    f.ui = none
+    if f.saves:
+        # Nothing but Esc is heard while it is written.
+        if length(loop e in s.events where e.what is "key_down" and e.key is "escape": collect e) > 0: filming_lets_go(edit f)
+        _ = ask(edit bar, Screen{..s, events: [], down: []}, filming_bar(f, tr))
+        f.ui = some(bar)
+        filming_now = f
+        return Screen{..s, events: [], down: []}
+    loop e in s.events:
+        if e.what is "key_down" and has(["space", "c", "escape", "delete", "backspace", "comma", "period"], e.key):
+            if e.key is "space": filming_plays_now(edit f)
+            if e.key is "c": filming_sets_camera(edit f)
+            if e.key is "escape": f.is_on = false
+            if e.key is "delete" or e.key is "backspace": filming_without(edit f)
+            if e.key is "comma" or e.key is "period": filming_to_step(edit f, round(f.at) + (if e.key is "comma" then -1 else 1))
+        else: rest = append(rest, e)
+    f.idle = if length(s.events) > 0 or length(s.down) > 0 then 0 else f.idle + s.step
+    f.wide = clamp(s.width / max(0.1, s.scale) - 40, 300, 900)
+    left = Screen{..s, events: rest}
+    dids = ask(edit bar, left, filming_bar(f, tr))
+    loop did in dids: filming_did(edit f, did)
+    out = rest_of(bar, left)
+    f.ui = some(bar)
+    filming_now = f
+    out
+
+define filming_saves_now(edit f: FilmNow):
+    f.told = ""
+    f.free = false
+    f.chosen = -1
+    filming_stands(edit f, if length(f.cameras) > 0 then f.cameras[0].stands_at else 0)
+    # It begins with the first of those that are set at the same step, and then time stands still there.
+    if f.shot > 0:
+        f.shot = 0
+        f.rests = 0
+    f.plays = true
+    f.saves = true
+    f.saved = 0
+    f.sounds = 0
+    f.calm = calm_pictures
+
+# It is not to be saved after all.
+define filming_lets_go(edit f: FilmNow):
+    _ = film_end()
+    f.saves = false
+    f.plays = false
+    f.leapt = true
+
+# How wide a film is that is cut out of a window: sixteen to nine, and no wider.
+define film_width(s: Screen) -> number: min(s.width, round(s.height * 16 / 9)) // 2 * 2
+
+# In place of `speak`, when a picture has been drawn: a film that is saved has as much sound as it has pictures, however long they take.
+# no example: needs speakers - proven by templates/3d
+public define filming_speaks(edit s: Speakers):
+    f = filming_now
+    if not f.saves or film_can() is 0:
+        speak(edit s)
+        return
+    # The picture that is heard now is kept after this.
+    wanted = if f.calm > 0 or f.ready < f.long then 800 else (f.saved + 1) * 800 - f.sounds
+    if wanted <= 0: return
+    filming_now.hears = append(filming_now.hears, sound_of_film(edit s, wanted))
+
+# Keeps the picture that was drawn, and the file when it was the last.
+define filming_keeps(s: Screen, title: text):
+    edit f = filming_now
+    hears = f.hears
+    filming_now.hears = []
+    f.hears = []
+    if f.calm > 0 or f.ready < f.long: return
+    begun = f.saved > 0 or film_begin(film_width(s), s.height // 2 * 2, 60) is 1
+    if not begun or film_picture(screen_pixels(), s.width) is 0:
+        # The window became another size, or memory ended.
+        filming_lets_go(edit f)
+        f.told = "The film could not be saved."
+    else:
+        f.saved += 1
+        loop samples in hears:
+            _ = film_sound(samples)
+            f.sounds += length(samples) // 2
+        if not f.plays:
+            f.saves = false
+            f.leapt = true
+            job = share_file(title, "{title} film {local_time(now_unix(), "%Y-%m-%d %H-%M-%S")}", "mp4", film_end())
+            f.told = if job.job < 0 then "The film could not be saved." else shared_place()
+    filming_now = f
+
+define filming_to_step(edit f: FilmNow, at: f32):
+    f.plays = false
+    f.chosen = -1
+    filming_stands(edit f, at)
+
+define filming_without(edit f: FilmNow):
+    if f.chosen < 0 or f.chosen >= length(f.cameras): return
+    f.cameras = part(f.cameras, 0, f.chosen) + part(f.cameras, f.chosen + 1, length(f.cameras))
+    f.chosen = -1
+    filming_stands(edit f, f.at)
+
+define filming_did(edit f: FilmNow, did: Did<FilmWish>):
+    is_there = f.chosen >= 0 and f.chosen < length(f.cameras)
+    choose did.what:
+        filming_plays then filming_plays_now(edit f)
+        filming_goes then filming_to_step(edit f, did.place.x * f.long)
+        filming_sets then filming_sets_camera(edit f)
+        filming_to(i) then:
+            filming_to_step(edit f, f.cameras[i].stands_at)
+            f.chosen = i
+            f.free = true
+            f.eye = Photo{..f.cameras[i].sees, hands: f.eye.hands, seen: f.eye.seen}
+        filming_cuts then if is_there: f.cameras[f.chosen].cuts = did.pick is 1
+        filming_paces then if is_there: f.cameras[f.chosen].pace = filming_paces_all[did.pick]
+        filming_follows then if is_there: f.cameras[f.chosen].follows = did.pick is 1
+        filming_removes then filming_without(edit f)
+        filming_ends then f.is_on = false
+        filming_saves then filming_saves_now(edit f)
+        filming_hud then f.has_hud = did.on
+        filming_stops_here then f.stops_at = if abs(f.stops_at - f.at) < 0.5 then -1 else f.at
+
+# --- What is seen ---
+
+define filming_bar(f: FilmNow, tr: function(text) -> text) -> Part<FilmWish>:
+    # Nothing lies over a film that is looked at.
+    # How far it has come is drawn when the picture is already kept.
+    if f.saves: return screen([pinned(Edge.bottom, Part{..panel([small(words("{tr("Saves the film")}  {to_whole(f.at * 100 / max(1, film_last(f)))} %   {tr("Esc stops it")}"))]), pad: 9}, margin: 14)])
+    if f.plays and f.idle > 1.2: return screen([])
+    wide = f.wide
+    along = (at: f32) -> f32: 10 + (wide - 20) * at / max(1, f.long)
+    ticks = loop i in 0 to f.long // 60: collect stands(along(i * 60), 31, tinted(patch(1, if i % 5 is 0 then 9 else 5, 0), vec4(1, 1, 1, 0.3)))
+    marks = loop i, c in f.cameras:
+        # Those at the same step stand beside each other.
+        aside = loop k in 0 until i where c.stands_at - f.cameras[k].stands_at < 0.5: collect 1
+        collect stands(along(c.stands_at) + length(aside) * 20, 11, tip(Part{..quiet(card([icon("=camera", 14)], filming_to(i), on: i is f.chosen)), pad: 3}, "{seconds_said(c.stands_at)} s"))
+    edit line = [stands(wide / 2, 31, tinted(patch(wide - 20, 3, 1.5), vec4(1, 1, 1, 0.16))), stands(10 + (along(f.at) - 10) / 2, 31, tinted(patch(max(1, along(f.at) - 10), 3, 1.5), vec4(1, 1, 1, 0.5)))]
+    if f.ready < f.long: line = append(line, stands(along((f.ready + f.long) / 2), 31, tinted(patch(max(1, (wide - 20) * (f.long - f.ready) / max(1, f.long)), 3, 1.5), vec4(0, 0, 0, 0.5))))
+    line = line + ticks + [stands(along(f.at), 31, tinted(patch(3, 20, 1.5), vec4(1, 1, 1, 1))), stands(wide / 2, 31, pointed(tinted(patch(wide - 20, 22), vec4(1, 1, 1, 0.004)), filming_goes))] + marks
+    play = tip(Part{..quiet(card([icon(if f.plays then "=pause" else "=go", 16)], filming_plays)), pad: 4}, if f.plays then tr("Stop") else tr("Play"))
+    edit foot = [play, toned(words("{seconds_said(f.at)} / {seconds_said(f.long)} s"), quiet_tint), tip(button(tr("Set a camera"), filming_sets, main: not f.plays and f.chosen < 0), tr("Two at the same time: time stands still while the picture goes from one to the other."))]
+    edit own: list of Part<FilmWish> = []
+    if f.chosen >= 0 and f.chosen < length(f.cameras):
+        c = f.cameras[f.chosen]
+        if f.chosen > 0: own = append(own, broad(tabs([tr("Glide"), tr("Cut")], if c.cuts then 1 else 0, filming_cuts), 120))
+        if length(f.looked_at) > 0: own = append(own, tip(broad(tabs([tr("Stands"), tr("Follows")], if c.follows then 1 else 0, filming_follows), 140), tr("It goes along with what the game looks at.")))
+        own = own + [broad(tabs(["1x", "1/2", "1/4", "1/8"], pace_picked(c.pace), filming_paces), 170), tip(Part{..quiet(card([icon("=cross", 14)], filming_removes)), pad: 5}, tr("Take it away"))]
+    if f.stops_at >= 0: line = append(line, stands((along(f.stops_at) + wide - 10) / 2, 31, tinted(patch(max(1, wide - 10 - along(f.stops_at)), 11, 0), vec4(0, 0, 0, 0.6))))
+    foot = foot + [tip(button(tr("End here"), filming_stops_here, main: false), tr("What comes after is not in the film. Press it there again to take it back.")), space()]
+    foot = append(foot, tip(toggle(tr("Game's interface"), f.has_hud, filming_hud), tr("What the game shows over its picture, as life and weapons.")))
+    if film_can() is 1 and f.ready is f.long: foot = append(foot, tip(button(tr("Save film"), filming_saves), tr("As an .mp4 among your pictures. Esc stops it.")))
+    foot = append(foot, button(tr("Done"), filming_ends))
+    edit inside = [layers(wide, 44, line)] + (if length(own) > 0 then [broad(row(own, gap: 10), wide)] else []) + [broad(row(foot, gap: 10), wide)]
+    if f.told is not "": inside = [toned(small(words(tr(f.told))), quiet_tint)] + inside
+    else if length(f.cameras) is 0 and not f.plays: inside = [toned(small(words(tr("Drag in the picture and go with W A S D. Press on what is to be sharp."))), quiet_tint)] + inside
+    screen([pinned(Edge.bottom, Part{..panel(inside), pad: 9}, margin: 14)])
+
+define pace_picked(pace: f32) -> number:
+    loop i, p in filming_paces_all where abs(p - pace) < 0.01: return i
+    0
+
+# no example: needs a graphics card - proven by templates/3d
+public define filming_draws(s: Screen, title: text):
+    if filming_now.saves: filming_keeps(s, title)
+    choose filming_now.ui:
+        none then _ = 0
+        some(it) then:
+            edit bar = it
+            filming_now.ui = none
+            draw_ui(edit bar, s)
+            filming_now.ui = some(bar)
+
+# --- Tests ---
+
+type FilmedGame: n: number, x: f32
+
+define filming_eye_at(x: f32) -> Photo: settled_photo(Photo{..new_photo(), from: vec3(x, 0, 0)})
+
+define test_the_eye_glides_through_the_cameras():
+    all = [FilmCamera{stands_at: 60, sees: filming_eye_at(0)}, FilmCamera{stands_at: 120, sees: filming_eye_at(10)}, FilmCamera{stands_at: 180, sees: filming_eye_at(20)}, FilmCamera{stands_at: 240, sees: filming_eye_at(90), cuts: true}]
+    x = (at: f32) -> f32: (filming_seen(all, at) or new_photo()).from.x
+    require x(0) is 0 and abs(x(120) - 10) < 0.001 and abs(x(239)) - 20 < 0.001 and x(240) is 90 and x(900) is 90
+    # It does not stop at the one in the middle, and nowhere does it leap.
+    require x(125) - x(115) > 1
+    edit most: f32 = 0
+    loop at in 0 until 239: most = max(most, abs(x(at + 1) - x(at)))
+    require most < 0.5
+
+define test_time_goes_as_the_cameras_say():
+    all = [FilmCamera{stands_at: 0, sees: filming_eye_at(0)}, FilmCamera{stands_at: 60, sees: filming_eye_at(1), pace: 0.25}]
+    require filming_pace(all, 30) is 1 and filming_pace(all, 100) is 0.25 and filming_pace(all, 64) < 1 and filming_pace(all, 64) > 0.25
+    edit f = FilmNow{long: 120, cameras: all, shot: 0, plays: true}
+    edit taken = 0
+    loop while f.plays and taken < 2000:
+        filming_goes_on(edit f, 1 / 60)
+        taken += 1
+    require taken > 270 and taken < 310
+
+define test_a_camera_follows_what_the_game_looks_at():
+    follows = FilmCamera{stands_at: 0, sees: filming_eye_at(3), follows: true, beside: vec3(1, 0, 0)}
+    f = FilmNow{long: 90, cameras: [follows, FilmCamera{stands_at: 60, sees: filming_eye_at(7)}], looked_at: [vec3(11, 2, 0)]}
+    require with_what_they_follow(f).cameras[0].sees.from is vec3(13, 2, 0) and with_what_they_follow(f).cameras[1].sees.from.x is 7
+    require with_what_they_follow(FilmNow{..f, looked_at: []}).cameras[0].sees.from.x is 3
+
+define test_a_film_stops_where_it_is_told():
+    edit f = FilmNow{long: 200, stops_at: 50, plays: true}
+    loop _i in 0 until 100: if f.plays: filming_goes_on(edit f, 1 / 60)
+    require f.at is 50 and not f.plays
+    # Who stands after it sees the rest.
+    f.at = 60
+    require film_last(f) is 200
+
+define test_time_stands_still_between_two_at_the_same_step():
+    all = [FilmCamera{stands_at: 30, sees: filming_eye_at(0)}, FilmCamera{stands_at: 30, sees: filming_eye_at(8)}]
+    edit f = FilmNow{long: 60, cameras: all, at: 30, shot: 0, plays: true}
+    loop _i in 0 until 60: filming_goes_on(edit f, 1 / 60)
+    require f.at is 30 and abs((still_between(f) or new_photo()).from.x - 4) < 0.5
+    loop _i in 0 until 70: filming_goes_on(edit f, 1 / 60)
+    require f.at > 30 and f.shot is 1 and still_between(f) is none
+
+define test_a_film_is_made_of_what_happened():
+    watch_faults("Film test", program_version())
+    run = (g: FilmedGame, by: number) -> FilmedGame: FilmedGame{n: g.n + 1, x: g.x + by + rand_float() * 0.001}
+    fresh = () -> FilmedGame: FilmedGame{n: 0, x: 0}
+    remember_anew()
+    edit g = fresh()
+    edit all = [g]
+    loop i in 0 until 150:
+        by: number = i % 7
+        moment_keeps(g, by)
+        g = run(g, by)
+        moment_kept(g)
+        all = append(all, g)
+    slot_set("render:eye", Eye{from: vec3(1, 2, 3), at: vec3(4, 3, -3), fov: 0.9, lean: 0, sharp_at: 0, blur: 0, near: 0.1})
+    s = Screen{width: 1280, height: 720, scale: 1, time: 0, step: 1 / 60, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    same = (words: text) -> text: words
+    like: number = 0
+    filming_it(true)
+    require filming_is_asked() and filming_opens(g, fresh, (_g: FilmedGame) -> truth: true) and filming_is_on()
+    luck = rand_state()
+    loop _i in 0 until 100: _ = filming_turn(s, g, like, run, same)
+    require filming_now.ready is 150
+    loop n in [150, 3, 4, 70, 61, 60, 1, 149]:
+        filming_to_step(edit filming_now, n)
+        seen = filming_turn(s, g, like, run, same)
+        require seen[0].now is all[n] and seen[0].was is all[n - 1]
+    # Chance stands where it stood in the game that waits.
+    require rand_state() is luck
+    filming_to_step(edit filming_now, 20)
+    filming_sets_camera(edit filming_now)
+    require length(filming_now.cameras) is 1 and filming_now.chosen is 0
+    # The one that is chosen goes along with the eye.
+    w = Event{what: "key_down", key: "w", x: 0, y: 0}
+    _ = filming_turn(Screen{..s, events: [w], down: ["w"]}, g, like, run, same)
+    loop _i in 0 until 10: _ = filming_turn(Screen{..s, down: ["w"]}, g, like, run, same)
+    require distance(filming_now.cameras[0].sees.from, vec3(1, 2, 3)) > 0.1
+    filming_now.is_on = false
+    require length(filming_turn(s, g, like, run, same)) is 0 and not filming_is_on() and filming_gives_back() and not filming_gives_back()

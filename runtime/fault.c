@@ -2,7 +2,7 @@
  * the game stops by a mistake. Linked in only when a program uses it.
  *
  * Two pieces of the past are held, each a whole game and the steps that came after it, so
- * that there always is one that began a while ago. Nothing reaches the disk until the
+ * that there always is one that began a while ago. Where the game is worked on there are more, for a film of it. Nothing reaches the disk until the
  * program stops, and then it is the same kind of file as a saved game.
  */
 typedef long long i64;
@@ -32,14 +32,16 @@ i64 __orion_time_now_ms(void);
 #define SELDOM 6000          /* and when writing one down is seen as a jerk */
 #define JERK_MS 4
 #define MOST_STEPS (8 << 20) /* bytes */
+#define PIECES 7             /* at most */
+#define FILM 3000            /* steps that a film goes back if it can, fifty seconds */
 #define NOTES 40
 #define NOTE 160
 
 typedef struct { char *bytes; size_t n, room; } heap;
 /* The whole game is the text itself, held and not copied. */
-static struct { const char *state; heap steps; i64 count; } past[2];
+static struct { const char *state; heap steps; i64 count; } past[PIECES];
 static char name[200], head[800], notes[NOTES][NOTE];
-static int is_on, now, noted;
+static int is_on, now, noted, held = 2;
 static i64 next_in, asked_ms;
 
 static int add(heap *h, const char *bytes, size_t n) {
@@ -77,7 +79,7 @@ static void keep_text(int i, const char *bytes) {
 }
 
 /* All of it up to now, as it lies in the file. `way` is whether the program stopped, and where is known. */
-static char *all_of_it(const char *why, int way) {
+static char *all_of_it(const char *why, int way, i64 wanted) {
     static heap all;
     all.n = 0;
     say(&all, "orion fault 1\nwhen: ");
@@ -103,19 +105,29 @@ static char *all_of_it(const char *why, int way) {
         say(&all, notes[k % NOTES]);
         say(&all, "\n");
     }
-    /* The older of the two, and the newer goes on where it ends. */
-    int first = past[!now].state ? !now : now;
+    /* The one before the newest, and older ones while more is `wanted`; each goes on where the one before it ends. */
+    int back = 0;
+    i64 count = past[now].count;
+    size_t steps = past[now].steps.n;
+    while (back + 1 < held && (back == 0 || count < wanted)) {
+        int i = (now + held - back - 1) % held;
+        if (!past[i].state) break;
+        count += past[i].count, steps += past[i].steps.n, back++;
+    }
+    int first = (now + held - back) % held;
     i64 whole = past[first].state ? orion_tlen_c(past[first].state) : 0;
     say(&all, "steps: ");
-    say_number(&all, past[first].count + (first == now ? 0 : past[now].count));
+    say_number(&all, count);
     say(&all, "\n\n");
     say_number(&all, whole);
     say(&all, " ");
-    say_number(&all, (i64)(past[first].steps.n + (first == now ? 0 : past[now].steps.n)));
+    say_number(&all, (i64)steps);
     say(&all, "\n");
     if (whole) add(&all, past[first].state, (size_t)whole);
-    if (past[first].steps.n) add(&all, past[first].steps.bytes, past[first].steps.n);
-    if (first != now && past[now].steps.n) add(&all, past[now].steps.bytes, past[now].steps.n);
+    for (; back >= 0; back--) {
+        heap *h = &past[(now + held - back) % held].steps;
+        if (h->n) add(&all, h->bytes, h->n);
+    }
     char *text = orion_text_alloc((i64)all.n);
     memcpy(text, all.bytes, all.n);
     return text;
@@ -124,22 +136,32 @@ static char *all_of_it(const char *why, int way) {
 static void write_down(const char *why) {
     if (!is_on) return;
     is_on = 0;
-    save_put(name, all_of_it(why, 1));
+    save_put(name, all_of_it(why, 1, 0));
 }
 
 /* The same while it goes on. */
 const char *flt_so_far(const char *why) {
     if (!is_on || !past[now].state) return orion_text_alloc(0);
-    return all_of_it(why, 0);
+    return all_of_it(why, 0, 0);
+}
+/* And from as long ago as a film wants. */
+const char *flt_for_film(void) {
+    if (!is_on || !past[now].state) return orion_text_alloc(0);
+    return all_of_it("film", 0, FILM);
 }
 
 /* The game is another than the one the last step left, so that the steps before do not lead to it. */
 i64 flt_anew(void) {
-    keep_text(0, 0);
-    keep_text(1, 0);
-    past[0].steps.n = past[1].steps.n = 0;
-    past[0].count = past[1].count = 0;
+    for (int i = 0; i < PIECES; i++) keep_text(i, 0), past[i].steps.n = 0, past[i].count = 0;
     next_in = 0;
+    return 0;
+}
+
+/* Is the game worked on, so that more is held? Said before the first step. */
+i64 flt_long(i64 is_so) {
+    flt_anew();
+    now = 0;
+    held = is_so ? PIECES : 2;
     return 0;
 }
 
@@ -162,7 +184,7 @@ i64 flt_due(void) {
     return 1;
 }
 i64 flt_keep(const char *bytes) {
-    now = !now;
+    now = (now + 1) % held;
     past[now].steps.n = 0;
     past[now].count = 0;
     keep_text(now, bytes);
