@@ -217,7 +217,7 @@ public define read_glb(bytes: text) -> result Glb:
         room = if bin <= size then min(little_at(bytes, bin - 8, 4), size - bin) else 0
         edit s = GlbSource{bytes: bytes, bin: bin, room: room, powers: all_powers(), spans: json_items(json_in(whole, "accessors")), views: json_items(json_in(whole, "bufferViews")), why: ""}
         loop need in json_items(json_in(whole, "extensionsRequired")): refuse_packed(edit s, json_words(need, ""))
-        if s.why is "": 
+        if s.why is "":
             out = read_all(edit s, whole)
             if s.why is "": return ok(out)
         error("this .glb file is not read: {s.why}")
@@ -1145,8 +1145,9 @@ public define box_of(m: Mesh) -> Box:
 
 # --- On the card ---
 
-# What `paint_glb` reads of a look.
-type GlbSkin: paint: Vec3, rough: f32, glow: Vec3, metal: f32, full: f32, cut: f32, rough_laid: f32, glow_laid: f32, bump: f32
+# What is read of a look where it is painted, in `skins`. The looks say more in `GlbLook`; `rough_laid`, `glow_laid` and `bump` are 0 where the
+# file has no such picture.
+public type GlbSkin: paint: Vec3, rough: f32, glow: Vec3, metal: f32, full: f32, cut: f32, rough_laid: f32, glow_laid: f32, bump: f32
 
 # What moves a corner, as the card reads it: four grips of 16 bits, how much of each in 8,
 # and where its nudges begin. They end where those of the next corner do. `side` is which way
@@ -1157,7 +1158,7 @@ type GlbWeld: low: u32, high: u32, much: u32, nudges: u32, side: u32, paint: u32
 type GlbTint: side: u32, paint: u32
 
 # One part of a model on the card, as fine as it is when it is `off` metres from what was made.
-type GlbDrawn: part: number, model: Model, off: f32, look: Look, depth: maybe Look, went: maybe Look, sheet: maybe Given, more: table of Given, shade: truth
+type GlbDrawn: name: text, stands: text, part: number, model: Model, off: f32, look: Look, depth: maybe Look, went: maybe Look, sheet: maybe Given, more: table of Given, shade: truth
 
 # A model with its pictures on the card, ready to be drawn as often as one likes. `parts` is
 # what bends, each part followed by its coarser ones, and `still` the same as it was made.
@@ -1207,7 +1208,7 @@ public define on_card(g: Glb, stands = false) -> GlbModel:
             edit mine = more
             mine["welds"] = keep_data(welds_of(one_of.part))
             mine["nudges"] = keep_data(if length(one_of.part.nudges) > 0 then one_of.part.nudges else [GlbNudge{corner: 0, shape: 0, at: vec3(0, 0, 0), facing: vec3(0, 0, 0)}])
-            parts = append(parts, GlbDrawn{part: i, model: model(one_of.part.mesh), off: one_of.off, look: seen_as(edit looks, "bent", l.cut > 0), depth: if l.clear then none else some(deep_as(edit looks, "bent", l.cut > 0)), went: if l.clear or l.cut > 0 then none else some(gone_as(edit looks, "bent")), sheet: sheet, more: mine, shade: not l.clear})
+            parts = append(parts, GlbDrawn{name: l.name, stands: "bent", part: i, model: model(one_of.part.mesh), off: one_of.off, look: seen_as(edit looks, "bent", l.cut > 0), depth: if l.clear then none else some(deep_as(edit looks, "bent", l.cut > 0)), went: if l.clear or l.cut > 0 then none else some(gone_as(edit looks, "bent")), sheet: sheet, more: mine, shade: not l.clear})
         # What never bends can be cut in pieces, and then it is as fine as each place on it needs.
         whole = held_mesh(part, grips, rest.shapes)
         cut = not bends and length(whole.faces) >= worth_cutting
@@ -1215,8 +1216,38 @@ public define on_card(g: Glb, stands = false) -> GlbModel:
         laid = if cut then fine_model(in_pieces(whole)) else model(whole)
         edit mine = more
         mine["tints"] = keep_data(tints_of(GlbPart{..part, mesh: whole}))
-        still = append(still, GlbDrawn{part: i, model: laid, off: 0, look: seen_as(edit looks, form, l.cut > 0), depth: if l.clear then none else some(deep_as(edit looks, form, l.cut > 0)), went: if l.clear or l.cut > 0 then none else some(gone_as(edit looks, form)), sheet: sheet, more: mine, shade: not l.clear})
+        still = append(still, GlbDrawn{name: l.name, stands: form, part: i, model: laid, off: 0, look: seen_as(edit looks, form, l.cut > 0), depth: if l.clear then none else some(deep_as(edit looks, form, l.cut > 0)), went: if l.clear or l.cut > 0 then none else some(gone_as(edit looks, form)), sheet: sheet, more: mine, shade: not l.clear})
     GlbModel{glb: g, parts: parts, still: still, balls: held_balls(g), nudged: nudged_by(g, grips)}
+
+# The same model with its looks called `name` painted in a way of your own: skin, eyes, hair, water in a glass. `pixels` is
+# `shader_of(f)`, where `f` may ask for all that `own_look` gives and for `sheet`, `rough_sheet`, `glow_sheet`, `bump_sheet` and
+# `skins`, a list with one `GlbSkin`. `s.turned` says which way the picture goes to the right, for `facing_by`. What is
+# not there where the picture is fainter than `cut` is left out as before. Make it once.
+# no example: needs a graphics card - proven by tests/screen/glb.or
+public define painted_by(m: GlbModel, name: text, pixels: text) -> GlbModel:
+    edit looks: table of Look = {}
+    edit out = m
+    out.parts = loop p in m.parts: collect painted_part(p, edit looks, name, pixels)
+    out.still = loop p in m.still: collect painted_part(p, edit looks, name, pixels)
+    out
+
+define painted_part(p: GlbDrawn, edit looks: table of Look, name: text, pixels: text) -> GlbDrawn:
+    if p.name is not name: return p
+    holes = is_some(p.depth) and not is_some(p.went)
+    key = "{p.stands} {holes}"
+    if not has(looks, key): looks[key] = look(corners_as(p.stands), pixels, deep: true, holes: holes, onto: Onto.bright)
+    GlbDrawn{..p, look: looks[key]}
+
+# Which way a surface faces that has the picture `bump` of how it leans, `much` of it. For a look of your own.
+# no example: runs on the card - proven by tests/screen/glb.or
+public define facing_by(s: Surface, air: Air, bump: Vec4, much: f32) -> Vec3:
+    faces = norm(s.facing)
+    # Leaves and cloth are seen from behind too.
+    side = if dot(faces, sub(air.eye, s.place)) < 0 then 0 - 1 else 1
+    right = vec3(s.turned.x, s.turned.y, s.turned.z)
+    across = norm(sub(right, scale(faces, dot(faces, right))))
+    up = scale(cross(faces, across), s.turned.w)
+    norm(add(add(scale(across, (bump.x * 2 - 1) * much), scale(up, (bump.y * 2 - 1) * much)), scale(faces, side * max(bump.z * 2 - 1, 0.01))))
 
 define corners_as(stands: text) -> text:
     if stands is "bent" then shader_of(stand_glb) else if stands is "cut" then shader_of(stand_glb_cut) else shader_of(stand_glb_whole)
@@ -1554,20 +1585,17 @@ define paint_glb(s: Surface, air: Air, sheet: Layers, skins: list of GlbSkin, ro
     edit leans = scale(faces, side)
     if skin.bump > 0:
         bump = spread_at(bump_sheet, 0, s.on, right_on, down_on)
-        right = vec3(s.turned.x, s.turned.y, s.turned.z)
-        across = norm(sub(right, scale(faces, dot(faces, right))))
-        up = scale(cross(faces, across), s.turned.w)
-        leans = norm(add(add(scale(across, (bump.x * 2 - 1) * skin.bump), scale(up, (bump.y * 2 - 1) * skin.bump)), scale(leans, max(bump.z * 2 - 1, 0.01))))
+        leans = facing_by(s, air, bump, skin.bump)
     k = Skin{colour: colour, facing: leans, rough: clamp(skin.rough * (1 + skin.rough_laid * (rough.y - 1)), 0.04, 1), metal: skin.metal * (1 + skin.rough_laid * (rough.z - 1)), glow: 0}
     # What is painted dark is put out too.
     shines = times(times(s.paint, skin.glow), vec3(glows.x, glows.y, glows.z))
     c = finished(add(lit(k, s, air, lamps, near_shade, far_shade, lamp_shade, open), shines), s.place, air)
-    full = full_from_afar(laid.w, sheet, right_on, down_on) * skin.full
+    full = covers(laid.w, sheet, right_on, down_on) * skin.full
     vec4(c.x, c.y, c.z, if skin.cut > 0 then (if full < skin.cut then 0 else 1) else full)
 
 # A leaf or a fence in a smaller version of its picture is less than half there nearly everywhere, and would be gone from afar.
 # So it is as much more there as the version is smaller: a quarter for each step.
-define full_from_afar(full: f32, sheet: Layers, right_on: Vec2, down_on: Vec2) -> f32:
+public define covers(full: f32, sheet: Layers, right_on: Vec2, down_on: Vec2) -> f32:
     size = max(magnitude2(vec2(right_on.x * sheet.width, right_on.y * sheet.height)), magnitude2(vec2(down_on.x * sheet.width, down_on.y * sheet.height)))
     min(full * (1 + max(log2(max(size, 1)), 0) * 0.25), 1)
 
@@ -1575,7 +1603,7 @@ define full_from_afar(full: f32, sheet: Layers, right_on: Vec2, down_on: Vec2) -
 define deep_glb(s: Surface, told: MotionTold, sheet: Layers, skins: list of GlbSkin) -> Vec4:
     right_on = vec2(change_across(s.on.x), change_across(s.on.y))
     down_on = vec2(change_down(s.on.x), change_down(s.on.y))
-    full = full_from_afar(spread_at(sheet, 0, s.on, right_on, down_on).w, sheet, right_on, down_on) * skins[0].full
+    full = covers(spread_at(sheet, 0, s.on, right_on, down_on).w, sheet, right_on, down_on) * skins[0].full
     deep = write_deep(s, told)
     vec4(deep.x, deep.y, deep.z, if full < skins[0].cut then 0 else deep.w)
 
