@@ -1639,6 +1639,11 @@ void orion_not_whole_at(double x, const char *where) {
     STOP_SAY(stdout, "orion: %g does not fit in a whole number", x);
     orion_stop_at(where);
 }
+void orion_no_whole_at(double x, const char *where) {
+    trap_enter();
+    STOP_SAY(stdout, "orion: a whole number is needed here, and %g is none", x);
+    orion_stop_at(where);
+}
 void orion_no_room_at(long long a, long long b, long long op, const char *where) {
     trap_enter();
     if (op == '<' || op == '>') STOP_SAY(stdout, "orion: cannot shift by %lld, only by 0 to 63", b);
