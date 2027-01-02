@@ -145,7 +145,7 @@ const orionLive = (() => {
   return {
     // The functions of runtime/live.c.
     env: (host) => {
-      const bytes = (at, n) => new Uint8Array(host.memory.buffer, at, n);
+      const bytes = (at, n) => new Uint8Array(host.memory.buffer, at >>> 0, n);
       const text = (at, n) => decoder.decode(bytes(at, n));
       const hand = (room, from) => {
         const at = host.functions.get(room)(from.length);

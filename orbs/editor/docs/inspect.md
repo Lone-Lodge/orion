@@ -33,7 +33,8 @@ as a house of walls and a roof.
   eye fades out, and while one handle is pulled the others are gone.
 - **Turn** it by its rings, which show how far as a piece of a cake, and **size** it by the small boxes past the arrows, the white one all ways at once. That needs the parts
   `turned` and `tilted`, a part of a whole turn about the way up and the way to its right, and `size`, a `Vec3`.
-- **Values** stand in groups, as Place, Light and Surface, that fold. They go by their type: numbers are dragged sideways or written, a turn is
+- **Values** stand in groups, as Place, Light and Surface, that fold. They go by their type: numbers are dragged sideways or written, also as a sum
+  (`2+1.5`, `3/4`), with Tab to the next and Esc for how it was. A light has its strength beside its colour. A turn is
   in degrees, a colour is seen, a model is chosen by its picture, and one of several among them. A part whose name has `colour` or `paint` in it is a
   colour. The chain beside a size changes its sides together, the bent arrow has a value as it is by itself, and **Add** lists all that the thing does
   not have. Names, groups and ends of all this are in [`values.told`](values.told), and what is not there, as a value of the game's own,

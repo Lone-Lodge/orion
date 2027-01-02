@@ -22,9 +22,11 @@ public type Passer: key: number, at: Vec3, room: f32, high: f32
 # Something has met something at `at`, and `hard` is how fast they came together, in metres a second.
 public type Knock: at: Vec3, kind: number, hard: f32
 
-type Pusher: key: number, id: Id, seen: truth
+# `last` is where they were a picture ago.
+type Pusher: key: number, id: Id, seen: truth, last: Vec3
 
-public type Jostle: kinds: list of LooseKind, things: list of LooseThing, live: list of Id, who: World, bodies: Column<Body>, space: Space, shapes: list of Shape, pushers: list of Pusher, firm: list of Id, ground: maybe Id, middle: Vec3, owed: f32, knocks: list of Knock
+# `was` is where each lay a step before, for what is drawn between two.
+public type Jostle: kinds: list of LooseKind, things: list of LooseThing, was: list of LooseThing, live: list of Id, who: World, bodies: Column<Body>, space: Space, shapes: list of Shape, pushers: list of Pusher, firm: list of Id, ground: maybe Id, middle: Vec3, owed: f32, knocks: list of Knock
 
 # What is so near somebody is reckoned with, on a piece of ground that goes along when they have gone so far.
 near_by_them = 7.0
@@ -40,7 +42,7 @@ public define new_jostle(kinds: list of LooseKind, things: list of LooseThing) -
     edit space = new_space(vec3(0, -9.81, 0))
     edit shapes: list of Shape = []
     loop k in kinds: shapes = append(shapes, shape_of(edit space, k))
-    Jostle{kinds: kinds, things: things, live: loop _t in things: collect nowhere, who: new_world(), bodies: new_column(), space: space, shapes: shapes, pushers: [], firm: [], ground: none, middle: vec3(0, -100000, 0), owed: 0, knocks: []}
+    Jostle{kinds: kinds, things: things, was: things, live: loop _t in things: collect nowhere, who: new_world(), bodies: new_column(), space: space, shapes: shapes, pushers: [], firm: [], ground: none, middle: vec3(0, -100000, 0), owed: 0, knocks: []}
 
 define shape_of(edit space: Space, k: LooseKind) -> Shape:
     if not k.round: return box(k.size)
@@ -67,16 +69,17 @@ public define jostles(edit j: Jostle, passers: list of Passer, land_at: function
     if not any(j.live, (id: Id) -> truth: id is not nowhere): return
     j.owed = min(j.owed + dt, 0.07)
     steps = to_whole(j.owed * 60 + 0.001)
-    if steps < 1: return
     long = steps / 60
-    j.owed -= long
-    push_from(edit j, passers, long)
-    loop _i in 0 until steps:
+    j.owed = max(j.owed - long, 0)
+    push_from(edit j, passers, long, if dt > 0 then min(j.owed / dt, 1) else 0)
+    if steps < 1: return
+    loop i in 0 until steps:
+        if i is steps - 1: loop n, id in j.live: j.was[n] = if id is nowhere then j.things[n] else as_left(j, n, id)
         simulate(edit j.bodies, edit j.space, j.who, 1.0 / 60)
         loop m in meetings(j.space) where m.began:
-            loop i, id in j.live where id is m.a or id is m.b:
-                hard = m.push / j.kinds[j.things[i].kind].mass
-                if hard > 0.5 and length(j.knocks) < 6: j.knocks = append(j.knocks, Knock{at: m.at, kind: j.things[i].kind, hard: hard})
+            loop n, id in j.live where id is m.a or id is m.b:
+                hard = m.push / j.kinds[j.things[n].kind].mass
+                if hard > 0.5 and length(j.knocks) < 6: j.knocks = append(j.knocks, Knock{at: m.at, kind: j.things[n].kind, hard: hard})
                 break
     loop i, id in j.live where id is not nowhere:
         t = as_left(j, i, id)
@@ -88,6 +91,7 @@ public define jostles(edit j: Jostle, passers: list of Passer, land_at: function
             up = LooseThing{..t, at: vec3(t.at.x, land, t.at.z), turned: quat_none()}
             j.bodies.items[id.slot] = Body{..j.bodies.items[id.slot], at: add(up.at, foot_of(j, t.kind)), turned: quat_none(), speed: vec3(0, 0, 0), spin: vec3(0, 0, 0)}
             j.things[i] = up
+            j.was[i] = up
         else: j.things[i] = t
 
 define as_left(j: Jostle, i: number, id: Id) -> LooseThing:
@@ -98,20 +102,25 @@ define as_left(j: Jostle, i: number, id: Id) -> LooseThing:
 define foot_of(j: Jostle, kind: number) -> Vec3: if j.kinds[kind].round and j.shapes[kind].middle.y > 0 then j.shapes[kind].middle else vec3(0, j.kinds[kind].size.y / 2, 0)
 
 # Whoever goes is a post with straight sides, so that nothing is trodden down through the ground. It moves as they do, and what comes from nowhere pushes nothing.
-define push_from(edit j: Jostle, passers: list of Passer, long: f32):
+# The steps end `back` of a picture before now, and there the post is to stand: at where they are now it went now fast and now slow.
+define push_from(edit j: Jostle, passers: list of Passer, long: f32, back: f32):
     loop i in 0 until length(j.pushers): j.pushers[i].seen = false
     loop p in passers where distance(p.at, j.middle) < near_by_them + 2:
-        to = add(p.at, vec3(0, p.high / 2 + 0.03, 0))
+        now = add(p.at, vec3(0, p.high / 2 + 0.03, 0))
         edit n = -1
         loop i, q in j.pushers: if q.key is p.key: n = i
         if n < 0:
             id = create(edit j.who)
-            put(edit j.bodies, j.who, id, Body{..fixed(box(vec3(p.room * 1.8, p.high, p.room * 1.8)), to), group: figures_layer, grip: 0.1})
-            j.pushers = append(j.pushers, Pusher{key: p.key, id: id, seen: true})
+            put(edit j.bodies, j.who, id, Body{..fixed(box(vec3(p.room * 1.8, p.high, p.room * 1.8)), now), group: figures_layer, grip: 0.1})
+            j.pushers = append(j.pushers, Pusher{key: p.key, id: id, seen: true, last: now})
         else:
             slot = j.pushers[n].id.slot
-            gone = sub(to, j.bodies.items[slot].at)
+            was = j.pushers[n].last
             j.pushers[n].seen = true
+            j.pushers[n].last = now
+            to = if distance(was, now) > 1.2 then now else mix(now, was, back)
+            gone = sub(to, j.bodies.items[slot].at)
+            if long <= 0 and magnitude(gone) <= 1.2: continue
             if magnitude(gone) > 1.2: j.bodies.items[slot] = Body{..j.bodies.items[slot], at: to, speed: vec3(0, 0, 0)}
             else: j.bodies.items[slot].speed = scale(gone, 1 / long)
     loop q in j.pushers where not q.seen: _ = remove(edit j.who, q.id)
@@ -141,6 +150,7 @@ define comes_along(edit j: Jostle, middle: Vec3, land_at: function(f32, f32) -> 
         id = j.live[i]
         if not near and id is not nowhere:
             j.things[i] = as_left(j, i, id)
+            j.was[i] = j.things[i]
             _ = remove(edit j.who, id)
             j.live[i] = nowhere
         else if near and id is nowhere:
@@ -150,9 +160,14 @@ define comes_along(edit j: Jostle, middle: Vec3, land_at: function(f32, f32) -> 
             j.live[i] = new
     j.middle = middle
 
-# Where all of one kind are, for `Copies`.
-# no example: is of what it is given - proven by test_what_one_walks_into_is_pushed_and_stays_there
-public define jostled(j: Jostle, kind: number) -> list of Copy: loop t in j.things where t.kind is kind: collect Copy{..copy(t.at, vec3(1, 1, 1), vec3(1, 1, 1)), turned: t.turned}
+# Where all of one kind are, for `Copies`. The steps are sixty a second whatever the pictures are, so this is as far between the last two as the time has come.
+# no example: is of what it is given - proven by test_what_is_pushed_goes_evenly_at_any_rate
+public define jostled(j: Jostle, kind: number) -> list of Copy:
+    part = clamp(j.owed * 60, 0, 1)
+    loop i, t in j.things where t.kind is kind:
+        was = j.was[i]
+        if was is t: collect Copy{..copy(t.at, vec3(1, 1, 1), vec3(1, 1, 1)), turned: t.turned}
+        else: collect Copy{..copy(mix(was.at, t.at, part), vec3(1, 1, 1), vec3(1, 1, 1)), turned: quat_mix(was.turned, t.turned, part)}
 
 # --- Tests ---
 
@@ -189,3 +204,14 @@ define test_what_is_left_far_behind_is_put_away_and_comes_back_as_it_lay():
     loop i in 0 until 30: jostles(edit j, [Passer{key: 0, at: vec3(100, 0, 0), room: 0.34, high: 1.8}], flat_land, nothing_firm, 1.0 / 60)
     require all(j.live, (id: Id) -> truth: id is nowhere) and distance(j.things[1].at, lies.at) < 0.05
     require population(j.who) < 4
+
+# Steps are sixty a second. At 144 pictures a box that was pushed stood still in every other, and leapt in the next.
+define test_what_is_pushed_goes_evenly_at_any_rate():
+    loop rate in [50, 60, 75, 144]:
+        edit j = new_jostle([LooseKind{size: vec3(0.62, 0.6, 0.42), round: false, mass: 9}], [LooseThing{kind: 0, at: vec3(0, 0, 0), turned: quat_none()}])
+        edit last: f32 = 0
+        loop i in 0 until rate * 2:
+            jostles(edit j, [Passer{key: 0, at: vec3(0, 0, -1.5 + i * 2.0 / rate), room: 0.34, high: 1.8}], flat_land, nothing_firm, 1.0 / rate)
+            z = jostled(j, 0)[0].at.z
+            if i > rate * 1.5: require abs((z - last) * rate - 2) < 0.4
+            last = z
