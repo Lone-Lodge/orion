@@ -200,7 +200,7 @@ class Part:
         how, v = self.pick(ways)
         if how == "call":
             args = [self.expr(a, scope, d - 1) for a in v[1]]
-            return "%s(%s)" % (v[0], ", ".join(a[0] for a in args)), "%s(%s)" % (v[0], ", ".join(a[1] for a in args))
+            return "%s(%s)" % (v[0], ", ".join(a[0] for a in args)), "%s(%s)" % (v[0], ", ".join("cp(%s)" % a[1] for a in args))
         b = self.expr(t, scope, d - 1)
         if how == "at":
             i = self.whole(scope, 0)
@@ -516,14 +516,14 @@ class Part:
             if t == f[3] and guard and v[0] not in [q[0] for q in self.kept]:
                 args = [self.expr(a, scope, 1) for a in f[1]]
                 self.line(out, "if %s:" % " and ".join(g[0] for g in guard), "if %s:" % " and ".join(g[1] for g in guard)); self.depth += 1
-                self.line(out, "_ = %s(edit %s%s)" % (f[0], name, "".join(", " + a[0] for a in args)), ["_r, _v = %s(cp(%s)%s)" % (f[0], py, "".join(", " + a[1] for a in args)), "%s = _v" % py])
+                self.line(out, "_ = %s(edit %s%s)" % (f[0], name, "".join(", " + a[0] for a in args)), ["_r, _v = %s(cp(%s)%s)" % (f[0], py, "".join(", cp(%s)" % a[1] for a in args)), "%s = _v" % py])
                 self.depth -= 1; return
         if k == "change" and self.edits:
             f = self.pick(self.edits); vs = [v for v in edits if v[1] == f[3]]
             if vs:
                 v = self.pick(vs); args = [self.expr(a, scope, 1) for a in f[1]]; n = self.name()
                 self.line(out, "%s = %s(edit %s%s)" % (n, f[0], v[0], "".join(", " + a[0] for a in args)),
-                          ["_r, _v = %s(cp(%s)%s)" % (f[0], v[3], "".join(", " + a[1] for a in args)), "%s = _v" % v[3], "%s = _r" % n])
+                          ["_r, _v = %s(cp(%s)%s)" % (f[0], v[3], "".join(", cp(%s)" % a[1] for a in args)), "%s = _v" % v[3], "%s = _r" % n])
                 scope.append((n, f[2], False, n)); return
         self.let(out, scope)
 

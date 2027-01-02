@@ -1,7 +1,7 @@
 # async - tasks: real suspension, one stack each (fibers / ucontext).
 #
-#   t = spawn(worker, 10)     a closure and one int argument
-#   a = await(t)              drives the scheduler until t finishes
+#   t = spawn(worker, 10)     a function and what it takes
+#   a = await(t)              what it answered, when it is done
 #   yield_now()               inside a worker: another task gets a turn
 #
 # Cooperative and single-threaded on purpose: `loop parallel:` is the parallel
@@ -9,21 +9,33 @@
 # gone afterwards. No consumer in the workspace yet. See README.md.
 
 external define orion_task_spawn(f: function, arg: int) -> int
-external define orion_task_await(id: int) -> int
+external define task_take(id: int)
 external define orion_task_yield() -> int
 external define orion_task_run_all() -> int
 external define orion_task_pump() -> int
 external define orion_task_state(id: int) -> int
 external define orion_task_live_count() -> int
 
-# Start a task. Returns its id, or -1 if the task table is full (1024).
+# A task that has been started. `T` is what it answers with.
+public type Promise<T>: number_of: number, kind: list of T
+
+# Start a task, `spawn(work, given)`, that does `work(given)`. At most 1024 at a time.
 # Also called: coroutine, fiber, async task.
 # no example: needs the running task scheduler - proven by test_42_async_interleave.or
-public define spawn(f: function(number) -> number, arg: number) -> number = orion_task_spawn(f, arg)
+public define spawn<A, T>(work: function(A) -> T, given: A) -> Promise<T>:
+    kind: list of T = []
+    Promise{number_of: orion_task_spawn((_n: number) -> list of T: [work(given)], 0), kind: kind}
 
-# Run the scheduler until this task finishes, then take its result.
+# What the task answered, once. The others run until it is done.
 # no example: needs the running task scheduler - proven by test_42_async_interleave.or
-public define await(id: number) -> number = orion_task_await(id)
+public define await<T>(task: Promise<T>) -> T:
+    task_take(task.number_of)
+    answer_of_task(task)
+
+define answer_of_task<T>(_task: Promise<T>) -> T:
+    came: list of T = slot_get("task:answer")
+    slot_set("task:answer", 0)
+    came[0]
 
 # Give the scheduler a turn. No-op outside a task.
 # no example: needs the running task scheduler - proven by test_42_async_interleave.or
@@ -44,13 +56,13 @@ public define pump() -> number = orion_task_pump()
 
 # 0 = no such task, 1 = ready, 2 = running, 3 = finished (result not taken yet).
 # no example: needs the running task scheduler - proven by test_42_async_interleave.or
-public define task_state(id: number) -> number = orion_task_state(id)
+public define task_state<T>(task: Promise<T>) -> number: orion_task_state(task.number_of)
 
 # no example: needs the running task scheduler - proven by test_42_async_interleave.or
 public define task_count() -> number = orion_task_live_count()
 
 # no example: needs the running task scheduler - proven by test_42_async_interleave.or
-public define is_done(id: number) -> truth = orion_task_state(id) is 3
+public define is_done<T>(task: Promise<T>) -> truth: task_state(task) is 3
 
 external define orion_task_sleep(ms: int) -> int
 
@@ -161,11 +173,11 @@ define test_nap(ms: number) -> number:
 
 define test_a_task_is_followed_to_its_end():
     before = task_count()
-    id = spawn(test_nap, 5)
-    require task_count() is before + 1 and not is_done(id)
+    nap = spawn(test_nap, 5)
+    require task_count() is before + 1 and not is_done(nap)
     loop _i in 0 until 1000:
-        if is_done(id): break
+        if is_done(nap): break
         _ = pump()
         yield_now()
     run_all()
-    require is_done(id) and task_state(id) is 3 and await(id) is 5
+    require is_done(nap) and task_state(nap) is 3 and await(nap) is 5
