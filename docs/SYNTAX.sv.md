@@ -290,7 +290,8 @@ Ett stopp när programmet kör (index utanför, nyckel som saknas, delat med nol
 ryms) säger fil, rad och kolumn. Det gäller `/`, `//` och `%` på varje `number`. Bara `f32` delar som grafikkortet
 gör, så att `1 / 0` är oändligt där. `sqrt` av ett tal under noll och `ln(0)` vägras när talet går att se vid bygget;
 räknas det fram ger de `nan` och `-inf`, för en avrundning strax under noll ska inte stoppa ett spel. `clamp(x, lo, hi)`
-kräver `lo <= hi`.
+svarar `lo` när gränserna korsas, som `clamp(i, 0, length(xs) - 1)` gör för en tom lista. Skrivna åt fel håll,
+`clamp(x, 10, 0)`, vägras de vid bygget.
 
 `part(xs, from, to)` är förlåtande med flit: det som ligger utanför är inte med, så att `part(xs, 1, length(xs))` går bra
 på en tom lista. Gränser som är utskrivna och bakvända vägras.
