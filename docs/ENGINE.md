@@ -197,7 +197,7 @@ What is in `actions` and `modes` is there too, under Controls, each mode under a
 | `editor_tools()` | tools of the game's own under F1, as in [`editor`](../orbs/editor/docs/editor.md) |
 | `kept_changes()` | what a game kept by an older version does not know of |
 | `own_picture(edit r, g, seen)` | what is drawn in place of the scene: `some(OwnPicture{seen: view, copies: rows})` for a world with a sky and fog of its own, as `games/darkwood` does |
-| `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at |
+| `stops()` | the places that `orbit run -- still 1280 720 out_` makes pictures of and `orbit run -- flaws` looks for flicker at. With `hud` after it, what the game shows over its picture is there too |
 
 [`examples/showcase`](../examples/showcase) and [`examples/greenhouse`](../examples/greenhouse) have most of them. In the plane, with [`2d`](../orbs/2d/docs/2d.md), all but
 `materials` and `editor_tools` are the same.
@@ -277,6 +277,7 @@ As [`examples/showcase`](../examples/showcase) has it. Only the first file must 
 | `models/` | `model = "lantern"` in a scene looks like `models/lantern.glb`. A `.gltf` or an `.obj` that is put there is made into one, and with Blender on the computer a `.blend`, `.fbx`, `.stl` or `.ply` |
 | `sounds/` | `.wav` and `.ogg`, when the game has its own. An `.mp3`, `.flac` or `.m4a` is made into an `.ogg` with Blender |
 | `marks/` | names the game begins with, as `.png` and `.tune`, in the order that `opening` in `game.config` says |
+| `fonts/` | `fonts/cinzel.ttf` is `cinzel` in `letters` and `titles` of `menu_look = Theme{..night(), titles: "cinzel"}`: the game, its menu, settings and hints are written in it. TrueType only, and a font made small with `tools/font_for.py` makes a smaller game |
 | `game.config` | the window, the sound and other settings the game begins with. `first = "menu"` shows the menu while the world is made. `touch = true` under `steering` is for a game that is played with fingers as well: a thumb stick and round buttons come, and a prompt such as `[talk] Talk` is itself what one presses |
 | `Orbit.toml` | the name and version, which Orion it is for, what goes along, how a phone holds it, and under `[allow]` what the orbs of others may reach |
 

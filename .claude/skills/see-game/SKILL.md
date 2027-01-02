@@ -11,6 +11,7 @@ A computer without a graphics card needs a program that does its work: `apt-get 
 
 ## Steps
 1. **A still**: `orbit run -- still 1280 720 build/seen_ name`. Names are those in the game's `stops()`; without any it is the start.
+   With `hud` last, what the game shows over its picture is there too.
    Read the `.png` yourself before you show it or say that it works.
 2. **The same place before and after**: take the first still before you change anything. Put both beside each other for the person.
 3. **No stop for what you made?** Add a `Stop` to `stops()` that puts the game there, so that it can be seen again tomorrow.

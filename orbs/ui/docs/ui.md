@@ -395,6 +395,8 @@ choose_language(edit g.lines, "ar")
 g.ui.mirrored = goes_left(g.lines)
 ```
 
+- **`give_font(name, font)`** gives a font to every `Ui` there is, also the menu and hints that the engine makes. In a game of the engine the files in
+  `fonts/` are given by themselves, by the names they have. A sign that such a font lacks is from the orb's own.
 - **`add_letters(edit ui, font)`** gives one more font, for the signs that the others lack. `python tools/font_for.py`
   makes one with just the letters a game's lines use. Arabic letters join, and marks stand on theirs.
 - **`ui.mirrored`** is for a language written from right to left: rows, sliders, scrolling and `pinned` change sides,
