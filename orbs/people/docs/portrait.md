@@ -21,5 +21,22 @@ The words are the names of the looks in the file. All other looks are drawn as t
   the sun back where it stands behind them. Nobody is lit by more than 2.2 of the sun, as cameras hold silk over a face at noon.
 - **Thin hair** is there in some of the points and not in others, by how much of it the picture says there is, and becomes soft over a few
   pictures. `painted_by(..., thin: true)` does the same for a look of your own, and its shadow has the same holes.
+- **Soft hair** (`soft: ["soft hair"]`) is the same cards once more with a blended look, laid over the first. The tips go out softly in every
+  picture. It costs the hair twice, so give it to a head close by, and a model without it (`without_look`) to one farther off.
+
+## A face that lives
+
+A file whose shapes are called as `pull_names` in [`face`](face.md), `gaze_left`, `gaze_right`, `gaze_up`, `gaze_down`, and `half_shut_left`
+and `half_shut_right` for a lid half way down, is moved by a `LivingFace`: it looks about, blinks, feels and speaks.
+
+```orion
+ways = face_ways(him.glb)
+live(edit face, head_at, body, dt)
+sway_hair(edit hair, head_at, head, wind, dt)
+held = with_face(stance(him.glb, "stand", time), ways, face, hair.tips)
+```
+
+`face.leans` is how the head is turned after the eyes: give it to the bones of the neck and the head. Hair hangs in the shapes `sways_aside`,
+`sways_up` and `sways_ahead`, a centimetre each at the tip of a long lock.
 
 For a look of your own there is `painted_by(model, name, shader_of(f))` in `models`.

@@ -1,6 +1,6 @@
 # portrait - people made elsewhere, close by: a head with photographed skin, eyes and hair on cards, as a MetaHuman has.
 #
-#   PortraitLooks  as_person
+#   PortraitLooks  as_person  face_ways  with_face
 #
 #   m = as_person(on_card(model_in(bytes)), PortraitLooks{skin: ["face skin"], eyes: ["eye"], hair: ["hair", "lash"]})
 #   draw_scene(edit r, v, actors_of(m, [actor(at, stance)]))
@@ -17,8 +17,9 @@ use math
 use models
 use render
 
-# The names of the looks in the file that are to be painted as what they are.
-public type PortraitLooks: skin: list of text, eyes: list of text, hair: list of text, cloth: list of text = []
+# The names of the looks in the file that are to be painted as what they are. `soft` are the same cards of hair once more, blended over the first:
+# the tips go out softly, and the first need not be thinned out pixel by pixel. It is for a head close by.
+public type PortraitLooks: skin: list of text, eyes: list of text, hair: list of text, cloth: list of text = [], soft: list of text = []
 
 # Once, when the model is on the card.
 # no example: needs a graphics card - proven by tests/screen/glb.or
@@ -26,9 +27,81 @@ public define as_person(m: GlbModel, p: PortraitLooks) -> GlbModel:
     edit out = m
     loop name in p.skin: out = painted_by(out, name, shader_of(paint_photo_skin))
     loop name in p.eyes: out = painted_by(out, name, shader_of(paint_photo_eye))
-    loop name in p.hair: out = painted_by(out, name, shader_of(paint_hair_card), thin: true)
+    loop name in p.hair:
+        # Brows and lashes are blended themselves.
+        cored = length(p.soft) > 0 and any(m.glb.parts, (q: GlbPart) -> truth: q.look.name is name and q.look.cut > 0)
+        out = if cored then painted_by(out, name, shader_of(paint_hair_core)) else painted_by(out, name, shader_of(paint_hair_card), thin: true)
+    loop name in p.soft: out = painted_by(out, name, shader_of(paint_hair_card))
     loop name in p.cloth: out = painted_by(out, name, shader_of(paint_worn_cloth))
     out
+
+# What a shape of a file may be called besides the muscles in `pull_names`: where the eyes look, a lid that is half way down, and how hair hangs. A lid goes
+# round the eye and a shape goes straight, so the half way has a shape of its own.
+sights = ["gaze_left", "gaze_right", "gaze_up", "gaze_down", "half_shut_left", "half_shut_right", "sways_aside", "sways_up", "sways_ahead"]
+
+# For each shape of a model what moves it in a `LivingFace`: ask once, and give it to `with_face`. A shape with a name of its own is left as it is.
+public define face_ways(g: Glb) -> list of number:
+    example face_ways(Glb{parts: [], nodes: [], grips: [], shapes: [GlbShape{name: "jaw", rest: 0}, GlbShape{name: "stout", rest: 0}], movements: [], images: []}) is [0, -1]
+    names = pull_names + sights
+    loop s in g.shapes: collect first_named(names, s.name)
+
+define first_named(names: list of text, name: text) -> number:
+    loop i, n in names: if n is name: return i
+    -1
+
+# How far the eyes look at a whole shape, as the angle: 20 degrees aside and down, and 15 up.
+gaze_aside = 0.349
+gaze_up_most = 0.262
+
+# The stance with the face as it is now: muscles, lids and eyes. How the head is turned is `leans` of the face, for the bones.
+# `hair` is how far the tips of the hair have gone, in centimetres in the directions of the head: see `sway_hair`.
+public define with_face(s: Stance, ways: list of number, f: LivingFace, hair: Vec3 = vec3(0, 0, 0)) -> Stance:
+    example with_face(Stance{places: [], shapes: []}, [0], new_face(1)).shapes is [0]
+    own = length(pull_names)
+    shapes = loop i, way in ways:
+        collect if way < 0 then get_or(s.shapes, i, 0) else if way >= own + 6 then (if way is own + 6 then hair.x else if way is own + 7 then hair.y else hair.z) else if way >= own then seen_way(f, way - own) else muscle_now(f, way)
+    Stance{..s, shapes: shapes}
+
+# Hair that hangs is a weight on a spring: it stays behind when the head sets off, and goes on when it stops.
+public type HairSway: tips: Vec3, speed: Vec3, was: Vec3, fresh: truth
+
+public still_hair = HairSway{tips: Vec3{x: 0, y: 0, z: 0}, speed: Vec3{x: 0, y: 0, z: 0}, was: Vec3{x: 0, y: 0, z: 0}, fresh: true}
+
+# `at` is a place in the front of the hair in the world, `head` how the head is turned, and `wind` in metres a second.
+# no example: writes to its edit parameter - proven by its tests
+public define sway_hair(edit h: HairSway, at: Vec3, head: Quat, wind: Vec3, dt: f32):
+    if dt <= 0: return
+    # Who was put somewhere else has not run there.
+    if h.fresh or distance(at, h.was) > 1:
+        h.was = at
+        h.fresh = false
+    air = sub(wind, scale(sub(at, h.was), 1 / dt))
+    h.was = at
+    far = magnitude(air)
+    # Twice the wind does not blow hair twice as far.
+    to = turn(quat_back(head), scale(air, sways_most / (sways_half + far)))
+    pace: f32 = 9.5
+    h.speed = scale(add(h.speed, scale(sub(to, h.tips), pace * pace * dt)), 1 / (1 + 0.55 * pace * dt + pace * pace * dt * dt))
+    h.tips = add(h.tips, scale(h.speed, dt))
+
+# In centimetres, and the wind in which it has gone half of it.
+sways_most = 4.5
+sways_half = 5
+
+# What `live` adds to a scanned face that was told to hold still, is not added to one that was made at rest.
+define muscle_now(f: LivingFace, way: number) -> f32:
+    name = pull_names[way]
+    much = f.pulls[way]
+    if name is "smile_left" or name is "smile_right" then max(much - 0.24, 0) else if name is "wide_left" or name is "wide_right" then max(much - 0.2, 0) else if name is "lips_shut" then min(much, f.pulls[0]) else much
+
+define seen_way(f: LivingFace, which: number) -> f32:
+    aside = atan2(f.gaze.x, 1)
+    up = atan2(f.gaze.y, 1)
+    lid = (name: text) -> f32: clamp(f.pulls[first_named(pull_names, name)], 0, 1)
+    if which is 0 then max(aside, 0) / gaze_aside else if which is 1 then max(0 - aside, 0) / gaze_aside else if which is 2 then max(up, 0) / gaze_up_most else if which is 3 then max(0 - up, 0) / gaze_aside else half_way(lid(if which is 4 then "blink_left" else "blink_right"))
+
+# All of it in the middle, and nothing at either end.
+define half_way(x: f32) -> f32: 4 * x * (1 - x)
 
 define portrait_eased(a: f32, b: f32, x: f32) -> f32:
     example portrait_eased(0, 2, 1) is 0.5
@@ -49,12 +122,15 @@ define paint_photo_skin(s: Surface, air: Air, sheet: Layers, skins: list of GlbS
     fine = portrait_eased(0.5, 0.15, near)
     grain = noise_slope(scale(s.own, 3100))
     facing = norm(add(leans, scale(vec3(grain.x, grain.y, grain.z), 0.035 * fine)))
+    # Nothing that is seen faces away from the eye. Where a bump says so, at the very edge, the whole sky would be mirrored in it.
+    to_eye = norm(sub(veiled.eye, s.place))
+    seen_from = norm(add(facing, scale(to_eye, max(0.25 - dot(facing, to_eye), 0))))
     # Less light gets in a pit, and what comes out has gone through skin and is redder.
     shut = clamp(pits * 1.3, 0, 1)
     colour = times(times(times(s.paint, as_linear(skin.paint)), vec3(laid.x, laid.y, laid.z)), vec3(1 - shut * 0.18, 1 - shut * 0.3, 1 - shut * 0.33))
     greased = (noise(scale(s.own, 900)) - 0.5) * 0.12
-    k = Skin{colour: colour, facing: facing, rough: clamp(skin.rough + 0.06 + pits * 0.5 + greased, 0.2, 1), metal: 0, glow: 0}
-    light = add(lit_skin(k, s, vec3(0.0046, 0.0026, 0.0018), veiled, lamps, near_shade, far_shade, lamp_shade, open), crew_light(s, facing, colour, 0.22, veiled, open))
+    k = Skin{colour: colour, facing: seen_from, rough: clamp(skin.rough + 0.06 + pits * 0.5 + greased, 0.2, 1), metal: 0, glow: 0}
+    light = add(lit_skin(k, s, vec3(0.0046, 0.0026, 0.0018), veiled, lamps, near_shade, far_shade, lamp_shade, open), crew_light(s, seen_from, colour, 0.22, veiled, open))
     in_mist(finished(light, s.place, veiled), s.place, veiled, mist_picture)
 
 # The strongest sun a person is drawn in. Where a game has made it stronger, for all there is to be seen in a dark wood, a face would
@@ -102,7 +178,7 @@ define paint_photo_eye(s: Surface, air: Air, sheet: Layers, skins: list of GlbSk
     # The lids and their lashes shade it, most from above.
     under = (0.28 + 0.72 * portrait_eased(0.33, 0.5, s.on.y)) * (0.75 + 0.25 * portrait_eased(0.72, 0.6, s.on.y))
     aside = portrait_eased(0.16, 0.42, abs(s.on.x - 0.5))
-    colour = times(scale(times(times(s.paint, as_linear(skin.paint)), vec3(laid.x, laid.y, laid.z)), 1 - 0.35 * aside), mix(vec3(0.6, 0.6, 0.6), vec3(0.64, 0.5, 0.46), aside))
+    colour = times(scale(times(times(s.paint, as_linear(skin.paint)), vec3(laid.x, laid.y, laid.z)), 1 - 0.35 * aside), mix(mix(vec3(0.66, 0.6, 0.57), vec3(0.4, 0.4, 0.4), clear), vec3(0.6, 0.44, 0.4), aside))
     k = Skin{colour: colour, facing: faces, rough: 0.9, metal: 0, glow: 0}
     light = lit_skin(k, s, mix(vec3(0.005, 0.003, 0.002), vec3(0.002, 0.002, 0.002), clear), veiled, lamps, near_shade, far_shade, lamp_shade, open)
     # The wet: the clear skin is rounder than the ball, and mirrors the sky, the sun and the lamps.
@@ -119,6 +195,17 @@ define paint_photo_eye(s: Surface, air: Air, sheet: Layers, skins: list of GlbSk
     in_mist(finished(add(scale(light, under), scale(shines, 0.3 + 0.7 * under)), s.place, veiled), s.place, veiled, mist_picture)
 
 define paint_hair_card(s: Surface, air: Air, sheet: Layers, skins: list of GlbSkin, bump_sheet: Layers, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    lit = lit_card(s, air, sheet, skins, bump_sheet, lamps, near_shade, far_shade, lamp_shade, open, mist_picture)
+    skin = skins[0]
+    vec4(lit.x, lit.y, lit.z, if skin.cut > 0 then (if lit.w < cut_if_thin(s, air, skin.cut) then 0 else 1) else lit.w * skin.full)
+
+# The same where the tips are blended over it: what is drawn first is cut off at one place, and so must this be.
+define paint_hair_core(s: Surface, air: Air, sheet: Layers, skins: list of GlbSkin, bump_sheet: Layers, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    lit = lit_card(s, air, sheet, skins, bump_sheet, lamps, near_shade, far_shade, lamp_shade, open, mist_picture)
+    vec4(lit.x, lit.y, lit.z, if lit.w < skins[0].cut then 0 else 1)
+
+# The light of a card of hair, and how much of it is there.
+define lit_card(s: Surface, air: Air, sheet: Layers, skins: list of GlbSkin, bump_sheet: Layers, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
     veiled = through_silk(air)
     skin = skins[0]
     right_on = vec2(change_across(s.on.x), change_across(s.on.y))
@@ -134,9 +221,9 @@ define paint_hair_card(s: Surface, air: Air, sheet: Layers, skins: list of GlbSk
     shade = 0.45 + 1.1 * told.x * told.x + 0.25 * told.y
     strand = Surface{..s, own: way, facing: faces, paint: scale(times(s.paint, as_linear(skin.paint)), shade), on: vec2(clamp(told.x, 0.01, 0.99), clamp(told.y * 1.25, 0.1, 1))}
     lit_hair = paint_strand(strand, veiled, lamps, near_shade, far_shade, lamp_shade, open, mist_picture)
-    behind = add(crew_light(s, faces, strand.paint, 0.12 * told.y, veiled, open), card_gloss(s, way, faces, told.x, told.y, veiled, near_shade, far_shade, open))
+    behind = add(crew_light(s, faces, strand.paint, 0.12 * told.y, veiled, open), scale(card_gloss(s, way, faces, told.x, told.y, veiled, near_shade, far_shade, open), clamp(2 - skin.rough * 2, 0, 1)))
     full = full_from_afar(told.w, sheet, right_on, down_on)
-    vec4(lit_hair.x + behind.x, lit_hair.y + behind.y, lit_hair.z + behind.z, if skin.cut > 0 then (if full < cut_if_thin(s, air, skin.cut) then 0 else 1) else full * skin.full)
+    vec4(lit_hair.x + behind.x, lit_hair.y + behind.y, lit_hair.z + behind.z, clamp(full, 0, 1))
 
 # What a card shows that one strand does not: the strands beside each other lean a little each its own way, so the ring round the head is broken up
 # in streaks, each where its own strand has it. Of the sun, and of the sky from above.
@@ -172,3 +259,40 @@ define paint_worn_cloth(s: Surface, air: Air, sheet: Layers, skins: list of GlbS
     thrown = add(lit_cloth(k, s, 0.14 * downy, veiled, lamps, near_shade, far_shade, lamp_shade, open), crew_light(s, facing, colour, 0.2 - 0.17 * downy, veiled, open))
     light = add(thrown, times(s.paint, skin.glow))
     in_mist(finished(light, s.place, veiled), s.place, veiled, mist_picture)
+
+# --- Tests ---
+
+define shaped_as(names: list of text) -> Glb: Glb{parts: [], nodes: [], grips: [], shapes: loop n in names: collect GlbShape{name: n, rest: 0}, movements: [], images: []}
+
+define test_the_lids_of_a_file_follow_a_blink():
+    ways = face_ways(shaped_as(["blink_left", "half_shut_left"]))
+    edit f = new_face(3)
+    edit most: f32 = 0
+    edit half_most: f32 = 0
+    loop _i in 0 until 600:
+        live(edit f, vec3(0, 1.6, 0), quat_none(), 1 / 60)
+        now = with_face(at_rest(shaped_as([])), ways, f).shapes
+        most = max(most, now[0])
+        half_most = max(half_most, now[1])
+    require most > 0.95
+    require half_most > 0.3 and half_most <= 1
+
+define test_the_eyes_of_a_file_look_where_the_face_does():
+    ways = face_ways(shaped_as(["gaze_left", "gaze_right"]))
+    edit f = new_face(3)
+    look_to(edit f, vec3(5, 1.6, 10))
+    # Quicker than the head.
+    loop _i in 0 until 6: live(edit f, vec3(0, 1.6, 0), quat_none(), 1 / 60)
+    now = with_face(at_rest(shaped_as([])), ways, f).shapes
+    require now[0] > 0.5
+    require now[1] is 0
+
+define test_hair_stays_behind_and_comes_to_rest():
+    edit h = still_hair
+    edit most: f32 = 0
+    loop i in 0 until 30:
+        sway_hair(edit h, vec3(i * 0.05, 0, 0), quat_none(), vec3(0, 0, 0), 1 / 60)
+        most = min(most, h.tips.x)
+    require most < -1 and most > 0 - sways_most * 2
+    loop _i in 0 until 240: sway_hair(edit h, vec3(1.45, 0, 0), quat_none(), vec3(0, 0, 0), 1 / 60)
+    require magnitude(h.tips) < 0.05
