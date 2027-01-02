@@ -4297,6 +4297,14 @@ static char *orion_task_base[ORION_MAX_TASKS];
 static int orion_ms_serving = -1;   /* which task the running handler serves */
 
 #if defined(_WIN32)
+/* `spawn` in orbs/tasks/async.or has a task answer with a list of one, so that it may answer with anything. Here
+ * the one in it is a number, which is all a handler knows of. */
+static long long *orion_ms_answer(int idx) {
+    long long *one = (long long *)(uintptr_t)orion_tasks[idx].result + 2;
+    if (orion_held(*one)) orion_task_stuck("a task that asks a handler answers with a number");
+    return one;
+}
+
 static void __stdcall orion_ms_handler_entry(void *param) {
     int idx = (int)(long long)param;
     orion_ms_serving = idx;
@@ -4318,9 +4326,7 @@ static void __stdcall orion_ms_handler_entry(void *param) {
          * a delimited handler the HANDLER's value is the value of the handled
          * computation, so it replaces the continuation's own result: the
          * handler is the outer expression, not a callback. */
-        orion_drop(orion_tasks[idx].result_held);
-        orion_tasks[idx].result = orion_ms[idx].handler_result;
-        orion_tasks[idx].result_held = orion_ms[idx].handler_held;
+        *orion_ms_answer(idx) = orion_ms[idx].handler_result;
     }
     for (;;) SwitchToFiber(orion_sched_fiber);
 }
@@ -4389,7 +4395,7 @@ long long orion_ms_resume(long long v) {
     orion_tasks[idx].state = 2;
     SwitchToFiber(orion_tasks[idx].stack_ctx);
     orion_ms_serving = idx;
-    return orion_tasks[idx].result;
+    return *orion_ms_answer(idx);
 }
 
 long long orion_ms_supported(void) { return 1; }
