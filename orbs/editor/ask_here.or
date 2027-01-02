@@ -1,0 +1,255 @@
+# ask_here - a word to an AI from the middle of the game: F4 beside what one points at, without the editor.
+#
+#   here_turn     once a picture while the editor is shut: the box one writes in, and the few lines that say what came of it
+#   told_around   what one points at, and what is near it and in the picture, in words for the AI
+#
+# It is the wish of `helper` in a smaller place. Time stands still while one writes, and goes on when it is sent. What is said then
+# goes away by itself. See docs/helper.md.
+
+use live_link
+use math
+use ui
+use window (Screen, pressed)
+
+# `is_on` while one writes, `at` is the place that was pointed at in the picture, and `held` that time stands still for it.
+# `until` is when the lines go away, and `shows` that there is something of it to draw.
+public type AskHere: is_on: truth = false, at: Vec2 = vec2(0, 0), held: truth = false, until: number = 0, shows: truth = false
+
+type HereWish: here_helper(HelperWish), here_yes, here_no
+
+public key_here = "f4"
+here_wide = 340
+
+# How long the last words stay: a while, and longer when there is more to read.
+define stays_ms(says: text) -> number:
+    example stays_ms("") is 6000 and stays_ms(repeat("a", 100)) is 11000
+    6000 + min(length(says), 200) * 50
+
+# no example: needs a desk - proven by test_one_asks_from_the_middle_of_the_game
+public define is_asking_here(desk: Desk, s: Screen) -> truth:
+    if desk.here.is_on or pressed(s, key_here) or desk.here.until > 0: return true
+    slot_has("helper:now") and helper_now().stage is not rests or slot_has("code:now") and length(code_now().offer) > 0
+
+# One picture of it. What the game gets of the hands is left in the desk.
+define here_turn given game, parts (before: Worked<game, parts>, s: Screen, told: Sights) -> Worked<game, parts>:
+    edit w = before
+    now_ms = to_whole(monotonic_ms())
+    if pressed(s, key_here):
+        if w.desk.here.is_on: here_shuts(edit w)
+        else: here_opens(edit w, s, told)
+    else if w.desk.here.is_on and pressed(s, "escape"): here_shuts(edit w)
+    was_on = w.desk.here.is_on
+    # The field hears of the key as well, and what was written last has to be in it first.
+    enters = was_on and pressed(s, "enter")
+    can_start = w.live.follow is not ""
+    parts_now = if was_on then here_box(helper_asked_for(), code_now(), bridge_text(w.live), w.desk.inside.chosen, w.desk.here.at, s, can_start) else here_lines(helper_now(), code_now(), w.desk.here.until > now_ms)
+    w.desk.here.shows = length(parts_now) > 0
+    edit it = w.desk.inside
+    heard = if was_on then s else Screen{..s, events: [], down: []}
+    dids = ask(edit it.ui, heard, screen(parts_now))
+    if was_on and it.ui.focus is "": it.ui.focus = "{here_helper(writes)}"
+    w.desk.inside = it
+    edit is_sent = enters
+    loop d in dids:
+        choose d.what:
+            here_helper(one) then:
+                if one is sends: is_sent = true
+                else:
+                    w = helper_did(w, Did{what: one, name: d.name, value: d.value, on: d.on, pick: d.pick, written: d.written, carried: [], place: d.place})
+            here_yes then: here_answers(edit w, says_yes)
+            here_no then: here_answers(edit w, says_no)
+    if is_sent: here_sent(edit w)
+    # The last words begin to go away when it is over.
+    after = helper_now()
+    is_over = after.stage is rests and slot_get("here:stage", "rests") is not "rests"
+    slot_set("here:stage", "{after.stage}")
+    if after.stage is not rests: w.desk.here.until = now_ms + stays_ms("")
+    else if is_over: w.desk.here.until = now_ms + stays_ms("{after.says}{after.why}")
+    else if w.desk.here.until < now_ms: w.desk.here.until = 0
+    w.desk.left = if was_on or w.desk.here.is_on then Screen{..s, events: keep(s.events, (e: Event) -> truth: has(["key_up", "mouse_up", "blur", "focus"], e.what)), down: []} else Screen{..s, events: keep(s.events, (e: Event) -> truth: e.key is not key_here)}
+    w
+
+# The mouse is in the middle of the picture when the game has it.
+define here_opens given game, parts (edit w: Worked<game, parts>, s: Screen, told: Sights):
+    p = if window_mouse_is_kept() then vec2(s.width / 2, s.height / 2) else vec2(s.mouse_x, s.mouse_y)
+    w.desk.told = told
+    here = Screen{..s, mouse_x: p.x, mouse_y: p.y}
+    w.desk.left = here
+    path = thing_under(told, s, p)
+    edit it = w.desk.inside
+    choose_thing(edit it, if is_floor_under(told, s, p) then "" else path, 1)
+    it.ui.focus = "{here_helper(writes)}"
+    w.desk.inside = it
+    held = not w.live.is_paused
+    if held: ask_game(edit w.live, "pause")
+    w.desk.here = AskHere{is_on: true, at: p, held: held}
+    now = helper_asked_for()
+    # An answer that is a while old is not what one comes for. What is under way is.
+    if now.stage is rests and length(code_now().offer) is 0: slot_set("helper:now", HelperNow{..now, wish: "", says: "", why: "", did: []})
+    slot_set("helper:asks around", around_here(told, here, w.desk.inside.chosen))
+
+define here_shuts given game, parts (edit w: Worked<game, parts>):
+    if w.desk.here.held and w.live.is_paused: ask_game(edit w.live, "play")
+    w.desk.here = AskHere{at: w.desk.here.at, until: w.desk.here.until}
+    w.desk.inside.ui.focus = ""
+
+# Return says the wish when one is written, and else what is most likely meant: yes to the code that is shown, or that Claude Code is to be started.
+define here_sent given game, parts (edit w: Worked<game, parts>):
+    now = helper_now()
+    if trim(now.written) is not "" and now.stage is rests:
+        w = wished(w)
+        # Without somebody to answer it one has to start them, here and now.
+        if now.has_claude or w.live.follow is "" or outside_in_page(): here_shuts(edit w)
+    else if length(code_now().offer) > 0: here_answers(edit w, says_yes)
+    else if now.stage is waits and not now.has_claude:
+        w = helper_did(w, here_did(starts_claude))
+        here_shuts(edit w)
+    else: here_shuts(edit w)
+
+define here_did(what: HelperWish) -> Did<HelperWish>: Did{what: what, name: "", value: 0, on: false, pick: 0, written: "", carried: [], place: vec2(0, 0)}
+
+define here_answers given game, parts (edit w: Worked<game, parts>, what: CodeWish):
+    w = code_did(w, Did{what: what, name: "", value: 0, on: false, pick: 0, written: "", carried: [], place: vec2(0, 0)})
+    here_shuts(edit w)
+
+define as_here(all: list of Part<HelperWish>) -> list of Part<HereWish>: loop p in all: collect heard_as(p, (one: HelperWish) -> HereWish: here_helper(one))
+
+define here_quiet(says: text) -> Part<HereWish>: toned(small(words(says)), quiet_tint)
+
+# What one writes in, over the place that was pointed at so that the thing is seen, and all of it in the picture.
+define here_box(now: HelperNow, code: CodeNow, scene: text, chosen: text, at: Vec2, s: Screen, can_start: truth) -> list of Part<HereWish>:
+    unit = max(0.25, s.scale)
+    half = (here_wide / 2 + 8) * unit
+    inside = if length(code.offer) > 0 then code_asked_here(now, code) else as_here(helper_shown(now, scene, chosen, here_wide - 24, can_start))
+    [over(clamp(at.x, half, max(half, s.width - half)), clamp(at.y - 30 * unit, 190 * unit, max(190 * unit, s.height - 20 * unit)), Part{..panel(inside, wide: here_wide), pad: 10, gap: 6})]
+
+# So many lines of what the code would be are shown in the game. Of more it is told how many they are, and the editor has them.
+most_here = 8
+
+define code_asked_here(now: HelperNow, code: CodeNow) -> list of Part<HereWish>:
+    lines = flat_lines(code.offer)
+    said = if now.says is "" then "It wants to change the code" else now.says
+    shown = if length(lines) <= most_here then (loop line in lines: collect here_quiet(line)) else loop s in code.offer: collect here_quiet(how_much(s))
+    [words(said)] + shown + [row([button("Yes", here_yes, main: true), button("No", here_no), here_quiet(if length(lines) > most_here then "Return is yes, and F1 shows the code" else "Return is yes")], gap: 6)]
+
+define how_much(s: TextStep) -> text:
+    example how_much(TextStep{path: "a.or", before: "", after: "x\ny"}) is "a.or, new, 2 lines" and how_much(TextStep{path: "a.or", before: "pace = 1", after: "pace = 2"}) is "a.or, 1 line"
+    many = length(keep(split(lines_told(s.before, s.after), "\n"), (line: text) -> truth: starts_with(line, "+")))
+    "{s.path}, {if s.before is "" then "new, " else ""}{many} {if many is 1 then "line" else "lines"}"
+
+define flat_lines(steps: list of TextStep) -> list of text:
+    example flat_lines([TextStep{path: "a.or", before: "pace = 1", after: "pace = 2"}]) is ["a.or", "- pace = 1", "+ pace = 2"]
+    edit out: list of text = []
+    loop s in steps: out = out + [if s.before is "" then "{s.path}, new" else s.path] + split(lines_told(s.before, s.after), "\n")
+    out
+
+# The few lines at the foot of the picture while the game goes on: what was wished, what is done, and what came of it.
+define here_lines(now: HelperNow, code: CodeNow, stays: truth) -> list of Part<HereWish>:
+    asks = length(code.offer) > 0
+    if now.stage is rests and not stays and not asks: return []
+    edit out: list of Part<HereWish> = []
+    if now.wish is not "": out = append(out, here_quiet("> {now.wish}"))
+    if now.stage is not rests: out = append(out, small(words(if asks then what_it_does() else if length(now.did) > 0 then now.did[length(now.did) - 1] else if now.stage is waits and not now.has_claude then "Nobody is here to answer yet. F4 starts Claude Code" else if now.has_claude then "Claude Code works, on your account" else what_it_does())))
+    else if now.says is not "": out = append(out, words(now.says))
+    if now.why is not "": out = append(out, toned(small(words(now.why)), warning_tint))
+    if asks: out = append(out, small(words("It wants to change {join(loop s in code.offer: collect s.path, ", ")}. F4 shows it, and you say yes or no")))
+    [pinned(bottom_left, Part{..panel([column(out, wide: here_wide - 20, gap: 4)], wide: here_wide), pad: 10}, 14)]
+
+# --- What is around, in words ---
+
+# So far off is near, in metres, and no more than so many are named.
+around_reach = 15.0
+most_near = 12
+most_in_view = 30
+
+# `this` is what was pointed at, or else where: what is meant by "here" and "over there" is counted from it.
+public define told_around(told: Sights, s: Screen, chosen: text) -> text:
+    # no example: needs sights of a game - proven by test_what_is_around_is_told
+    if length(told.boxes) is 0: return ""
+    p = vec2(s.mouse_x, s.mouse_y)
+    here = pointed_place(told, s, p, chosen)
+    what = if chosen is "" then "The person points at the place {place_words(here)}, and \"here\" means that." else "The person points at `{chosen}`, at {place_words(here)}."
+    near = near_things(told, here, chosen)
+    seen = loop b in told.boxes where b.path is not "" and thing_in_picture(told, s, b.path) is not none: collect b.path
+    in_view = loop path in seen where let_in(thing_in_picture(told, s, path), s): collect path
+    nearby = if length(near) is 0 then "" else "\nNear it, the nearest first: {join(loop b in near: collect "{b.path} at {place_words(b.at)}", ", ")}."
+    "{what}{nearby}{if length(in_view) is 0 then "" else "\nSeen in the picture: {join(part(in_view, 0, min(length(in_view), most_in_view)), ", ")}."}"
+
+define let_in(at: maybe Vec2, s: Screen) -> truth:
+    choose at:
+        some(p) then p.x >= 0 and p.y >= 0 and p.x <= s.width and p.y <= s.height
+        none then false
+
+define pointed_place(told: Sights, s: Screen, p: Vec2, chosen: text) -> Vec3:
+    choose box_of(told, chosen):
+        some(b) then b.at
+        none then stands_on(told, inspect_way_through(eye_of(told, s.width, s.height), p), 0, 400)
+
+define near_things(told: Sights, here: Vec3, chosen: text) -> list of ThingBox:
+    near = loop b in told.boxes where b.path is not "" and b.path is not chosen and distance(b.at, here) < around_reach: collect b
+    sorted_near = sort_by(near, (a, b): distance(a.at, here) < distance(b.at, here))
+    part(sorted_near, 0, min(length(sorted_near), most_near))
+
+# Those whose values are looked at to tell what has just happened: the one that is pointed at, and what is near.
+define around_here(told: Sights, s: Screen, chosen: text) -> list of text:
+    here = pointed_place(told, s, vec2(s.mouse_x, s.mouse_y), chosen)
+    (if chosen is "" then [] else [chosen]) + loop b in near_things(told, here, chosen): collect b.path
+
+define place_words(p: Vec3) -> text:
+    example place_words(vec3(1.234, 0, -2)) is "(1.2, 0, -2)"
+    "({round(p.x * 10) / 10}, {round(p.y * 10) / 10}, {round(p.z * 10) / 10})"
+
+# --- Tests ---
+
+define here_test_key(key: text, letters: text = "") -> Screen:
+    events = (if letters is "" then [] else [Event{what: "text", key: letters, x: 0, y: 0}]) + (if key is "" then [] else [Event{what: "key_down", key: key, x: 0, y: 0}])
+    Screen{width: 800, height: 600, scale: 1, time: 0, step: 0.02, events: events, down: ["w"], mouse_x: 400, mouse_y: 300}
+
+define here_test_turn(edit w: Worked<HelperTestGame, HelperTestHas>, s: Screen):
+    w = edit_turn([helper_tool(w.live)], w, s, here_test_sights())
+    helper_test_turn(edit w)
+
+define here_test_sights() -> Sights: Sights{from: vec3(0, 0, 0), at: vec3(0, 0, -1), up: vec3(0, 1, 0), fov: 1, boxes: [thing_box("house", vec3(0, 0, -5), vec3(1, 1, 1)), thing_box("post", vec3(2, 0, -5), vec3(0.2, 1, 0.2)), thing_box("far off", vec3(0, 0, 400), vec3(1, 1, 1))]}
+
+define test_one_asks_from_the_middle_of_the_game():
+    edit w = helper_test_begun()
+    require w.live.is_on
+    w.live.is_paused = false
+    require not is_asking_here(w.desk, here_test_key("w"))
+    here_test_turn(edit w, here_test_key(key_here))
+    # Time stands still, the game gets none of what is written, and "this" is what was pointed at.
+    require w.desk.here.is_on and w.live.is_paused and w.desk.inside.chosen is "house"
+    here_test_turn(edit w, here_test_key("", "higher"))
+    require helper_now().written is "higher" and w.desk.left.down is [] and w.desk.left.events is []
+    w.live.follow = "here.tmp"
+    slot_set("helper:now", HelperNow{..helper_now(), has_claude: true, looked_ms: to_whole(monotonic_ms()) + 100000, claude: ClaudeTold{state: is_ready}})
+    here_test_turn(edit w, here_test_key("enter"))
+    now = helper_now()
+    require now.wish is "higher" and now.chosen is "house" and contains(now.around, "points at `house`") and contains(now.around, "post at (2, 0, -5)") and not contains(now.around, "far off")
+    # It goes on when it is sent, and a few lines say how it goes.
+    require not w.desk.here.is_on and not w.live.is_paused
+    here_test_turn(edit w, here_test_key("w"))
+    require length(w.desk.left.events) is 1 and contains(read_out(screen(here_lines(helper_now(), code_now(), true))), "higher")
+    edit live = w.live
+    edit after = helper_now()
+    helper_is_over(edit after, edit live, "It is higher.", "")
+    slot_set("helper:now", after)
+    w.live = live
+    here_test_turn(edit w, here_test_key(""))
+    require is_asking_here(w.desk, here_test_key("")) and contains(read_out(screen(here_lines(helper_now(), code_now(), true))), "It is higher.")
+    # They go away by themselves.
+    w.desk.here.until = 1
+    here_test_turn(edit w, here_test_key(""))
+    require not is_asking_here(w.desk, here_test_key(""))
+    slot_set("helper:now", nothing_wished)
+
+define test_what_is_around_is_told():
+    s = here_test_key("")
+    require told_around(here_test_sights(), s, "house") is "The person points at `house`, at (0, 0, -5).\nNear it, the nearest first: post at (2, 0, -5).\nSeen in the picture: house, post."
+    require starts_with(told_around(here_test_sights(), Screen{..s, mouse_x: 600}, ""), "The person points at the place (")
+
+define test_the_code_is_said_yes_to_in_the_game():
+    code = CodeNow{..code_now(), offer: [TextStep{path: "gate.or", before: "pace = 1", after: "pace = 2"}]}
+    said = read_out(screen(here_box(nothing_wished, code, "", "gate", vec2(400, 300), here_test_key(""), true)))
+    require contains(said, "+ pace = 2") and contains(said, "Yes") and contains(said, "No")
+    require contains(read_out(screen(here_lines(nothing_wished, code, false))), "gate.or") and here_lines(nothing_wished, code_now(), false) is []

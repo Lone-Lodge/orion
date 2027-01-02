@@ -22,7 +22,8 @@ type WishDone: wish: text, says: text, chosen: text = "", did: text = "", code: 
 # `before` is the scene's text when the wish was made, and `after` what it was when all was done, if that is one change to
 # undo. `since` is when that was. `begun` are the commands that wait for an answer, in the order they came: the bridge knows them by their number here.
 # `has_claude` is that somebody has pressed the button that starts Claude Code, and `claude` what has been heard of it since, last looked for at `looked_ms`.
-type HelperNow: line: OpenLine, has_asked: truth, stage: HelperStage, written: text, wish: text, says: text, why: text, did: list of text, begun: list of HelperCommand, before: text, after: text, past: list of WishDone, chosen: text, since: number = 0, code: text = "", how: text = "", claude: ClaudeTold = ClaudeTold{state: is_off}, has_claude: truth = false, looked_ms: number = 0
+# `resumes` is the version that somebody said yes to new code in: the one after it has the code, and then the wish goes on.
+type HelperNow: line: OpenLine, has_asked: truth, stage: HelperStage, written: text, wish: text, says: text, why: text, did: list of text, begun: list of HelperCommand, before: text, after: text, past: list of WishDone, chosen: text, since: number = 0, code: text = "", how: text = "", around: text = "", claude: ClaudeTold = ClaudeTold{state: is_off}, has_claude: truth = false, looked_ms: number = 0, resumes: number = -1
 
 type HelperCommand: id: text, text: text
 
@@ -61,8 +62,9 @@ define told_all(now: HelperNow, scene: text, about: text) -> text:
     loop p in now.past: past = "{past}{wish_told(p)}"
     if past is not "": past = "\n\nBEFORE THIS, the oldest first\n{past}{how_it_goes_on}"
     chosen = if now.chosen is "" then "" else "\n\nThe person has chosen `{now.chosen}`: \"this\" and \"here\" mean that."
+    around = if now.around is "" then "" else "\n\nWHERE THE PERSON IS\n{now.around}"
     how = if now.how is "" then "" else "\n\nHOW IT IS TO BE DONE\n{now.how}"
-    "{how_it_goes}\n\n{about}\n\nTHE SCENE NOW\n{short}{past}{chosen}{how}"
+    "{how_it_goes}\n\n{about}\n\nTHE SCENE NOW\n{short}{past}{chosen}{around}{how}"
 
 # A wish may be a few words that go on from the last one.
 how_it_goes_on = "The wish may go on from the last of these, and then it is about the same thing unless another is chosen. \"A little more\" is one more step the same way, about half as large as the last. \"No, the other way\" has it as it was before the last step, and then as much the other way. What the person said no to is not to be done again."
@@ -186,14 +188,24 @@ define asks_outside given game, parts (edit now: HelperNow, edit live: Bridge<ga
             if now.stage is works: helper_is_over(edit now, edit live, line[1], "")
             answer(edit live, q, ok("the person has been told"))
 
+# What makes the next wish, as "slower", one value in the scene.
+how_ties = "When one thing is to do something with another, as a lever with a gate: use what the game has for it already, if the scene or `files` shows that it has. Otherwise let the two carry the same word, `lever = \"north\"` and `lifts = (by: \"north\", high: 2.5, takes: 1.5)`, with one small system that does it for every thing that has them. Every number that one may want another way, as how fast and how far, is a value in the scene and not in the code."
+
 define told_outside given game, parts (now: HelperNow, live: Bridge<game, parts>, about: text) -> text:
-    code = if live.follow is "" then "" else "{code_for_wish()}\n\nTHE CODE\nWhat a thing does is code, in files that end with `.or`. `read <file>` gives one, and `files or` lists them. {how_code_is_proposed}"
+    code = if live.follow is "" then "" else "{code_for_wish()}\n\nTHE CODE\nWhat a thing does is code, in files that end with `.or`. `read <file>` gives one, and `files or` lists them and tells how Orion is written: ask it before you write any. {how_code_is_proposed}\n\n{how_ties}"
     "{told_all(now, bridge_text(live), about)}{code}"
 
 # --- Claude Code on this computer ---
 
 # How often it is looked for what Claude Code has done.
 claude_every = 100
+
+has_the_code = "The person said yes to the code, and the game has it now. Do what is left of the wish, as the values in the scene that needed it. Then say in one short sentence what they can do now."
+
+# Somebody has said yes to code that Claude Code proposed.
+define helper_goes_on given game, parts (live: Bridge<game, parts>):
+    if not slot_has("helper:now") or not helper_now().has_claude: return
+    slot_set("helper:now", HelperNow{..helper_now(), resumes: live.version})
 
 # `orbit run` has started it and talks with it: it is handed the wish, and its steps and its answer are read.
 define claude_goes given game, parts (edit now: HelperNow, edit live: Bridge<game, parts>, about: function() -> text):
@@ -206,11 +218,14 @@ define claude_goes given game, parts (edit now: HelperNow, edit live: Bridge<gam
         if now.stage is works and told.wish is now.since: helper_is_over(edit now, edit live, "", told.why)
         return
     if now.stage is waits and told.state is is_ready:
-        claude_wishes(live.follow, now.since, "{told_outside(now, live, about())}\n\nEach command is a tool of yours with the same name.\n\nTHE WISH\n{now.wish}")
+        claude_wishes(live.follow, now.since, "{told_outside(now, live, about())}\n\nEach command is a tool of yours with the same name. What needs code that is not there yet, as a value of a new sort in the scene, waits for the yes: end when you have proposed, and you are told when the game has it.\n\nTHE WISH\n{now.wish}")
         now.stage = works
     else if now.stage is works and told.wish is now.since:
         now.did = loop step in told.steps where step_told(step) is not "": collect step_told(step)
         if told.is_over: helper_is_over(edit now, edit live, told.says, told.why)
+    else if now.stage is rests and now.resumes >= 0 and live.version > now.resumes and told.state is is_ready:
+        now = HelperNow{..now, stage: works, resumes: -1, since: to_whole(monotonic_ms()), says: "", did: [], before: bridge_text(live), after: "", code: ""}
+        claude_wishes(live.follow, now.since, has_the_code)
 
 define claude_is_wanted given game, parts (edit now: HelperNow, live: Bridge<game, parts>):
     if now.has_claude or live.follow is "": return
@@ -250,6 +265,7 @@ define step_told(command: text) -> text:
         "add" then "+ {replace(replace(all[length(all) - 1], ":", ""), "\"", "")}"
         "remove" then "- {all[1]}"
         "write" then all[1]
+        "propose" then "the code: {all[1]}"
         "undo" then "undone"
         "dial" then part(command, 5, length(command))
         _ then ""
@@ -284,6 +300,7 @@ define helper_comes given game, parts (before: Worked<game, parts>) -> Worked<ga
     now = helper_asked_for()
     if now.stage is rests: slot_set("helper:now", HelperNow{..now, wish: "", says: "", why: "", did: [], after: ""})
     w.desk.aside = "Ask AI"
+    slot_set("helper:asks around", around_here(w.desk.told, w.desk.left, w.desk.inside.chosen))
     w.desk.aside_field = "{HelperWish.writes}"
     w
 
@@ -336,14 +353,17 @@ define helper_did given game, parts (w: Worked<game, parts>, did: Did<HelperWish
     out
 
 define wished given game, parts (w: Worked<game, parts>) -> Worked<game, parts>:
-    wish_is(w.live, trim(helper_now().written), "", join(all_chosen(w.desk.inside), "`, `"))
+    chosen = all_chosen(w.desk.inside)
+    around = told_around(w.desk.told, w.desk.left, if length(chosen) > 0 then chosen[0] else "")
+    happened: text = slot_get("helper:happened", "")
+    wish_is(w.live, trim(helper_now().written), "", join(chosen, "`, `"), "{around}{if happened is "" then "" else "\nWhat became other there in the last seconds: {happened}."}")
     w
 
 # `how` is told along with the wish, and not shown to who wished.
-define wish_is given game, parts (live: Bridge<game, parts>, wish: text, how: text, chosen: text):
+define wish_is given game, parts (live: Bridge<game, parts>, wish: text, how: text, chosen: text, around: text = ""):
     now = helper_asked_for()
     if wish is "" or now.stage is not rests: return
-    slot_set("helper:now", HelperNow{..now, stage: waits, written: "", wish: wish, how: how, says: "", why: "", did: [], begun: [], before: bridge_text(live), after: "", since: to_whole(monotonic_ms()), chosen: chosen, code: "", past: if is_about_another(now, chosen) then [] else now.past})
+    slot_set("helper:now", HelperNow{..now, stage: waits, written: "", wish: wish, how: how, around: around, says: "", why: "", did: [], begun: [], before: bridge_text(live), after: "", since: to_whole(monotonic_ms()), chosen: chosen, code: "", past: if is_about_another(now, chosen) then [] else now.past})
 
 define helper_shown(now: HelperNow, scene: text, chosen: text, wide: f32, can_start: truth = false) -> list of Part<HelperWish>:
     is_alone = outside_in_page() and now.line.why is not ""
@@ -555,6 +575,15 @@ define test_one_button_and_claude_code_answers_by_itself():
     require helper_now().did is ["house: at"]
     helper_test_tells(edit w, ClaudeTold{state: is_ready, wish: number, says: "It is higher.", is_over: true})
     require helper_now().stage is rests and helper_now().says is "It is higher." and helper_now().has_claude
+    # A yes to code it proposed lets it go on, when the version that has the code runs.
+    helper_goes_on(w.live)
+    helper_test_tells(edit w, ClaudeTold{state: is_ready, wish: number, is_over: true})
+    require helper_now().stage is rests
+    w.live.version += 1
+    helper_test_tells(edit w, ClaudeTold{state: is_ready, wish: number, is_over: true})
+    require helper_now().stage is works and contains(read_file("{folder}/ai.wish") or "", "has it now")
+    helper_test_tells(edit w, ClaudeTold{state: is_ready, wish: helper_now().since, says: "Pull it.", is_over: true})
+    require helper_now().stage is rests and helper_now().resumes < 0
     # When it ends nothing is said to go on, and it can be begun again.
     helper_test_tells(edit w, ClaudeTold{state: is_off, why: "You have hit your limit"})
     require not helper_now().has_claude and contains(shown(), "hit your limit") and contains(shown(), "Start Claude Code")

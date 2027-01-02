@@ -5,7 +5,7 @@ tool of your own is made in the same way as the engine's.
 
 A game on [`engine`](../../engine/docs/engine.md) has it by itself while it is worked on. **F1**, the key under escape,
 or three fingers on a telephone opens it. Nothing of it lies over the game until then, but for a line on how to open it the first time.
-The menu of such a game has it too, as **Editor**; a menu of your own calls `show_editor`.
+**F4** asks an AI at what one points at, without opening it: [`helper`](helper.md). The menu of such a game has the editor too, as **Editor**; a menu of your own calls `show_editor`.
 
 **With fingers**: a tool in the hand has one finger, and two that are drawn over the picture turn the view. Spread them to go
 ahead, bring them together to go back. On a telephone all the tools share one sheet, below, or to the right when it lies down;

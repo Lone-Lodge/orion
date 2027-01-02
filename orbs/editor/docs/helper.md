@@ -14,6 +14,11 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself while it is w
 - **Another AI on the same computer** is given the wish with all it needs to know by `orbit ask wish`, sees the game with `orbit ask picture`, changes the scene with
   `orbit ask add ..` and the others, and says with `orbit ask wished <words>` that it is done.
 
+**F4 asks from the middle of the game**, without the editor. A small box opens at what you point at, time stands still while you write, and Return sends
+it. "When I pull this, the gate over there opens", and then "slower": it is told what you point at, what is near and in the picture, and what
+became another there in the last seconds. What it does and says is a few lines at the foot of the picture, that go away by themselves. When it wants to change the code it asks there too,
+and Return is yes; when the new version runs, it goes on with what was left. In the open editor F4 is Ask AI at what you point at.
+
 What is chosen is what "this" means in a wish. The AI is told the scene, what the game builds with, and the last three wishes.
 
 It remembers what those did, line by line, and what you said of the code it proposed. So the next wish may be "a little more", "no, the other way" or

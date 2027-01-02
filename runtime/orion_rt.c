@@ -3519,7 +3519,11 @@ static long long proc_spawn_held(const char *cmd, const char *outfile, int want_
         execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
         _exit(127);
     }
-    if (want_stdin) close(inpipe[0]);
+    if (want_stdin) {
+        close(inpipe[0]);
+        /* The next program that is started does not hold this one's line in open. */
+        fcntl(inpipe[1], F_SETFD, FD_CLOEXEC);
+    }
     orion_procs[id].pid = (long long)pid;
     orion_procs[id].stdin_fd = want_stdin ? inpipe[1] : -1;
 #endif

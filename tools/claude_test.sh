@@ -25,5 +25,13 @@ holds "after stop: 13 3: too much|" "what was stopped is taken for the next answ
 holds "off:  -1" "it does not end"
 grep -q "^key:$" asked.txt || wrong "a key in the surroundings is used instead of the account"
 grep -qx -- "--strict-mcp-config" asked.txt && grep -qx "mcp__orion__start,mcp__orion__watch,mcp__orion__time,mcp__orion__ask" asked.txt || wrong "it may do more than it should"
+# What an AI is told of how the code is written builds, in a game as they begin.
+"$ORBIT" run told.or > levers.or && "$ORBIT" new pull 3d > new.txt 2>&1 && cd pull || { cat "$work/new.txt"; wrong "there is no game to try the example in"; }
+mv ../levers.or . 2>/dev/null
+main=$(ls pull.or start.or 2>/dev/null | head -1)
+printf '\nuse levers\n' >> "$main"
+printf '\nthing lever_one:\n    at = (-5.2, 0.6, 3)\n    lever = "north"\nthing lifted_one:\n    at = (1, 0, 1)\n    lifts = (by: "north", high: 2.5, takes: 1.5)\n' >> scenes/start.scene
+"$ORBIT" check > check.txt 2>&1 || { cat check.txt; wrong "the example that an AI is told does not build"; }
+cd "$work" || exit 1
 [ "$fail" = 0 ] && echo "  claude: a wish is handed over, answered and stopped" || cat said.txt asked.txt
 exit "$fail"
