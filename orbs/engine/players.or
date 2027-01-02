@@ -1,0 +1,380 @@
+# players - a thousand that play the game while one does something else, seen in the editor: the ways they went as lines of light over the ground,
+# a red star where they fell, a yellow one where they got stuck, and a ring at what nobody came to. Press a star and see how it came about.
+#
+#   players_tool                 the tool, in the ring that Space opens and in the search
+#   players_seen                 the lines of light, for the picture
+#   player_steers  player_steps  the one that is looked at has the hands of the game meanwhile
+#
+# What they do is in `playtest`. `engine` has it by itself. See README.md.
+
+use building (looker, place_seen)
+use editor (Deed, DeedAt, Tool, ToolSide, Worked, deed_done, tool)
+use files
+use live_link
+use gpu
+use math
+use physics (Piece)
+use render
+use ui
+use window (Screen)
+
+players_in_all = 1000
+play_seconds = 60
+# So long before it happened one begins to look, and so long after it is over the hands are one's own.
+seen_before = 4
+seen_after = 0.3
+
+# `jobs` are the programs that play, each with a file of its own in the folder, and `read` how old those were when they were read. `told` is the scene
+# they play in, and `is_old` whether it is another by now. `looks_for` is what one pressed, and `goes_back` how far the one has come that is played up to it.
+type PlayersNow: jobs: list of number = [], read: list of number = [], asked_at: number = 0, tracks: PlayTracks = PlayTracks{}, told: text = "", is_old: truth = false, misses: list of PlayAim = [], version: number = 0, looks_for: maybe PlayHappened = none, goes_back: maybe PlayRun = none, steers: maybe PlayRun = none, was_kept: truth = false
+
+edit players_are = PlayersNow{}
+
+players_name = "Players"
+players_folder = "build/players"
+
+define are_playing() -> truth: length(players_are.jobs) > 0
+
+# Is one of them at it now, in the game that is seen?
+public define player_steers() -> truth:
+    example not player_steers()
+    players_are.steers is not none
+
+# A step of the game with that one's hands, until what one wanted to see has happened.
+# no example: takes a game - proven by test_what_happened_is_gone_back_to
+public define player_steps given game (w: PlayWorld<game>, before: game) -> game:
+    choose players_are.steers:
+        none then before
+        some(it) then:
+            edit run = it
+            after = plays_on(w, edit run, before)
+            until_then = choose players_are.looks_for:
+                some(h) then h.ends + seen_after
+                none then 0
+            players_are.steers = if seconds_of(run) >= until_then then none else some(run)
+            after
+
+# --- The ones who play ---
+
+define players_begin(told: text):
+    players_stop()
+    _ = mkdir_all(players_folder)
+    _ = write_file("{players_folder}/scene.txt", told)
+    # Two cores are left, for the one who works meanwhile.
+    many = max(1, cpu_count() - 2)
+    loop i in 0 until many: if file_exists("{players_folder}/{i}.tracks"): _ = delete_file("{players_folder}/{i}.tracks")
+    jobs = loop i in 0 until many: collect start_command_to_file(program_path(), [players_word(), "{i}", "{many}", "{players_in_all}", "{play_seconds}", players_folder], "{players_folder}/{i}.txt")
+    players_are = PlayersNow{version: players_are.version + 1, jobs: jobs, read: (loop _j in jobs: collect 0), told: told}
+
+define players_stop():
+    loop j in players_are.jobs: if j >= 0: _ = stop_command(j)
+    players_are.jobs = []
+
+# What they have written since, twice a second. Says whether there was something new.
+define players_come(told: text) -> truth:
+    if now() - players_are.asked_at < 500: return false
+    players_are.asked_at = now()
+    was_old = players_are.is_old
+    players_are.is_old = players_are.told is not "" and told is not players_are.told
+    if not are_playing(): return was_old is not players_are.is_old
+    edit read: list of number = []
+    edit all: list of PlayTracks = []
+    edit is_new = false
+    loop i in 0 until length(players_are.jobs):
+        path = "{players_folder}/{i}.tracks"
+        at = if file_exists(path) then modified_at(path) else 0
+        # It is just being written anew.
+        if at is 0 and players_are.read[i] > 0: return false
+        if at is not players_are.read[i]: is_new = true
+        read = append(read, at)
+    are_done = all_of(players_are.jobs, (j: number) -> truth: j < 0 or finished_within(j, 0))
+    if is_new:
+        loop i in 0 until length(read) where read[i] > 0:
+            choose read_file("{players_folder}/{i}.tracks"):
+                ok(words) then:
+                    choose words as result PlayTracks:
+                        ok(t) then all = append(all, t)
+                        error(_why) then _ = 0
+                error(_why) then _ = 0
+        players_are.read = read
+        takes_tracks(tracks_together(all))
+    else if are_done: players_are.jobs = []
+    is_new or not are_playing()
+
+define takes_tracks(t: PlayTracks):
+    players_are.tracks = t
+    players_are.misses = unreached(t)
+    players_are.version += 1
+
+define all_of given item (xs: list of item, holds: function(item) -> truth) -> truth:
+    loop x in xs: if not holds(x): return false
+    true
+
+# --- Back to where it happened ---
+
+# Plays the same one again from the beginning, out of sight, until a little before, for so many thousandths of a second in each picture: nothing stands still meanwhile. Answers with the game when it is there.
+define goes_back_on given game (w: PlayWorld<game>, h: PlayHappened, early: f32 = seen_before, for_long: f32 = 12) -> maybe game:
+    none_yet: list of game = []
+    edit there: list of game = slot_get("players:goes back", none_yet)
+    if players_are.goes_back is none or length(there) is 0:
+        begins: function(text) -> game = w.begins
+        there = [begins(players_are.told)]
+        players_are.goes_back = some(play_begun(w, there[0], h.player))
+    edit run = unwrap_or(players_are.goes_back, play_begun(w, there[0], h.player))
+    edit g: game = there[0]
+    # It is let go of, or each step would make a copy of all of it.
+    there = none_yet
+    slot_set("players:goes back", none_yet)
+    began = now()
+    loop while seconds_of(run) < h.when - early and now() - began < for_long: g = plays_on(w, edit run, g)
+    if seconds_of(run) < h.when - early:
+        players_are.goes_back = some(run)
+        slot_set("players:goes back", [g])
+        return none
+    players_are.goes_back = none
+    players_are.steers = some(run)
+    some(g)
+
+# --- The tool ---
+
+public define players_tool given game, parts (_for: maybe Worked<game, parts>, w: PlayWorld<game>) -> Tool<game, parts>:
+    # no example: needs a running game - proven by test_a_star_is_pressed
+    made: Tool<game, parts> = tool(players_name, ToolSide.right_side, (_w: Worked<game, parts>, _room: Vec2) -> list of Part<text>: [], (it: Worked<game, parts>, _did: Did<text>) -> Worked<game, parts>: it, sign: "figure")
+    Tool{..made, is_quiet: true,
+        hand: some((it: Worked<game, parts>, s: Screen) -> Worked<game, parts>: players_turn(it, w, clamp(s.step * 500, 8, 150))),
+        over: some((it: Worked<game, parts>, s: Screen) -> list of Part<text>: players_over(players_are, it.desk.told, s)),
+        did: (it: Worked<game, parts>, _room: Vec2, dids: list of Did<text>) -> Worked<game, parts>: players_heard(it, dids),
+        deeds: (_it: Worked<game, parts>) -> list of Deed<game, parts>: [Deed{..deed_done("Let players try it", players_name, (it: Worked<game, parts>, _on: DeedAt) -> Worked<game, parts>: players_taken(it), sign: "figure"), needs: false}]}
+
+define players_taken given game, parts (before: Worked<game, parts>) -> Worked<game, parts>:
+    edit it = before
+    it.desk.hand = players_name
+    it.desk.holds = "Let players try it"
+    if not are_playing() and players_are.tracks.players is 0: players_begin(bridge_text(it.live))
+    it
+
+# Once a picture while it is in the hand.
+define players_turn given game, parts (before: Worked<game, parts>, w: PlayWorld<game>, for_long: f32) -> Worked<game, parts>:
+    edit it = before
+    if players_come(bridge_text(it.live)) or player_steers(): it.desk.quiet = 0
+    choose players_are.looks_for:
+        none then _ = 0
+        some(h) then:
+            if not player_steers() and not players_are.was_kept:
+                it.desk.quiet = 0
+                choose goes_back_on(w, h, for_long: for_long):
+                    none then _ = 0
+                    some(g) then:
+                        # What one was doing is there to go back to.
+                        if length(slot_get("players:left", no_games(it.game))) is 0: slot_set("players:left", [it.game])
+                        it.game = g
+                        players_are.was_kept = true
+    it
+
+define players_heard given game, parts (before: Worked<game, parts>, dids: list of Did<text>) -> Worked<game, parts>:
+    edit it = before
+    loop d in dids:
+        it.desk.quiet = 0
+        if d.what is "again": players_begin(bridge_text(it.live))
+        else if d.what is "stop": players_stop()
+        else if d.what is "back":
+            kept: list of game = slot_get("players:left", no_games(before.game))
+            if length(kept) > 0: it.game = kept[0]
+            slot_set("players:left", no_games(before.game))
+            looks_no_more()
+        else if d.what is "once more": players_are.was_kept = false
+        else if starts_with(d.what, "star "):
+            i = int_from_text(part(d.what, 5, length(d.what)))
+            if i >= 0 and i < length(players_are.tracks.happened):
+                players_are.looks_for = some(players_are.tracks.happened[i])
+                players_are.goes_back = none
+                players_are.steers = none
+                players_are.was_kept = false
+    it
+
+define no_games given game (_like: game) -> list of game: []
+
+define looks_no_more():
+    players_are.looks_for = none
+    players_are.goes_back = none
+    players_are.steers = none
+    players_are.was_kept = false
+
+# --- What is seen ---
+
+stars_at_most = 40
+misses_at_most = 12
+
+define players_over(at: PlayersNow, told: Sights, s: Screen) -> list of Part<text>:
+    unit = max(0.25, s.scale)
+    look = looker(told.from, told.at, told.fov, s.width, s.height)
+    edit out: list of Part<text> = []
+    is_seen = (p: Vec2) -> truth: p.x > 0 and p.y > 0 and p.x < s.width and p.y < s.height
+    loop a in part(at.misses, 0, min(misses_at_most, length(at.misses))):
+        choose place_seen(look, add(a.at, vec3(0, 0.4, 0))):
+            some(p) then: if is_seen(p): out = append(out, over(p.x, p.y + 9 * unit, tip(tinted(patch(18, 18, 9, filled: false), vec4(0.97, 0.97, 0.97, 0.75)), "Nobody came to {a.path}")))
+            none then _ = 0
+    edit shown = 0
+    loop i in by_count(at.tracks.happened) where shown < stars_at_most:
+        h = at.tracks.happened[i]
+        choose place_seen(look, add(h.at, vec3(0, 0.5, 0))):
+            none then _ = 0
+            some(p) then:
+                if is_seen(p):
+                    shown += 1
+                    size = min(14 + 5 * doublings(h.count), 34)
+                    is_it = choose at.looks_for:
+                        some(one) then one.at is h.at and one.sort is h.sort
+                        none then false
+                    star: Part<text> = Part{..quiet(card([toned(icon("=star", size), if h.sort is fell then bad_tint else warning_tint)], "star {i}", on: is_it)), pad: 3}
+                    out = append(out, over(p.x, p.y + (size / 2 + 3) * unit, tip(star, "{h.count} {if h.sort is fell then "fell" else "got stuck"} here. Press to see how it came about")))
+    append(out, over(s.width / 2, s.height - 50 * unit, Part{..panel([row(players_line(at), gap: 10)]), pad: 7}))
+
+# How many times one is doubled to get there, with a straight line between: 3 is 1.5.
+define doublings(n: f32) -> f32:
+    example doublings(8) is 3
+    example doublings(1) is 0
+    edit left = n
+    edit out: f32 = 0
+    loop while left >= 2:
+        left = left / 2
+        out += 1
+    out + max(left - 1, 0)
+
+# The numbers of them, the one that most happened to first.
+define by_count(all: list of PlayHappened) -> list of number:
+    places = loop i, _h in all: collect i
+    sort_by(places, (a, b): all[a].count > all[b].count)
+
+define players_line(at: PlayersNow) -> list of Part<text>:
+    edit fell_in_all = 0
+    edit stuck_in_all = 0
+    loop h in at.tracks.happened:
+        if h.sort is fell: fell_in_all += h.count
+        else: stuck_in_all += h.count
+    edit out: list of Part<text> = [words("{at.tracks.players} of {players_in_all} have played")]
+    if length(at.jobs) > 0 and at.tracks.players is 0: out = [spinner(14), words("{players_in_all} players begin")]
+    if at.tracks.players > 0: out = out + [toned(words("{fell_in_all} falls"), bad_tint), toned(words("{stuck_in_all} got stuck"), warning_tint), words(if length(at.misses) is 1 then "1 place nobody came to" else "{length(at.misses)} places nobody came to")]
+    if at.goes_back is not none: out = [spinner(14), words("Back to when it happened")]
+    if at.was_kept and at.steers is none: out = append(out, button("See it again", "once more"))
+    if at.was_kept: out = append(out, button("Back to my game", "back"))
+    if length(at.jobs) > 0: out = append(out, button("Stop", "stop"))
+    else: out = append(out, button(if at.is_old then "The scene has changed: play again" else "Play again", "again", main: at.is_old))
+    out
+
+define are_shown() -> truth: slot_get("engine:edited", 0) > 0 and slot_get("engine:holds", "") is players_name
+
+# How much of the day's light there is while they are seen: it is dusk, so that their sparks are what one sees, until one looks at one of them.
+public define players_light() -> f32:
+    example players_light() is 1
+    if are_shown() and players_are.looks_for is none then 0.35 else 1
+
+# The ways they went, for the picture, and nothing while the tool is not in the hand.
+# no example: needs a graphics card - proven by templates/3d
+public define players_seen() -> list of Copies:
+    if not are_shown() or length(players_are.tracks.paths) is 0: return []
+    only = choose players_are.looks_for:
+        some(h) then h.player
+        none then -1
+    kept = kept_here("players", () -> SeenWays: SeenWays{version: -1, only: -1, lines: []})
+    if kept.version is players_are.version and kept.only is only: return kept.lines
+    steps = ways_as_steps(players_are.tracks, only)
+    # Of who came late there are no ways.
+    if length(steps) is 0: return []
+    given = keep_data(steps)
+    more: table of Given = {"steps": given}
+    made = SeenWays{version: players_are.version, only: only, lines: [Copies{..copies(way_model(), given, Material{rough: 1, metal: 0, glow: 0, grain: 0, fine: 1}), look: some(look(shader_of(way_corner), shader_of(way_paint), onto: Onto.bright)), more: more, shade: false, until: 1000}]}
+    keep_here("players", made)
+    made.lines
+
+type SeenWays: version: number, only: number, lines: list of Copies
+
+define way_model() -> Model: kept_here("players way", () -> Model: bare_model(6))
+
+define bare_model(count: number) -> Model:
+    nothing: list of Corner = []
+    no_faces: list of Face = []
+    Model{corners: keep_data(nothing), faces: keep_data(no_faces), count: count, reach: 0, cut: none}
+
+# From one place to the next, and when one was at the first and how long it took to the second.
+type WayStep: from: Vec3, when: f32, to: Vec3, took: f32
+
+way_low = 0.1
+
+# Those of all, or of `only` one.
+define ways_as_steps(t: PlayTracks, only: number = -1) -> list of WayStep:
+    low = vec3(0, way_low, 0)
+    edit out: list of WayStep = []
+    loop way in t.paths where only < 0 or way.player is only:
+        # They set out at different times, or all would go side by side.
+        late = (way.player * 37 % 90) / 10
+        loop i in 1 until length(way.points): out = append(out, WayStep{from: add(way.points[i - 1], low), when: way.whens[i - 1] + late, to: add(way.points[i], low), took: way.whens[i] - way.whens[i - 1]})
+    out
+
+# --- On the card ---
+
+# `on` is from one edge of the line to the other, and `gone` how long ago one was there.
+type WayPoint: at: Vec4, place: Vec3, on: f32, gone: f32, thin: f32
+
+# A line that turns its broad side to the eye, and is never thinner than a pixel: far away it is fainter instead.
+# no example: runs on the card - proven by templates/3d
+define way_corner(corner: number, item: number, steps: list of WayStep, air: Air) -> WayPoint:
+    s = steps[item]
+    to = square_corner(corner)
+    along = to.x * 0.5 + 0.5
+    middle = mix(s.from, s.to, along)
+    across = cross(sub(s.to, s.from), sub(air.eye, middle))
+    long = magnitude(across)
+    side = if long < 0.000001 then vec3(0, 1, 0) else scale(across, 1 / long)
+    real: f32 = 0.022
+    wide = max(real, distance(air.eye, middle) * air.lens.y * 0.0016)
+    place = add(middle, scale(side, to.y * wide))
+    WayPoint{at: mat_vec4(air.seen, vec4(place.x, place.y, place.z, 1)), place: place, on: to.y, gone: air.time - s.when - s.took * along, thin: real / wide}
+
+# So many seconds apart they come by again, each as a spark with a tail after it. Between them the way is only just seen.
+define way_paint(s: WayPoint, air: Air, depths: Picture) -> Vec4:
+    every: f32 = 9
+    since = s.gone - floor(s.gone / every) * every
+    edge = 1 - s.on * s.on
+    head = exp(0 - since * 2.2)
+    much = edge * edge * (0.045 + head) * (0.35 + 0.65 * s.thin)
+    if much < 0.002: return vec4(0, 0, 0, 0)
+    free = clamp(behind_at(s.place, air, depths, depths).w / 0.05, 0, 1)
+    warm = mix(vec3(1, 0.62, 0.25), vec3(1, 0.93, 0.8), head)
+    # So strong a colour that next to nothing of it is needed, and next to nothing is hidden behind it.
+    c = scale(warm, 2.5 / 0.06)
+    vec4(c.x, c.y, c.z, much * free * 0.06)
+
+# --- Tests ---
+
+define test_a_way_is_light_from_place_to_place():
+    steps = ways_as_steps(PlayTracks{paths: [PlayPath{player: 0, points: [vec3(0, 0, 0), vec3(1, 0, 0), vec3(2, 1, 0)], whens: [0, 0.2, 0.5]}]})
+    require length(steps) is 2 and steps[1].from is steps[0].to and steps[1].when is 0.2 as f32 and abs(steps[1].took - 0.3) < 0.001
+
+define test_what_happened_is_gone_back_to():
+    w = play_test_world(2, [])
+    t = play_test_all(2, [], 24)
+    falls = keep(t.happened, (h: PlayHappened) -> truth: h.sort is fell and h.when > 1)
+    require length(falls) > 0
+    players_are = PlayersNow{tracks: t, looks_for: some(falls[0])}
+    edit found: maybe PlayTestGame = none
+    loop while found is none: found = goes_back_on(w, falls[0], 0.5)
+    require player_steers()
+    edit g = unwrap_or(found, PlayTestGame{at: vec3(9, 9, 9), falls: 0, steps: 0})
+    edit lowest: f32 = 0
+    loop while player_steers():
+        g = player_steps(w, g)
+        lowest = min(lowest, g.at.y)
+    # It falls again before one's eyes.
+    require lowest < -0.3
+    players_are = PlayersNow{}
+
+define test_a_star_is_pressed():
+    h = PlayHappened{sort: fell, at: vec3(0, 0, 0), count: 3, player: 7, when: 9, ends: 11}
+    at = PlayersNow{tracks: PlayTracks{players: 9, happened: [h, PlayHappened{..h, at: vec3(1, 0, 0), count: 5}]}, misses: [PlayAim{path: "ring", at: vec3(0, 1, 0)}]}
+    told = Sights{from: vec3(0, 2, 6), at: vec3(0, 0, 0), up: vec3(0, 1, 0), fov: 1, boxes: []}
+    s = Screen{width: 800, height: 600, scale: 1, time: 0, step: 0, events: [], down: [], mouse_x: 0, mouse_y: 0}
+    edit wishes: list of text = []
+    loop p in players_over(at, told, s): wishes = wishes + words_in(p)
+    # The largest first, and a button to begin again.
+    require length(wishes) is 3 and wishes[0] is "star 1" and wishes[1] is "star 0" and wishes[2] is "again"

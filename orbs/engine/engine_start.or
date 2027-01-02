@@ -16,7 +16,7 @@ use world
 use ui
 use sound (Sound, set_moods)
 use engine (Sight, steps_are)
-use gpu (wait_always)
+use gpu (wait_always, in_page)
 use input (Action, Mouse, Steering)
 
 steps_a_second = 60
@@ -546,7 +546,7 @@ define orion_draw(see: Sight<OrionGame>, before: Stage<Shown>) -> Stage<Shown>:
     s.game.view.eye = some(eye)
     clock = was.game.now.clock + (s.game.now.clock - was.game.now.clock) * s.game.now.part
     sky = sky_of(s.things)
-    bright = s.game.view.bright
+    bright = s.game.view.bright * players_light()
     s.game.view.step = see.screen.step
     s.game.view.things = some(s.things)
     lit = every_lamp(s.game)
@@ -568,7 +568,7 @@ define orion_draw(see: Sight<OrionGame>, before: Stage<Shown>) -> Stage<Shown>:
                 shown.render.fog = fog
                 shown.render.pupil = pupil
                 shown.render.heaven = heaven
-            none then show_things(edit shown, s.things, see.screen, eye, also: every_copies(s.game), bright: bright, lit: lit)
+            none then show_things(edit shown, s.things, see.screen, eye, also: every_copies(s.game) + players_seen(), bright: bright, lit: lit)
     play_out(edit stage.speakers, every_playing(s.game), eye)
     count = s.game.sounds.count
     new = clamp(count - slot_get("engine:sounded", count), 0, length(s.game.sounds.once))
@@ -591,7 +591,49 @@ define main():
     steps_are(steps_a_second)
     e = orion_engine()
     if length(arguments) > 1 and has(["still", "flaws", "watch"], arguments[1]): orion_looked_at(e)
-    else: start_game(e, tools: editor_tools() + figure_tools() + play_tools(), preferences: if kept_as is "" then orion_named("ORION_NAME", embed "build/orbit.name") else kept_as, begins: orion_begins(), loading: loading_screen(), changes: hands_since + kept_changes(), brings: (g: OrionGame) -> list of ui.Setting: every_setting(g.now.game), settles: some(orion_settled), has_now: orion_has_now, places: menu_places(), marks: orion_marks())
+    else if length(arguments) > 1 and arguments[1] is players_word(): players_play(orion_players(e.scene, orion_scenes()), part(arguments, 2, length(arguments)))
+    else: start_game(e, tools: editor_tools() + figure_tools() + play_tools() + orion_player_tools(e.scene), preferences: if kept_as is "" then orion_named("ORION_NAME", embed "build/orbit.name") else kept_as, begins: orion_begins(), loading: loading_screen(), changes: hands_since + kept_changes(), brings: (g: OrionGame) -> list of ui.Setting: every_setting(g.now.game), settles: some(orion_settled), has_now: orion_has_now, places: menu_places(), marks: orion_marks())
+
+# What the players who play by themselves have to know: who has `player = 1` is steered, and all that the scene says something of is worth going to.
+define orion_players(first: Scene<Has<Own> >, scenes: table of Scene<Has<Own> >) -> PlayWorld<OrionGame>:
+    PlayWorld{at: (g: OrionGame) -> maybe Vec3: orion_played(g.now.game), eye: (g: OrionGame) -> Eye: orion_eye(g.now), aims: orion_aims, firm: orion_stands_on, acts: loop a in actions: collect a.name,
+        begins: (told: text) -> OrionGame: orion_begun(orion_told(first, told, scenes)),
+        step: (g: OrionGame, hands: Steer, began: list of text) -> OrionGame: orion_step(g, play_turn(hands, began), scenes)}
+
+# A page has no other programs to let them play in.
+define orion_player_tools(first: Scene<Has<Own> >) -> list of Tool<OrionGame, Has<Own> >: if in_page() then [] else [players_tool(none, orion_players(first, orion_scenes()))]
+
+define orion_begun(scene: Scene<Has<Own> >) -> OrionGame:
+    g = orion_stood(OrionGame{now: orion_empty(), left: {}}, scene)
+    models_read(g.now.things)
+    g
+
+# The scene as the editor has it now, and the one that was built in when it says none.
+define orion_told(first: Scene<Has<Own> >, told: text, scenes: table of Scene<Has<Own> >) -> Scene<Has<Own> >:
+    if told is "": return with_scenes_in(first, scenes)
+    choose told as result Scene<Has<Own> >:
+        ok(scene) then with_scenes_in(scene, scenes)
+        error(_why) then with_scenes_in(first, scenes)
+
+define orion_played(g: Game) -> maybe Vec3:
+    loop slot in 0 until length(g.player.items):
+        id = Id{slot: slot, turn: g.player.turns[slot]}
+        if g.player.items[slot] is 1 and exists(g.who, id) and has_part(g.at, g.who, id): return some(spot3(g.at.items[slot]))
+    none
+
+define orion_aims(g: OrionGame) -> list of PlayAim:
+    s = g.now
+    loop p in s.pairs where exists(s.game.who, p.who) and not has_part(s.game.player, s.game.who, p.who) and not has_part(s.game.sky, s.game.who, p.who): collect PlayAim{path: path_in(s.things, p.thing), at: place_in(s.things, p.thing).at}
+
+# All that is firm, as boxes.
+define orion_stands_on(g: OrionGame) -> list of Piece:
+    now = g.now.game
+    own = loop slot in 0 until length(now.solid.items):
+        id = Id{slot: slot, turn: now.solid.turns[slot]}
+        if not exists(now.who, id) or not now.solid.items[slot] or not has_part(now.extent, now.who, id) or not has_part(now.at, now.who, id): continue
+        turned = if has_part(now.turned, now.who, id) then now.turned.items[slot] else 0
+        collect piece(physics.box(now.extent.items[slot]), spot3(now.at.items[slot]), quat_about(vec3(0, 1, 0), turned * 6.2831855))
+    now.firm.pieces + own
 
 define orion_settled(before: OrionGame, name: text, written: text) -> OrionGame:
     edit g = before
@@ -623,7 +665,7 @@ define orion_engine() -> Engine<OrionGame, Has<Own>, Shown, Event>:
         fresh: () -> OrionGame: OrionGame{now: orion_empty(), left: {}},
         stand: (before: OrionGame, scene: Scene<Has<Own> >) -> OrionGame: orion_stood(before, with_scenes_in(scene, scenes)),
         prepare: (s: Screen) -> Shown: new_shown(materials: materials(), side: if min(s.width, s.height) / s.scale < 600 then 512 else 1024),
-        systems: [System{..system("game", (g: OrionGame, t: Turn<Event>) -> OrionGame: orion_step(g, t, scenes)), over: (g: OrionGame, _s: Screen, _t: Steering) -> list of Part<Event>: every_part(g.now.game), draw: (see: Sight<OrionGame>, stage: Stage<Shown>) -> Stage<Shown>: orion_draw(see, stage)}]}
+        systems: [System{..system("game", (g: OrionGame, t: Turn<Event>) -> OrionGame: if player_steers() then player_steps(orion_players(scenes["start"], scenes), g) else orion_step(g, t, scenes)), over: (g: OrionGame, _s: Screen, _t: Steering) -> list of Part<Event>: every_part(g.now.game), draw: (see: Sight<OrionGame>, stage: Stage<Shown>) -> Stage<Shown>: orion_draw(see, stage)}]}
 
 # Goes to the places of `stops`, for pictures of them or to look for what flickers.
 define orion_looked_at(e: Engine<OrionGame, Has<Own>, Shown, Event>):
