@@ -44,7 +44,7 @@ opening:
     says = "Made in the north"                 # a line under the first of them
     asks = ["language", "size", "bright", "loud"]
     waits = true
-    letters = "carved"                         # or "plain"; left out, the menu's own hand
+    letters = "carved"                         # or "plain", or a file in `fonts/`; left out, the menu's own hand
     ground = [0.01, 0.014, 0.02]
     ink = [0.84, 0.9, 0.97]
     accent = [0.36, 0.55, 0.78]
