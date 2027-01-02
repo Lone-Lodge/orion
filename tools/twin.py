@@ -95,6 +95,9 @@ def said(t):
     if k == "M": return "table of " + said(t[1])
     if k == "O": return "maybe " + said(t[1])
     if k == "P": return "(%s, %s)" % (said(t[1]), said(t[2]))
+    if k == "G": return "Box%d<%s>" % (t[2], said(t[1]))
+    if k == "D": return "Two%d<%s, %s>" % (t[3], said(t[1]), said(t[2]))
+    if k == "E": return "Way%d<%s, %s>" % (t[3], said(t[1]), said(t[2]))
     return t[1]
 
 class Part:
@@ -108,6 +111,19 @@ class Part:
         self.count, self.depth = 0, 0
         self.types()
         self.ours.append("define twice%d given item (x: item, f: function(item) -> item) -> item: f(f(x))" % n)
+        # Types and functions that take any type: a `Box` of whole numbers beside one of fractions.
+        self.ours += [l.replace("#", str(n)) for l in (
+            "type Box#<T>: items: list of T, it: T", "type Two#<A, B>: a: A, b: B",
+            "define boxed# given T (x: T) -> Box#<T>: Box#{it: x, items: [x]}",
+            "define two# given A, B (a: A, b: B) -> Two#<A, B>: Two#{b: b, a: a}",
+            "define turned# given A, B (t: Two#<A, B>) -> Two#<B, A>: Two#{a: t.b, b: t.a}",
+            "type Way#<A, B>: one#(A), other#(B), all#(list of Way#<A, B>)",
+            "define other_way# given A, B (w: Way#<A, B>) -> Way#<B, A>:", "    choose w:", "        one#(a) then other#(a)",
+            "        other#(b) then one#(b)", "        all#(ws) then all#(each(ws, other_way#))",
+            "define every# given T, U (b: Box#<T>, f: function(T) -> U) -> list of U: each(b.items + [b.it], f)",
+            "define lay# given T (edit b: Box#<T>, x: T):", "    b.items = part(append(b.items, b.it), 0, 5)", "    b.it = x",
+            "type Act#<T, U>: f: function(T) -> T, g: function(T, T) -> U, all: list of function(T) -> T, x: T",
+            "define acted# given T, U (a: Act#<T, U>) -> U:", "    edit now = a.f(a.x)", "    loop f in a.all: now = f(now)", "    a.g(now, a.x)")]
         for make, n_of in ((self.state, (0, 2)), (self.function, (1, 3)), (self.changer, (0, 2))):
             for _ in range(self.r.randint(*n_of)):
                 self.step += 1; gone = self.step in self.skip; at = len(self.ours), len(self.py), len(self.kept)
@@ -136,9 +152,14 @@ class Part:
     def type(self, deep=2):
         flat = ["W"] + ["N", "N"] * ("fractions" not in WITHOUT) + ["T", "B"] + [("R", k) for k in self.recs] + [("C", k) for k in self.cases]
         if deep <= 0 or self.chance(0.55): return self.pick(flat)
-        k = self.pick("LLLMMOP")
-        if k == "P": return ("P", self.type(deep - 1), self.type(deep - 1))
+        k = self.pick("LLLMMOP" + "GDE" * ("generic" not in WITHOUT))
+        if k in "PDE": return (k, self.type(deep - 1), self.type(deep - 1)) + ((self.n,) if k != "P" else ())
+        if k == "G": return (k, self.type(deep - 1), self.n)
         return (k, self.type(deep - 1))
+
+    def fields(self, t):
+        """What lies in a record, `Box` and `Two` among them."""
+        return self.recs[t[1]] if t[0] == "R" else {"items": ("L", t[1]), "it": t[1]} if t[0] == "G" else {"a": t[1], "b": t[2]}
 
     # Expressions: what Orion writes, what Python writes.
 
@@ -149,8 +170,8 @@ class Part:
         """Ways into what is already there: a field, a place."""
         out = []
         for name, vt, _e, py in scope:
-            if vt[0] == "R":
-                for f, ft in self.recs[vt[1]].items():
+            if vt[0] in "RGD":
+                for f, ft in self.fields(vt).items():
                     if ft == t: out.append(("%s.%s" % (name, f), "%s.f['%s']" % (py, f)))
         return out
 
@@ -192,6 +213,7 @@ class Part:
         ways, plain = [], t != "B" and t[0] != "O"
         if "kept_or" in WITHOUT: scope = [v for v in scope if v[0][:4] != "kept"]
         ways += [("call", f) for f in self.funs if f[2] == t] * 2
+        ways += [("acts", None)] if d > 1 and not {"generic", "acts"} & set(WITHOUT) else []
         ways += [("at", v) for v in scope if v[1] == ("L", t)] if plain else []
         ways += [("key", v) for v in scope if v[1] == ("M", t)] if plain else []
         ways += [("or", v) for v in scope if v[1] == ("O", t)] if plain else []
@@ -201,6 +223,17 @@ class Part:
         if how == "call":
             args = [self.expr(a, scope, d - 1) for a in v[1]]
             return "%s(%s)" % (v[0], ", ".join(a[0] for a in args)), "%s(%s)" % (v[0], ", ".join("cp(%s)" % a[1] for a in args))
+        if how == "acts":
+            # A type of its own that holds functions of what it is of.
+            T, x, y = self.type(1), self.name("x"), self.name("y")
+            def taking(of, *names):
+                e = self.expr(of, [(n, T, False, n) for n in names] + scope, 1)
+                e = self.tame(of, e)
+                used = ["%s: %s" % (n if inner_uses(e[0], n) else "_" + n, said(T)) for n in names]
+                return "(%s) -> %s: %s" % (", ".join(used), said(of), e[0]), "lambda %s: %s" % (", ".join(names), e[1])
+            f, g, one, a = taking(T, x), taking(t, x, y), taking(T, x), self.expr(T, scope, 1)
+            return ("acted%d(Act%d{f: %s, g: %s, all: [%s], x: %s})" % (self.n, self.n, f[0], g[0], one[0], a[0]),
+                    "(lambda f, g, h, a: g(cp(h(f(cp(a)))), cp(a)))(%s, %s, %s, %s)" % (f[1], g[1], one[1], a[1]))
         b = self.expr(t, scope, d - 1)
         if how == "at":
             i = self.whole(scope, 0)
@@ -276,7 +309,7 @@ class Part:
                 return "(%s %s %s)" % (a[0], s, b[0]), "(%s %s %s)" % (a[1], s, b[1])
             vs = [v for v in scope if v[1][0] != "F"]
             u = self.pick(vs)[1] if vs else "T"
-            a, b = self.expr(u, scope, 0 if u[0] in "RCLMOP" else d - 1), self.expr(u, scope, d - 1)
+            a, b = self.expr(u, scope, 0 if u[0] in "RCLMOPGDE" else d - 1), self.expr(u, scope, d - 1)
             s = self.pick([("is", "=="), ("is not", "!=")])
             if a[0] == b[0] or not vs: return "true", "True"
             return "(%s %s %s)" % (a[0], s[0], b[0]), "(%s %s %s)" % (a[1], s[1], b[1])
@@ -301,6 +334,13 @@ class Part:
                     if how == "part": return "part(%s, 0, length(%s) // 2)" % (v[0], v[0]), "%s[0:len(%s) // 2]" % (v[3], v[3])
                     if how == "plus":
                         b = self.expr(t, scope, 0); return "part(%s + %s, 0, 6)" % (v[0], b[0]), "(%s + %s)[0:6]" % (v[3], b[1])
+            bs = [v for v in scope if v[1][0] == "G"]
+            if d > 0 and bs and self.chance(0.4):
+                v, x = self.pick(bs), self.name("x"); b = self.expr(t[1], [(x, v[1][1], False, x)] + scope, d - 1)
+                if inner_uses(b[0], x): return "every%d(%s, (%s): %s)" % (self.n, v[0], x, b[0]), "[%s for %s in %s.f['items'] + [%s.f['it']]]" % (b[1], x, v[3], v[3])
+            if self.chance(0.15):
+                a, m = self.expr(t[1], scope, d - 1), self.r.randint(1, 3)
+                return "filled(%d, %s)" % (m, a[0]), "[cp(%s) for _ in range(%d)]" % (a[1], m)
             xs = [self.expr(t[1], scope, d - 1) for _ in range(self.r.randint(1, 3))]
             return "[%s]" % ", ".join(x[0] for x in xs), "[%s]" % ", ".join("cp(%s)" % x[1] for x in xs)
         if k == "M":
@@ -312,8 +352,24 @@ class Part:
         if k == "P":
             a, b = self.expr(t[1], scope, d - 1), self.expr(t[2], scope, d - 1)
             return "(%s, %s)" % (a[0], b[0]), "(cp(%s), cp(%s))" % (a[1], b[1])
-        if k == "R":
-            fs = [(f, self.expr(ft, scope, d - 1)) for f, ft in self.recs[t[1]].items()]
+        if k in "GD" and self.chance(0.6):
+            a = self.expr(t[1], scope, d - 1)
+            if k == "G": return "boxed%d(%s)" % (self.n, a[0]), "Rec('Box%d', items=[cp(%s)], it=cp(%s))" % (self.n, a[1], a[1])
+            b = self.expr(t[2], scope, d - 1); both = "Rec('Two%d', a=cp(%s), b=cp(%s))" % (self.n, a[1], b[1])
+            if self.chance(0.5): return "two%d(%s, %s)" % (self.n, a[0], b[0]), both
+            return "turned%d(two%d(%s, %s))" % (self.n, self.n, b[0], a[0]), both
+        if k == "E":
+            n = self.n; side = self.pick([1, 1, 2, 2, 3]) if d > 0 else self.pick([1, 2])
+            if side == 3:
+                ws = [self.expr(t, scope, d - 1) for _ in range(self.r.randint(1, 2))]
+                return "all%d([%s])" % (n, ", ".join(w[0] for w in ws)), "Case('all%d', [%s])" % (n, ", ".join("cp(%s)" % w[1] for w in ws))
+            a = self.expr(t[side], scope, d - 1); made = "Case('%s%d', cp(%s))" % (("one", "other")[side - 1], n, a[1])
+            if self.chance(0.7): return "%s%d(%s)" % (("one", "other")[side - 1], n, a[0]), made
+            return "other_way%d(%s%d(%s))" % (n, ("other", "one")[side - 1], n, a[0]), made
+        if k in "RGD":
+            kind = t[1] if k == "R" else "%s%d" % ("Box" if k == "G" else "Two", self.n)
+            fs = [(f, self.expr(ft, scope, d - 1)) for f, ft in self.fields(t).items()]
+            if k != "R": return "%s{%s}" % (kind, ", ".join("%s: %s" % (f, x[0]) for f, x in fs)), "Rec('%s', %s)" % (kind, ", ".join("%s=cp(%s)" % (f, x[1]) for f, x in fs))
             if vs and len(fs) > 1 and self.chance(0.5):
                 v, f = self.pick(vs), self.pick(fs)
                 return "%s{..%s, %s: %s}" % (t[1], v[0], f[0], f[1][0]), "Rec('%s', **{**%s.f, '%s': cp(%s)})" % (t[1], v[1], f[0], f[1][1])
@@ -350,8 +406,8 @@ class Part:
         name, t, py, guard = v[0], v[1], v[3], []
         while d > 0 and self.chance(0.75):
             d -= 1
-            if t[0] == "R":
-                f, t2 = self.pick(list(self.recs[t[1]].items())); name, py, t = "%s.%s" % (name, f), "%s.f['%s']" % (py, f), t2
+            if t[0] in "RGD":
+                f, t2 = self.pick(list(self.fields(t).items())); name, py, t = "%s.%s" % (name, f), "%s.f['%s']" % (py, f), t2
             elif t[0] == "L":
                 i = self.r.randint(0, 2); guard.append(("length(%s) > %d" % (name, i), "len(%s) > %d" % (py, i)))
                 name, py, t = "%s[%d]" % (name, i), "%s[%d]" % (py, i), t[1]
@@ -376,7 +432,7 @@ class Part:
     def statement(self, out, scope, loop=False):
         deep = self.depth < 4
         k = self.pick(["let", "let", "set", "set", "set", "grow", "if", "range", "list", "table", "choose", "change", "collect",
-                       "parallel", "fun", "swap", "apart", "while", "state", "file", "number", "taken", "iflet", "inside"] + (["leave"] if loop else []))
+                       "parallel", "fun", "swap", "apart", "while", "state", "file", "number", "taken", "iflet", "inside", "pop", "lay", "task"] + (["leave"] if loop else []))
         edits = [v for v in scope if v[2] and v[1][0] != "F"]
         if k == "state" and self.kept:
             edits = [v for v in scope if v[0] in [q[0] for q in self.kept]]; k = "set"
@@ -430,7 +486,7 @@ class Part:
             self.line(out, "edit %s = 0" % v, "%s = 0" % v); self.line(out, "loop while %s < %d:" % (v, m), "while %s < %d:" % (v, m))
             self.depth += 1; self.line(out, "%s += 1" % v, "%s += 1" % v); self.block(out, scope + [(v, "W", False, v)], self.r.randint(1, 2), True); self.depth -= 1; return
         if k == "choose" and deep:
-            vs = [v for v in scope if v[1][0] in ("C", "O")]
+            vs = [v for v in scope if v[1][0] in ("C", "O", "E")]
             if vs: return self.choose(out, scope, self.pick(vs), loop)
         if k == "collect":
             vs = [v for v in scope if v[1][0] == "L"]
@@ -453,6 +509,22 @@ class Part:
                 self.line(out, "%s = unique(%s)" % (n, n), "%s = unique(%s)" % (n, n))
                 self.line(out, "%s = part(%s, 0, 5)" % (n, n), "%s = %s[0:5]" % (n, n))
                 scope.append((n, ("L", f[2]), True, n)); return
+        if k == "pop" and edits:
+            v = self.pick(edits); name, t, py, guard = self.place(v, scope)
+            if t[0] == "L" and not guard:
+                n = self.name(); self.line(out, "%s = pop(edit %s)" % (n, name), "%s = Case('some', %s.pop()) if %s else Case('none')" % (n, py, py))
+                scope.append((n, ("O", t[1]), False, n)); return
+        if k == "lay":
+            vs = [v for v in edits if v[1][0] == "G"]
+            if vs:
+                v = self.pick(vs); e = self.tame(v[1][1], self.expr(v[1][1], scope, 1))
+                self.line(out, "lay%d(edit %s, %s)" % (self.n, v[0], e[0]), ["_r = cp(%s)" % e[1], "%s.f['items'] = (%s.f['items'] + [%s.f['it']])[0:5]" % ((v[3],) * 3), "%s.f['it'] = _r" % v[3]]); return
+        if k == "task" and self.depth <= 2:
+            fs = [f for f in self.funs if len(f[1]) == 1]
+            if fs:
+                f, n = self.pick(fs), self.name(); a = self.expr(f[1][0], scope, 1)
+                self.line(out, "%s = await(spawn(%s, %s))" % (n, f[0], a[0]), "%s = cp(%s(cp(%s)))" % (n, f[0], a[1]))
+                scope.append((n, f[2], False, n)); return
         if k == "fun":
             n, x = self.name("g"), self.name("x"); a, t = self.type(1), self.type(1)
             if t == "B" and "truth_lambdas" in WITHOUT: t = "W"
@@ -528,7 +600,8 @@ class Part:
         self.let(out, scope)
 
     def choose(self, out, scope, v, loop):
-        cases = self.cases[v[1][1]] if v[1][0] == "C" else {"some": [v[1][1]], "none": []}
+        n = self.n
+        cases = self.cases[v[1][1]] if v[1][0] == "C" else {"one%d" % n: [v[1][1]], "other%d" % n: [v[1][2]], "all%d" % n: [("L", v[1])]} if v[1][0] == "E" else {"some": [v[1][1]], "none": []}
         self.line(out, "choose %s:" % v[0], "_c = cp(%s)" % v[3]); self.depth += 1
         names = list(cases); self.r.shuffle(names); rest = len(names) > 2 and self.chance(0.3); first = True
         for c in names[:-1] if rest else names:
@@ -597,7 +670,7 @@ class Part:
         self.depth = 0
 
 def inner_uses(text, name): return re.search(r"\b%s\b" % name, text) is not None
-def open_ended(text): return text in ("none", "[]", "{}") or "none" in text
+def open_ended(text): return text in ("none", "[]", "{}") or "none" in text or re.search(r"\b(one|other|all|other_way)\d+\(", text) is not None
 
 def whole_of(parts):
     ours = "\n".join("\n".join(p.ours) for p in parts) + "\n\ndefine main():\n" + "\n".join('    print_line("== %d")\n    part_%d()' % (p.n, p.n) for p in parts) + "\n"
