@@ -23,10 +23,12 @@ play_seconds = 60
 # So long before it happened one begins to look, and so long after it is over the hands are one's own.
 seen_before = 4
 seen_after = 0.3
+# And so long before it goes along in a moment that is sent.
+given_before = 10
 
 # `jobs` are the programs that play, each with a file of its own in the folder, and `read` how old those were when they were read. `told` is the scene
 # they play in, and `is_old` whether it is another by now. `looks_for` is what one pressed, and `goes_back` how far the one has come that is played up to it.
-type PlayersNow: jobs: list of number = [], read: list of number = [], asked_at: float = 0, tracks: PlayTracks = PlayTracks{}, told: text = "", is_old: truth = false, misses: list of PlayAim = [], version: number = 0, looks_for: maybe PlayHappened = none, goes_back: maybe PlayRun = none, steers: maybe PlayRun = none, was_kept: truth = false
+type PlayersNow: jobs: list of number = [], read: list of number = [], asked_at: float = 0, tracks: PlayTracks = PlayTracks{}, told: text = "", is_old: truth = false, misses: list of PlayAim = [], version: number = 0, gives: truth = false, looks_for: maybe PlayHappened = none, goes_back: maybe PlayRun = none, steers: maybe PlayRun = none, was_kept: truth = false
 
 edit players_are = PlayersNow{}
 
@@ -38,7 +40,7 @@ define are_playing() -> truth: length(players_are.jobs) > 0
 # Is one of them at it now, in the game that is seen?
 public define player_steers() -> truth:
     example not player_steers()
-    players_are.steers is not none
+    players_are.steers is not none and not moment_is_beside() and not moment_is_on()
 
 # A step of the game with that one's hands, until what one wanted to see has happened.
 # no example: takes a game - proven by test_what_happened_is_gone_back_to
@@ -135,6 +137,23 @@ define goes_back_on given game (w: PlayWorld<game>, h: PlayHappened, early: f32 
     players_are.steers = some(run)
     some(g)
 
+# The seconds before it and a little after, as a moment to send. It is played from the beginning at once.
+define star_is_given given game (w: PlayWorld<game>, h: PlayHappened):
+    begins: function(text) -> game = w.begun_as
+    turn_kept: function(Steer, list of text, number) -> text = w.turn_kept
+    luck = rand_state()
+    edit g: game = begins(players_are.told)
+    edit run = play_begun(w, g, h.nth)
+    loop while seconds_of(run) < h.when - given_before: g = plays_on(w, edit run, g)
+    from = g
+    edit steps: list of text = []
+    loop while seconds_of(run) < h.ends + seen_after:
+        stood = rand_state()
+        g = plays_on(w, edit run, g)
+        steps = append(steps, turn_kept(run.hands, run.began, stood))
+    give_moment("player {h.nth} of {players_in_all} {if h.sort is fell then "fell" else "got stuck"} here", from, steps, g)
+    srand(luck)
+
 # --- The tool ---
 
 public define players_tool given game, parts (_for: maybe Worked<game, parts>, w: PlayWorld<game>) -> Tool<game, parts>:
@@ -157,6 +176,11 @@ define players_taken given game, parts (before: Worked<game, parts>) -> Worked<g
 define players_turn given game, parts (before: Worked<game, parts>, w: PlayWorld<game>, for_long: f32) -> Worked<game, parts>:
     edit it = before
     if players_come(bridge_text(it.live)) or player_steers(): it.desk.quiet = 0
+    if players_are.gives:
+        players_are.gives = false
+        choose players_are.looks_for:
+            some(h) then star_is_given(w, h)
+            none then _ = 0
     choose players_are.looks_for:
         none then _ = 0
         some(h) then:
@@ -182,6 +206,7 @@ define players_heard given game, parts (before: Worked<game, parts>, dids: list 
             if length(kept) > 0: it.game = kept[0]
             slot_set("players:left", no_games(before.game))
             looks_no_more()
+        else if d.what is "give": players_are.gives = true
         else if d.what is "once more": players_are.was_kept = false
         else if starts_with(d.what, "star "):
             i = int_from_text(part(d.what, 5, length(d.what)))
@@ -257,7 +282,7 @@ define players_line(at: PlayersNow) -> list of Part<text>:
     if at.tracks.players > 0: out = out + [toned(words("{fell_in_all} falls"), bad_tint), toned(words("{stuck_in_all} got stuck"), warning_tint), words(if length(at.misses) is 1 then "1 place nobody came to" else "{length(at.misses)} places nobody came to")]
     if at.goes_back is not none: out = [spinner(14), words("Back to when it happened")]
     if at.was_kept and at.steers is none: out = append(out, button("See it again", "once more"))
-    if at.was_kept: out = append(out, button("Back to my game", "back"))
+    if at.was_kept: out = out + [button("Copy this moment", "give"), button("Back to my game", "back")]
     if length(at.jobs) > 0: out = append(out, button("Stop", "stop"))
     else: out = append(out, button(if at.is_old then "The scene has changed: play again" else "Play again", "again", main: at.is_old))
     out
@@ -368,6 +393,34 @@ define test_what_happened_is_gone_back_to():
     # It falls again before one's eyes.
     require lowest < -0.3
     players_are = PlayersNow{}
+
+define test_a_star_is_sent():
+    w = play_test_world(2, [])
+    t = play_test_all(2, [], 24)
+    falls = keep(t.happened, (h: PlayHappened) -> truth: h.sort is fell and h.when > 1)
+    players_are = PlayersNow{tracks: t}
+    # Another test has had another game.
+    slot_set("moment:left by the last", no_past(t))
+    star_is_given(w, falls[0])
+    turn_run = (g: PlayTestGame, by: PlayTestTurn) -> PlayTestGame: plays_step(w, g, by)
+    still = PlayTestTurn{hands: Steer{go: vec2(0, 0), look: vec2(0, 0), fast: false, down: []}, began: []}
+    begin: function(text) -> PlayTestGame = w.begun_as
+    fresh = begin("")
+    bytes = moment_given()
+    require contains(bytes, "fell here") and contains(bytes, "ends: ")
+    edit g = moment_opens(bytes, fresh) or fresh
+    edit lowest: f32 = 0
+    loop _i in 0 until 1200:
+        g = moment_steps(g, still, turn_run)
+        lowest = min(lowest, g.at.y)
+    # The same one falls in the same place.
+    require moment_ends_alike() and lowest < -0.3
+    leave_moment(g)
+    players_are = PlayersNow{}
+
+define plays_step(w: PlayWorld<PlayTestGame>, g: PlayTestGame, by: PlayTestTurn) -> PlayTestGame:
+    one: function(PlayTestGame, Steer, list of text) -> PlayTestGame = w.one_step
+    one(g, by.hands, by.began)
 
 define test_a_star_is_pressed():
     h = PlayHappened{sort: fell, at: vec3(0, 0, 0), count: 3, nth: 7, when: 9, ends: 11}

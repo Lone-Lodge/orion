@@ -1,0 +1,115 @@
+# known - a text without what the one who gets it has already, as when both have the same game and only what happened in it is to be sent.
+#
+#   known_pieces(base)            what both have, in pieces
+#   without_known(whole, known)   the whole without them
+#   with_known(less, known)       and back
+#
+# The pieces are cut where the bytes themselves say, so that what has moved, or has something new before it, is still found. They go by what is in
+# them: who has another `base` gets the whole back all the same as long as what was left out is in it, and is told when it is not.
+
+use core
+use data
+
+# `cuts` are where each piece begins, and last where the last ends. `marks` tell them apart, and `found` is where each of them is among them.
+public type KnownPieces: base: text, cuts: list of number, marks: list of number, found: table of number by number
+
+piece_least = 64
+# One byte in so many ends a piece.
+piece_mask = 255
+first_mark = 1469598103934665603
+
+define marked(text_now: text, from: number, to: number) -> number:
+    edit sum = first_mark
+    loop i in from until to: sum = wrapped((sum ^ byte_at(text_now, i)) * 1099511628211)
+    sum
+
+# Where the pieces of it begin, and where the last ends.
+define cuts_of(t: text) -> list of number:
+    count = bytes_count(t)
+    edit out = [0]
+    edit began = 0
+    edit roll = 0
+    loop i in 0 until count:
+        # What lies sixty-four bytes back has been shifted out of it.
+        roll = wrapped((roll << 1) + (byte_at(t, i) + 1) * 2654435761)
+        if i + 1 - began >= piece_least and ((roll >> 40) & piece_mask) is 0 or i + 1 - began >= 4096:
+            out = append(out, i + 1)
+            began = i + 1
+    if began < count: out = append(out, count)
+    out
+
+public define known_pieces(base: text) -> KnownPieces:
+    example length(known_pieces("").cuts) is 1
+    cuts = cuts_of(base)
+    marks = loop i in 1 until length(cuts): collect marked(base, cuts[i - 1], cuts[i])
+    edit found: table of number by number = {}
+    loop i, m in marks: if not has(found, m): found[m] = i
+    KnownPieces{base: base, cuts: cuts, marks: marks, found: found}
+
+define eight(n: number) -> text: text_of(loop i in 0 until 8: collect (n >> (i * 8)) & 255)
+define eight_at(t: text, at: number) -> number:
+    edit out = 0
+    loop i in 0 until 8: out = out | (byte_at(t, at + i) << (i * 8))
+    out
+
+# Each of what it has begins with how many bytes of its own there are, and they follow. Then, unless it is the end, the mark of a piece, how many pieces in a row
+# there are from that one on, and the mark of them all.
+public define without_known(whole: text, known: KnownPieces) -> text:
+    example with_known(without_known("one two", known_pieces("one")), known_pieces("one")) is ok("one two")
+    cuts = cuts_of(whole)
+    edit out: list of text = []
+    edit own_from = 0
+    edit i = 1
+    loop while i < length(cuts):
+        mark = marked(whole, cuts[i - 1], cuts[i])
+        first = get_or(known.found, mark, -1)
+        if first < 0 or cuts[i] - cuts[i - 1] < piece_least:
+            i += 1
+            continue
+        edit run = 1
+        loop while i + run < length(cuts) and first + run < length(known.marks) and known.marks[first + run] is marked(whole, cuts[i + run - 1], cuts[i + run]): run += 1
+        from = cuts[i - 1]
+        to = cuts[i + run - 1]
+        out = out + [eight(from - own_from), text_of(bytes_part(whole, own_from, from)), eight(mark), eight(run), eight(marked(whole, from, to))]
+        own_from = to
+        i += run
+    count = bytes_count(whole)
+    join(out + [eight(count - own_from), text_of(bytes_part(whole, own_from, count))], "")
+
+public define with_known(less: text, known: KnownPieces) -> result text:
+    example err_msg(with_known("one", known_pieces(""))) is "it is cut short"
+    count = bytes_count(less)
+    edit out: list of text = []
+    edit at = 0
+    loop:
+        if at + 8 > count: return error("it is cut short")
+        own = eight_at(less, at)
+        if own < 0 or at + 8 + own > count: return error("it is cut short")
+        out = append(out, text_of(bytes_part(less, at + 8, at + 8 + own)))
+        at += 8 + own
+        if at is count: break
+        if at + 24 > count: return error("it is cut short")
+        first = get_or(known.found, eight_at(less, at), -1)
+        run = eight_at(less, at + 8)
+        if first < 0 or run < 1 or first + run >= length(known.cuts): return error("something that was left out is not here")
+        if marked(known.base, known.cuts[first], known.cuts[first + run]) is not eight_at(less, at + 16): return error("something that was left out is another here")
+        out = append(out, text_of(bytes_part(known.base, known.cuts[first], known.cuts[first + run])))
+        at += 24
+    ok(join(out, ""))
+
+define known_test_text(from: number, to: number) -> text: join(loop i in from until to: collect "{i * 7919 % 1000} and {i}; ", "")
+
+define test_what_both_have_is_left_out():
+    base = known_test_text(0, 4000)
+    whole = "new before {known_test_text(0, 2000)} in the middle {known_test_text(2000, 4000)}{known_test_text(5000, 5040)}"
+    less = without_known(whole, known_pieces(base))
+    require bytes_count(less) < bytes_count(whole) // 10
+    require with_known(less, known_pieces(base)) is ok(whole)
+    # Who has something more before it, and in another order, has it all the same.
+    require with_known(less, known_pieces("{known_test_text(9000, 9100)}{base}")) is ok(whole)
+    require err_msg(with_known(less, known_pieces(known_test_text(100, 300)))) is "something that was left out is not here"
+    require err_msg(with_known(text_of(bytes_part(less, 0, bytes_count(less) - 9)), known_pieces(base))) is "it is cut short"
+
+define test_anything_comes_back(whole: text, base: text):
+    known = known_pieces(base)
+    require with_known(without_known(whole, known), known) is ok(whole)

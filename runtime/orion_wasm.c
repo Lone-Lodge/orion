@@ -409,6 +409,37 @@ __int128 __multi3(__int128 a, __int128 b) {
 long long __orion_time_now_ms(void) { return (long long)host_now_ms(); }
 long long unix_now(void) { return (long long)(host_now_ms() / 1000); }
 long long __orion_monotonic_ms(void) { return (long long)host_monotonic_ms(); }
+/* The codes that are numbers: %Y %m %d %H %M %S. A page does not ask where on earth it is, so `local` is UTC as well. */
+const char *orion_text_from_c(const char *s);
+const char *time_format(long long unix_s, const char *fmt, long long local) {
+    (void)local;
+    long long days = unix_s / 86400, left = unix_s % 86400;
+    if (left < 0) { left += 86400; days--; }
+    /* Counted from the first of March in the year 0, so that the day that comes some years is the last. */
+    long long z = days + 719468, era = (z >= 0 ? z : z - 146096) / 146097, doe = z - era * 146097;
+    long long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365, doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    long long mp = (5 * doy + 2) / 153, day = doy - (153 * mp + 2) / 5 + 1, month = mp < 10 ? mp + 3 : mp - 9;
+    long long year = yoe + era * 400 + (month <= 2);
+    static char buf[256];
+    int n = 0;
+    for (; *fmt && n < 240; fmt++) {
+        if (*fmt != '%' || !fmt[1]) { buf[n++] = *fmt; continue; }
+        long long v; int wide = 2;
+        switch (*++fmt) {
+        case 'Y': v = year; wide = 4; break;
+        case 'm': v = month; break;
+        case 'd': v = day; break;
+        case 'H': v = left / 3600; break;
+        case 'M': v = left / 60 % 60; break;
+        case 'S': v = left % 60; break;
+        default: buf[n++] = *fmt; continue;
+        }
+        for (int i = wide - 1; i >= 0; i--) { buf[n + i] = (char)('0' + v % 10); v /= 10; }
+        n += wide;
+    }
+    buf[n] = 0;
+    return orion_text_from_c(buf);
+}
 /* A page's memory only grows, so what it holds is what it has asked for. */
 long long host_free_kb(void) { return 0; }
 long long host_rss_kb(void) { return (long long)__builtin_wasm_memory_size(0) * 64; }
