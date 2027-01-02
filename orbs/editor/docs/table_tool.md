@@ -14,6 +14,9 @@ A game on [`engine`](../../engine/docs/engine.md) has it by itself. It is found 
   be taken away there.
 - **Try it** opens a scene where two fight by themselves, one with the row that is chosen: those in your scene who have one of these and a `mind`.
   Pull its harm meanwhile, or choose another row and press **Again**. Shut the tab `trial`, and the game stands as you left it.
+- **Balance** lets all fight all, four times each, from both sides and from near and far. It is done on the cores that are free, and the game goes on
+  meanwhile. The column **wins** fills up and can be sorted by. Under the table stands what beats all and what nobody would pick, and for a chosen row
+  whom it beats and loses to. Change a number, and those it is about fight again by themselves. A fight that is not over in half a minute is a draw.
 - **Rules** that stand in a row are named under the table. They are written in its file, and a row has those of the one it is like too.
 - **Write a name** and press **New**: with a row chosen the new one is like it.
 
