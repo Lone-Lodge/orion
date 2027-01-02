@@ -887,7 +887,7 @@ define pose_all(edit poses: list of Pose, turns: list of u32, mimes: list of Mim
 # Where the ball of a foot should be is where it first stood, until the recording lifts it or
 # the leg cannot reach it any more. In the air it is on its way to where it comes down next, `until` seconds from now and
 # `since` seconds after it was lifted: the recording knows where that is, and so the ground there is felt before it gets there.
-define hold_on(h: Hold, down: truth, ball: Vec3, o: Mime, b: Build, ground: function(Vec3) -> f32, lands: Vec3, until: f32, since: f32, dt: f32) -> Hold:
+define hold_on(h: Hold, down: truth, ball: Vec3, over_floor: f32, o: Mime, b: Build, ground: function(Vec3) -> f32, lands: Vec3, until: f32, since: f32, dt: f32) -> Hold:
     edit n = h
     if n.held: n.off = Vec3{x: n.at.x - ball.x, y: n.off.y, z: n.at.z - ball.z}
     n.spent = n.spent and down
@@ -933,16 +933,19 @@ define hold_on(h: Hold, down: truth, ball: Vec3, o: Mime, b: Build, ground: func
     hops = if n.spent then strays else if n.held or down then 0.0 else strays * clamp(since / 0.05, 0, 1)
     # As high over the ground there as the recording has it over a floor.
     # While it goes over from one recording to another a foot in the air could drag along the ground.
-    lifted = max(max(ball.y - o.at.y, 0), max(hops, 0.08 * b.high * n.swings * (1 - n.swings)))
+    lifted = max(max(ball.y - o.at.y, 0), max(hops, 0.11 * b.high * n.swings * (1 - n.swings)))
     # What the recording lifts it is enough over most, and only the rest is added. It never goes under what it is over just now.
     if not n.held and not down:
         there = Vec3{x: ball.x + n.off.x, y: n.floor, z: ball.z + n.off.z}
-        n.floor = max(n.floor, max(ground(there), ground(add(there, scale(o.ahead, 0.4 * b.foot)))) - max(lifted, clears * b.high))
+        floor = max(ground(there), ground(add(there, scale(o.ahead, 0.4 * b.foot))))
+        n.floor = max(n.floor, floor - max(lifted, clears * b.high))
     # The floor of a recording is where its foot pushes off, and flat it stands a few centimetres over that: it is let down,
     # already as it comes to its place.
-    lets = if n.held then min(lifted, 0.05 * b.high) else n.near * clamp(ball.y - o.at.y, 0, 0.03 * b.high)
-    n.presses += (lets - n.presses) * (1 - exp(-26 * dt))
-    n.off = Vec3{x: n.off.x, y: (if n.held then n.floor + lifted else max(n.line + lifted, n.floor + min(lifted, clears * b.high))) - ball.y - n.presses, z: n.off.z}
+    # Never farther than its lowest part is over it, for a heel comes down before the ball, nor into a hill it runs up.
+    high = if n.held then n.floor + lifted else max(n.line + lifted, n.floor + min(lifted, clears * b.high))
+    lets = if n.held then min(over_floor, 0.05 * b.high) else if until < 0 then 0.0 else clamp(1 - until / 0.05, 0, 1) * min(over_floor, 0.03 * b.high)
+    n.presses = min(n.presses + (lets - n.presses) * (1 - exp((if n.held or n.near > 0 then -26 else -60) * dt)), min(over_floor, max(high - floor, 0)))
+    n.off = Vec3{x: n.off.x, y: high - ball.y - n.presses, z: n.off.z}
     n.up = norm(mix(n.up, if n.held or n.near > 0 then n.to_up else n.up, 1 - exp(-16 * dt)))
     n
 
@@ -1018,12 +1021,14 @@ define steep_at(o: Mime, ground: function(Vec3) -> f32, b: Build) -> f32:
     behind = sub(o.at, scale(o.ahead, 0.5 * far))
     clamp((ground(before) - ground(behind)) / (1.5 * far), -1, 1)
 
-define hold_foot(h: Hold, down: truth, ball: Vec3, next: Landing, o: Mime, b: Build, m: Habits, ground: function(Vec3) -> f32, dt: f32) -> Hold:
+define hold_foot(h: Hold, down: truth, ankle: Vec3, tip: Quat, next: Landing, o: Mime, b: Build, m: Habits, ground: function(Vec3) -> f32, dt: f32) -> Hold:
+    ball = ball_of(b, ankle, tip)
     until = if next.until < 0 then -1.0 else max(next.until - o.share, 0) / rate / max(o.quick, 0.5)
     # What it drifts on the way there, and half of what it will while it stands on that foot.
     lands = add(add(o.at, scale(turn(turn_to(o.ahead), next.at), share_of(b, m))), scale(o.drifts, max(until, 0)))
     there = strided(ball, o)
-    n = hold_on(h, down, there, o, b, ground, strided(Vec3{x: lands.x, y: ball.y, z: lands.z}, o), until, (next.since + o.share) / rate, dt)
+    heel = add(ankle, turn(tip, Vec3{x: 0, y: 0 - b.sole, z: -0.2 * b.foot}))
+    n = hold_on(h, down, there, max(min(ball.y, heel.y) - o.at.y, 0), o, b, ground, strided(Vec3{x: lands.x, y: ball.y, z: lands.z}, o), until, (next.since + o.share) / rate, dt)
     Hold{..n, moves: add(sub(there, ball), n.off)}
 
 # A place beside the body as it is with longer or shorter steps than the recording's.
@@ -1044,8 +1049,8 @@ define hold_all(edit mimes: list of Mime, turns: list of u32, m: Habits, poses: 
             p = poses[i]
             j = joints_of(b, p)
             g = m.goings[o.frame]
-            l = hold_foot(o.foot_left, g.left_down, ball_of(b, j.ankle_left, p.leg_left.tip), g.next_left, o, b, m, ground, dt)
-            r = hold_foot(o.foot_right, g.right_down, ball_of(b, j.ankle_right, p.leg_right.tip), g.next_right, o, b, m, ground, dt)
+            l = hold_foot(o.foot_left, g.left_down, j.ankle_left, p.leg_left.tip, g.next_left, o, b, m, ground, dt)
+            r = hold_foot(o.foot_right, g.right_down, j.ankle_right, p.leg_right.tip, g.next_right, o, b, m, ground, dt)
             slope = steep_at(o, ground, b)
             # On the way down a stair, or with a long step, the hips come after: with a step on a floor only a little.
             most = min(0.025 * b.high + max(0 - min(l.off.y, r.off.y), 0), 0.12 * b.high)
@@ -1400,6 +1405,22 @@ define test_a_foot_that_stands_is_on_the_ground():
             steps += 1
             high += abs(left_ball(t).y)
     require steps > 50 and high / steps < 0.015
+
+# Nor is a heel pressed into it as the foot comes down, whether it walks, runs, turns or stops.
+define test_no_foot_goes_into_the_ground():
+    edit t = Trial{..a_trial(0), habits: people_habits()}
+    edit deepest: f32 = 0
+    loop i in 0 until 600:
+        mimic_goes_on(edit t, if i < 150 then vec3(0, 0, 1.7) else if i < 260 then vec3(1.7, 0, 0) else if i < 400 then vec3(0, 0, 5.4) else if i < 500 then vec3(-5.4, 0, 0) else vec3(0, 0, 0))
+        p = t.mimes.poses[0]
+        b = t.crowd.figures.items[0].build
+        j = joints_of(b, p)
+        loop k in 0 until 2:
+            ankle = if k is 0 then j.ankle_left else j.ankle_right
+            tip = if k is 0 then p.leg_left.tip else p.leg_right.tip
+            heel = add(ankle, turn(tip, vec3(0, 0 - b.sole, -0.2 * b.foot)))
+            deepest = max(deepest, 0 - min(heel.y, ball_of(b, ankle, tip).y))
+    require deepest < 0.03
 
 define test_a_jump_is_not_seen():
     edit t = a_trial(0)

@@ -32,6 +32,7 @@ static inline i64 list_length(const void *list) { return ((const i64 *)list)[1];
 
 #define RATE 48000
 #define RING 16384 /* frames, a power of two */
+#define SPARE 1024 /* what is to be left when the program comes with more */
 
 static float ring[RING * 2];
 static unsigned made, taken; /* frames since the start; each side writes its own */
@@ -71,12 +72,20 @@ static __attribute__((unused)) void name_add(char *all, size_t room, const char 
     if (n && n < NAME_ROOM && at + n + 2 < room) memcpy(all + at, name, n), memcpy(all + at + n, "\n", 2);
 }
 
-/* The system's side: fills `out`, with silence where there is nothing yet. */
+/* The system's side: fills `out`, with silence where there is nothing yet. It falls silent in some milliseconds from where it
+ * was and comes back as softly: a cut is a click. */
+#define SOFT 128
 static void take(float *out, unsigned frames) {
+    static float last[2];
+    static unsigned back = SOFT; /* how far it has come back */
     unsigned at = taken, there = __atomic_load_n(&made, __ATOMIC_ACQUIRE) - at;
     unsigned n = there < frames ? there : frames;
     for (unsigned i = 0; i < n * 2; i++) out[i] = ring[(at * 2 + i) % (RING * 2)];
-    memset(out + n * 2, 0, (frames - n) * 2 * sizeof(float));
+    for (unsigned i = 0; i < n && back < SOFT; i++, back++) out[i * 2] *= (float)back / SOFT, out[i * 2 + 1] *= (float)back / SOFT;
+    if (n) last[0] = out[n * 2 - 2], last[1] = out[n * 2 - 1];
+    for (unsigned i = n; i < frames; i++)
+        for (int ear = 0; ear < 2; ear++) out[i * 2 + ear] = last[ear] = last[ear] > 1e-5f || last[ear] < -1e-5f ? last[ear] * 0.97f : 0;
+    if (n < frames) back = 0;
     if (n < frames && at) __atomic_store_n(&late, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&taken, at + n, __ATOMIC_RELEASE);
 }
@@ -390,6 +399,16 @@ i64 spk_wanted(void) {
     unsigned enough = (unsigned)((apart < 120 ? apart : 120) * 2 * (RATE / 1000));
     if (enough < lead) enough = lead;
     unsigned ahead = made - __atomic_load_n(&taken, __ATOMIC_ACQUIRE);
+    /* And nearer again when ten seconds have shown that it was more than was needed: what is ahead is how long one waits to
+     * hear what happens. */
+    static unsigned least = RING;
+    static i64 since;
+    if (!since) since = now;
+    if (ahead < least) least = ahead;
+    if (now - since > 10000) {
+        if (least > SPARE) lead = lead - 2048 > (least - SPARE) / 2 ? lead - (least - SPARE) / 2 : 2048;
+        since = now, least = RING;
+    }
     return (i64)enough - (i64)ahead;
 }
 
