@@ -1,0 +1,125 @@
+# portrait - people made elsewhere, close by: a head with photographed skin, eyes and hair on cards, as a MetaHuman has.
+#
+#   PortraitLooks  as_person
+#
+#   m = as_person(on_card(model_in(bytes)), PortraitLooks{skin: ["face skin"], eyes: ["eye"], hair: ["hair", "lash"]})
+#   draw_scene(edit r, v, actors_of(m, [actor(at, stance)]))
+#
+# Which pictures the looks of the file have:
+#   skin   the colour, which way it leans, and as the rough picture how deep the pores are (red).
+#   eyes   the white and the iris with its middle in the middle of the picture, 0.165 of its width out to the rim.
+#   hair   the colour's numbers say of each place on a card: red a chance of its own for each strand, green how far
+#          out it lies, and the fourth how much of it is there. The bump picture says which way the strand goes.
+#   cloth  as any look. What the rough picture calls rougher than leather has a down on it that catches the light.
+
+use gpu
+use math
+use models
+use render
+
+# The names of the looks in the file that are to be painted as what they are.
+public type PortraitLooks: skin: list of text, eyes: list of text, hair: list of text, cloth: list of text = []
+
+# Once, when the model is on the card.
+# no example: needs a graphics card - proven by tests/screen/glb.or
+public define as_person(m: GlbModel, p: PortraitLooks) -> GlbModel:
+    edit out = m
+    loop name in p.skin: out = painted_by(out, name, shader_of(paint_photo_skin))
+    loop name in p.eyes: out = painted_by(out, name, shader_of(paint_photo_eye))
+    loop name in p.hair: out = painted_by(out, name, shader_of(paint_hair_card))
+    loop name in p.cloth: out = painted_by(out, name, shader_of(paint_worn_cloth))
+    out
+
+define portrait_eased(a: f32, b: f32, x: f32) -> f32:
+    example portrait_eased(0, 2, 1) is 0.5
+    t = clamp((x - a) / (b - a), 0, 1)
+    t * t * (3 - 2 * t)
+
+define paint_photo_skin(s: Surface, air: Air, sheet: Layers, skins: list of GlbSkin, rough_sheet: Layers, bump_sheet: Layers, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    skin = skins[0]
+    right_on = vec2(change_across(s.on.x), change_across(s.on.y))
+    down_on = vec2(change_down(s.on.x), change_down(s.on.y))
+    laid = spread_at(sheet, 0, s.on, right_on, down_on)
+    pits = spread_at(rough_sheet, 0, s.on, right_on, down_on).x * skin.rough_laid
+    bump = spread_at(bump_sheet, 0, s.on, right_on, down_on)
+    leans = if skin.bump > 0 then facing_by(s, air, bump, skin.bump) else norm(s.facing)
+    # Finer than the picture: the grain between the pores, until it is smaller than a pixel.
+    near = distance(s.place, air.eye) * air.lens.y
+    fine = portrait_eased(0.5, 0.15, near)
+    grain = noise_slope(scale(s.own, 3100))
+    facing = norm(add(leans, scale(vec3(grain.x, grain.y, grain.z), 0.035 * fine)))
+    # Less light gets in a pit, and what comes out has gone through skin and is redder.
+    shut = clamp(pits * 1.3, 0, 1)
+    colour = times(times(times(s.paint, as_linear(skin.paint)), vec3(laid.x, laid.y, laid.z)), vec3(1 - shut * 0.16, 1 - shut * 0.34, 1 - shut * 0.38))
+    greased = (noise(scale(s.own, 900)) - 0.5) * 0.12
+    k = Skin{colour: colour, facing: facing, rough: clamp(skin.rough + pits * 0.5 + greased, 0.2, 1), metal: 0, glow: 0}
+    light = lit_skin(k, s, vec3(0.0058, 0.0027, 0.0017), air, lamps, near_shade, far_shade, lamp_shade, open)
+    in_mist(finished(light, s.place, air), s.place, air, mist_picture)
+
+define as_linear(c: Vec3) -> Vec3: vec3(pow(max(c.x, 0), 2.2), pow(max(c.y, 0), 2.2), pow(max(c.z, 0), 2.2))
+
+define paint_photo_eye(s: Surface, air: Air, sheet: Layers, skins: list of GlbSkin, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    skin = skins[0]
+    back = norm(sub(air.eye, s.place))
+    faces = norm(s.facing)
+    right = norm(sub(vec3(s.turned.x, s.turned.y, s.turned.z), scale(faces, dot(faces, vec3(s.turned.x, s.turned.y, s.turned.z)))))
+    up = scale(cross(faces, right), s.turned.w)
+    out = magnitude2(vec2(s.on.x - 0.5, s.on.y - 0.5))
+    clear = portrait_eased(0.185, 0.145, out)
+    # The iris lies some way in behind the clear skin, and light is bent on its way there.
+    bent = vec2(0 - dot(back, right) * 0.045 * clear, dot(back, up) * 0.045 * clear)
+    on = vec2(s.on.x + bent.x, s.on.y + bent.y)
+    laid = spread_at(sheet, 0, on, vec2(change_across(s.on.x), change_across(s.on.y)), vec2(change_down(s.on.x), change_down(s.on.y)))
+    # The lids and their lashes shade it, most from above.
+    under = (0.28 + 0.72 * portrait_eased(0.33, 0.5, s.on.y)) * (0.75 + 0.25 * portrait_eased(0.72, 0.6, s.on.y))
+    aside = portrait_eased(0.16, 0.42, abs(s.on.x - 0.5))
+    colour = times(scale(times(times(s.paint, as_linear(skin.paint)), vec3(laid.x, laid.y, laid.z)), 1 - 0.35 * aside), mix(vec3(1, 1, 1), vec3(1, 0.82, 0.78), aside))
+    k = Skin{colour: colour, facing: faces, rough: 0.9, metal: 0, glow: 0}
+    light = lit_skin(k, s, mix(vec3(0.005, 0.003, 0.002), vec3(0.002, 0.002, 0.002), clear), air, lamps, near_shade, far_shade, lamp_shade, open)
+    # The wet: the clear skin is rounder than the ball, and mirrors the sky, the sun and the lamps.
+    rounder = norm(add(faces, scale(add(scale(right, s.on.x - 0.5), scale(up, 0.5 - s.on.y)), clear * 1.2)))
+    wet = Skin{colour: vec3(0, 0, 0), facing: rounder, rough: 0.08, metal: 0, glow: 0}
+    thrown_to = sub(scale(rounder, 2 * dot(rounder, back)), back)
+    edge = pow(clamp(1 - dot(rounder, back), 0, 1), 5)
+    # What stands round about is dark where the eye meets the land, so the sky is a shape in it and not a haze over it all.
+    around = scale(sky(thrown_to, Air{..air, sunlight: vec3(0, 0, 0)}), (0.03 + 0.5 * edge) * (0.1 + 0.9 * portrait_eased(0.1, 0.45, thrown_to.y)))
+    got = sun_into(s.place, air, vec3(0.002, 0.002, 0.002), near_shade, far_shade)
+    to_sun = max(dot(thrown_to, air.sun), 0)
+    sun = scale(air.sunlight, (pow(to_sun, 1400) * 14 + pow(to_sun, 260) * 0.5) * got.x)
+    shines = add(add(around, sun), lamp_glints(wet, s, back, lamps))
+    in_mist(finished(add(scale(light, under), scale(shines, 0.3 + 0.7 * under)), s.place, air), s.place, air, mist_picture)
+
+define paint_hair_card(s: Surface, air: Air, sheet: Layers, skins: list of GlbSkin, bump_sheet: Layers, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    skin = skins[0]
+    right_on = vec2(change_across(s.on.x), change_across(s.on.y))
+    down_on = vec2(change_down(s.on.x), change_down(s.on.y))
+    told = spread_at(sheet, 0, s.on, right_on, down_on)
+    goes = spread_at(bump_sheet, 0, s.on, right_on, down_on)
+    faces = norm(s.facing)
+    right = norm(sub(vec3(s.turned.x, s.turned.y, s.turned.z), scale(faces, dot(faces, vec3(s.turned.x, s.turned.y, s.turned.z)))))
+    up = scale(cross(faces, right), s.turned.w)
+    # With no picture of it the strands go straight down the card.
+    lean = if skin.bump > 0 then vec3(goes.x * 2 - 1, goes.y * 2 - 1, goes.z * 2 - 1) else vec3(0, 0 - 1, 0)
+    way = norm(add(add(scale(right, lean.x), scale(up, lean.y)), scale(faces, lean.z)))
+    shade = 0.45 + 1.1 * told.x * told.x + 0.25 * told.y
+    strand = Surface{..s, own: way, facing: faces, paint: scale(times(s.paint, as_linear(skin.paint)), shade), on: vec2(clamp(told.x, 0.01, 0.99), clamp(told.y * 1.25, 0.1, 1))}
+    lit_hair = paint_strand(strand, air, lamps, near_shade, far_shade, lamp_shade, open, mist_picture)
+    full = full_from_afar(told.w, sheet, right_on, down_on)
+    vec4(lit_hair.x, lit_hair.y, lit_hair.z, if full < skin.cut then 0 else 1)
+
+define paint_worn_cloth(s: Surface, air: Air, sheet: Layers, skins: list of GlbSkin, rough_sheet: Layers, bump_sheet: Layers, lamps: list of Lamp, near_shade: Picture, far_shade: Picture, lamp_shade: Picture, open: Picture, mist_picture: Picture) -> Vec4:
+    skin = skins[0]
+    right_on = vec2(change_across(s.on.x), change_across(s.on.y))
+    down_on = vec2(change_down(s.on.x), change_down(s.on.y))
+    laid = spread_at(sheet, 0, s.on, right_on, down_on)
+    told = spread_at(rough_sheet, 0, s.on, right_on, down_on)
+    leans = if skin.bump > 0 then facing_by(s, air, spread_at(bump_sheet, 0, s.on, right_on, down_on), skin.bump) else norm(s.facing)
+    # The down and the fibres, finer than the picture, until they are smaller than a pixel.
+    fine = portrait_eased(0.9, 0.25, distance(s.place, air.eye) * air.lens.y)
+    fibre = noise_slope(scale(s.own, 1500))
+    downy = portrait_eased(0.7, 0.95, told.y)
+    facing = norm(add(leans, scale(vec3(fibre.x, fibre.y, fibre.z), 0.07 * fine * downy)))
+    colour = times(times(s.paint, as_linear(skin.paint)), vec3(laid.x, laid.y, laid.z))
+    k = Skin{colour: colour, facing: facing, rough: clamp(skin.rough * told.y, 0.1, 1), metal: skin.metal * told.z, glow: 0}
+    light = lit_cloth(k, s, 0.3 * downy, air, lamps, near_shade, far_shade, lamp_shade, open)
+    in_mist(finished(light, s.place, air), s.place, air, mist_picture)
