@@ -110,7 +110,13 @@ long long live_hand(const char *path, const char *bytes) {
         return orion_file_write(path, bytes);
     }
     if ((size_t)snprintf(part, sizeof part, "%s.part", path) >= sizeof part) return 0;
-    if (orion_file_write(part, bytes) && REPLACE(part, path)) return 1;
+    if (orion_file_write(part, bytes)) {
+        /* On Windows who looks through new files for viruses may hold a large one for a while. */
+        for (int tries = 0; tries < 200; tries++) {
+            if (REPLACE(part, path)) return 1;
+            __orion_sleep_ms(25);
+        }
+    }
     remove(part);
     return 0;
 }

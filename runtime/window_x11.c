@@ -30,7 +30,7 @@ typedef struct { XAnyEvent any; XID selection, target, property; unsigned long t
 typedef struct { XAnyEvent any; XID name; unsigned long time; int state; } XPropertyEvent;
 typedef struct { XAnyEvent any; int state; } XVisibilityEvent;
 typedef union { int type; XVisibilityEvent seen; XAnyEvent any; XInputEvent input; XConfigureEvent configure; XClientEvent client; XSelectionRequestEvent request; XSelectionEvent selection; XPropertyEvent property; long room[24]; } XEvent;
-enum { KeyPress = 2, KeyRelease, ButtonPress, ButtonRelease, MotionNotify, FocusIn = 9, FocusOut, VisibilityNotify = 15, UnmapNotify = 18, MapNotify, ConfigureNotify = 22, PropertyNotify = 28, SelectionRequest = 30, SelectionNotify, ClientMessage = 33 };
+enum { KeyPress = 2, KeyRelease, ButtonPress, ButtonRelease, MotionNotify, FocusIn = 9, FocusOut, VisibilityNotify = 15, UnmapNotify = 18, MapNotify, ConfigureNotify = 22, PropertyNotify = 28, SelectionRequest = 30, SelectionNotify, ClientMessage = 33, MappingNotify };
 
 typedef struct { long flags; int x, y, wide, high, smallest[2], largest[2], step[2], shape[4], base[2], gravity; } XSizeHints;
 
@@ -71,7 +71,7 @@ typedef struct { long flags; int x, y, wide, high, smallest[2], largest[2], step
     X(int, XSendEvent, (Display *, XID, int, long, XEvent *)) \
     X(int, XGetWindowProperty, (Display *, XID, XID, long, long, int, XID, XID *, int *, unsigned long *, unsigned long *, unsigned char **)) \
     X(int, XFree, (void *)) \
-    X(int, XLookupString, (XInputEvent *, char *, int, XID *, void *))
+    X(int, XLookupString, (XInputEvent *, char *, int, XID *, void *)) X(int, XRefreshKeyboardMapping, (XEvent *))
 #define DECLARE(answer, name, params) static answer (*p##name) params;
 X_FUNCTIONS(DECLARE)
 
@@ -275,12 +275,22 @@ static void take_pasted(const XSelectionEvent *s) {
     if (text) pXFree(text);
 }
 
+/* What a key writes when nothing is held with it, on the keyboard that is chosen now. */
+static unsigned sign_of_key(const XInputEvent *in) {
+    XInputEvent alone = *in;
+    char latin[16];
+    alone.state &= 0x6000;
+    return pXLookupString(&alone, latin, sizeof latin, NULL, NULL) == 1 ? (unsigned char)latin[0] : 0;
+}
+
 /* What a key writes, or what it asks for together with ctrl. */
 static void write_key(XInputEvent *in) {
     char latin[16];
     int n = pXLookupString(in, latin, sizeof latin, NULL, NULL);
     for (int i = 0; i < n; i++) {
         unsigned c = (unsigned char)latin[i];
+        /* With ctrl alone a key asks for something, and writes nothing; AltGr is another key. */
+        if (c >= 32 && c != 127 && (in->state & 4) && !(in->state & 0x88)) continue;
         if (c >= 32 && c != 127) event_text(c);
         else if (c == 22) pXConvertSelection(display, named("CLIPBOARD"), named("UTF8_STRING"), named("ORION_PASTED"), window, in->time);
         else event_command(c);
@@ -354,6 +364,8 @@ static int side_event(int n, XEvent *e) {
 
 static void read_event(XEvent *e) {
     XInputEvent *in = &e->input;
+    /* Another keyboard was chosen. */
+    if (e->type == MappingNotify) pXRefreshKeyboardMapping(e);
     int n = e->any.window == window ? 0 : side_of(e->any.window);
     /* One that has just been ended still tells. */
     if (!n && e->any.window != window && e->type != SelectionRequest && e->type != SelectionNotify) return;
@@ -361,7 +373,7 @@ static void read_event(XEvent *e) {
     if (e->type == KeyPress || e->type == KeyRelease || e->type == ButtonPress || e->type == ButtonRelease || e->type == MotionNotify) side_place(n, &in->x, &in->y);
     switch (e->type) {
     case KeyPress:
-        event_add(EV_KEY_DOWN, key_of_scan_x(in->code), in->x, in->y);
+        event_add(EV_KEY_DOWN, key_pressed_as(key_of_scan_x(in->code), in->state & 4, sign_of_key(in)), in->x, in->y);
         write_key(in);
         break;
     case KeyRelease:
@@ -375,7 +387,7 @@ static void read_event(XEvent *e) {
                 break;
             }
         }
-        event_add(EV_KEY_UP, key_of_scan_x(in->code), in->x, in->y);
+        event_add(EV_KEY_UP, key_let_go(key_of_scan_x(in->code)), in->x, in->y);
         break;
     case ButtonPress:
         if (in->code >= 4 && in->code <= 7)
