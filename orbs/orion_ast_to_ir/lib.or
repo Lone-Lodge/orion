@@ -14533,8 +14533,19 @@ define num_k_eret(fn_name: text) -> text:
 define num_k_lret(fn_name: text) -> text:
     "{slot_get(\"num:run\")}lr:{fn_name}"
 
-# A FUNCTION-TYPED FIELD's parts. Keyed by the field name, like every other
-# field site - a read `d.roll(9)` does not say which type `d` is.
+define last_part(name: text) -> text:
+    parts = split(name, ".")
+    parts[length(parts) - 1]
+
+# The function that the field of this node holds, `Play.draw`: each type answers for its own. Only `draw` where nothing
+# tells which type it is, and then all that have one agree (`num_settle_data`).
+define num_held_place(node: table, field: text) -> text:
+    of_type = get_or(node, "of", "")
+    if of_type is not "" and slot_has(num_k_known("ffof", of_type, field)): return "{of_type}.{field}"
+    num_mark(num_k_note("anyfn", "", field))
+    field
+
+# A FUNCTION-TYPED FIELD's parts, by `num_held_place`.
 define num_k_ffret(field: text) -> text:
     num_ask(field)
     "{slot_get(\"num:run\")}ffr:{field}"
@@ -14879,7 +14890,7 @@ define num_bound_real_in(bound: [table], callee: text, tv: text, level: number, 
         real = if depth is 0 then num_expr_real(arg, fn_name) else num_elem_real(arg, fn_name, depth - 1)
         if real:
             return true
-    rest = num_told(num_k_note("restsite", callee, tv))
+    rest = num_rest_site(callee, tv)
     if rest is not "" and slot_has(if level is 0 then rest else num_k_in(rest, level)): return true
     loop i in 0 until (if slot_has(num_k_known("takesfn", callee, "")) then length(args) else 0):
         pname = num_told(num_k_pname(callee, num_arg_slot(callee, args[i], i)))
@@ -14931,7 +14942,7 @@ define num_fn_sites(node: table, fn_name: text) -> [table]:
         if kind is "Lambda":
             out = append(out, {"at": "lambda", "owner": fn_name, "name": "", "lam": one})
         if kind is "Field" and slot_has(num_k_known("ffargs", "", get(one, "field"))):
-            out = append(out, {"at": "field", "owner": "", "name": get(one, "field")})
+            out = append(out, {"at": "field", "owner": "", "name": num_held_place(one, get(one, "field"))})
         if kind is "Ident":
             name = get(one, "name")
             if slot_has(num_k_note("fnp", fn_name, name)):
@@ -14966,7 +14977,7 @@ define num_site_count(site: table) -> number:
     choose get(site, "at"):
         "lambda" then length(get_list(get_map(site, "lam"), "params"))
         "fn" then slot_int_or_zero(num_k_note("isfn", "", name))
-        "field" then slot_int_or_zero(num_k_known("ffargs", "", name))
+        "field" then slot_int_or_zero(num_k_known("ffargs", "", last_part(name)))
         "kept" then slot_int_or_zero(num_k_note("keptargs", "", name))
         else slot_int_or_zero(num_k_note("fnargs", get(site, "owner"), name))
 
@@ -15027,7 +15038,17 @@ define num_site_wrote(site: table, j: number) -> table:
         "fn" then
             key = num_k_note("wrote", get(site, "name"), "{j}")
             if slot_has(key) then slot_get(key) else untold_type()
+        "name" then
+            key = num_k_note("wrotefn", get(site, "owner"), get(site, "name"))
+            if not slot_has(key) then untold_type() else if j < 0 then get_map(slot_get(key), "ret") else if j < length(get_list(slot_get(key), "params")) then get_list(slot_get(key), "params")[j] else untold_type()
         else untold_type()
+
+# Is it written that no number lies `down` lists into `t`? Types that name a field alike are asked about in one place, so what
+# one of them holds must not reach the other.
+define num_lies_none(t: table, down: number) -> truth:
+    if get(t, "kind") is "": return false
+    one = num_lies_in(t, down)
+    get(one, "kind") is "Nothing" or (get(one, "kind") is "Named" and num_is_closed(one) and num_is_flat(one) and not is_number_word(get_or(one, "name", "")))
 
 # What lies `down` lists into `t`: no kind when what is written does not tell.
 define num_lies_in(t: table, down: number) -> table:
@@ -15050,7 +15071,9 @@ define num_join_elems(a: table, b: table, j: number):
     if j < 0 and num_keeps_tuples(): num_tuples_alike(num_site_tuple(a), num_site_tuple(b), wrote)
     if j < num_site_count(a) and j < num_site_count(b):
         if j >= 0 and num_keeps_tuples(): num_tuples_alike(num_site_takes_tuple(a, j), num_site_takes_tuple(b, j), wrote)
+        other = num_site_wrote(b, j)
         loop d in 0 until num_levels():
+            if num_lies_none(said, d + 1) or num_lies_none(other, d + 1): continue
             a_key = num_k_in(num_site_elem(a, j), d)
             b_key = num_k_in(num_site_elem(b, j), d)
             if slot_has(a_key):
@@ -15069,6 +15092,7 @@ define num_hold_fn(home: table, value: table, fn_name: text):
         num_site_takes(site, num_site_count(home))
         loop j in 0 - 1 until num_site_count(home):
             num_join_elems(home, site, j)
+            if num_lies_none(num_site_wrote(home, j), 0) or num_lies_none(num_site_wrote(site, j), 0): continue
             if num_site_real(home, j):
                 num_site_mark(site, j)
             else if num_site_real(site, j):
@@ -15155,6 +15179,7 @@ define num_register_fntype(t: table, owner: text, name: text):
         return
     slot_set(num_k_note("fnp", owner, name), 1)
     if get(t, "kind") is "FnType":
+        slot_set(num_k_note("wrotefn", owner, name), t)
         if num_is_declared_real(get_or(get(t, "ret"), "name", "")):
             slot_set(num_k_ftret(owner, name), 1)
         ps = get_list(t, "params")
@@ -15261,7 +15286,7 @@ define num_real_begun(node: table, callee: text, at: number, args: [table], fn_n
     loop tv in (if has(decl, "generics") then get_text_list(decl, "generics") else []):
         level = num_open_level(get_map(param, "type"), tv)
         if level < 0: continue
-        rest = num_told(num_k_note("restsite", callee, tv))
+        rest = num_rest_site(callee, tv)
         loop d in 0 until (if rest is "" then 0 else num_levels()): out = num_real_pairs(out, fn_name, num_tuple_at(num_k_in(rest, d)), level + d)
         loop i, arg in args:
             pname = num_told(num_k_pname(callee, i))
@@ -15381,9 +15406,15 @@ define num_is_other(t: table, generics: [text]) -> truth:
 # Has a value of this type nothing inside it that `xs[i]` or a loop could take out? Its
 # fields are places of their own. An answer of false only means that it is not known.
 define num_is_flat(t: table) -> truth:
-    if get(t, "kind") is not "Named" or has(t, "untyped") or has(t, "args"): return false
+    if get(t, "kind") is not "Named" or has(t, "untyped"): return false
     name = get_or(t, "name", "")
+    args: [table] = if has(t, "args") then get_list(t, "args") else []
+    # A `Stage<Shown>` has its fields, and no number where the type is left open.
+    if length(args) > 0: return not has(["table", "map", "list", "maybe", "result"], name) and not any(args, (one: table): is_number_word(get_or(one, "name", "")) or not num_is_flat(one))
+    if has(t, "args"): return false
     name is "text" or name is "truth" or name is "int" or name is "number" or num_is_declared_real(name) or is_whole_ir(name) or slot_has(num_k_known("flat", "", name))
+
+define is_number_word(name: text) -> truth: name is "number" or name is "int" or num_is_declared_real(name) or is_whole_ir(name)
 
 # Is a value of this type never a number, whole or real?
 define num_is_no_number(t: table, generics: [text]) -> truth:
@@ -15425,7 +15456,10 @@ define num_never(node: table, fn_name: text) -> truth:
         return num_only_other("", num_field_site(node))
     if kind is "Call":
         # `how(l)`, where `how` is a function handed over that answers with a `Line`.
-        return num_is_store(get(node, "callee")) or num_is_variant(spoken_declared(get(node, "callee"))) or slot_has(num_k_note("rother", "", num_callee(fn_name, get(node, "callee")))) or slot_has(num_k_note("rother", fn_name, get(node, "callee")))
+        called = get(node, "callee")
+        # What the function was handed, or has made, goes before a case that is called the same.
+        is_own = slot_has(num_k_known("own", fn_name, called)) or slot_has(otir_k2("bound", fn_name, called))
+        return not is_own and (num_is_store(called) or num_is_variant(spoken_declared(called))) or slot_has(num_k_note("rother", "", num_callee(fn_name, get(node, "callee")))) or slot_has(num_k_note("rother", fn_name, get(node, "callee")))
     if kind is "MethodCall":
         field = get(node, "method")
         return slot_has(num_k_note("ffother", "", field)) and not slot_has(num_k_note("ffmaybe", "", field)) and get(num_as_call(node, fn_name), "kind") is "MethodCall"
@@ -15611,7 +15645,7 @@ define num_elem_site(given: table, fn_name: text) -> text:
         outer = num_elem_site(get(node, "object"), fn_name)
         return if outer is "" then "" else num_k_in(outer, 1)
     if kind is "MethodCall" and slot_has(num_k_known("ffargs", "", get(node, "method"))):
-        return num_k_in(num_k_ffret(get(node, "method")), 1)
+        return num_k_in(num_k_ffret(num_held_place(node, get(node, "method"))), 1)
     if kind is "Question" and slot_has(num_k_known("payheld", num_unwraps(node, fn_name), "0")):
         return num_k_in(num_k_vpay(num_unwraps(node, fn_name), 0), 1)
     if kind is "Question":
@@ -15807,7 +15841,7 @@ define num_mark_made(call: table, fn_name: text, depth: number):
         level = num_open_level(get_map(decl, "ret"), tv)
         if level >= 0 and depth + 1 >= level:
             # `U` of an `Act<T, U>`: what every `Act` has there is one answer.
-            rest = num_told(num_k_note("restsite", callee, tv))
+            rest = num_rest_site(callee, tv)
             if rest is not "": num_mark(num_k_in(rest, depth + 1 - level))
             loop i, arg in args:
                 at = num_arg_slot(callee, arg, i)
@@ -16026,7 +16060,7 @@ define num_expr_real(node: table, fn_name: text) -> truth:
     if kind is "MethodCall":
         # Not `more`, a case of a choice, where a function somewhere is called that.
         real = slot_has(num_k_ret(get(node, "method"))) and get(num_as_call(node, fn_name), "kind") is "Call"
-        if slot_has(num_k_ffret(get(node, "method"))):
+        if slot_has(num_k_known("ffargs", "", get(node, "method"))) and slot_has(num_k_ffret(num_held_place(node, get(node, "method")))):
             real = true
     if kind is "If":
         # Where one way is no number, neither is the other.
@@ -16216,7 +16250,7 @@ define num_scan_expr(given: table, fn_name: text):
                 loop deep in num_real_depths(callee, ai, args, fn_name): num_mark_elems(arg, fn_name, deep)
         # `pairs(["a"], [2.5])` that answers with `Entry<K, V>`: a fraction is in every `V` of an `Entry`.
         loop tv in split_csv(if generic then num_told(num_k_note("rests", callee, "")) else ""):
-            rest = num_told(num_k_note("restsite", callee, tv))
+            rest = num_rest_site(callee, tv)
             loop d in 0 until num_levels():
                 if num_bound_real(callee, tv, d, args, fn_name): num_mark(if d is 0 then rest else num_k_in(rest, d))
             loop held in (if num_keeps_tuples() then num_bound_at(callee, tv, args) else []):
@@ -16269,7 +16303,7 @@ define num_scan_expr(given: table, fn_name: text):
                 num_agree(get(fd, "value"), fn_name, num_k_in(num_k_field(of_type, get(fd, "name")), 1), 0)
                 num_join_tuple(get_map(fd, "value"), fn_name, num_tuple_at(num_k_field(of_type, get(fd, "name"))), 0)
             if slot_has(num_k_known("ffargs", "", get(fd, "name"))):
-                num_hold_fn({"at": "field", "owner": "", "name": get(fd, "name")}, get(fd, "value"), fn_name)
+                num_hold_fn({"at": "field", "owner": "", "name": num_held_place({"of": of_type}, get(fd, "name"))}, get(fd, "value"), fn_name)
         if has(node, "spread"):
             num_scan_expr(get_map(node, "spread"), fn_name)
     if kind is "MethodCall":
@@ -16278,9 +16312,9 @@ define num_scan_expr(given: table, fn_name: text):
         loop mi in 0 until length(margs):
             num_scan_expr(margs[mi], fn_name)
             if num_expr_real(margs[mi], fn_name):
-                num_mark(num_k_ffpar(get(node, "method"), mi))
+                if slot_has(num_k_known("ffargs", "", get(node, "method"))): num_mark(num_k_ffpar(num_held_place(node, get(node, "method")), mi))
             if slot_has(num_k_known("ffargs", "", get(node, "method"))):
-                num_agree(margs[mi], fn_name, num_k_in(num_k_ffpar(get(node, "method"), mi), 1), 0)
+                num_agree(margs[mi], fn_name, num_k_in(num_k_ffpar(num_held_place(node, get(node, "method")), mi), 1), 0)
         # `ra.R(0.25)` builds a variant too - the qualified form is a
         # MethodCall, not a Call, and marking only one of them left the
         # payload looking whole. It then read a double's bit pattern through
@@ -16504,13 +16538,13 @@ define num_register(decls: [table]):
                     slot_set(num_k_known("nofn", "", get(fd, "name")), 1)
                     ffty = get(fd, "type")
                     if num_is_declared_real(get_or(get(ffty, "ret"), "name", "")):
-                        slot_set(num_k_ffret(get(fd, "name")), 1)
+                        slot_set(num_k_ffret("{get(d, "name")}.{get(fd, "name")}"), 1)
                     ffps = get_list(ffty, "params")
                     slot_set(num_k_known("ffargs", "", get(fd, "name")), length(ffps))
                     slot_set(num_k_known("ffof", get_or(d, "name", ""), get(fd, "name")), 1)
                     loop ffj in 0 until length(ffps):
                         if num_is_declared_real(get_or(ffps[ffj], "name", "")):
-                            slot_set(num_k_ffpar(get(fd, "name"), ffj), 1)
+                            slot_set(num_k_ffpar("{get(d, "name")}.{get(fd, "name")}", ffj), 1)
             # `type Step<T>: run: function(T) -> T` holds its T only in there.
             loop fd in get_list(d, "fields"):
                 loop site in (if length(data_gens) > 0 then num_fn_field_sites(d, fd, data_gens[0]) else []): num_tell(num_k_note("opensite", get(d, "name"), ""), site)
@@ -16651,6 +16685,12 @@ define num_resolve_site(t: table, key: text, elem_key: text) -> table:
         return set(t, "elem", num_resolve_site(num_held_type(t), elem_key, num_k_in(elem_key, 1)))
     num_resolve_type(t, key)
 
+# Where what `callee` says of `tv` is settled, when that is in a type. Who reads it is told when it changes.
+define num_rest_site(callee: text, tv: text) -> text:
+    site = num_told(num_k_note("restsite", callee, tv))
+    if site is not "": num_ask(site)
+    site
+
 # The second type variable of a type, and those after it, have one answer in the
 # whole program.
 define num_k_rest(name: text, i: number) -> text:
@@ -16667,10 +16707,10 @@ define num_fn_field_sites(d: table, fd: table, gen: text) -> [text]:
     if get(held, "kind") is not "FnType": return sites
     kept = num_k_in(num_k_field(get(d, "name"), get(fd, "name")), down)
     answers = num_open_level(get_map(held, "ret"), gen)
-    if answers >= 0: sites = append(sites, num_k_in(if down is 0 then num_k_ffret(get(fd, "name")) else "{kept}:fn:-1", answers))
+    if answers >= 0: sites = append(sites, num_k_in(if down is 0 then num_k_ffret("{get(d, "name")}.{get(fd, "name")}") else "{kept}:fn:-1", answers))
     loop j, one in get_list(held, "params"):
         level = num_open_level(one, gen)
-        if level >= 0: sites = append(sites, num_k_in(if down is 0 then num_k_ffpar(get(fd, "name"), j) else "{kept}:fn:{j}", level))
+        if level >= 0: sites = append(sites, num_k_in(if down is 0 then num_k_ffpar("{get(d, "name")}.{get(fd, "name")}", j) else "{kept}:fn:{j}", level))
     sites
 
 # The fields that hold one type variable are one answer.
@@ -16689,6 +16729,8 @@ define num_settle_data(d: table):
         loop si in 1 until (if num_keeps_tuples() then length(sites) else 0):
             loop level in 0 until num_levels(): num_one_tuple(num_tuple_at(num_k_in(sites[0], level)), num_tuple_at(num_k_in(sites[si], level)))
     loop fd in get_list(d, "fields"):
+        if get(get_map(fd, "type"), "kind") is "FnType" and slot_has(num_k_note("anyfn", "", get(fd, "name"))):
+            num_one_signature({"at": "field", "owner": "", "name": "{get(d, "name")}.{get(fd, "name")}"}, {"at": "field", "owner": "", "name": get(fd, "name")})
         own = num_k_field(get(d, "name"), get(fd, "name"))
         any_type = num_k_field("", get(fd, "name"))
         shared = slot_has(num_k_note("anyof", "", get(fd, "name")))
@@ -17116,7 +17158,7 @@ define num_rewrite_call(node: table, fn_name: text) -> table:
         edit margs = num_rewrite_all(get_list(node, "args"), fn_name)
         if slot_has(num_k_known("ffargs", "", get(node, "method"))):
             loop mi in 0 until length(margs):
-                margs = set(margs, mi, num_real_elems(margs[mi], fn_name, num_k_in(num_k_ffpar(get(node, "method"), mi), 1)))
+                margs = set(margs, mi, num_real_elems(margs[mi], fn_name, num_k_in(num_k_ffpar(num_held_place(node, get(node, "method")), mi), 1)))
         out = set(num_rewrite_held(node, fn_name, ["receiver"]), "args", num_build_payload(get(node, "method"), margs, fn_name))
     if kind is "MapLit":
         edit pairs: [table] = []
@@ -17206,8 +17248,8 @@ define num_rewrite_data(d: table) -> table:
             edit fwps = []
             fwsrc = get_list(fwt, "params")
             loop fwj in 0 until length(fwsrc):
-                fwps = append(fwps, num_resolve_part(fwsrc[fwj], num_k_ffpar(get(fd, "name"), fwj)))
-            f2 = set(fd, "type", set(set(fwt, "params", fwps), "ret", num_resolve_part(get_map(fwt, "ret"), num_k_ffret(get(fd, "name")))))
+                fwps = append(fwps, num_resolve_part(fwsrc[fwj], num_k_ffpar("{get(d, "name")}.{get(fd, "name")}", fwj)))
+            f2 = set(fd, "type", set(set(fwt, "params", fwps), "ret", num_resolve_part(get_map(fwt, "ret"), num_k_ffret("{get(d, "name")}.{get(fd, "name")}"))))
         if num_is_number(get(fd, "type")) or num_holds_number(get(fd, "type")) or num_holds_fn(get(fd, "type")) or get(get(fd, "type"), "kind") is "TupleType" or num_holds_several(get_map(fd, "type")):
             site = num_k_field(get(d, "name"), get(fd, "name"))
             f2 = set(fd, "type", num_resolve_site(get(fd, "type"), site, num_k_in(site, 1)))
@@ -17295,7 +17337,7 @@ define num_settle_fnsigs(decls: [table]):
                     gens: [text] = if has(d, "generics") then get_list(d, "generics") else []
                     loop fj in 0 until length(fps):
                         if not num_names_tv(fps[fj], gens):
-                            slot_set("num:ffpn:{slot_int_or_zero(\"otir:ep\")}:{get(d, \"name\")}.{get(fd, \"name\")}:{fj}", num_resolve_part(fps[fj], num_k_ffpar(get(fd, "name"), fj)))
+                            slot_set("num:ffpn:{slot_int_or_zero(\"otir:ep\")}:{get(d, \"name\")}.{get(fd, \"name\")}:{fj}", num_resolve_part(fps[fj], num_k_ffpar("{get(d, "name")}.{get(fd, "name")}", fj)))
 
 # Give a lambda the parameter types the slot it lands in declares. `pfx` is
 # the slot-key prefix that names those types. A type variable settles nothing:
@@ -18436,6 +18478,7 @@ define owner_in(node: table, names: table) -> Placed:
             else: out = set(out, "args", meant_all(owner_nodes(args), owner_wants(get(node, "method"), owner_told(args), {})))
         if get(call, "kind") is "Call": return Placed{n: out, t: owner_answer(get(call, "callee"), defer_concat([from.t], owner_told(args)), names)}
         held = owner_field(from.t, get(node, "method"))
+        if get(held, "kind") is "FnType": out = set(out, "of", owner_name(from.t, get(node, "method")))
         return Placed{n: out, t: if get(held, "kind") is "FnType" then get_map(held, "ret") else owner_variant(get(node, "method"), owner_told(args))}
     if kind is "Lambda":
         types = if has(node, "param_types") then get_list(node, "param_types") else []
