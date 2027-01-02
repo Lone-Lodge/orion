@@ -21,7 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORBIT = os.path.join(ROOT, "dist/orbit.exe")
 WORK = os.path.join(ROOT, "dist/.twin")
-# What is known and not mended yet, so that it does not hide the rest: WITHOUT="spans kept_pairs truth_lambdas files fractions kept_or"
+# What is known and not mended yet, so that it does not hide the rest: WITHOUT="spans kept_pairs truth_lambdas files fractions singles bytes kept_or"
 WITHOUT = os.environ.get("WITHOUT", "").split()
 
 # --- What Orion means, said in Python ---
@@ -93,11 +93,14 @@ MEANS = dict(Single=Single, Rec=Rec, Case=Case, cp=cp, show=show, span=span, rou
 
 # --- Programs by lot ---
 
+# Whole numbers of fewer bits: the name, and how a number is made to fit.
+NARROW = {"U": ("u8", "% 200"), "I": ("i16", "% 50000 - 25000"), "J": ("u32", "% 4000000000")}
+
 def said(t):
     """A type as Orion writes it."""
     if t in ("W", "N"): return "number"
     if t == "S": return "f32"
-    if t == "U": return "u8"
+    if t in NARROW: return NARROW[t][0]
     if t == "T": return "text"
     if t == "B": return "truth"
     k = t[0]
@@ -160,7 +163,7 @@ class Part:
             self.ours.append("type %s: %s" % (k, ", ".join(c + ("(%s)" % ", ".join(map(said, ts)) if ts else "") for c, ts in cs.items())))
 
     def type(self, deep=2):
-        flat = ["W"] + ["N", "N"] * ("fractions" not in WITHOUT) + ["S"] * ("singles" not in WITHOUT) + ["U"] * ("bytes" not in WITHOUT) + ["T", "B"] + [("R", k) for k in self.recs] + [("C", k) for k in self.cases]
+        flat = ["W"] + ["N", "N"] * ("fractions" not in WITHOUT) + ["S"] * ("singles" not in WITHOUT) + list("UUIJ") * ("bytes" not in WITHOUT) + ["T", "B"] + [("R", k) for k in self.recs] + [("C", k) for k in self.cases]
         if deep <= 0 or self.chance(0.55): return self.pick(flat)
         k = self.pick("LLLMMOP" + "GDE" * ("generic" not in WITHOUT))
         if k in "PDE": return (k, self.type(deep - 1), self.type(deep - 1)) + ((self.n,) if k != "P" else ())
@@ -187,7 +190,7 @@ class Part:
 
     def whole(self, scope, d):
         r = self.pick(["lit", "var", "var", "len", "add", "sub", "mul", "div", "mod", "if", "call", "round", "get"] + ["byte"] * ("bytes" not in WITHOUT) if d > 0 else ["lit", "var"])
-        if r == "byte": a = self.expr("U", scope, d - 1); return "(%s as number)" % a[0], a[1]
+        if r == "byte": a = self.expr(self.pick("UUIJ"), scope, d - 1); return "(%s as number)" % a[0], a[1]
         if r == "var":
             vs = [(v[0], v[3]) for v in self.have("W", scope)] + self.reach("W", scope)
             if vs: return self.pick(vs)
@@ -269,7 +272,7 @@ class Part:
         if d > 0 and self.chance(0.3):
             x = self.found(t, scope, d)
             if x: return x
-        if t == "U": a = self.whole(scope, d - 1); return "((%s %% 200) as u8)" % a[0], "(%s %% 200)" % a[1]
+        if t in NARROW: a = self.whole(scope, d - 1); k, fit = NARROW[t]; return "((%s "  % a[0] + fit + ") as %s)" % k, "(%s " % a[1] + fit + ")"
         if t == "S":
             if d <= 0 or self.chance(0.3):
                 k = self.pick(["0.1", "0.7", "3", "0", "1.3", "7.75"]); return "(%s as f32)" % k, "Single(%s)" % k
