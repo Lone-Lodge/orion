@@ -29,7 +29,8 @@ define greet_all(scores: table of number):
 | `number` | tal. `/` riktig division, `//` golv. Kompilatorn väljer i64 eller f64 |
 | `truth` | `true` / `false`. Skrivs ut som orden. `has`, `contains`, `includes` svarar med dem |
 | `text` | Unicode-text. **Räknas i tecken**: `length`, `part` och `index_of` går på tecken, `bytes_count` / `byte_at` / `bytes_part` på bytes |
-| `table of T` | nyckel-värde. `{"name": "Ada"}`, läses `t[k]`. Bar `table` vägrar `t[k]` |
+| `table of T` | nyckel-värde. `{"name": "Ada"}`, läses `t[k]`. Nycklarna är texter. Bar `table` vägrar `t[k]` |
+| `table of T by K` | samma med andra nycklar: `table of Hero by HeroId`, `table of text by number` |
 | `list of T` | `list of enemy`, `list of number`. Skrivs även `[T]` |
 | `maybe T` | ett värde eller inget: `some(v)` / `none` |
 | `result T`, `result T or E` | lyckades eller fel: `ok(v)` / `error(msg)`, där felet är en text eller ett `E` |
@@ -85,8 +86,11 @@ En text är tecken, inte bytes. `length("räksmörgås")` är 10, `bytes_count` 
 `part(s, index_of(s, "ö"), index_of(s, "ö") + 1)` ger `"ö"`. Det var byte överallt förut,
 och då komponerade de tre inte: `part` kunde skära en bokstav mitt itu.
 
-**Nyckeln får vara vad som helst utom en funktion.** Ett par, en egen typ, ett val eller ett bråk är nyckel genom
-det som finns i den: `t[(x, y)] = 3` läses med ett annat `(x, y)` med samma tal. `loop k in t` ger nyckeln som text.
+**Nyckeln är en text om inget annat sägs.** `table of T by K` säger vad den är i stället: `number`, `truth`, ett val, en
+`new number`, eller ett par eller en egen typ av sådana. `t[(x, y)] = 3` läses med ett annat `(x, y)` med samma tal.
+`loop k in t` och `keys(t)` ger nyckeln som det den är, så `k + 1` går med talnycklar. `{1: "a"}` har tal som nycklar och
+`{"1": "a"}` texter, och den ena tas aldrig för den andra: fel sorts nyckel är ett fel när man bygger.
+En egen generisk funktion skriver `given item, key (t: table of item by key, k: key)`. I en fil eller i JSON är nycklar alltid texter.
 
 `loop c in "räka":` ger ett tecken i taget, var och ett som en `text`.
 
@@ -352,6 +356,25 @@ proven define after(m: Month) -> Month:
 - `maybe Month` går bra. I en lista, en tabell eller ett val skrivs den vanliga typen, eller ett villkor för det
   hela: `type Hand = list of number where length(value) <= 5`.
 
+### Tal som inte kan blandas
+
+`type HeroId = new number` är ett helt tal för sig, som i Go och Ada. Det kostar inget, och inget annat tal tas för det:
+
+```python
+type HeroId = new number
+type MonsterId = new number
+
+define hit(h: HeroId, m: MonsterId) -> text: "{h} hits {m}"
+
+hero: HeroId = 1                    # ett tal som skrivs ut är det man menar
+monster = (3 + 4) as MonsterId      # ett annat görs om med `as`
+print_line(hit(hero, monster))      # hit(monster, hero) byggs inte
+print_line("{(hero as number + 1) as HeroId}")
+```
+
+`is`, `<`, `sorted`, listor, tabeller, poster och filer går som för tal. Räkna gör man med `as number`.
+Är det något annat än ett helt tal, skriv en typ med ett fält: `type Length: metres: f32`.
+
 ## Kontrakt, effekter, determinism
 
 - `require` - prövas där det står. `ensure` - prövas när blocket det står i lämnas, på
@@ -389,7 +412,7 @@ define work() -> text:
 - Samlingar: `length`, `append`, `xs[i]`, `part`, `each`, `keep`, `combine`, `get`/`set`/`has`.
 - Ordning: `sorted(xs)` för tal och texter, `sort_by_key(players, (p): p.hp)` efter något hos var och en, `sort_by(players, (a, b): a.hp < b.hp)` för allt annat,
   `max_by(players, (p): p.hp)` och `min_by`.
-- Ta bort och sätta in: `xs = remove_at(xs, i)`, `xs = insert_at(xs, i, v)`, `t = map_remove(t, k)`. Att ta bort sker på plats, utan kopia.
+- Ta bort och sätta in: `pop(edit xs)` tar bort den sista och svarar med den, `none` när listan är tom (`loop let some(x) = pop(edit xs):`), `xs = remove_at(xs, i)`, `xs = insert_at(xs, i, v)`, `t = map_remove(t, k)`. Att ta bort sker på plats, utan kopia.
 - En tabell gås igenom i den ordning nycklarna kom. En som tas bort och läggs till igen kommer sist.
 - `read_line()` svarar med nästa rad som någon skriver, `some(rad)`, eller `none` när det är slut. På en sida alltid `none`.
 - `contains(x, y)` - text: delsträng. table: nyckeln. Lista: finns värdet där?
